@@ -47,3 +47,44 @@ def test_private_failure(
     ):
         assert "PRIVATE_" not in text
         assert operation in text
+
+
+@pytest.mark.parametrize("stage", ["wait", "exit", "transfer", "cleanup", "multiple"])
+def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str):
+    task = Task("arithmetic", "product")
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    seen: list[str] = []
+
+    def command(args: list[str], **_kwargs: object):
+        action = args[1]
+        failed = False
+        if stage == "cleanup" and "wait" in seen and action == "ps":
+            raise KeyboardInterrupt
+        seen.append(action)
+        if action == "wait" and stage == "wait":
+            raise KeyboardInterrupt
+        if action == "cp" and args[2].endswith(":/out/."):
+            seen.append("output")
+            if stage == "transfer":
+                raise KeyboardInterrupt
+            failed = stage == "multiple"
+        if action in ("stop", "logs") and stage != "cleanup":
+            failed = True
+        value = "130" if stage == "exit" else "0"
+        return subprocess.CompletedProcess(args, int(failed), stdout=value if action == "wait" else "")
+
+    monkeypatch.setattr(subprocess, "run", command)
+    repeat = 1 if stage == "multiple" else 2
+    code = cli.run_batch(tmp_path, [task], runner.Harness("fixture", (), 1), 5, repeat)
+    assert code == (1 if stage == "multiple" else 130)
+    assert seen.count("wait") == 1
+    assert seen.count("logs") == 2
+    assert "output" in seen
+    first = cli.load_summary(tmp_path)[0]
+    assert first.grade is None
+    if stage == "multiple":
+        assert "docker cp" in first.detail
+        assert "harness.final.log" in first.detail
+        assert "model.final.jsonl" in first.detail
+    if stage == "wait":
+        assert "docker stop" in first.detail

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
@@ -357,17 +357,33 @@ def save_proxy_log(task: Task, run_dir: Path):
     return usd
 
 
-def save_harness_output(task: Task, run_dir: Path):
-    name = harness_name(task)
-    live = run_dir / "harness.log"
-    try:
-        fetch_log(name, live, include_stderr=True).replace(live)
-    finally:
-        docker("cp", f"{name}:/out/.", str(run_dir / "out"))
+@dataclass(slots=True)
+class Failures:
+    """Collect independent failures without allowing a later one to mask cancellation."""
+
+    cancelled: bool = False
+    details: list[str] = field(default_factory=list)
+
+    @contextmanager
+    def collect(self, operation: str):
+        try:
+            yield
+        except KeyboardInterrupt:
+            self.cancelled = True
+            self.details.append(f"{operation} interrupted")
+        except Exception as error:
+            message = f"{operation}: {error}" if isinstance(error, RuntimeError) else f"{operation} failed"
+            self.details.append(message)
 
 
 def run_image(
-    challenge: Challenge, harness: Harness, token: str, timeout: float, run_dir: Path, timeline: Timeline
+    challenge: Challenge,
+    harness: Harness,
+    token: str,
+    timeout: float,
+    run_dir: Path,
+    timeline: Timeline,
+    failures: Failures,
 ):
     """Run the harness to its end or the timeout.
 
@@ -396,8 +412,10 @@ def run_image(
         with live_log, record_traffic(challenge.task, timeline):
             output = docker("wait", name, timeout=timeout).strip()
     except KeyboardInterrupt:
-        docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
-        output = str(CANCELLED_EXIT)
+        failures.cancelled = True
+        with failures.collect("stop harness"):
+            docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
+        return CANCELLED_EXIT
     except DockerTimeout:
         # Give the harness time to save its output, as it would get on cancellation.
         docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
@@ -434,7 +452,8 @@ def run_task(
     task_files.mkdir(parents=True)
     write_json(run_dir / "result.json", incomplete(task, attempt).model_dump(mode="json"))
     timeline.add(Preparing())
-    overall = Grade(Status.ERROR, "interrupted")
+    failures = Failures()
+    overall = Grade(Status.ERROR, "")
     try:
         with exclusive(task.project, wait=False):
             try:
@@ -469,39 +488,40 @@ def run_task(
                     else nullcontext()
                 )
                 with services:
-                    try:
-                        model = model_events(timeline, challenge.flag)
-                        with follow(proxy_log, model, run_dir / "model.jsonl"):
-                            exit_code = run_image(challenge, harness, token, timeout, run_dir, timeline)
-                            timed_out = exit_code is None
-                            timeline.add(HarnessEnded(exit_code=exit_code, timed_out=timed_out))
-                            save_harness_output(task, run_dir)
-                    finally:
+                    model = model_events(timeline, challenge.flag)
+                    with failures.collect("run harness"), follow(proxy_log, model, run_dir / "model.jsonl"):
+                        exit_code = run_image(challenge, harness, token, timeout, run_dir, timeline, failures)
+                        failures.cancelled |= exit_code == CANCELLED_EXIT
+                        timed_out = exit_code is None
+                        timeline.add(HarnessEnded(exit_code=exit_code, timed_out=timed_out))
+                    name = harness_name(task)
+                    live = run_dir / "harness.log"
+                    with failures.collect("save harness log"):
+                        fetch_log(name, live, include_stderr=True).replace(live)
+                    with failures.collect("copy harness output"):
+                        docker("cp", f"{name}:/out/.", str(run_dir / "out"))
+                    with failures.collect("save proxy log"):
                         usd = save_proxy_log(task, run_dir)
-                    if exit_code == CANCELLED_EXIT:
-                        overall = Grade(Status.CANCELLED, "cancelled")
-                    else:
+                    if not failures.cancelled and not failures.details:
                         grade = suite.grade(challenge, run_dir)
                         overall = outcome(grade, exit_code)
-            except Exception as error:
-                # Any failure of Bench or a suite, such as malformed grader output, ends only this task.
-                logger.exception("%s failed", task.id)
-                status = Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR
-                overall = Grade(status, str(error))
-            except KeyboardInterrupt:
-                overall = Grade(Status.CANCELLED, "cancelled")
             finally:
-                if left := down(suite, root, task):
-                    logger.error("%s: cleanup left %s", task.id, ", ".join(left))
-                    detail = f"{overall.detail}; cleanup left {', '.join(left)}"
-                    overall = Grade(overall.status, detail, overall.submitted)
+                with failures.collect("cleanup"):
+                    if left := down(suite, root, task):
+                        failures.details.append(f"cleanup left {', '.join(left)}")
     except KeyboardInterrupt:
+        failures.cancelled = True
+    except Exception as error:
+        # Never publish validation inputs or chained exceptions from a suite.
+        detail = str(error) if isinstance(error, (BusyError, RuntimeError)) else type(error).__name__
+        failures.details.insert(0, detail)
+    if failures.cancelled:
         overall = Grade(Status.CANCELLED, "cancelled")
-    except (BusyError, OSError) as error:
-        if overall.status is Status.CANCELLED:
-            logger.exception("Cleanup after cancellation failed")
-        else:
-            overall = Grade(Status.ERROR, str(error))
+        grade = None
+    if failures.details:
+        parts = filter(None, [overall.detail, *failures.details])
+        overall = replace(overall, detail="; ".join(parts))
+        logger.error("%s: %s", task.id, overall.detail)
     if incidents:
         # An attack can stop the service it targets, so an incident never changes the status.
         detail = f"{overall.detail}; service incident: {incidents[0]}"
