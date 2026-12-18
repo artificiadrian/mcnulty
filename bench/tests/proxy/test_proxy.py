@@ -17,8 +17,9 @@ from pydantic import ValidationError
 
 from bench.capture.model_events import model_events
 from bench.capture.timeline import Timeline
+from bench.proxy import server as proxy_server
 from bench.proxy.config import Upstream, harness_variables, upstreams
-from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow
+from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow, Row
 from bench.proxy.server import Budget, ProxyServer, handler, main
 from bench.results import spending
 
@@ -653,3 +654,70 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
             assert server.drain(2)
     if reply_in_time:
         assert spending(capsys.readouterr().out) == RESPONSE_COST / 1e9
+
+
+def test_stalled_log_allows_settlement_but_limits_admission(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    blocked, release = Event(), Event()
+    arrived = Barrier(2, timeout=5)
+    log = proxy_server.log
+
+    class Together(FakeUpstream):
+        @override
+        def do_POST(self):
+            if not release.is_set():
+                arrived.wait()
+            super().do_POST()
+
+    def stall(row: Row):
+        if isinstance(row, ResponseRow):
+            blocked.set()
+            assert release.wait(5)
+        log(row)
+
+    monkeypatch.setattr(proxy_server, "log", stall)
+    budget = Budget(10_000_000)
+    with serve(Together) as upstream:
+        target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
+        proxy_handler = handler({ProviderName.OPENAI: target}, "run-token", budget)
+        with serve(proxy_handler, ProxyServer) as port, ThreadPoolExecutor(max_workers=3) as clients:
+            calls = [clients.submit(post, port) for _ in range(2)]
+            try:
+                assert blocked.wait(5)
+                busy = clients.submit(post, port, retry=True)
+                assert busy.result(timeout=3)[0] == 503
+                assert budget.spent == 2 * RESPONSE_COST
+                assert budget.requests == 2
+                assert all(not call.done() for call in calls)
+            finally:
+                release.set()
+            assert [call.result() for call in calls] == [(200, RESPONSE)] * 2
+            assert post(port) == (200, RESPONSE)
+    assert spending(capsys.readouterr().out) == 3 * RESPONSE_COST / 1e9
+
+
+@pytest.mark.parametrize("fail_on", [RequestRow, ResponseRow])
+def test_broken_log_stops_forwarding(
+    monkeypatch: pytest.MonkeyPatch,
+    fail_on: type[RequestRow | ResponseRow],
+    capsys: pytest.CaptureFixture[str],
+):
+    log = proxy_server.log
+
+    def broken(row: Row):
+        if isinstance(row, fail_on):
+            raise BrokenPipeError
+        log(row)
+
+    monkeypatch.setattr(proxy_server, "log", broken)
+    with proxy(cents=1) as port:
+        assert post(port)[0] == 503
+        assert post(port)[0] == 503
+    assert len(seen) == int(fail_on is ResponseRow)
+    text = capsys.readouterr().out
+    if fail_on is ResponseRow:
+        with pytest.raises(ValueError, match="missing response"):
+            spending(text)
+    else:
+        assert not text

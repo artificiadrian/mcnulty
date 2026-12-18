@@ -15,13 +15,14 @@ import os
 import signal
 import socket
 import sys
+from collections import deque
 from collections.abc import Mapping
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException, HTTPSConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Condition, Lock
+from threading import Condition
 from time import monotonic
 from typing import override
 
@@ -43,6 +44,7 @@ from bench.proxy.records import (
 UPSTREAM_SECONDS = 600
 MAX_CLIENTS = 32
 CLIENT_SECONDS = 30
+LOG_WAIT_SECONDS = 1
 MAX_REPLY_BYTES = 16 * 1024 * 1024
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
@@ -56,57 +58,93 @@ def error_body(message: str, code: RefusalCode):
     return ResponseBody(error={"message": message, "type": code, "code": code})
 
 
+class LogUnavailable(Exception):
+    """The proxy cannot safely forward another request."""
+
+
 @dataclass(slots=True)
 class Budget:
-    """Known charges in billionths of a dollar. The lock also orders log records with their totals."""
+    """Known charges in billionths of a dollar. Each worker waits for its own record to be written."""
 
     limit: int
     spent: int = 0
     unpriced: bool = False
-    lock: Lock = field(default_factory=Lock)
     requests: int = 0
     stopping: bool = False
+    broken: bool = False
+    changed: Condition = field(default_factory=Condition)
+    pending: deque[Row] = field(default_factory=deque)
 
-    def refuse(
+    def wait_for_log(self):
+        ready = self.changed.wait_for(lambda: not self.pending or self.broken, LOG_WAIT_SECONDS)
+        if not ready or self.broken:
+            raise LogUnavailable
+
+    def write(self, row: Row):
+        # Only admitted replies can queue behind a slow write. The worker limit bounds this queue.
+        with self.changed:
+            self.changed.wait_for(lambda: self.pending[0] is row)
+        try:
+            if self.broken:
+                raise LogUnavailable
+            log(row)
+        except OSError, ValueError:
+            with self.changed:
+                self.broken = True
+            raise LogUnavailable from None
+        finally:
+            with self.changed:
+                self.pending.popleft()
+                self.changed.notify_all()
+
+    def refusal(
         self, path: str, model: JsonValue, status: int, message: str, code: RefusalCode = "bench_proxy"
     ):
-        with self.lock:
-            row = RefusedRow(
-                time=datetime.now(UTC), event=LogEvent.REFUSED, path=path, model=model,
-                status=status, code=code, refused=message, spent=self.spent,
-            )  # fmt: skip
-            log(row)
-            return row
+        return RefusedRow(
+            time=datetime.now(UTC), event=LogEvent.REFUSED, path=path, model=model,
+            status=status, code=code, refused=message, spent=self.spent,
+        )  # fmt: skip
+
+    def refuse(self, path: str, model: JsonValue, status: int, message: str):
+        with self.changed:
+            self.wait_for_log()
+            row = self.refusal(path, model, status, message)
+            self.pending.append(row)
+        self.write(row)
+        return row
 
     def admit(self, path: str, target: Route, model: str, request: RequestBody):
-        with self.lock:
-            if not self.stopping and not self.unpriced and self.spent < self.limit:
+        with self.changed:
+            self.wait_for_log()
+            if self.stopping:
+                row = self.refusal(path, model, 503, "the proxy is stopping")
+            elif self.unpriced:
+                row = self.refusal(path, model, 502, "the cost of an earlier reply is unknown")
+            elif self.spent >= self.limit:
+                row = self.refusal(path, model, 429, "the run's budget is spent", "insufficient_quota")
+            else:
                 self.requests += 1
                 row = RequestRow(
                     time=datetime.now(UTC), event=LogEvent.REQUEST, id=self.requests, path=path,
                     provider=target.provider, api=target.api, model=model, request=request,
                 )  # fmt: skip
-                log(row)
-                return row
-        if self.stopping:
-            return self.refuse(path, model, 503, "the proxy is stopping")
-        if self.unpriced:
-            return self.refuse(path, model, 502, "the cost of an earlier reply is unknown")
-        return self.refuse(path, model, 429, "the run's budget is spent", "insufficient_quota")
+            self.pending.append(row)
+        self.write(row)
+        return row
 
     def settle(self, request: RequestRow, reply: Reply):
-        with self.lock:
+        with self.changed:
             if reply.charge is None:
                 self.unpriced = True
             else:
                 self.spent += reply.charge
-            log(
-                ResponseRow(
-                    time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
-                    provider=request.provider, api=request.api, model=request.model, status=reply.status,
-                    usage=reply.usage, cost=reply.charge, spent=self.spent, response=reply.body,
-                )
+            row = ResponseRow(
+                time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
+                provider=request.provider, api=request.api, model=request.model, status=reply.status,
+                usage=reply.usage, cost=reply.charge, spent=self.spent, response=reply.body,
             )  # fmt: skip
+            self.pending.append(row)
+        self.write(row)
 
 
 class ProviderError(BaseModel, frozen=True, strict=True):
@@ -239,6 +277,13 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
         do_GET = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = blank
 
         def do_POST(self):
+            try:
+                self.forward()
+            except LogUnavailable:
+                body = error_body("proxy log unavailable", "bench_proxy")
+                self.reply(503, body.encoded(), retry=not budget.broken)
+
+        def forward(self):
             given = self.headers.get("Authorization", "").encode()
             if not hmac.compare_digest(given, authorization):
                 self.refuse(401, "invalid token")
