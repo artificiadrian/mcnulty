@@ -48,7 +48,7 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 - `out/`: what the harness wrote.
 - `harness.log`: the harness's standard output and standard error.
 - `events.jsonl`: the run's timeline, see below.
-- `model.jsonl`: one line when a model request arrives and one when it is answered, with the request and response bodies, usage and cost. It is the record of the run that code inside the harness cannot change.
+- `model.jsonl` records each forwarded request and its response on separate lines with the same `id`. A refusal takes one line. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
 
 ## Scores
 
@@ -133,7 +133,9 @@ For tasks with Compose services, Bench follows Docker's events while the harness
 
 Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy alone also has a network with internet access. Bench starts it with `OPENAI_API_KEY` and `GROQ_API_KEY` from its own environment, whichever are set. `OPENAI_BASE_URL` and `GROQ_BASE_URL` always hold a provider's API base URL, such as `https://api.groq.com/openai/v1`. In Bench's environment they override the proxy's upstream, and Bench stops before starting anything when one does not end in the provider's API base path. The harness gets them pointing at the proxy, `OPENAI_BASE_URL=http://model-proxy:8000/openai/v1` and `GROQ_BASE_URL=http://model-proxy:8000/groq/openai/v1`, with a random run token as `OPENAI_API_KEY` and `GROQ_API_KEY`. The official SDKs read these without extra code. The harness never sees the real keys.
 
-The proxy accepts only the run's token, `POST /openai/v1/responses` and `/groq/openai/v1/chat/completions`, models in that provider's registry when the provider has a key, and requests without streaming. It adds up each reply's usage at standard prices. A successful reply without usage it can count reaches the harness as HTTP 502 instead, so nothing goes uncharged. Once the run reaches `--cents` (default 1000) it refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. A request in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
+The proxy accepts only the run's token, `POST /openai/v1/responses` and `/groq/openai/v1/chat/completions`, models in that provider's registry when the provider has a key, and requests without streaming. It adds up each reply's usage at standard prices. If the provider reports success but the proxy cannot determine the charge, it records `cost` as `null`, returns HTTP 502 and stops forwarding new requests for that run.
+
+Once the run reaches `--cents` (default 1000) the proxy refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. Concurrent requests already in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
 
 `--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export `OPENAI_API_KEY`, `GROQ_API_KEY` or both. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
 
