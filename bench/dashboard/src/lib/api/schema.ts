@@ -27,11 +27,15 @@ const score = z.strictObject({
 });
 export type Score = z.infer<typeof score>;
 
-const batchSummary = z.strictObject({
+const batchFields = {
   name: z.string(),
   live: z.boolean(),
   settings: settings.nullable(),
   scores: z.array(score),
+};
+
+const batchSummary = z.strictObject({
+  ...batchFields,
   stopped: z.boolean(),
 });
 export type BatchSummary = z.infer<typeof batchSummary>;
@@ -127,10 +131,7 @@ const taskScore = z.strictObject({
 export type TaskScore = z.infer<typeof taskScore>;
 
 export const batchDetail = z.strictObject({
-  name: z.string(),
-  live: z.boolean(),
-  settings: settings.nullable(),
-  scores: z.array(score),
+  ...batchFields,
   runs: z.array(run),
   tasks: z.record(z.string(), taskScore),
   usage: z.record(z.string(), average),
@@ -154,6 +155,8 @@ const turnFacts = z.strictObject({
   repeats: count.nullable(),
 });
 
+const requestMark = { time, status: count, ms: z.number().nullable() };
+
 const turn = z
   .strictObject({
     facts: turnFacts,
@@ -161,7 +164,7 @@ const turn = z
     first_line: z.string(),
     output_count: count,
     answered: z.boolean(),
-    requests: z.array(z.strictObject({ time, status: count, ms: z.number().nullable() })),
+    requests: z.array(z.strictObject(requestMark)),
   })
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Turn = z.infer<typeof turn>;
@@ -179,7 +182,7 @@ export const runDetail = z
 export type RunDetail = z.infer<typeof runDetail>;
 
 const request = z.strictObject({
-  time,
+  ...requestMark,
   /** Null when the request came before the traffic recorder was ready. */
   sent: z
     .strictObject({
@@ -190,8 +193,6 @@ const request = z.strictObject({
       bytes: count,
     })
     .nullable(),
-  status: count,
-  ms: z.number().nullable(),
   /** The response's content type, or empty. */
   type: z.string(),
   received_bytes: count,

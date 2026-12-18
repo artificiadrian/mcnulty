@@ -39,6 +39,28 @@ test("a step preserves missing, empty and unpaired outputs", () => {
   expect(turnDetail.safeParse({ ...turn, steps: [{ call: null, output: null }] }).success).toBe(false);
 });
 
+test("batch summaries and details keep their own fields", () => {
+  expect(batchList.safeParse([{ ...fixture.batchList[0], runs: [] }]).success).toBe(false);
+  expect(batchDetail.safeParse({ ...fixture.batchDetail, stopped: false }).success).toBe(false);
+});
+
+test("timeline and detail requests share timing and status checks", () => {
+  const turn = fixture.turnDetail[0];
+  const row = fixture.runDetail.timeline[0];
+  const mark = { time: "2026-12-18T08:00:00+01:00", status: 404, ms: null };
+  const preview = { ...turn?.requests[0], ...mark };
+  const timeline = (item: unknown) => ({
+    ...fixture.runDetail,
+    timeline: [{ ...row, requests: [item] }],
+  });
+  const expected = { ...mark, time: Date.parse(mark.time) };
+  expect(runDetail.parse(timeline(mark)).timeline[0]?.requests[0]).toEqual(expected);
+  expect(turnDetail.parse({ ...turn, requests: [preview] }).requests[0]).toMatchObject(expected);
+  expect(runDetail.safeParse(timeline(preview)).success).toBe(false);
+  expect(runDetail.safeParse(timeline({ ...mark, status: -1 })).success).toBe(false);
+  expect(turnDetail.safeParse({ ...turn, requests: [{ ...preview, status: -1 }] }).success).toBe(false);
+});
+
 test("a request preview cannot expose an internal field or a body", () => {
   const detail = fixture.turnDetail[0];
   const preview = detail?.requests[0];
