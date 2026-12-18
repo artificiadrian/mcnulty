@@ -162,12 +162,11 @@ def run(tasks: list[Task], harness: Harness, timeout: float, repeat: int, name: 
 
 
 def run_batch(run_dir: Path, tasks: list[Task], harness: Harness, timeout: float, repeat: int):
-    results = []
     # Whole rounds, so a batch that stops early still covers the tasks evenly.
     plan = list(product(range(1, repeat + 1), tasks))
-    waiting = [incomplete(task, attempt, SUITES[task.suite].answer) for attempt, task in plan]
-    save_summary(run_dir, waiting)
-    for attempt, task in plan:
+    results = [incomplete(task, attempt, SUITES[task.suite].answer) for attempt, task in plan]
+    save_summary(run_dir, results)
+    for index, (attempt, task) in enumerate(plan):
         suite = SUITES[task.suite]
         result = run_task(
             suite,
@@ -179,8 +178,8 @@ def run_batch(run_dir: Path, tasks: list[Task], harness: Harness, timeout: float
             run_dir=run_dir / task.id / str(attempt),
             attempt=attempt,
         )
-        results.append(result)
-        save_summary(run_dir, [*results, *waiting[len(results) :]])
+        results[index] = result
+        save_summary(run_dir, results)
         print(f"{result.status:9} {result.seconds:7.0f}s  {result.task}  {result.detail[:120]}")
         if result.status is Status.CANCELLED:
             return CANCELLED_EXIT
