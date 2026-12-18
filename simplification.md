@@ -1,0 +1,20 @@
+# Simpler code with feature parity
+
+Keep public behavior, CLI and saved formats, scores, dashboard display, credential isolation, concurrency bounds, spending accuracy and failure handling. Keep or strengthen static types, Pydantic boundaries and tests. Prefer one representation and direct calls. Do not trade clarity or safety for line count. No new dependencies, real data, paid calls, deployment or pushes.
+
+- [ ] Keep accounting separate from ordered writes. Preserve stalls, errors, shutdown and memory bounds.
+- [ ] Share Docker command policy across captured, discarded and streamed output with distinct failure rules.
+- [ ] Publish one ordered list throughout a batch, including interruptions and repeats.
+- [ ] Preserve named dashboard records through lookups. Keep cache freshness, independent limits and summary-only scans.
+- [ ] Share the dashboard failure rule while preserving each filter and label.
+- [ ] Remove test-only production interfaces without weakening assertions.
+
+After these changes, complete five rounds. In each, five fresh reviewers examine the whole repository from distinct perspectives. Save their reports with the original audit. Verify findings against current code, implement supported in-scope improvements and record reasons for exclusions. Commit checked changes and tell the user what changed each round.
+
+- [ ] Round 1
+- [ ] Round 2
+- [ ] Round 3
+- [ ] Round 4
+- [ ] Round 5
+
+Check each affected behavior with synthetic data. Use Ruff, basedpyright, pytest, cross-project contracts, isolated image, burst and memory checks plus dashboard checks, build and synthetic screenshots. Preserve the source restrictions in AGENTS.md. Record check evidence and any limitations before retiring this file.
