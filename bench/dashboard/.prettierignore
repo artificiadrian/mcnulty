@@ -1,3 +1,5 @@
 node_modules
 .svelte-kit
 pnpm-lock.yaml
+# Written by the Python tests in their own format.
+src/lib/api.fixture.json

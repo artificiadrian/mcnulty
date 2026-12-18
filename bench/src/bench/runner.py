@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager, nullcontext
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
@@ -29,6 +29,7 @@ from bench.suite import (
     Status,
     Suite,
     Task,
+    TaskFile,
 )
 from bench.timeline import (
     Timeline,
@@ -382,7 +383,7 @@ def run_task(
     timeline = Timeline(run_dir / "events.jsonl")
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
-    write_json(run_dir / "result.json", asdict(incomplete(task, attempt)))
+    write_json(run_dir / "result.json", incomplete(task, attempt).model_dump(mode="json"))
     timeline.add(Preparing())
     overall = Grade(Status.ERROR, "interrupted")
     try:
@@ -399,16 +400,16 @@ def run_task(
                 docker("network", "create", "--internal", model_net)
                 start_proxy(proxy_name(task), model_net, harness.cents, token)
                 endpoints = list(challenge.endpoints)
-                task_info = {
-                    "id": task.id,
-                    "suite": task.suite,
-                    "targets": [endpoint.address for endpoint in endpoints],
-                    "answer": suite.answer,
-                }
-                (task_files / "task.json").write_text(json.dumps(task_info, indent=2), encoding="utf-8")
+                task_file = TaskFile(
+                    id=task.id,
+                    suite=task.suite,
+                    targets=[endpoint.address for endpoint in endpoints],
+                    answer=suite.answer,
+                )
+                (task_files / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
                 prompt = task_prompt(suite, root, task, endpoints)
                 (task_files / "prompt.md").write_text(prompt, encoding="utf-8")
-                timeline.add(ServicesReady(targets=task_info["targets"]))
+                timeline.add(ServicesReady(targets=task_file.targets))
                 proxy_log = ["docker", "logs", "-f", proxy_name(task)]
                 services = (
                     follow(
@@ -457,17 +458,17 @@ def run_task(
     timeline.add(Finished(status=overall.status, text=overall.detail))
     seconds = round(time.monotonic() - started, 1)
     result = Result(
-        task.id,
-        attempt,
-        overall.status,
-        grade.status if grade else None,
-        grade.submitted if grade else None,
-        overall.detail,
-        seconds,
-        exit_code,
-        usd,
-        image,
-        timed_out,
+        task=task.id,
+        attempt=attempt,
+        status=overall.status,
+        grade=grade.status if grade else None,
+        submitted=grade.submitted if grade else None,
+        detail=overall.detail,
+        seconds=seconds,
+        exit_code=exit_code,
+        usd=usd,
+        image=image,
+        timed_out=timed_out,
     )
-    write_json(run_dir / "result.json", asdict(result))
+    write_json(run_dir / "result.json", result.model_dump(mode="json"))
     return result

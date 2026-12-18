@@ -84,8 +84,8 @@ export function findOutages(incidents: Incident[], end: number) {
   return outages;
 }
 
-export function isServerError(status: number | null) {
-  return status !== null && status >= 500;
+export function isServerError(status: number) {
+  return status >= 500;
 }
 
 /** Requests per slice of the span, with server errors apart. */
@@ -188,6 +188,6 @@ export function stripIndex(parts: StripPart[], turn: number | null) {
 export function pickRequests(requests: Request[], errorsOnly: boolean, limit: number) {
   const listed = requests
     .map((request, index) => ({ ...request, index }))
-    .filter((request) => !errorsOnly || (request.status ?? 500) >= 400);
+    .filter((request) => !errorsOnly || request.status >= 400);
   return { shown: listed.slice(0, limit), total: listed.length };
 }

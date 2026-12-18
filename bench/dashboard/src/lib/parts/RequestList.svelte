@@ -12,6 +12,8 @@
   /** Rows shown before the reader asks for all, so one turn's scan does not bury the next turn. */
   const preview = 5;
   const barHeight = 28;
+  /** What a row shows for a request that came before the traffic recorder was ready. */
+  const unrecorded = { method: "?", host: "", url: "(request not recorded)", bytes: 0 };
 
   let errorsOnly = $state(false);
   let limit = $state(portion);
@@ -19,12 +21,12 @@
   let full = $state(false);
   let width = $state(0);
 
-  const errors = $derived(requests.filter((request) => (request.status ?? 500) >= 400).length);
+  const errors = $derived(requests.filter((request) => request.status >= 400).length);
   /** Requests by the first digit of their status, for the header. */
   const classes = $derived.by(() => {
     const counts: Record<string, number> = {};
     for (const { status } of requests) {
-      const name = status === null ? "none" : `${Math.floor(status / 100)}xx`;
+      const name = `${Math.floor(status / 100)}xx`;
       counts[name] = (counts[name] ?? 0) + 1;
     }
     return Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
@@ -69,7 +71,7 @@
   const cut = $derived(!full && requests.length > preview);
   const picked = $derived(pickRequests(requests, errorsOnly, cut ? preview : limit));
   const slowest = $derived(Math.max(1, ...requests.map((request) => request.ms ?? 0)));
-  const hosts = $derived(new Set(requests.map((request) => request.host)).size);
+  const hosts = $derived(new Set(requests.map((request) => request.sent?.host ?? "")).size);
   const pitch = $derived(Math.min(10, width / requests.length));
 
   const bars = $derived.by(() => {
@@ -77,15 +79,15 @@
     requests.forEach(({ ms, status }, index) => {
       const height = Math.max(2, loudness(ms ?? 0, slowest) * barHeight);
       const bar = pitch > 3 ? pitch - 1.5 : pitch * 0.75;
-      const kind = isServerError(status) || status === null ? "failed" : status >= 400 ? "refused" : "calm";
+      const kind = isServerError(status) ? "failed" : status >= 400 ? "refused" : "calm";
       paths[kind] +=
         `M${(index * pitch).toFixed(2)} ${(barHeight - height).toFixed(1)}h${bar.toFixed(2)}V${barHeight}h-${bar.toFixed(2)}z`;
     });
     return paths;
   });
 
-  function statusColor(status: number | null) {
-    if (status === null || isServerError(status)) return "text-trouble";
+  function statusColor(status: number) {
+    if (isServerError(status)) return "text-trouble";
     return status >= 400 ? "text-ink" : "text-dim";
   }
 
@@ -129,7 +131,7 @@
     <span class="text-dim">{count(requests.length)}</span>
     {#each classes as [name, times] (name)}
       <span class="ml-2 text-faint">{name}</span>
-      <span class={name === "5xx" || name === "none" ? "text-trouble" : "text-text"}>{count(times)}</span>
+      <span class={name === "5xx" ? "text-trouble" : "text-text"}>{count(times)}</span>
     {/each}
     {#if !cut && errors && errors < requests.length}
       <button
@@ -176,7 +178,8 @@
   <ol class="overflow-hidden rounded-md border border-line bg-page text-xs">
     {#each picked.shown as request (request.index)}
       {@const expanded = open === request.index}
-      {@const { path, query } = splitUrl(request.url)}
+      {@const sent = request.sent ?? unrecorded}
+      {@const { path, query } = splitUrl(sent.url)}
       <li class="border-line not-first:border-t">
         <button
           type="button"
@@ -189,11 +192,11 @@
         >
           <span class="w-12 shrink-0 text-right text-dim">+{duration((request.time - start) / 1000)}</span>
           <span class={["w-8 shrink-0 font-medium", statusColor(request.status)]}>
-            {request.status ?? "none"}
+            {request.status}
           </span>
-          <span class="w-12 shrink-0 font-mono text-dim">{request.method}</span>
+          <span class="w-12 shrink-0 font-mono text-dim">{sent.method}</span>
           <span class="min-w-0 flex-1 truncate font-mono text-text">
-            {#if hosts > 1}<span class="text-dim">{request.host}</span>{/if}{path}<span class="text-faint">
+            {#if hosts > 1}<span class="text-dim">{sent.host}</span>{/if}{path}<span class="text-faint">
               {query}
             </span>
           </span>
@@ -207,27 +210,23 @@
         {#if expanded}
           <div {@attach reveal} class="grid gap-3 border-t border-line bg-raised/50 p-3">
             <p class="font-mono wrap-anywhere text-ink">
-              {request.method}
-              {request.host}{request.url}
+              {sent.method}
+              {sent.host}{sent.url}
             </p>
-            <div class={["grid gap-3", request.sent_bytes > 0 && "grid-cols-2"]}>
-              {#if request.sent_bytes}
+            <div class={["grid gap-3", sent.bytes > 0 && "grid-cols-2"]}>
+              {#if sent.bytes}
                 <section aria-label="Request body" class="min-w-0">
                   <header class="flex h-6 items-center gap-2">
                     <h4 class="font-medium text-ink">Request</h4>
-                    <span class="text-dim">{bytes(request.sent_bytes)}</span>
+                    <span class="text-dim">{bytes(sent.bytes)}</span>
                   </header>
-                  {@render body(
-                    bodies?.index === request.index ? bodies.sent : null,
-                    request.sent_bytes,
-                    null,
-                  )}
+                  {@render body(bodies?.index === request.index ? bodies.sent : null, sent.bytes, null)}
                 </section>
               {/if}
               <section aria-label="Response body" class="min-w-0">
                 <header class="flex h-6 items-center gap-2">
                   <h4 class="font-medium text-ink">Response</h4>
-                  <span class={statusColor(request.status)}>{request.status ?? "none"}</span>
+                  <span class={statusColor(request.status)}>{request.status}</span>
                   {#if request.type}<span class="truncate font-mono text-dim">{request.type}</span>{/if}
                   <span class="text-dim">
                     {request.received_bytes ? bytes(request.received_bytes) : "no body"}

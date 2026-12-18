@@ -440,3 +440,7 @@ def test_prompt_lines_end_sentences():
     """A line break inside a sentence is noise to the model."""
     lines = instructions(Limits(turns=9, minutes=30, usd=2.5)).splitlines()
     assert [line for line in lines if not line.endswith(".")] == []
+
+
+def test_every_failure_is_a_stop_reason():
+    assert {failure.value for failure in Failure} <= {reason.value for reason in StopReason}

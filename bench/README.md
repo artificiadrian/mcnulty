@@ -65,9 +65,9 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 
 ## Timeline
 
-`events.jsonl` is one ordered record of a run. Each line has a `time`, a `source`, a `kind` and the details. Bench collects it from outside the harness, live, so code in the harness can neither hide nor change it:
+`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/events.py`. Bench collects it from outside the harness, live, so code in the harness can neither hide nor change it:
 
-| Source | Events | Seen through |
+| From | Events | Seen through |
 |---|---|---|
 | `bench` | preparing, services ready, harness started and ended, flag seen, finished | Bench itself |
 | `model` | asked, replied with tokens and cost, reasoning summary, answer, refused, failed | the model proxy |
@@ -75,7 +75,7 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 | `web` | each HTTP request with its status, duration and the start of both bodies | a recorder container that shares only the harness's network |
 | `target` | a service stopped, started, ran out of memory or changed health | Docker's events |
 
-The recorder starts beside the harness and misses its first second or two. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
+The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
 
 ## Dashboard
 

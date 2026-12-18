@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 import pytest
 
 from bench import proxy
+from bench.proxy import LogEvent
+from bench.timeline import ROW
 
 KEY = "upstream-key"
 TOKEN = "run-token"
@@ -26,6 +28,7 @@ OUTPUTS = 10
 # Sends one request per model id with McNulty's own client and prints what McNulty made of each reply.
 MCNULTY = """
 import json, sys
+from mcnulty.cli import connect
 from mcnulty.model import Answer, Message, QuotaExhausted, Request
 from mcnulty.providers import Model
 results = {}
@@ -33,7 +36,7 @@ for model_id in json.loads(sys.argv[1]):
     model = Model(id=model_id)
     request = Request(model.name, model.effort, model.terms.max_output_tokens, "test", (Message(content="hi"),))
     try:
-        with model.provider.connect() as respond:
+        with connect(model) as respond:
             reply = respond(request)
     except QuotaExhausted:
         results[model_id] = "quota"
@@ -169,6 +172,28 @@ def test_both_sides_know_the_same_models():
     assert sorted(mcnulty_model_ids()) == sorted(model_ids())
 
 
+def test_both_sides_charge_the_same_prices():
+    """McNulty states USD per million tokens, the proxy billionths of a USD per token."""
+    script = (
+        "import json; from mcnulty.providers import Model, model_ids; "
+        "print(json.dumps({i: [Model(id=i).terms.prices, Model(id=i).terms.long_context] for i in model_ids()}))"
+    )
+    output = subprocess.run(
+        ["uv", "run", "--project", "mcnulty", "python", "-c", script], capture_output=True, text=True, check=True
+    ).stdout
+    mcnulty_terms: dict[str, tuple[list[float], int | None]] = json.loads(output)
+    converted = {
+        model: ([round(price * 1000) for price in prices], long_context)
+        for model, (prices, long_context) in mcnulty_terms.items()
+    }
+    proxy_terms = {
+        f"{name}/{model}": (list(terms.prices), terms.long_context)
+        for name, provider in proxy.PROVIDERS.items()
+        for model, terms in provider.models.items()
+    }
+    assert converted == proxy_terms
+
+
 @pytest.mark.parametrize("inputs", [1000, 300_000], ids=["short", "long-context"])
 def test_mcnulty_and_the_proxy_agree_on_every_reply(
     inputs: int, capsys: pytest.CaptureFixture[str]
@@ -176,13 +201,10 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     Upstream.inputs = inputs
     with proxied(cents=1000) as port:
         results = mcnulty(port, model_ids())
-    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    charged = {
-        f"{row['provider']}/{row['model']}": row["cost"] / 1e9
-        for row in rows
-        if row["event"] == "response"
-    }
-    assert {row["status"] for row in rows if row["event"] == "response"} == {200}
+    rows = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
+    replies = [row for row in rows if row["event"] == LogEvent.RESPONSE]
+    charged = {f"{row['provider']}/{row['model']}": row["cost"] / 1e9 for row in replies}
+    assert {row["status"] for row in replies} == {200}
     assert {
         model: result["answered"] for model, result in results.items()
     } == dict.fromkeys(model_ids(), True)
@@ -203,7 +225,7 @@ def test_a_spent_budget_stops_mcnulty(capsys: pytest.CaptureFixture[str]):
         results = mcnulty(port, model_ids())
     assert results == dict.fromkeys(model_ids(), "quota")
     assert Upstream.seen == []
-    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert {(row["status"], row["code"]) for row in rows} == {
-        (429, "insufficient_quota")
-    }
+    rows = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
+    refusals = [row for row in rows if row["event"] == LogEvent.REFUSED]
+    assert len(refusals) == len(rows)
+    assert {(row["status"], row["code"]) for row in refusals} == {(429, "insufficient_quota")}

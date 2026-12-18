@@ -48,12 +48,15 @@ function makeRun(facts: Partial<RunDetail>): RunDetail {
     seconds: 60,
     usd: 0,
     has_flag: true,
+    image: null,
     started: 0,
     answer_turn: null,
     submitted: null,
     ending: null,
+    repeated: 0,
     longest_repeat: null,
     turns: 0,
+    spent: 0,
     input_tokens: 0,
     output_tokens: 0,
     requests: 0,
@@ -209,13 +212,10 @@ describe("strip", () => {
 test("pickRequests keeps each request's place in the turn", () => {
   const requests = [200, 404, 200, 500].map((status): Request => ({
     time: 0,
-    method: "GET",
-    host: "shop",
-    url: "/",
-    sent_bytes: 0,
+    sent: { method: "GET", host: "shop", url: "/", bytes: 0 },
     status,
     ms: 1,
-    type: null,
+    type: "",
     received_bytes: 0,
   }));
   expect(pickRequests(requests, true, 1)).toMatchObject({ shown: [{ index: 1 }], total: 2 });

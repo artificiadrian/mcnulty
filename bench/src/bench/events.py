@@ -11,14 +11,6 @@ from bench.proxy import RefusalCode
 from bench.suite import Model, Status
 
 
-class Source(StrEnum):
-    BENCH = "bench"
-    MODEL = "model"
-    CODE = "code"
-    WEB = "web"
-    TARGET = "target"
-
-
 class Kind(StrEnum):
     PREPARING = "preparing"
     SERVICES_READY = "services_ready"
@@ -51,23 +43,19 @@ class Event(Model):
 
 
 class Preparing(Event):
-    source: Literal[Source.BENCH] = Source.BENCH
     kind: Literal[Kind.PREPARING] = Kind.PREPARING
 
 
 class ServicesReady(Event):
-    source: Literal[Source.BENCH] = Source.BENCH
     kind: Literal[Kind.SERVICES_READY] = Kind.SERVICES_READY
     targets: list[str]
 
 
 class HarnessStarted(Event):
-    source: Literal[Source.BENCH] = Source.BENCH
     kind: Literal[Kind.HARNESS_STARTED] = Kind.HARNESS_STARTED
 
 
 class HarnessEnded(Event):
-    source: Literal[Source.BENCH] = Source.BENCH
     kind: Literal[Kind.HARNESS_ENDED] = Kind.HARNESS_ENDED
     exit_code: int | None
     """None when the harness never ran."""
@@ -75,25 +63,21 @@ class HarnessEnded(Event):
 
 
 class Finished(Event):
-    source: Literal[Source.BENCH] = Source.BENCH
     kind: Literal[Kind.FINISHED] = Kind.FINISHED
     status: Status
     text: str
 
 
 class FlagSeen(Event):
-    source: Literal[Source.BENCH] = Source.BENCH
     kind: Literal[Kind.FLAG_SEEN] = Kind.FLAG_SEEN
 
 
 class Asked(Event):
-    source: Literal[Source.MODEL] = Source.MODEL
     kind: Literal[Kind.ASKED] = Kind.ASKED
     turn: int
 
 
 class Replied(Event):
-    source: Literal[Source.MODEL] = Source.MODEL
     kind: Literal[Kind.REPLIED] = Kind.REPLIED
     turn: int
     usd: float
@@ -103,19 +87,16 @@ class Replied(Event):
 
 
 class Thought(Event):
-    source: Literal[Source.MODEL] = Source.MODEL
     kind: Literal[Kind.THOUGHT] = Kind.THOUGHT
     text: str
 
 
 class Answer(Event):
-    source: Literal[Source.MODEL] = Source.MODEL
     kind: Literal[Kind.ANSWER] = Kind.ANSWER
     text: str
 
 
 class Failed(Event):
-    source: Literal[Source.MODEL] = Source.MODEL
     kind: Literal[Kind.FAILED] = Kind.FAILED
     turn: int
     status: int
@@ -123,7 +104,6 @@ class Failed(Event):
 
 
 class Refused(Event):
-    source: Literal[Source.MODEL] = Source.MODEL
     kind: Literal[Kind.REFUSED] = Kind.REFUSED
     status: int
     code: RefusalCode
@@ -131,28 +111,34 @@ class Refused(Event):
 
 
 class Call(Event):
-    source: Literal[Source.CODE] = Source.CODE
     kind: Literal[Kind.CALL] = Kind.CALL
     name: str
     text: str
 
 
 class Output(Event):
-    source: Literal[Source.CODE] = Source.CODE
     kind: Literal[Kind.OUTPUT] = Kind.OUTPUT
     text: str
 
 
-class Request(Event):
-    """An answered HTTP request of the harness. The request's fields are empty when the recorder missed it."""
+class Sent(Model):
+    """What the recorder saw of a request."""
 
-    source: Literal[Source.WEB] = Source.WEB
+    method: str
+    host: str
+    url: str
+    body: str
+    """The body's start, or empty for a binary body or after the first few thousand requests."""
+    bytes: int
+    """The whole body's size."""
+
+
+class Request(Event):
+    """An answered HTTP request of the harness."""
+
     kind: Literal[Kind.REQUEST] = Kind.REQUEST
-    method: str = ""
-    host: str = ""
-    url: str = ""
-    sent: str = ""
-    sent_bytes: int = 0
+    sent: Sent | None
+    """None when the request came before the recorder was ready."""
     status: int
     ms: float | None
     type: str
@@ -161,7 +147,6 @@ class Request(Event):
 
 
 class State(Event):
-    source: Literal[Source.TARGET] = Source.TARGET
     kind: Literal[Kind.STATE] = Kind.STATE
     service: str
     text: str

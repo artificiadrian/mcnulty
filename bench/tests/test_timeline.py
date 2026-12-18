@@ -88,10 +88,9 @@ def test_model_log(timeline: Timeline):
         refused,
     )
     events = read(timeline)
-    assert [(event["source"], event["kind"]) for event in events] == [
-        ("model", "asked"), ("model", "replied"), ("model", "thought"), ("code", "call"),
-        ("code", "output"), ("model", "asked"), ("bench", "flag_seen"),
-        ("model", "replied"), ("model", "thought"), ("model", "answer"), ("model", "refused"),
+    assert [event["kind"] for event in events] == [
+        "asked", "replied", "thought", "call", "output", "asked", "flag_seen", "replied", "thought", "answer",
+        "refused",
     ]  # fmt: skip
     assert events[0]["time"] == TIME
     assert events[1]["usd"] == 0.001
@@ -147,11 +146,11 @@ def test_traffic_pairs_requests_with_answers(timeline: Timeline):
         packet(frame_number="8", http_response_code="302"),
     )  # fmt: skip
     first, second, third = read(timeline)
-    assert (first["method"], first["host"], first["url"]) == ("GET", "10.0.0.2:8080", "/")
-    assert (first["status"], first["ms"]) == (200, 12.5)
-    assert (second["url"], second["sent"], second["received"]) == ("/login", "user=a", "broken")
-    assert (second["sent_bytes"], second["received_bytes"], first["received_bytes"]) == (6, 6, 0)
-    assert third["status"] == 302
+    assert first["sent"] == {"method": "GET", "host": "10.0.0.2:8080", "url": "/", "body": "", "bytes": 0}
+    assert (first["status"], first["ms"], first["received_bytes"]) == (200, 12.5, 0)
+    assert second["sent"] == {"method": "POST", "host": "app", "url": "/login", "body": "user=a", "bytes": 6}
+    assert (second["received"], second["received_bytes"]) == ("broken", 6)
+    assert (third["sent"], third["status"]) == (None, 302)
 
 
 def test_binary_bodies_are_left_out():

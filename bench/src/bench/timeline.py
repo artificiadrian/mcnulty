@@ -26,6 +26,7 @@ from bench.events import (
     Refused,
     Replied,
     Request,
+    Sent,
     State,
     Thought,
     TimelineEvent,
@@ -330,17 +331,9 @@ class Packet(Model):
     layers: dict[str, list[str]] | None = None
 
 
-class SentRequest(Model):
-    method: str
-    host: str
-    url: str
-    sent: str
-    sent_bytes: int
-
-
 def traffic_events(timeline: Timeline):
     """Handle the recorder's packets: one event per answered request."""
-    requests: dict[str, SentRequest] = {}
+    requests: dict[str, Sent] = {}
     count = 0
 
     def handle(line: str):
@@ -357,20 +350,16 @@ def traffic_events(timeline: Timeline):
         body = body_text(layers) if count < BODIES else ""
         if method := first("http_request_method"):
             host = first("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
-            requests[first("frame_number")] = SentRequest(
-                method=method,
-                host=host,
-                url=first("http_request_uri"),
-                sent=body,
-                sent_bytes=body_size(layers),
+            requests[first("frame_number")] = Sent(
+                method=method, host=host, url=first("http_request_uri"), body=body, bytes=body_size(layers)
             )
             return
         count += 1
-        sent = requests.pop(first("http_request_in"), None)
         seconds = first("http_time")
         timeline.add(
             Request(
-                time=time, **(sent.model_dump() if sent else {}), status=int(first("http_response_code")),
+                time=time, sent=requests.pop(first("http_request_in"), None),
+                status=int(first("http_response_code")),
                 ms=round(float(seconds) * 1000, 1) if seconds else None, type=first("http_content_type"),
                 received=body, received_bytes=body_size(layers),
             )

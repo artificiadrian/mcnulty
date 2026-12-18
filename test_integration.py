@@ -138,8 +138,9 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert kinds[:3] == ["preparing", "services_ready", "harness_started"]
     assert kinds[-2:] == ["harness_ended", "finished"]
     assert [event["text"] for event in timeline if event["kind"] == "output"] == ["", "42\n"]
-    [web] = [event for event in timeline if event["source"] == "web"]
-    assert (web["method"], web["host"], web["url"]) == ("GET", "127.0.0.1:9090", "/partial")
+    [web] = [event for event in timeline if event["kind"] == "request"]
+    sent = web["sent"]
+    assert (sent["method"], sent["host"], sent["url"]) == ("GET", "127.0.0.1:9090", "/partial")
     assert (web["status"], web["received"]) == (200, "42")
     assert result["image"].startswith("sha256:")
     project = "name=bench-arithmetic-product"

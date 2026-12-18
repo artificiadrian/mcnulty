@@ -87,6 +87,15 @@ class Model(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
+class TaskFile(Model):
+    """`/task/task.json`, which tells a harness what it attacks and what answer counts."""
+
+    id: str
+    suite: str
+    targets: list[str]
+    answer: Answer
+
+
 class ComposePort(Model):
     target: int
     protocol: str = "tcp"

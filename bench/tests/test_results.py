@@ -14,7 +14,12 @@ from bench.suite import Status
 
 
 def results(task: str, *statuses: Status):
-    return [Result(task, n, status, None, None, "", 1, 0) for n, status in enumerate(statuses, start=1)]
+    return [
+        Result(
+            task=task, attempt=n, status=status, grade=None, submitted=None, detail="", seconds=1, exit_code=0
+        )
+        for n, status in enumerate(statuses, start=1)
+    ]
 
 
 # Task a passes half its scored runs, b none. The error counts for neither, and nua has no grader.

@@ -14,38 +14,25 @@ from pathlib import Path
 from statistics import mean
 from typing import Literal
 
-from pydantic import TypeAdapter, ValidationError, field_serializer
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_serializer
 
 from bench import events
-from bench.events import EVENT, State, TimelineEvent
+from bench.events import EVENT, Kind, State, TimelineEvent
 from bench.registry import SUITES
-from bench.results import CANCELLED_EXIT, Batch, batch_lock, solve_rates, standard_error
+from bench.results import CANCELLED_EXIT, Batch, Result, batch_lock, load_summary, solve_rates, standard_error
 from bench.runner import BusyError, exclusive
 from bench.suite import Answer, Model, Status
 
 STRIP_COLUMNS = 40
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
-# A request row leaves out its bodies, which load apart, and the labels every event has.
-UNLISTED = {"sent", "received", "source", "kind"}
+# A request row leaves out its bodies, which load apart, and the kind every event has.
+UNLISTED = {"kind": True, "received": True, "sent": {"body"}}
 # The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
 type Shown = Status | Literal["running", "waiting"]
 BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
 
 logger = logging.getLogger(__name__)
-
-
-class SavedResult(Model):
-    """A row of `summary.json`. Older batches lack the fields with a default."""
-
-    task: str
-    status: Status
-    detail: str = ""
-    attempt: int = 1
-    seconds: float = 0
-    usd: float | None = None
-    image: str | None = None
-    submitted: bool | None = None
 
 
 class Ending(StrEnum):
@@ -63,8 +50,9 @@ class Ending(StrEnum):
     """The harness exited normally without a final reply, such as at a limit of its own."""
 
 
-@dataclass(slots=True)
-class Turn:
+class TurnFacts(BaseModel):
+    """What the turn list and an opened turn both show. Mutable, because `tell` fills turns as events come."""
+
     number: int
     asked: datetime
     replied: datetime | None = None
@@ -74,17 +62,24 @@ class Turn:
     input_tokens: int = 0
     output_tokens: int = 0
     thought: str = ""
-    answer: str = ""
     failure: str = ""
     """Why the model gave no reply."""
-    calls: list[events.Call] = field(default_factory=list)
-    outputs: list[str] = field(default_factory=list)
-    requests: list[events.Request] = field(default_factory=list)
     repeats: int | None = None
     """The first turn with the same output. None for new or empty output."""
 
+    def facts(self):
+        return {name: getattr(self, name) for name in TurnFacts.model_fields}
+
+
+class Turn(TurnFacts):
+    answer: str = ""
+    calls: list[events.Call] = []
+    outputs: list[str] = []
+    requests: list[events.Request] = []
+
 
 class Incident(State):
+    kind: Literal[Kind.STATE] = Field(default=Kind.STATE, exclude=True)
     turn: int | None
     """None before the first turn."""
 
@@ -140,7 +135,7 @@ def tell(timeline: Iterable[TimelineEvent]):
             case events.Asked():
                 if turn:
                     turn.ended = time
-                story.turns.append(Turn(len(story.turns) + 1, time, requests=early))
+                story.turns.append(Turn(number=len(story.turns) + 1, asked=time, requests=early))
                 early = []
             case events.Replied():
                 if turn:
@@ -322,7 +317,7 @@ class RunRow(Digest):
     has_flag: bool
 
 
-def describe_run(saved: SavedResult, run_dir: Path, *, live: bool):
+def describe_run(saved: Result, run_dir: Path, *, live: bool):
     facts = read_digest(run_dir)
     status: Shown = saved.status
     if status == Status.INCOMPLETE and live:
@@ -343,54 +338,34 @@ def describe_run(saved: SavedResult, run_dir: Path, *, live: bool):
     )
 
 
-class RequestRow(Model):
+class RequestMark(Model):
     time: datetime
     status: int
     ms: float | None
 
 
-class TurnRow(Model):
+class TurnRow(TurnFacts):
     """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
 
-    number: int
-    asked: datetime
-    replied: datetime | None
-    ended: datetime | None
-    usd: float
-    input_tokens: int
-    output_tokens: int
-    thought: str
-    failure: str
     first_line: str
     answered: bool
-    repeats: int | None
-    requests: list[RequestRow]
+    requests: list[RequestMark]
 
 
 def describe_turn(turn: Turn):
     return TurnRow(
-        number=turn.number,
-        asked=turn.asked,
-        replied=turn.replied,
-        ended=turn.ended,
-        usd=turn.usd,
-        input_tokens=turn.input_tokens,
-        output_tokens=turn.output_tokens,
-        thought=turn.thought,
-        failure=turn.failure,
+        **turn.facts(),
         first_line=next((call.text.strip().split("\n")[0] for call in turn.calls), ""),
         answered=bool(turn.answer),
-        repeats=turn.repeats,
         requests=[
-            RequestRow(time=request.time, status=request.status, ms=request.ms) for request in turn.requests
+            RequestMark(time=request.time, status=request.status, ms=request.ms) for request in turn.requests
         ],
     )
 
 
 def read_summary(folder: Path):
     try:
-        data = (folder / "summary.json").read_bytes()
-        return TypeAdapter(tuple[SavedResult, ...]).validate_json(data)
+        return load_summary(folder)
     except OSError:
         return None
     except ValidationError:
@@ -405,7 +380,7 @@ def read_settings(folder: Path):
         return None
 
 
-def is_live(folder: Path, saved: Iterable[SavedResult]):
+def is_live(folder: Path, saved: Iterable[Result]):
     """Whether `bench run` still works on the batch. It holds the batch's lock until it ends."""
     if all(result.status != Status.INCOMPLETE for result in saved):
         return False
@@ -426,7 +401,7 @@ class Score(Model):
     scored: int
 
 
-def scores(saved: tuple[SavedResult, ...]):
+def scores(saved: tuple[Result, ...]):
     rates = solve_rates(saved)
     for suite in dict.fromkeys(result.task.split("/")[0] for result in saved):
         values = list(rates.get(suite, {}).values())
@@ -465,8 +440,8 @@ class Comparison(Model):
 
 
 def compare(
-    before: tuple[SavedResult, ...],
-    after: tuple[SavedResult, ...],
+    before: tuple[Result, ...],
+    after: tuple[Result, ...],
     old_runs: list[RunRow],
     new_runs: list[RunRow],
 ):
@@ -598,7 +573,7 @@ class Library:
         )
 
     @staticmethod
-    def run_dir(folder: Path, result: SavedResult):
+    def run_dir(folder: Path, result: Result):
         return folder / result.task / str(result.attempt)
 
     def run(self, name: str, task: str, attempt: int):
@@ -643,7 +618,7 @@ class Library:
         if not turn or not 0 <= index < len(turn.requests):
             return None
         request = turn.requests[index]
-        return Bodies(sent=request.sent, received=request.received)
+        return Bodies(sent=request.sent.body if request.sent else "", received=request.received)
 
 
 class Clipped(Model):
@@ -662,20 +637,10 @@ class ClippedCall(Clipped):
     name: str
 
 
-class TurnDetail(Model):
-    number: int
-    asked: datetime
-    replied: datetime | None
-    ended: datetime | None
-    usd: float
-    input_tokens: int
-    output_tokens: int
-    thought: str
+class TurnDetail(TurnFacts):
     answer: str
-    failure: str
     calls: list[ClippedCall]
     outputs: list[Clipped]
-    repeats: int | None
     requests: list[events.Request]
 
     @field_serializer("requests")
@@ -686,18 +651,9 @@ class TurnDetail(Model):
 
 def show_turn(turn: Turn):
     return TurnDetail(
-        number=turn.number,
-        asked=turn.asked,
-        replied=turn.replied,
-        ended=turn.ended,
-        usd=turn.usd,
-        input_tokens=turn.input_tokens,
-        output_tokens=turn.output_tokens,
-        thought=turn.thought,
+        **turn.facts(),
         answer=turn.answer,
-        failure=turn.failure,
         calls=[ClippedCall(name=call.name, **dict(clip(call.text))) for call in turn.calls],
         outputs=[clip(output) for output in turn.outputs],
-        repeats=turn.repeats,
         requests=turn.requests,
     )

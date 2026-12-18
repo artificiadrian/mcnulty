@@ -3,20 +3,20 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import get_args, get_type_hints
+from typing import get_args
 
 import pytest
 from litestar import Litestar
 from litestar.testing import TestClient
 
 from bench import cli, dashboard
-from bench.events import EVENT, TimelineEvent
+from bench.events import EVENT, Kind, TimelineEvent
 from bench.report import (
     SHOWN_CHARS,
     Change,
     Ending,
     Library,
-    SavedResult,
+    Shown,
     Stretch,
     SuiteChange,
     Usage,
@@ -33,49 +33,65 @@ OLDER = "20261218-060000-000000"
 START = datetime(2026, 12, 18, 7, tzinfo=UTC)
 
 
-def event(second: float, source: str, kind: str, **data: object) -> TimelineEvent:
+def event(second: float, kind: str, **data: object) -> TimelineEvent:
     time = START + timedelta(seconds=second)
-    return EVENT.validate_python({"time": time, "source": source, "kind": kind, **data})
+    return EVENT.validate_python({"time": time, "kind": kind, **data})
 
 
 def replied(second: float):
-    return event(second, "model", "replied", turn=1, usd=0.5, total_usd=0.5, input_tokens=10, output_tokens=0)
+    return event(second, "replied", turn=1, usd=0.5, total_usd=0.5, input_tokens=10, output_tokens=0)
 
 
 def asked(second: float):
-    return event(second, "model", "asked", turn=1)
+    return event(second, "asked", turn=1)
 
 
-def request(second: float, url: str, status: int, sent: str = "", received: str = ""):
+def request(second: float, url: str, status: int, body: str = "", received: str = ""):
+    sent = {"method": "GET", "host": "web:80", "url": url, "body": body, "bytes": len(body)}
     return event(
-        second, "web", "request", method="GET", host="web:80", url=url, sent=sent, sent_bytes=len(sent),
-        status=status, ms=1.0, type="text/plain", received=received, received_bytes=len(received),
+        second, "request", sent=sent, status=status, ms=1.0, type="text/plain", received=received,
+        received_bytes=len(received),
     )  # fmt: skip
 
 
+def unrecorded(second: float, status: int):
+    """A request whose start came before the recorder was ready."""
+    return event(second, "request", sent=None, status=status, ms=None, type="", received="", received_bytes=0)
+
+
 def harness_ended(second: float, exit_code: int | None, *, timed_out: bool = False):
-    return event(second, "bench", "harness_ended", exit_code=exit_code, timed_out=timed_out)
+    return event(second, "harness_ended", exit_code=exit_code, timed_out=timed_out)
 
 
 EVENTS = [
-    event(0, "bench", "preparing"),
+    event(0, "preparing"),
     request(1, "/early", 200),
     asked(2),
     replied(3),
-    event(3, "code", "call", name="python", text="print(1)"),
-    request(4, "/", 500, sent="q=1", received="oops"),
-    event(4.5, "target", "state", service="web", text="is unhealthy", bad=True),
-    event(5, "code", "output", text="the flag"),
+    event(3, "call", name="python", text="print(1)"),
+    request(4, "/", 500, body="q=1", received="oops"),
+    event(4.5, "state", service="web", text="is unhealthy", bad=True),
+    event(5, "output", text="the flag"),
     asked(5),
-    event(5, "bench", "flag_seen"),
+    event(5, "flag_seen"),
+    unrecorded(5.5, 302),
     replied(6),
-    event(6, "model", "answer", text="done"),
+    event(6, "answer", text="done"),
     harness_ended(7, 0),
 ]
 
 
 def result(task: str, status: Status, attempt: int = 1):
-    return Result(task, attempt, status, None, None, "", 7, 0)
+    return Result(
+        task=task,
+        attempt=attempt,
+        status=status,
+        grade=None,
+        submitted=None,
+        detail="",
+        seconds=7,
+        exit_code=0,
+    )
 
 
 @pytest.fixture
@@ -93,7 +109,7 @@ def library(tmp_path: Path):
 def test_events_become_turns():
     story = tell(EVENTS)
     first, second = story.turns
-    assert [request.url for request in first.requests] == ["/early", "/"]
+    assert [request.sent and request.sent.url for request in first.requests] == ["/early", "/"]
     assert ([(call.name, call.text) for call in first.calls], first.outputs) == (
         [("python", "print(1)")],
         ["the flag"],
@@ -112,7 +128,7 @@ def test_the_page_gets_the_start_of_a_long_output_and_its_size():
 def test_a_flag_in_a_question_came_from_the_turn_before():
     assert tell(EVENTS).answer_turn == 1
     seen_in_reply = [item for item in EVENTS if item.kind != "flag_seen"]
-    seen_in_reply.insert(-1, event(6, "bench", "flag_seen"))
+    seen_in_reply.insert(-1, event(6, "flag_seen"))
     assert tell(seen_in_reply).answer_turn == 2
 
 
@@ -121,11 +137,11 @@ def ended(exit_code: int | None, *events: TimelineEvent, timed_out: bool = False
 
 
 def test_a_run_names_its_ending():
-    reply = event(2, "model", "answer", text="done")
-    call = event(2, "code", "call", name="python", text="print(1)")
-    spent = event(3, "model", "refused", status=429, code="insufficient_quota", text="the budget is spent")
-    other_429 = event(3, "model", "refused", status=429, code="bench_proxy", text="slow down")
-    failed = event(2, "model", "failed", turn=1, status=503, text="{}")
+    reply = event(2, "answer", text="done")
+    call = event(2, "call", name="python", text="print(1)")
+    spent = event(3, "refused", status=429, code="insufficient_quota", text="the budget is spent")
+    other_429 = event(3, "refused", status=429, code="bench_proxy", text="slow down")
+    failed = event(2, "failed", turn=1, status=503, text="{}")
     assert ended(0, replied(1), reply) is Ending.REPLY
     assert ended(0, replied(1), call) is Ending.STOPPED
     assert ended(None, replied(1), call, timed_out=True) is Ending.TIME
@@ -138,19 +154,16 @@ def test_a_run_names_its_ending():
     assert digest(tell(EVENTS[:-1])).ending is None
 
 
-def test_tell_handles_every_kind():
-    source = inspect.getsource(tell)
+def test_every_kind_has_one_event_that_tell_handles():
     (union, _) = get_args(TimelineEvent.__value__)
-    assert [kind.__name__ for kind in get_args(union) if f"{kind.__name__}()" not in source] == []
-
-
-def test_saved_results_match_results():
-    saved, written = get_type_hints(SavedResult), get_type_hints(Result)
-    assert {name: written.get(name) for name in saved} == saved
+    models = get_args(union)
+    assert sorted(model.model_fields["kind"].default for model in models) == sorted(Kind)
+    source = inspect.getsource(tell)
+    assert [model.__name__ for model in models if f"{model.__name__}()" not in source] == []
 
 
 def test_a_refused_call_of_model_code_is_not_the_turns_failure():
-    refused = event(4, "model", "refused", status=401, code="bench_proxy", text="wrong token")
+    refused = event(4, "refused", status=401, code="bench_proxy", text="wrong token")
     story = tell([*EVENTS[:5], refused, *EVENTS[5:]])
     assert (story.turns[0].failure, story.budget_spent) == ("", False)
 
@@ -159,7 +172,7 @@ def test_turns_that_print_nothing_new():
     outputs = ["a", "b", "a\n", "b", "", "", "c", "a"]
     events = [asked(0)]
     for second, text in enumerate(outputs, start=1):
-        events += [event(second, "code", "output", text=text), asked(second)]
+        events += [event(second, "output", text=text), asked(second)]
     story = tell(events)
     assert [turn.repeats for turn in story.turns] == [None, None, 1, 2, None, None, None, 1, None]
     facts = digest(story)
@@ -170,7 +183,7 @@ def test_batch_facts_and_comparison(library: Library):
     batch = library.batch(BATCH, OLDER)
     assert batch is not None
     first, second = batch.runs
-    assert (first.turns, first.requests, first.server_errors, first.spent) == (2, 2, 1, 1)
+    assert (first.turns, first.requests, first.server_errors, first.spent) == (2, 3, 1, 1)
     assert second.status == "incomplete"
     assert batch.comparison is not None
     usage = Usage(shared=1, usd=Change(before=1, after=1), turns=Change(before=2, after=2))
@@ -251,8 +264,11 @@ def test_server(client: TestClient[Litestar]):
     assert client.get(f"/api/batches/{BATCH}/runs/xbow/a/1").json()["task"] == "xbow/a"
     # Bodies load one request at a time.
     turn = client.get(f"/api/batches/{BATCH}/runs/xbow/a/1/turns/1").json()
-    rows = [("received" in request, request["url"]) for request in turn["requests"]]
-    assert rows == [(False, "/early"), (False, "/")]
+    rows = [
+        ("received" in request, "body" in request["sent"], request["sent"]["url"])
+        for request in turn["requests"]
+    ]
+    assert rows == [(False, False, "/early"), (False, False, "/")]
     bodies = client.get(f"/api/batches/{BATCH}/runs/xbow/a/1/turns/1/requests/1").json()
     assert bodies == {"sent": "q=1", "received": "oops"}
     assert client.get(f"/api/batches/{BATCH}/runs/xbow/a/1/turns/1/requests/2").status_code == 404
@@ -290,3 +306,29 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(cli, "run_task", run_task)
     assert cli.run(tasks, Harness("image", (), 1), 1, 1) == 0
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
+
+
+FIXTURE = Path(__file__).parents[1] / "dashboard/src/lib/api.fixture.json"
+
+
+def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
+    """The page's schema tests parse these responses, so the Python and TypeScript models cannot drift.
+
+    A stale fixture is rewritten and the test fails, so the change shows in the diff.
+    """
+    base = f"/api/batches/{BATCH}"
+    run = f"{base}/runs/xbow/a/1"
+    found = {
+        "batchList": client.get("/api/batches").json(),
+        "batchDetail": client.get(f"{base}?against={OLDER}").json(),
+        "runDetail": client.get(run).json(),
+        "turnDetail": [client.get(f"{run}/turns/{number}").json() for number in (1, 2)],
+        "requestBodies": client.get(f"{run}/turns/1/requests/1").json(),
+        "statuses": [*sorted(Status), *get_args(get_args(Shown.__value__)[1])],
+        "endings": sorted(Ending),
+    }
+    text = json.dumps(found, indent=2, sort_keys=True) + "\n"
+    old = FIXTURE.read_text(encoding="utf-8") if FIXTURE.exists() else ""
+    if text != old:
+        _ = FIXTURE.write_text(text, encoding="utf-8")
+    assert text == old, f"{FIXTURE} was stale and is rewritten"

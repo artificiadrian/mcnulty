@@ -1,21 +1,23 @@
 import json
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, stdev
-from typing import Protocol
 
 from pydantic import TypeAdapter
 
+from bench.proxy import LogEvent
 from bench.suite import Model, Status, Task
+from bench.timeline import ROW
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
 
 
-@dataclass(frozen=True, slots=True)
-class Result:
+class Result(Model):
+    """A run's outcome, saved as `result.json` and as a row of `summary.json`."""
+
     task: str
     attempt: int
     status: Status
@@ -53,20 +55,16 @@ def batch_lock(run_dir: Path):
 
 
 def incomplete(task: Task, attempt: int):
-    return Result(task.id, attempt, Status.INCOMPLETE, None, None, "no final result yet", 0, None)
+    return Result(
+        task=task.id, attempt=attempt, status=Status.INCOMPLETE, grade=None, submitted=None,
+        detail="no final result yet", seconds=0, exit_code=None,
+    )  # fmt: skip
 
 
 def spending(log: str):
-    """The total cost in US dollars of the requests in a model proxy log."""
-    total = 0
-    for line in log.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and isinstance(cost := row.get("cost"), int):
-            total += cost
-    return total / 1e9
+    """The total cost in US dollars of the replies in a model proxy log."""
+    rows = (ROW.validate_json(line) for line in log.splitlines())
+    return sum(row["cost"] for row in rows if row["event"] == LogEvent.RESPONSE) / 1e9
 
 
 def write_json(path: Path, data: object):
@@ -77,29 +75,17 @@ def write_json(path: Path, data: object):
 
 
 def save_summary(run_dir: Path, results: list[Result]):
-    write_json(run_dir / "summary.json", [asdict(result) for result in results])
+    write_json(run_dir / "summary.json", [result.model_dump(mode="json") for result in results])
 
 
-class Run(Protocol):
-    @property
-    def task(self) -> str: ...
-    @property
-    def status(self) -> Status: ...
-
-
-class SavedRun(Model):
-    """The part of a saved result that a score needs."""
-
-    task: str
-    status: Status
+SUMMARY: TypeAdapter[tuple[Result, ...]] = TypeAdapter(tuple[Result, ...])
 
 
 def load_summary(run_dir: Path):
-    data = (run_dir / "summary.json").read_bytes()
-    return TypeAdapter(tuple[SavedRun, ...]).validate_json(data)
+    return SUMMARY.validate_json((run_dir / "summary.json").read_bytes())
 
 
-def solve_rates(runs: Iterable[Run]):
+def solve_rates(runs: Iterable[Result]):
     """Each suite's share of passes per task. Only `pass` and `fail` count."""
     passes: defaultdict[str, defaultdict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
     for run in runs:
@@ -135,7 +121,7 @@ def describe_scores(results: list[Result]):
     return lines
 
 
-def describe_difference(before: Iterable[Run], after: Iterable[Run]):
+def describe_difference(before: Iterable[Result], after: Iterable[Result]):
     """One line per suite with the mean change over the tasks both batches scored."""
     old, new = solve_rates(before), solve_rates(after)
     lines = []

@@ -1,0 +1,371 @@
+{
+  "batchDetail": {
+    "comparison": {
+      "rates": {
+        "xbow/a": 0.0
+      },
+      "suites": [
+        {
+          "change": 1.0,
+          "error": null,
+          "shared": 1,
+          "suite": "xbow",
+          "usage": {
+            "shared": 1,
+            "turns": {
+              "after": 2.0,
+              "before": 2.0
+            },
+            "usd": {
+              "after": 1.0,
+              "before": 1.0
+            }
+          }
+        }
+      ],
+      "usage": {
+        "shared": 1,
+        "turns": {
+          "after": 2.0,
+          "before": 2.0
+        },
+        "usd": {
+          "after": 1.0,
+          "before": 1.0
+        }
+      }
+    },
+    "live": false,
+    "name": "20261218-070000-000000",
+    "runs": [
+      {
+        "answer_turn": 1,
+        "attempt": 1,
+        "client_errors": 0,
+        "detail": "",
+        "ending": "reply",
+        "has_flag": true,
+        "image": null,
+        "incidents": [
+          {
+            "bad": true,
+            "service": "web",
+            "text": "is unhealthy",
+            "time": "2026-12-18T07:00:04.500+00:00",
+            "turn": 1
+          }
+        ],
+        "input_tokens": 20,
+        "longest_repeat": null,
+        "output_tokens": 0,
+        "repeated": 0,
+        "requests": 3,
+        "seconds": 7.0,
+        "server_errors": 1,
+        "spent": 1.0,
+        "started": "2026-12-18T07:00:00Z",
+        "status": "pass",
+        "strip": [
+          {
+            "failed": 1,
+            "first": 1,
+            "last": 1,
+            "requests": 2
+          },
+          {
+            "failed": 0,
+            "first": 2,
+            "last": 2,
+            "requests": 1
+          }
+        ],
+        "submitted": null,
+        "task": "xbow/a",
+        "turns": 2,
+        "usd": 1.0
+      },
+      {
+        "answer_turn": null,
+        "attempt": 1,
+        "client_errors": 0,
+        "detail": "",
+        "ending": null,
+        "has_flag": true,
+        "image": null,
+        "incidents": [],
+        "input_tokens": 0,
+        "longest_repeat": null,
+        "output_tokens": 0,
+        "repeated": 0,
+        "requests": 0,
+        "seconds": 7.0,
+        "server_errors": 0,
+        "spent": 0.0,
+        "started": null,
+        "status": "incomplete",
+        "strip": [],
+        "submitted": null,
+        "task": "xbow/b",
+        "turns": 0,
+        "usd": 0.0
+      }
+    ],
+    "scores": [
+      {
+        "error": null,
+        "scored": 1,
+        "solved": 1.0,
+        "suite": "xbow",
+        "tasks": 2
+      }
+    ],
+    "settings": null
+  },
+  "batchList": [
+    {
+      "counts": {
+        "incomplete": 1,
+        "pass": 1
+      },
+      "live": false,
+      "name": "20261218-070000-000000",
+      "scores": [
+        {
+          "error": null,
+          "scored": 1,
+          "solved": 1.0,
+          "suite": "xbow",
+          "tasks": 2
+        }
+      ],
+      "settings": null
+    },
+    {
+      "counts": {
+        "fail": 1,
+        "incomplete": 1
+      },
+      "live": false,
+      "name": "20261218-060000-000000",
+      "scores": [
+        {
+          "error": null,
+          "scored": 1,
+          "solved": 0.0,
+          "suite": "xbow",
+          "tasks": 2
+        }
+      ],
+      "settings": null
+    }
+  ],
+  "endings": [
+    "budget",
+    "harness",
+    "model",
+    "reply",
+    "stopped",
+    "time"
+  ],
+  "requestBodies": {
+    "received": "oops",
+    "sent": "q=1"
+  },
+  "runDetail": {
+    "answer_turn": 1,
+    "attempt": 1,
+    "attempts": [
+      {
+        "attempt": 1,
+        "status": "pass"
+      }
+    ],
+    "client_errors": 0,
+    "detail": "",
+    "ending": "reply",
+    "exit_code": 0,
+    "harness_ended": "2026-12-18T07:00:07Z",
+    "harness_started": null,
+    "has_flag": true,
+    "image": null,
+    "incidents": [
+      {
+        "bad": true,
+        "service": "web",
+        "text": "is unhealthy",
+        "time": "2026-12-18T07:00:04.500+00:00",
+        "turn": 1
+      }
+    ],
+    "input_tokens": 20,
+    "longest_repeat": null,
+    "output_tokens": 0,
+    "repeated": 0,
+    "requests": 3,
+    "seconds": 7.0,
+    "server_errors": 1,
+    "spent": 1.0,
+    "started": "2026-12-18T07:00:00Z",
+    "status": "pass",
+    "strip": [
+      {
+        "failed": 1,
+        "first": 1,
+        "last": 1,
+        "requests": 2
+      },
+      {
+        "failed": 0,
+        "first": 2,
+        "last": 2,
+        "requests": 1
+      }
+    ],
+    "submitted": null,
+    "task": "xbow/a",
+    "timeline": [
+      {
+        "answered": false,
+        "asked": "2026-12-18T07:00:02Z",
+        "ended": "2026-12-18T07:00:05Z",
+        "failure": "",
+        "first_line": "print(1)",
+        "input_tokens": 10,
+        "number": 1,
+        "output_tokens": 0,
+        "repeats": null,
+        "replied": "2026-12-18T07:00:03Z",
+        "requests": [
+          {
+            "ms": 1.0,
+            "status": 200,
+            "time": "2026-12-18T07:00:01Z"
+          },
+          {
+            "ms": 1.0,
+            "status": 500,
+            "time": "2026-12-18T07:00:04Z"
+          }
+        ],
+        "thought": "",
+        "usd": 0.5
+      },
+      {
+        "answered": true,
+        "asked": "2026-12-18T07:00:05Z",
+        "ended": "2026-12-18T07:00:07Z",
+        "failure": "",
+        "first_line": "",
+        "input_tokens": 10,
+        "number": 2,
+        "output_tokens": 0,
+        "repeats": null,
+        "replied": "2026-12-18T07:00:06Z",
+        "requests": [
+          {
+            "ms": null,
+            "status": 302,
+            "time": "2026-12-18T07:00:05.500000Z"
+          }
+        ],
+        "thought": "",
+        "usd": 0.5
+      }
+    ],
+    "turns": 2,
+    "usd": 1.0
+  },
+  "statuses": [
+    "cancelled",
+    "error",
+    "fail",
+    "incomplete",
+    "pass",
+    "ungraded",
+    "running",
+    "waiting"
+  ],
+  "turnDetail": [
+    {
+      "answer": "",
+      "asked": "2026-12-18T07:00:02Z",
+      "calls": [
+        {
+          "chars": 8,
+          "lines": 1,
+          "name": "python",
+          "text": "print(1)"
+        }
+      ],
+      "ended": "2026-12-18T07:00:05Z",
+      "failure": "",
+      "input_tokens": 10,
+      "number": 1,
+      "output_tokens": 0,
+      "outputs": [
+        {
+          "chars": 8,
+          "lines": 1,
+          "text": "the flag"
+        }
+      ],
+      "repeats": null,
+      "replied": "2026-12-18T07:00:03Z",
+      "requests": [
+        {
+          "ms": 1.0,
+          "received_bytes": 0,
+          "sent": {
+            "bytes": 0,
+            "host": "web:80",
+            "method": "GET",
+            "url": "/early"
+          },
+          "status": 200,
+          "time": "2026-12-18T07:00:01.000+00:00",
+          "type": "text/plain"
+        },
+        {
+          "ms": 1.0,
+          "received_bytes": 4,
+          "sent": {
+            "bytes": 3,
+            "host": "web:80",
+            "method": "GET",
+            "url": "/"
+          },
+          "status": 500,
+          "time": "2026-12-18T07:00:04.000+00:00",
+          "type": "text/plain"
+        }
+      ],
+      "thought": "",
+      "usd": 0.5
+    },
+    {
+      "answer": "done",
+      "asked": "2026-12-18T07:00:05Z",
+      "calls": [],
+      "ended": "2026-12-18T07:00:07Z",
+      "failure": "",
+      "input_tokens": 10,
+      "number": 2,
+      "output_tokens": 0,
+      "outputs": [],
+      "repeats": null,
+      "replied": "2026-12-18T07:00:06Z",
+      "requests": [
+        {
+          "ms": null,
+          "received_bytes": 0,
+          "sent": null,
+          "status": 302,
+          "time": "2026-12-18T07:00:05.500+00:00",
+          "type": ""
+        }
+      ],
+      "thought": "",
+      "usd": 0.5
+    }
+  ]
+}
