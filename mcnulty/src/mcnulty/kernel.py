@@ -1,7 +1,8 @@
 """Run as the controller's child process on the machine's own Python, so it uses only the standard library.
 
 Each request arrives on stdin as one line: the call's time limit in seconds, a space and the base64 code.
-Each reply leaves on stdout. Output past the cap is kept in a file under the starting directory.
+Each reply leaves on stdout: the exit status, the output up to the cap, and the names the namespace holds.
+Every call's full output is kept in a file under the starting directory.
 """
 
 import base64
@@ -12,17 +13,22 @@ import signal
 import subprocess
 import sys
 import traceback
+from collections.abc import Sized
 from contextlib import suppress
 from pathlib import Path
 from threading import Lock, Thread
 from time import sleep
-from types import FrameType
+from types import FrameType, ModuleType
+from typing import cast
 
 LENGTH_BYTES = 2
-HEADER_BYTES = 1 + LENGTH_BYTES  # Exit status followed by the output length.
+HEADER_BYTES = 1 + 2 * LENGTH_BYTES  # Exit status, output length and state length.
 OUTPUT_BYTES = 8 * 1024
 """Up to one byte more is sent, to show truncation, so OUTPUT_BYTES + 1 must fit in LENGTH_BYTES."""
 LINGER_SECONDS = 1
+STATE_CHARACTERS = 600
+"""Per list of names. The oldest names give way first."""
+CONTAINERS = (list, tuple, dict, set, frozenset)
 # Linux prctl operation. Orphans of this process are reparented here instead of to init.
 PR_SET_CHILD_SUBREAPER = 36
 
@@ -132,6 +138,51 @@ def execute(code: str, namespace: dict[str, object]):
     return 0
 
 
+def kind(name: str, value: object):
+    if isinstance(value, type):
+        return f"{name} (class)"
+    if callable(value):
+        return f"{name}()"
+    label = type(value).__name__
+    if isinstance(value, CONTAINERS):
+        return f"{name} ({label} of {len(cast('Sized', value))})"
+    return f"{name} ({label})"
+
+
+def newest(names: list[str]):
+    kept: list[str] = []
+    length = 0
+    for name in reversed(names):
+        length += len(name) + 2
+        if length > STATE_CHARACTERS:
+            break
+        kept.append(name)
+    hidden = len(names) - len(kept)
+    return ([f"{hidden} earlier"] if hidden else []) + kept[::-1]
+
+
+def describe(namespace: dict[str, object]):
+    """The names the model's code bound, oldest first, so each reply shows what persists."""
+    defined: list[str] = []
+    imported: list[str] = []
+    for name, value in list(namespace.items()):
+        if name.startswith("_"):
+            continue
+        try:
+            if isinstance(value, ModuleType):
+                imported.append(name)
+            else:
+                defined.append(kind(name, value))
+        except Exception:
+            defined.append(name)
+    parts = [
+        f"{label}: {', '.join(newest(names))}"
+        for label, names in (("defined", defined), ("imported", imported))
+        if names
+    ]
+    return "; ".join(parts).encode()
+
+
 def capture(code: str, namespace: dict[str, object], seconds: int, transcript: Path):
     reader, writer = os.pipe()
     output = bytearray()
@@ -180,7 +231,9 @@ def capture(code: str, namespace: dict[str, object], seconds: int, transcript: P
         with lock:
             returned = True
             result = bytes(output)
-    return bytes([status]) + len(result).to_bytes(LENGTH_BYTES) + result
+    state = describe(namespace)
+    lengths = len(result).to_bytes(LENGTH_BYTES) + len(state).to_bytes(LENGTH_BYTES)
+    return bytes([status]) + lengths + result + state
 
 
 def main():

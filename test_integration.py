@@ -137,7 +137,10 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     kinds = [event["kind"] for event in timeline]
     assert kinds[:3] == ["preparing", "services_ready", "harness_started"]
     assert kinds[-2:] == ["harness_ended", "finished"]
-    assert [event["text"] for event in timeline if event["kind"] == "output"] == ["", "42\n"]
+    # Each output ends with the names the interpreter holds.
+    first, second = [event["text"] for event in timeline if event["kind"] == "output"]
+    assert first.startswith("\n[defined: ")
+    assert second.startswith("42\n\n[defined: ")
     [web] = [event for event in timeline if event["kind"] == "request"]
     sent = web["sent"]
     assert (sent["method"], sent["host"], sent["url"]) == ("GET", "127.0.0.1:9090", "/partial")

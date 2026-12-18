@@ -12,7 +12,7 @@ from time import monotonic
 
 from pydantic import BaseModel, Field
 
-from mcnulty.kernel import HEADER_BYTES, OUTPUT_BYTES
+from mcnulty.kernel import HEADER_BYTES, LENGTH_BYTES, OUTPUT_BYTES
 
 CALL_SECONDS = 300
 # Longer than any run, so a model's timeout cannot overflow the kernel's alarm.
@@ -45,13 +45,16 @@ class Execution:
     truncated: bool = False
     full: Path | None = None
     """The saved full output, named in the reply when it was cut. None when the output fit."""
+    state: str = ""
+    """The names the interpreter holds after the call, as the kernel lists them."""
 
     @property
     def message(self):
         prefix = f"[exit {self.exit_code}]\n" if self.exit_code else ""
         where = f"; full output is {self.full}" if self.full else ""
         suffix = f"\n[output truncated{where}]" if self.truncated else ""
-        return prefix + self.output + suffix
+        state = f"\n[{self.state}]" if self.state else ""
+        return prefix + self.output + suffix + state
 
 
 class SessionError(RuntimeError):
@@ -107,14 +110,19 @@ def session(workspace: Path):
             raise SessionError(message) from error
         deadline = monotonic() + script.seconds + GRACE_SECONDS
         header = read_exactly(replies, HEADER_BYTES, deadline)
-        status, size = header[0], int.from_bytes(header[1:])
+        status = header[0]
+        size, state_size = (
+            int.from_bytes(header[1 : 1 + LENGTH_BYTES]),
+            int.from_bytes(header[1 + LENGTH_BYTES :]),
+        )
         if size > OUTPUT_BYTES + 1:
             message = "Invalid Python interpreter response"
             raise SessionError(message)
         data = read_exactly(replies, size, deadline)
+        state = read_exactly(replies, state_size, deadline).decode(errors="replace") if state_size else ""
         truncated = size > OUTPUT_BYTES
         full = (workspace / "calls" / f"{calls:04d}.out").resolve() if truncated else None
-        return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, truncated, full)
+        return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, truncated, full, state)
 
     try:
         yield run_python

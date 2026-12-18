@@ -48,11 +48,12 @@ def instructions(limits: Limits):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
 Work on the supplied task. Use run_python to explore, calculate and verify.
-Calls share one Python interpreter and its working folder for this task. Imports and variables persist, and one call can run any amount of code.
+Calls share one Python interpreter and its working folder for this task. Imports and variables persist, each reply lists them, and one call can run any amount of code.
 The interpreter runs on this machine with the harness's rights. Use what the machine has, and install what you need when the network allows it.
 You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started.
 Each call's full output is saved in calls/ in the working folder. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
+Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.
 Your work is judged by the evidence in your final answer: for each claim, show what you ran and what it returned, and the more and stronger the evidence, the better. Also state what you ruled out and why, and anything uncertain. Never invent results.
 Each turn, either call run_python or give your final answer, which ends the run.

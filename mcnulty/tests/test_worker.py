@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from mcnulty import worker as worker_module
-from mcnulty.kernel import OUTPUT_BYTES
+from mcnulty.kernel import OUTPUT_BYTES, STATE_CHARACTERS
 from mcnulty.worker import Script, SessionError, session
 
 
@@ -44,6 +44,27 @@ def test_every_output_is_saved(tmp_path: Path):
     assert (tmp_path / "workspace/calls/0002.out").read_bytes() == b""
 
 
+def test_each_reply_lists_the_names_the_interpreter_holds(tmp_path: Path):
+    code = "import json\npages = [1, 2]\ndef parse(): pass\nclass Form: pass\nlimit = 3\n_hidden = 1"
+    with session(tmp_path / "workspace") as worker:
+        assert worker(Script(timeout=None, code="print('none yet')")).message == "none yet\n"
+        result = worker(Script(timeout=None, code=code))
+        later = worker(Script(timeout=None, code="pass"))
+    state = "defined: pages (list of 2), parse(), Form (class), limit (int); imported: json"
+    assert result.message == f"\n[{state}]"
+    assert later.state == state
+
+
+def test_the_name_list_keeps_the_newest_names(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        result = worker(Script(timeout=None, code="for i in range(300): globals()[f'n{i:03d}'] = i\ndel i"))
+    earlier, _, rest = result.state.removeprefix("defined: ").partition(" earlier, ")
+    names = rest.split(", ")
+    assert int(earlier) + len(names) == 300
+    assert names[-1] == "n299 (int)"
+    assert len(rest) <= STATE_CHARACTERS
+
+
 def test_file_survives_timeout(tmp_path: Path):
     directory = tmp_path / "workspace"
 
@@ -65,19 +86,19 @@ import os
 Path('factors.txt').write_text('6\\n7\\n')
 print(os.getcwd())"""
         assert (
-            worker(Script(timeout=None, code=first)).message
+            worker(Script(timeout=None, code=first)).output
             == f"{(tmp_path / 'first/workspace').resolve()}\n"
         )
         second = """a, b = map(int, Path('factors.txt').read_text().split())
 print(a * b)"""
-        assert worker(Script(timeout=None, code=second)).message == "42\n"
+        assert worker(Script(timeout=None, code=second)).output == "42\n"
         assert (
             "ZeroDivisionError" in worker(Script(timeout=None, code="f = open('factors.txt'); 1/0")).message
         )
-        assert worker(Script(timeout=None, code="print(f.read().strip()); f.close()")).message == "6\n7\n"
+        assert worker(Script(timeout=None, code="print(f.read().strip()); f.close()")).output == "6\n7\n"
         assert "SyntaxError" in worker(Script(timeout=None, code="for")).message
-        assert worker(Script(timeout=None, code="os.chdir('/'); print(a)")).message == "6\n"
-        assert worker(Script(timeout=None, code="print(os.getcwd())")).message == "/\n"
+        assert worker(Script(timeout=None, code="os.chdir('/'); print(a)")).output == "6\n"
+        assert worker(Script(timeout=None, code="print(os.getcwd())")).output == "/\n"
     with session(tmp_path / "second/workspace") as worker:
         assert "NameError" in worker(Script(timeout=None, code="print(a)")).message
 
@@ -89,12 +110,12 @@ print('one')
 os.write(2, b'two\\n')
 subprocess.run(['sh', '-c', 'echo three; echo four >&2'])
 print('five', end='')"""
-        assert worker(Script(timeout=None, code=code)).message == "one\ntwo\nthree\nfour\nfive"
+        assert worker(Script(timeout=None, code=code)).output == "one\ntwo\nthree\nfour\nfive"
         assert "EOFError" in worker(Script(timeout=None, code="input()")).message
-        assert worker(Script(timeout=None, code="print(6)")).message == "6\n"
+        assert worker(Script(timeout=None, code="print(6)")).output == "6\n"
         background = "p = subprocess.Popen(['sh', '-c', 'echo seven; sleep 60; echo late'])"
-        assert worker(Script(timeout=None, code=background)).message == "seven\n"
-        assert worker(Script(timeout=None, code="print(8); p.kill(); p.wait()")).message == "8\n"
+        assert worker(Script(timeout=None, code=background)).output == "seven\n"
+        assert worker(Script(timeout=None, code="print(8); p.kill(); p.wait()")).output == "8\n"
 
 
 def test_interpreter_exit(tmp_path: Path):
@@ -159,7 +180,7 @@ except Exception:
         result = worker(Script(timeout=None, code=code))
         assert result.exit_code == 1
         assert "stopped after 1 seconds" in result.output
-        assert worker(Script(timeout=None, code="print(value * 7)")).message == "42\n"
+        assert worker(Script(timeout=None, code="print(value * 7)")).output == "42\n"
     assert (directory / "partial").read_text(encoding="utf-8") == "ok"
 
 
@@ -182,7 +203,7 @@ def test_machine_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     with session(tmp_path / "workspace") as worker:
         code = "import os, shutil, sys; print(os.environ['MCNULTY_TEST'], sys.executable)"
         result = worker(Script(timeout=None, code=code))
-    assert result.message == f"inherited {shutil.which('python3')}\n"
+    assert result.output == f"inherited {shutil.which('python3')}\n"
 
 
 def test_traceback_shows_only_model_code(tmp_path: Path):
@@ -199,6 +220,6 @@ def test_call_sets_its_own_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
     with session(tmp_path / "workspace") as worker:
         longer = Script(code="import time; time.sleep(2); print('done')", timeout=5)
-        assert worker(longer).message == "done\n"
+        assert worker(longer).output == "done\n"
         shorter = worker(Script(code="time.sleep(5)", timeout=1))
         assert "stopped after 1 seconds" in shorter.output
