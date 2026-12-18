@@ -110,7 +110,7 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
         commands.append(list(args))
         if args[1] == "logs":
             raise KeyboardInterrupt
-        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout="fixture-id", stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
@@ -130,7 +130,8 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     assert commands.index(build) < commands.index(create)
     assert f"PROXY_TOKEN={match[1]}" in create
     assert "CENTS=300" in create
-    name = "bench-proxy-scope"
+    assert create[3] == "bench-proxy-scope"
+    name = "fixture-id"
     assert ["docker", "network", "connect", "--alias", "model-proxy", "scope", name] in commands
     assert ["docker", "logs", "-f", name] in commands
     assert commands[-1] == ["docker", "rm", "-f", name]
@@ -148,7 +149,7 @@ def test_proxy_always_cleans_up(monkeypatch: pytest.MonkeyPatch, failure: str):
         return subprocess.CompletedProcess(args, int(failed), stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    monkeypatch.setattr(runner, "PROXY_READY_SECONDS", 0)
+    monkeypatch.setattr(runner, "PROXY_READY_SECONDS", 0 if failure == "timeout" else 1)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope"])
     if failure == "timeout":

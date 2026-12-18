@@ -137,7 +137,7 @@ For tasks with Compose services, Bench follows Docker's events while the harness
 
 ## Model proxy
 
-Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy alone also has a network with internet access. Bench starts it with `OPENAI_API_KEY` and `GROQ_API_KEY` from its own environment, whichever are set. `OPENAI_BASE_URL` and `GROQ_BASE_URL` always hold a provider's API base URL, such as `https://api.groq.com/openai/v1`. In Bench's environment they override the proxy's upstream, and Bench stops before starting anything when one does not end in the provider's API base path. The harness gets them pointing at the proxy, `OPENAI_BASE_URL=http://model-proxy:8000/openai/v1` and `GROQ_BASE_URL=http://model-proxy:8000/groq/openai/v1`, with a random run token as `OPENAI_API_KEY` and `GROQ_API_KEY`. The official SDKs read these without extra code. The harness never sees the real keys.
+Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy also joins Docker's default bridge for outbound access. Other containers on that bridge can reach the proxy port and still need the random token. Bench removes provider variables from the Compose and grader environments. Treat the Docker host and users with daemon access as trusted. Bench starts it with `OPENAI_API_KEY` and `GROQ_API_KEY` from its own environment, whichever are set. `OPENAI_BASE_URL` and `GROQ_BASE_URL` always hold a provider's API base URL, such as `https://api.groq.com/openai/v1`. In Bench's environment they override the proxy's upstream, and Bench stops before starting anything when one does not end in the provider's API base path. The harness gets them pointing at the proxy, `OPENAI_BASE_URL=http://model-proxy:8000/openai/v1` and `GROQ_BASE_URL=http://model-proxy:8000/groq/openai/v1`, with a random run token as `OPENAI_API_KEY` and `GROQ_API_KEY`. The official SDKs read these without extra code. Bench passes the harness only the run token. Outside Bench a standalone harness can inherit real keys from its launcher. The optional runtime isolates the harness only. It does not isolate the proxy or the target services.
 
 The proxy accepts only the run's token, `POST /openai/v1/responses` and `/groq/openai/v1/chat/completions`, models in that provider's registry when the provider has a key, and requests without streaming. It adds up each reply's usage at standard prices. If the provider reports success but the proxy cannot determine the charge, it records `cost` as `null`, returns HTTP 502 and stops forwarding new requests for that run.
 
@@ -167,7 +167,7 @@ docker network connect scope my-app
 uv run bench proxy --network scope --cents 300 > model.jsonl
 ```
 
-It prints the two settings the machine needs to stderr, writes its record to stdout and removes the proxy container on exit, including after interrupted startup. On an internal network the machine reaches only the target and the proxy, and the proxy alone reaches the model API.
+One manual proxy may own a network at a time. It prints each provider's URL and run token to stderr, writes its record to stdout and removes the proxy container on exit, including after interrupted startup. On an internal network the machine reaches only the target and the proxy, and the proxy alone reaches the model API.
 
 ## Cleanup and parallel runs
 

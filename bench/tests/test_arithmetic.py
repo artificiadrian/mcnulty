@@ -73,6 +73,15 @@ def test_offline_lifecycle(
     def docker(args: list[str] | tuple[str, ...], **_kwargs: object):
         assert args[0] == "docker"
         commands.append(" ".join(args[1:3]) if args[1] == "network" else args[1])
+        if args[1] == "create":
+            env = _kwargs["env"]
+            assert isinstance(env, dict)
+            if args[3] == name:
+                assert "OPENAI_API_KEY" not in env
+            else:
+                assert env["OPENAI_API_KEY"] == "fixture"
+                assert "--network" not in args
+                assert "fixture" not in args
         if args[1] == "create" and args[3] == name:
             network = args[args.index("--network") + 1]
             assert network == edge_network(PRODUCT)
@@ -80,7 +89,7 @@ def test_offline_lifecycle(
             assert args[args.index("--runtime") + 1] == "runsc"
             # Use the ID from inspect even if a concurrent build moves the tag before create.
             assert list(args[-3:]) == ["sha256:fixture", "--timeout", "5"]
-        if args[1:3] == ("network", "create"):
+        if tuple(args[1:3]) == ("network", "create"):
             assert list(args[3:]) in (
                 ["--internal", edge_network(PRODUCT)],
                 ["--internal", model_network(PRODUCT)],

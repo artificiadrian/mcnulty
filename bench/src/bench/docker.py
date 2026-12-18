@@ -1,4 +1,15 @@
+import os
 import subprocess
+
+from catalog import PROVIDERS
+
+
+def child_environment():
+    env = os.environ.copy()
+    for provider in PROVIDERS.values():
+        env.pop(provider.key_variable, None)
+        env.pop(provider.url_variable, None)
+    return env
 
 
 class DockerError(RuntimeError):
@@ -20,7 +31,7 @@ def docker(*args: str, env: dict[str, str] | None = None, timeout: float | None 
         # Keep cleanup commands out of the terminal's foreground process group.
         result = subprocess.run(
             ["docker", *args],
-            env=env,
+            env=child_environment() if env is None else env,
             timeout=timeout,
             capture_output=True,
             text=True,

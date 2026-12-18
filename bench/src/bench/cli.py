@@ -17,7 +17,6 @@ from types import FrameType
 from catalog import PROVIDERS
 
 from bench import dashboard, proxy
-from bench.docker import DockerError
 from bench.registry import CHECKOUT_SUITES, SUITES
 from bench.results import (
     CANCELLED_EXIT,
@@ -35,6 +34,7 @@ from bench.runner import (
     Harness,
     build_images,
     build_proxy,
+    create_proxy,
     down,
     exclusive,
     proxy_settings,
@@ -102,11 +102,16 @@ def start_by_hand(task: Task):
     try:
         with exclusive(task.project, wait=False):
             start_clean(suite, root, task)
-            challenge = up(suite, root, task, read_salt(SALT_PATH), work_dir)
+            try:
+                challenge = up(suite, root, task, read_salt(SALT_PATH), work_dir)
+                prompt = task_prompt(suite, root, task, list(challenge.endpoints))
+                (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
+            except BaseException:
+                if left := down(suite, root, task):
+                    print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
+                raise
     except (BusyError, RuntimeError) as error:
         sys.exit(f"{task.id}: {error}")
-    prompt = task_prompt(suite, root, task, list(challenge.endpoints))
-    (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
     print(f"targets: {' '.join(endpoint.address for endpoint in challenge.endpoints)}")
     print(f"prompt:  {work_dir / 'prompt.md'}")
     if challenge.flag:
@@ -132,19 +137,20 @@ def serve_proxy(network: str, cents: int):
     """
     name = f"bench-proxy-{network}"
     token = secrets.token_urlsafe(32)
-    build_proxy()
-    quiet("docker", "rm", "-f", name)
-    try:
-        start_proxy(name, network, cents, token)
-        print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
-        print(
-            "  " + " ".join(f"-e {key}={value}" for key, value in proxy_settings(token).items()),
-            file=sys.stderr,
-        )
-        print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
-        return subprocess.run(["docker", "logs", "-f", name], check=False).returncode
-    finally:
-        quiet("docker", "rm", "-f", name)
+    with exclusive(name, wait=False):
+        build_proxy()
+        container = create_proxy(name, cents, token)
+        try:
+            start_proxy(container, network)
+            print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
+            print(
+                "  " + " ".join(f"-e {key}={value}" for key, value in proxy_settings(token).items()),
+                file=sys.stderr,
+            )
+            print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
+            return subprocess.run(["docker", "logs", "-f", container], check=False).returncode
+        finally:
+            quiet("docker", "rm", "-f", container)
 
 
 def run(tasks: list[Task], harness: Harness, timeout: float, repeat: int, name: str = ""):
@@ -297,7 +303,7 @@ def main():
                 return serve_proxy(args.network, args.cents)
         except KeyboardInterrupt:
             return 0
-        except (DockerError, RuntimeError) as error:
+        except (BusyError, RuntimeError) as error:
             sys.exit(str(error))
     elif args.command == "run":
         if not math.isfinite(args.timeout) or args.timeout <= 0:

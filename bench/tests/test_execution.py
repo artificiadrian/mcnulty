@@ -6,7 +6,7 @@ import pytest
 
 from bench import cli, runner
 from bench.report import Library
-from bench.suite import Task
+from bench.suite import Challenge, Task
 
 
 @pytest.mark.parametrize("stage", ["proxy", "harness", "build", "timeout"])
@@ -180,3 +180,71 @@ def test_invalid_or_interrupted_salt(tmp_path: Path, monkeypatch: pytest.MonkeyP
         with pytest.raises(ValueError, match="salt"):
             runner.read_salt(path)
         assert path.read_text(encoding="utf-8") == invalid
+
+
+def test_manual_proxy_ownership(monkeypatch: pytest.MonkeyPatch):
+    commands: list[list[str]] = []
+
+    def command(args: list[str], **_kwargs: object):
+        commands.append(list(args))
+        if args[1] == "create":
+            return subprocess.CompletedProcess(args, 0, stdout=args[3] + "-id")
+        if args[1] == "logs" and sum(c[1] == "logs" for c in commands) == 1:
+            with pytest.raises(cli.BusyError):
+                cli.serve_proxy("first", 10)
+            assert cli.serve_proxy("other", 10) == 0
+        return subprocess.CompletedProcess(args, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", command)
+    assert cli.serve_proxy("first", 10) == 0
+    assert [args[-1] for args in commands if args[1] == "rm"] == [
+        "bench-proxy-other-id",
+        "bench-proxy-first-id",
+    ]
+
+
+def test_manual_up_rolls_back_on_prompt_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    task = Task("xbow", "sample")
+    removed: list[Task] = []
+    monkeypatch.setattr(cli, "RUNS", tmp_path)
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(cli, "SALT_PATH", tmp_path / ".salt")
+    monkeypatch.setattr(cli, "start_clean", lambda *_args: None)
+    monkeypatch.setattr(cli, "up", lambda *_args: Challenge(task))
+    monkeypatch.setattr(cli, "down", lambda _suite, _root, task: removed.append(task))
+    with pytest.raises(FileNotFoundError):
+        cli.start_by_hand(task)
+    assert removed == [task]
+
+
+def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    task = Task("xbow", "sample")
+    suite = cli.CHECKOUT_SUITES["xbow"]
+    monkeypatch.setenv("OPENAI_API_KEY", "sensitive")
+    monkeypatch.setenv("GROQ_API_KEY", "sensitive")
+
+    def command(args: list[str], env: dict[str, str], **_kwargs: object):
+        assert "sensitive" not in env.values()
+        return subprocess.CompletedProcess(args, 0, stdout='{"services": {}}')
+
+    monkeypatch.setattr(subprocess, "run", command)
+    challenge = runner.up(suite, tmp_path, task, "salt", tmp_path)
+    assert "sensitive" not in challenge.env.values()
+    cli.CHECKOUT_SUITES["cvebench"].grade(challenge, tmp_path)
+
+
+def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
+    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
+        if args[1] == "exec":
+            assert timeout
+            assert 0 < timeout <= runner.PROXY_READY_SECONDS
+            raise subprocess.TimeoutExpired(args, timeout)
+        assert args[1:] in (
+            ["start", "owned"],
+            ["network", "connect", "--alias", "model-proxy", "scope", "owned"]
+        )
+        return subprocess.CompletedProcess(args, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", command)
+    with pytest.raises(RuntimeError, match="did not start"):
+        runner.start_proxy("owned", "scope")

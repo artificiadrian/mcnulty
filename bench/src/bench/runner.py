@@ -19,7 +19,7 @@ from time import monotonic, sleep
 from catalog import PROVIDERS
 
 from bench import proxy
-from bench.docker import DockerError, DockerTimeout, docker
+from bench.docker import DockerError, DockerTimeout, child_environment, docker
 from bench.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.results import CANCELLED_EXIT, Result, incomplete, spending, write_json
 from bench.suite import (
@@ -181,7 +181,7 @@ def create_edge(task: Task):
 def up(suite: ComposeSuite, root: Path, task: Task, salt: str, work_dir: Path):
     """Start the challenge and the network the harness joins. Call `down` afterwards, also on error."""
     flag = flag_for(salt, task) if suite.answer is Answer.FLAG else ""
-    env = os.environ | suite.env(root, task, flag)
+    env = child_environment() | suite.env(root, task, flag)
     base = ("compose", "-p", task.project, "-f", str(suite.compose_file(root, task).resolve()))
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
     override = work_dir / "no-host-ports.yml"
@@ -302,9 +302,8 @@ def proxy_settings(token: str):
     return proxy.harness_variables(f"http://{PROXY_HOST}:{proxy.PORT}", token)
 
 
-def start_proxy(name: str, network: str, cents: int, token: str):
-    """Start a model proxy container on `network`. It alone also has a network with internet access."""
-    docker(
+def create_proxy(name: str, cents: int, token: str):
+    return docker(
         "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
         # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
         *(
@@ -314,22 +313,26 @@ def start_proxy(name: str, network: str, cents: int, token: str):
             for arg in ("-e", variable)
         ),
         "-e", f"PROXY_TOKEN={token}",
-        "-e", f"CENTS={cents}", PROXY_IMAGE,
-    )  # fmt: skip
+        "-e", f"CENTS={cents}", PROXY_IMAGE, env=os.environ.copy(),
+    ).strip()  # fmt: skip
+
+
+def start_proxy(name: str, network: str):
     docker("network", "connect", "--alias", PROXY_HOST, network, name)
     docker("start", name)
     probe = f"import socket; socket.create_connection(('127.0.0.1', {proxy.PORT}), timeout=1)"
     deadline = monotonic() + PROXY_READY_SECONDS
-    while subprocess.run(
-        ["docker", "exec", name, "python", "-c", probe],
-        capture_output=True,
-        check=False,
-        start_new_session=True,
-    ).returncode:
-        if monotonic() > deadline:
-            message = "the model proxy did not start"
-            raise RuntimeError(message)
-        sleep(0.2)
+    while (remaining := deadline - monotonic()) > 0:
+        try:
+            docker("exec", name, "python", "-c", probe, timeout=remaining)
+        except DockerTimeout:
+            break
+        except DockerError:
+            sleep(min(0.2, remaining))
+        else:
+            return
+    message = "the model proxy did not start"
+    raise RuntimeError(message)
 
 
 def fetch_log(name: str, live: Path, *, include_stderr: bool):
@@ -480,7 +483,8 @@ def run_task(
                 token = secrets.token_urlsafe(32)
                 model_net = model_network(task)
                 docker("network", "create", "--internal", model_net)
-                start_proxy(proxy_name(task), model_net, harness.cents, token)
+                create_proxy(proxy_name(task), harness.cents, token)
+                start_proxy(proxy_name(task), model_net)
                 endpoints = list(challenge.endpoints)
                 task_file = TaskFile(
                     id=task.id,
