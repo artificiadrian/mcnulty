@@ -615,3 +615,50 @@ def test_response_bound(monkeypatch: pytest.MonkeyPatch, extra: int, capsys: pyt
     _, row = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
     assert isinstance(row, ResponseRow)
     assert row.cost == (None if extra else RESPONSE_COST)
+
+
+@pytest.mark.parametrize("reply_in_time", [True, False])
+def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pytest.CaptureFixture[str]):
+    arrived, release = Event(), Event()
+
+    class Held(FakeUpstream):
+        @override
+        def do_POST(self):
+            arrived.set()
+            release.wait(5)
+            super().do_POST()
+
+    budget = Budget(10_000_000)
+    with serve(Held) as upstream:
+        target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
+        proxy_handler = handler({ProviderName.OPENAI: target}, "run-token", budget)
+        with (
+            ProxyServer(("127.0.0.1", 0), proxy_handler) as server,
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            thread = Thread(target=server.serve_forever, args=(0.01,))
+            thread.start()
+            call = pool.submit(post, server.server_port)
+            try:
+                assert arrived.wait(5)
+                budget.stopping = True
+                assert post(server.server_port)[0] == 503
+                assert budget.requests == 1
+                server.shutdown()
+                if reply_in_time:
+                    drain = pool.submit(server.drain, 2)
+                    release.set()
+                    assert drain.result(timeout=3)
+                else:
+                    assert not server.drain(0.01)
+                    partial = capsys.readouterr().out
+                    with pytest.raises(ValueError, match="missing response"):
+                        spending(partial)
+            finally:
+                release.set()
+                server.shutdown()
+                thread.join()
+            assert call.result() == (200, RESPONSE)
+            assert server.drain(2)
+    if reply_in_time:
+        assert spending(capsys.readouterr().out) == RESPONSE_COST / 1e9

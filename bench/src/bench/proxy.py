@@ -12,6 +12,7 @@ logged to stdout as JSON when it arrives and when it is answered, with both bodi
 
 import hmac
 import os
+import signal
 import socket
 import sys
 from collections.abc import Mapping
@@ -40,6 +41,7 @@ from pydantic import (
 )
 
 PORT = 8000
+DRAIN_SECONDS = 5
 UPSTREAM_SECONDS = 600
 MAX_CLIENTS = 32
 CLIENT_SECONDS = 30
@@ -226,6 +228,7 @@ class Budget:
     unpriced: bool = False
     lock: Lock = field(default_factory=Lock)
     requests: int = 0
+    stopping: bool = False
 
     def refuse(
         self, path: str, model: JsonValue, status: int, message: str, code: RefusalCode = "bench_proxy"
@@ -240,7 +243,7 @@ class Budget:
 
     def admit(self, path: str, target: Route, model: str, request: RequestBody):
         with self.lock:
-            if not self.unpriced and self.spent < self.limit:
+            if not self.stopping and not self.unpriced and self.spent < self.limit:
                 self.requests += 1
                 row = RequestRow(
                     time=datetime.now(UTC), event=LogEvent.REQUEST, id=self.requests, path=path,
@@ -248,6 +251,8 @@ class Budget:
                 )  # fmt: skip
                 log(row)
                 return row
+        if self.stopping:
+            return self.refuse(path, model, 503, "the proxy is stopping")
         if self.unpriced:
             return self.refuse(path, model, 502, "the cost of an earlier reply is unknown")
         return self.refuse(path, model, 429, "the run's budget is spent", "insufficient_quota")
@@ -496,6 +501,10 @@ class ProxyServer(ThreadingHTTPServer):
                     self.active.pop(request, None)
                 self.changed.notify_all()
 
+    def drain(self, seconds: float):
+        with self.changed:
+            return self.changed.wait_for(lambda: not self.active, timeout=seconds)
+
     @override
     def service_actions(self):
         # A trickle of bytes can evade an idle timeout. Each socket serves one request.
@@ -515,8 +524,20 @@ def main():
         sys.exit("CENTS must be a positive integer")
     budget = Budget(int(cents) * 10_000_000)
     proxy = handler(upstreams(os.environ), token, budget)
+
+    def stop(_signal: int, _frame: object):
+        budget.stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     with ProxyServer(("", PORT), proxy) as server:
-        server.serve_forever()
+        server.timeout = 0.1
+        while not budget.stopping:
+            server.handle_request()
+            server.service_actions()
+    # Workers run independently. A missing reply stays unmatched in the final ledger.
+    if not server.drain(DRAIN_SECONDS):
+        sys.exit("proxy drain timed out")
 
 
 if __name__ == "__main__":
