@@ -9,6 +9,7 @@ from io import TextIOWrapper
 from pathlib import Path
 from threading import Barrier, Event, Thread
 from typing import override
+from urllib.parse import urlsplit
 
 import pytest
 from catalog import ProviderName
@@ -83,7 +84,8 @@ def proxy(
         # Keep each provider's base path, as the real base URLs have.
         base = {ProviderName.OPENAI: "/v1", ProviderName.GROQ: "/openai/v1"}
         upstreams = {
-            name: Upstream(f"http://127.0.0.1:{upstream}{base[name]}", f"{name}-key") for name in providers
+            name: Upstream(urlsplit(f"http://127.0.0.1:{upstream}{base[name]}"), f"{name}-key")
+            for name in providers
         }
         with serve(handler(upstreams, "run-token", budget)) as port:
             yield port
@@ -368,24 +370,54 @@ def test_invalid_or_short_request_is_refused(length: str, capsys: pytest.Capture
 def test_upstreams_take_api_base_urls():
     keys = {"OPENAI_API_KEY": "openai-key", "GROQ_API_KEY": "groq-key"}
     assert upstreams(keys) == {
-        ProviderName.OPENAI: Upstream("https://api.openai.com/v1", "openai-key"),
-        ProviderName.GROQ: Upstream("https://api.groq.com/openai/v1", "groq-key"),
+        ProviderName.OPENAI: Upstream(urlsplit("https://api.openai.com/v1"), "openai-key"),
+        ProviderName.GROQ: Upstream(urlsplit("https://api.groq.com/openai/v1"), "groq-key"),
     }
     local = {"GROQ_API_KEY": "groq-key", "GROQ_BASE_URL": "http://host.docker.internal:9000/openai/v1/"}
     assert upstreams(local) == {
-        ProviderName.GROQ: Upstream("http://host.docker.internal:9000/openai/v1", "groq-key")
+        ProviderName.GROQ: Upstream(urlsplit("http://host.docker.internal:9000/openai/v1"), "groq-key")
     }
     assert upstreams({"GROQ_BASE_URL": "https://api.groq.com"}) == {}
 
 
 @pytest.mark.parametrize(
-    "base_url", ["https://api.groq.com", "https://api.groq.com/v1", "api.groq.com/openai/v1"]
+    "base_url",
+    [
+        "https://api.groq.com",
+        "https://api.groq.com/v1",
+        "api.groq.com/openai/v1",
+        "https:///openai/v1",
+        "https://missing:/openai/v1",
+        "https://host:0/openai/v1",
+        "https://host:invalid/openai/v1",
+        "https://host:65536/openai/v1",
+        "https://user:pass@host/openai/v1",
+        "http://host/openai/v1",
+        "http://127.0.0.1.evil/openai/v1",
+        "https://host/openai/v1?q",
+        "https://host/openai/v1#x",
+        "https://[::1/openai/v1",
+        "https://h ost/openai/v1",
+        "https://host/\nopenai/v1",
+        "https://bad\\host/openai/v1",
+    ],
 )
 def test_upstreams_refuse_other_base_urls(base_url: str):
     with pytest.raises(
         ValueError, match="GROQ_BASE_URL must be an http\\(s\\) API base URL ending in /openai/v1"
     ):
         _ = upstreams({"GROQ_API_KEY": "groq-key", "GROQ_BASE_URL": base_url})
+
+
+@pytest.mark.parametrize(
+    "base", ["https://host:8443/prefix", "http://localhost", "http://[::1]", "http://127.0.0.1"]
+)
+def test_override_preserves_the_base(base: str):
+    key = "test-key"
+    url = f"{base}/v1"
+    assert upstreams({"OPENAI_API_KEY": key, "OPENAI_BASE_URL": url})[ProviderName.OPENAI] == Upstream(
+        urlsplit(url), key
+    )
 
 
 def test_harness_variables_point_every_sdk_at_the_proxy():

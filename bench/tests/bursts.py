@@ -14,6 +14,7 @@ from pathlib import Path
 from threading import Event, Thread, active_count
 from time import monotonic, sleep
 from typing import override
+from urllib.parse import urlsplit
 
 import pytest
 from catalog import ProviderName
@@ -71,7 +72,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
     peak = before = resources()
     stream = StringIO()
     with serve(Provider) as upstream, redirect_stdout(stream):
-        target = proxy.Upstream(f"http://127.0.0.1:{upstream}/v1", "test-key")
+        target = proxy.Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
         budget = proxy.Budget(100_000_000)
         handler = proxy.handler({ProviderName.OPENAI: target}, "run-token", budget)
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:

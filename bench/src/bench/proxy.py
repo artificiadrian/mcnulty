@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from threading import Lock
 from typing import Annotated, Literal, Self, override
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from catalog import PROVIDERS, Api, Pricing, ProviderName, Tokens, cost, count_tokens
 from pydantic import (
@@ -87,8 +87,8 @@ def harness_variables(base_url: str, token: str):
 
 @dataclass(frozen=True, slots=True)
 class Upstream:
-    base_url: str
-    key: str
+    base: SplitResult
+    key: str = field(repr=False)
 
 
 def upstreams(environ: Mapping[str, str]):
@@ -98,12 +98,34 @@ def upstreams(environ: Mapping[str, str]):
     for name, provider in PROVIDERS.items():
         if not (key := environ.get(provider.key_variable)):
             continue
-        base_url = (environ.get(provider.url_variable) or provider.base_url).rstrip("/")
-        parts, path = urlsplit(base_url), urlsplit(provider.base_url).path
-        if parts.scheme not in {"http", "https"} or not parts.path.endswith(path):
-            message = f"{provider.url_variable} must be an http(s) API base URL ending in {path}"
+        base_url = environ.get(provider.url_variable, provider.base_url).rstrip("/")
+        path = urlsplit(provider.base_url).path
+        message = (
+            f"{provider.url_variable} must be an http(s) API base URL ending in {path}. "
+            "Use HTTPS outside localhost, loopback and host.docker.internal."
+        )
+        try:
+            parts = urlsplit(base_url)
+            port = parts.port
+        except ValueError:
+            raise ValueError(message) from None
+        local = parts.hostname in {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
+        if (
+            not parts.hostname
+            or parts.username is not None
+            or port == 0
+            or parts.netloc.endswith(":")
+            or not base_url.isascii()
+            or not base_url.isprintable()
+            or any(c in base_url for c in " ?#\\")
+            or not parts.path.endswith(path)
+            or not (parts.scheme == "https" or (parts.scheme == "http" and local))
+        ):
             raise ValueError(message)
-        found[name] = Upstream(base_url, key)
+        if not key.isascii() or not key.isprintable():
+            message = f"invalid {provider.key_variable}"
+            raise ValueError(message)
+        found[name] = Upstream(parts, key)
     return found
 
 
@@ -309,7 +331,7 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             upstream: Upstream,
             body: bytes,
         ):
-            base = urlsplit(upstream.base_url)
+            base = upstream.base
             connection_type = HTTPSConnection if base.scheme == "https" else HTTPConnection
             connection = connection_type(base.netloc, timeout=UPSTREAM_SECONDS)
             headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json"}
