@@ -11,6 +11,7 @@ import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 from typing import ClassVar, override
 from urllib.parse import urlsplit
@@ -137,7 +138,7 @@ def mcnulty(port: int, model_ids: list[str]) -> dict[str, object]:
             "uv",
             "run",
             "--project",
-            "mcnulty",
+            str(Path(__file__).resolve().parent / "mcnulty"),
             "python",
             "-c",
             MCNULTY,

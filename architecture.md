@@ -75,6 +75,8 @@ The events and runner reviews cover distinct guarantees for the ledger, display 
 - [x] E07 Distinguish an unfinished live fragment from a malformed complete or closed record at any position. A damaged timeline cannot hide a valid sibling or invent zero usage. Document that a proxy cannot observe outputs never sent to it.
   - test_live_fragment_only_while_writing and test_damage_preserves_siblings passed for closed, live and malformed rows (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpp4n0yb06.log). bench/README.md describes what the proxy can see.
 
+- [ ] E08 Read final proxy records one physical line at a time. A Unicode separator in a string must preserve the charge. Validate every pair but retain only the missing suffix for replay.
+
 ## Batches, suites and scoring
 
 The boundaries, dashboard and runner reviews share these goals.
@@ -142,7 +144,8 @@ The Python module plan and dashboard layout give the proposed hierarchy. A move 
   - All 26 Svelte components accounted for. No schema to client or run to filter imports. Eight test files passed (~/.cache/logbook/01a28a7b-fc2d-7aa0-ba96-5dac364ef107/tmpya1qc03t.log and ~/.cache/logbook/01a28a7b-fc2d-7aa0-ba96-5dac364ef107/tmps09zgb_o.log).
 - [x] M08 Group tool, worker and standalone child in `mcnulty.interpreter`. Check kernel resource loading in the installed distribution. Preserve the existing provider and catalog boundaries and verify provider registry agreement.
   - The installed package loaded the standalone kernel and a child printed 42 (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmpgfdrdjdj.log). Registry agreement passed in test_cli.py (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmp1qlqqaf1.log).
-- [ ] M09 Check both command entry points, test discovery, mocks and cross-project imports after moves. Keep tests near the behavior they check. Avoid transitional facades and duplicate schema definitions.
+- [x] M09 Check both command entry points, test discovery, mocks and cross-project imports after moves. Keep tests near the behavior they check. Avoid transitional facades and duplicate schema definitions.
+  - Both CLI help commands passed (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpfqkc2pzo.log and tmpgrv4dvza.log). The three root test_contract.py cases initially failed from bench/ because the agent path was relative to the caller (tmpvp3g_ips.log). All three passed after resolving it from the test file (tmpfjxfeggj.log). The packages and their test directories use the new owners directly. See M01 through M08 for the import and contract checks.
 
 ## Final checks
 
@@ -155,6 +158,8 @@ The Python module plan and dashboard layout give the proposed hierarchy. A move 
   - Concurrent execution suites passed 58 and 201 tests including intentional contention (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpcpze3ur2.log and ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp26_sa83g.log).
 
 ## Decision log
+
+- Final review found the ledger splitting text on Unicode separators and retaining all completed request bodies. E08 extends E01 to cover valid JSON strings and the memory cost of replay.
 
 - The first post-move run reported 20 lock failures while other worktrees tested the same synthetic task (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpj40zeuz3.log). Keep machine-wide production locking and isolate test directories including child processes.
 
