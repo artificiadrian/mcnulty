@@ -1,4 +1,4 @@
-import type { BatchDetail, BatchSummary, RunDetail, TurnDetail } from "./lib/schema";
+import type { BatchDetail, BatchSummary, RunDetail, TurnDetail } from "./lib/api/schema";
 
 declare global {
   namespace App {

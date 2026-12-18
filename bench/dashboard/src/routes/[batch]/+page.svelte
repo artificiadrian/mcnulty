@@ -6,18 +6,18 @@
 </script>
 
 <script lang="ts">
-  import { askBatch } from "#lib/api.ts";
-  import { Clock } from "#lib/clock.svelte.ts";
-  import { batchTime } from "#lib/format.ts";
-  import { here, setView } from "#lib/here.svelte.ts";
-  import LiveRun from "#lib/parts/LiveRun.svelte";
-  import Notice from "#lib/parts/Notice.svelte";
-  import RunChart from "#lib/parts/RunChart.svelte";
-  import BatchSummary from "#lib/parts/BatchSummary.svelte";
-  import TaskFilters from "#lib/parts/TaskFilters.svelte";
-  import TaskTable from "#lib/parts/TaskTable.svelte";
-  import { poll } from "#lib/poll.svelte.ts";
-  import { arrange, countTasks, groupTasks } from "#lib/tasks.ts";
+  import { askBatch } from "#lib/api/client.ts";
+  import { Clock } from "#lib/ui/clock.svelte.ts";
+  import { batchTime } from "#lib/ui/format.ts";
+  import { here, setView } from "#lib/navigation/here.svelte.ts";
+  import LiveRun from "#lib/batch/LiveRun.svelte";
+  import Notice from "#lib/ui/Notice.svelte";
+  import RunChart from "#lib/batch/RunChart.svelte";
+  import BatchSummary from "#lib/batch/BatchSummary.svelte";
+  import TaskFilters from "#lib/batch/TaskFilters.svelte";
+  import TaskTable from "#lib/batch/TaskTable.svelte";
+  import { poll } from "#lib/api/poll.svelte.ts";
+  import { arrange, countTasks, groupTasks } from "#lib/batch/tasks.ts";
   import { afterNavigate, beforeNavigate } from "$app/navigation";
   import { untrack } from "svelte";
   import type { PageProps } from "./$types";

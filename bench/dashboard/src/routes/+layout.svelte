@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { paths, askRun, askBatch, askBatches } from "#lib/api.ts";
+  import { paths, askRun, askBatch, askBatches } from "#lib/api/client.ts";
   import "../app.css";
   import favicon from "#lib/assets/favicon.svg";
-  import { timeOfDay } from "#lib/format.ts";
-  import BatchNav from "#lib/parts/BatchNav.svelte";
-  import RunNav from "#lib/parts/RunNav.svelte";
-  import { poll } from "#lib/poll.svelte.ts";
+  import { timeOfDay } from "#lib/ui/format.ts";
+  import BatchNav from "#lib/navigation/BatchNav.svelte";
+  import RunNav from "#lib/navigation/RunNav.svelte";
+  import { poll } from "#lib/api/poll.svelte.ts";
   import { resolve } from "$app/paths";
   import { navigating, page } from "$app/state";
   import type { LayoutProps } from "./$types";

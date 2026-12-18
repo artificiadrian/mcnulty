@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Notice from "#lib/parts/Notice.svelte";
+  import Notice from "#lib/ui/Notice.svelte";
 </script>
 
 <svelte:head><title>McNulty Bench</title></svelte:head>

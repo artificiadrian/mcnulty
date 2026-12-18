@@ -1,4 +1,4 @@
-import { askBatches, paths } from "#lib/api.ts";
+import { askBatches, paths } from "#lib/api/client.ts";
 import { redirect } from "@sveltejs/kit";
 import { resolve } from "$app/paths";
 import type { PageLoad } from "./$types";

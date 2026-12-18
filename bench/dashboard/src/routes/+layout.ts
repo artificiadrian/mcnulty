@@ -1,4 +1,4 @@
-import { askBatches, paths } from "#lib/api.ts";
+import { askBatches, paths } from "#lib/api/client.ts";
 import type { LayoutLoad } from "./$types";
 
 export const ssr = false;

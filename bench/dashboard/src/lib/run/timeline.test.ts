@@ -1,0 +1,209 @@
+import { describe, expect, test } from "vitest";
+import type { Request, RunDetail, Turn } from "../api/schema";
+import {
+  binRequests,
+  coverage,
+  findOutages,
+  findProblems,
+  firstTurn,
+  foldRepeats,
+  loopLength,
+  pickRequests,
+  summarize,
+  ticks,
+  topItem,
+  turnAt,
+  turnSeconds,
+  turnSpans,
+} from "./timeline";
+
+function makeTurn(number: number, facts: Partial<Turn> = {}): Turn {
+  const asked = number * 10_000;
+  return {
+    number,
+    asked,
+    replied: asked + 4000,
+    ended: asked + 10_000,
+    usd: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    thought: "",
+    failure: "",
+    first_line: "",
+    revision: String(number),
+    output_count: 0,
+    answered: false,
+    repeats: null,
+    requests: [],
+    ...facts,
+  };
+}
+
+function makeRun(facts: Partial<RunDetail>): RunDetail {
+  return {
+    task: "s/a",
+    attempt: 1,
+    status: "pass",
+    detail: "",
+    seconds: 60,
+    usd: 0,
+    has_flag: true,
+    image: null,
+    started: 0,
+    answer_turn: null,
+    submitted: null,
+    ending: null,
+    repeated: 0,
+    longest_repeat: null,
+    turns: 0,
+    spent: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    requests: 0,
+    client_errors: 0,
+    server_errors: 0,
+    incidents: [],
+    coverage: [],
+    strip: [],
+    harness_started: null,
+    harness_ended: null,
+    exit_code: null,
+    timeline: [],
+    attempts: [],
+    ...facts,
+  };
+}
+
+describe("coverage", () => {
+  test("ends with the harness", () => {
+    expect(coverage(makeRun({ harness_ended: 45_000 }), 0)).toEqual({ start: 0, end: 45_000 });
+  });
+
+  test("of a live run stays the same until the time passes a round moment", () => {
+    const run = makeRun({ status: "running" });
+    expect(coverage(run, 61_000)).toEqual(coverage(run, 69_000));
+    expect(coverage(run, 61_000).end).toBeGreaterThanOrEqual(61_000);
+  });
+});
+
+test("ticks are round and stay inside", () => {
+  expect(ticks({ start: 7000, end: 67_000 }, 6)).toEqual([0, 10_000, 20_000, 30_000, 40_000, 50_000, 60_000]);
+});
+
+test("an open turn lasts until now", () => {
+  const open = turnSpans(makeTurn(1, { replied: null, ended: null }), 13_000);
+  expect(open.model).toEqual({ start: 10_000, end: 13_000 });
+  expect(open.code).toEqual({ start: 13_000, end: 13_000 });
+});
+
+test("a reply after the next request cannot leave a negative span", () => {
+  const turn = makeTurn(1, { replied: 25_000, ended: 20_000 });
+  expect(turnSpans(turn, 50_000).code).toEqual({ start: 25_000, end: 25_000 });
+  expect(turnSeconds(turn, 50_000)).toBe(15);
+});
+
+test("turnAt finds the turn at a moment, and the first one before any turn", () => {
+  const turns = [makeTurn(1), makeTurn(2)];
+  expect([0, 19_999, 20_000, 90_000].map((moment) => turnAt(turns, moment)?.number)).toEqual([1, 1, 2, 2]);
+});
+
+test("an outage lasts until its own service is well again", () => {
+  const change = { turn: 1, text: "x" };
+  const outages = findOutages(
+    [
+      { ...change, time: 1, service: "web", bad: true },
+      { ...change, time: 2, service: "db", bad: true },
+      { ...change, time: 3, service: "web", bad: true },
+      { ...change, time: 5, service: "web", bad: false },
+    ],
+    9,
+  );
+  expect(outages.map(({ service, start, end }) => [service, start, end])).toEqual([
+    ["web", 1, 5],
+    ["db", 2, 9],
+  ]);
+});
+
+test("binRequests keeps requests at the edges", () => {
+  const requests = [0, 50, 100, 140].map((time) => ({ time, ms: 1, status: time === 50 ? 500 : 200 }));
+  expect(binRequests([makeTurn(1, { requests })], { start: 0, end: 100 }, 2)).toEqual([
+    { requests: 1, failed: 0 },
+    { requests: 3, failed: 1 },
+  ]);
+});
+
+test("findProblems", () => {
+  const timeline = [
+    makeTurn(1),
+    makeTurn(2, { failure: "429: slow down" }),
+    makeTurn(3, { requests: [{ time: 0, status: 503, ms: 1 }] }),
+    makeTurn(4, { requests: [{ time: 0, status: 404, ms: 1 }] }),
+    makeTurn(5),
+  ];
+  const incidents = [{ time: 0, service: "web", text: "stopped", bad: true, turn: 5 }];
+  expect([...findProblems({ timeline, incidents })]).toEqual([2, 3, 5]);
+});
+
+describe("loops", () => {
+  test("a few repeated turns are not a loop", () => {
+    expect([null, { first: 3, last: 6 }, { first: 3, last: 7 }].map(loopLength)).toEqual([0, 0, 5]);
+  });
+
+  test("a run opens at its flag, before its loop, or at its newest turn", () => {
+    const run = {
+      status: "fail",
+      turns: 30,
+      longest_repeat: { first: 10, last: 25 },
+      answer_turn: null,
+    } as const;
+    expect(firstTurn(run)).toBe(9);
+    expect(firstTurn({ ...run, status: "pass" })).toBe(30);
+    expect(firstTurn({ ...run, status: "pass", answer_turn: 12 })).toBe(12);
+    expect(firstTurn({ ...run, status: "running" })).toBe(30);
+    expect(firstTurn({ ...run, longest_repeat: null })).toBe(30);
+  });
+
+  test("foldRepeats folds only long stretches", () => {
+    const repeats = [null, 1, 1, null, 1, 1, 1, 1, 1, null];
+    const rows = repeats.map((first, index) => ({ turn: makeTurn(index + 1, { repeats: first }) }));
+    expect(foldRepeats(rows).map(({ key, loop, rows }) => [key, loop, rows.length])).toEqual([
+      [1, false, 1],
+      [2, false, 2],
+      [4, false, 1],
+      [5, true, 5],
+      [10, false, 1],
+    ]);
+  });
+});
+
+test("topItem finds the item at the top edge", () => {
+  const items = [10, 30, 60].map((bottom, index) => ({ turn: index + 1, bottom }));
+  expect([5, 10, 45, 99].map((edge) => topItem(items, edge)?.turn)).toEqual([1, 2, 3, 3]);
+  expect(topItem([], 0)).toBeUndefined();
+});
+
+test("turnSeconds counts an open turn until now", () => {
+  const turn = { asked: 1000, replied: 3000, ended: null };
+  expect([turnSeconds(turn, 5000), turnSeconds({ ...turn, ended: 4000 }, 9000)]).toEqual([4, 3]);
+});
+
+test("summarize prefers a failure, then words, then code", () => {
+  const turn = makeTurn(1, { failure: "f", thought: "\n**Look around**\n\nmore", first_line: "ls" });
+  expect(summarize(turn)).toEqual({ kind: "failure", text: "f" });
+  expect(summarize({ ...turn, failure: "" })).toEqual({ kind: "words", text: "Look around" });
+  expect(summarize({ ...turn, failure: "", thought: "" })).toEqual({ kind: "code", text: "ls" });
+  expect(summarize(makeTurn(1, { replied: null })).text).toBe("Waiting for the model");
+});
+
+test("pickRequests keeps each request's place in the turn", () => {
+  const requests = [200, 404, 200, 500].map((status): Request => ({
+    time: 0,
+    sent: { method: "GET", host: "shop", url: "/", bytes: 0 },
+    status,
+    ms: 1,
+    type: "",
+    received_bytes: 0,
+  }));
+  expect(pickRequests(requests, true, 1)).toMatchObject({ shown: [{ index: 1 }], total: 2 });
+  expect(pickRequests(requests, false, 9).shown.map((request) => request.index)).toEqual([0, 1, 2, 3]);
+});
