@@ -76,7 +76,8 @@ def test_offline_lifecycle(
             assert network == edge_network(PRODUCT)
             assert any(arg.startswith("OPENAI_API_KEY=") for arg in args)
             assert args[args.index("--runtime") + 1] == "runsc"
-            assert list(args[-3:]) == ["fixture", "--timeout", "5"]
+            # Use the ID from inspect even if a concurrent build moves the tag before create.
+            assert list(args[-3:]) == ["sha256:fixture", "--timeout", "5"]
         if args[1:3] == ("network", "create"):
             assert list(args[3:]) in (
                 ["--internal", edge_network(PRODUCT)],

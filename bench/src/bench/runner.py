@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
@@ -411,6 +411,7 @@ def run_task(
                 else:
                     challenge = create_edge(task)
                 image = docker("image", "inspect", "--format", "{{.Id}}", harness.image).strip()
+                harness = replace(harness, image=image)
                 token = secrets.token_urlsafe(32)
                 model_net = model_network(task)
                 docker("network", "create", "--internal", model_net)
