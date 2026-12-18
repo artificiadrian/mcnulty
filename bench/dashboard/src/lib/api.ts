@@ -22,7 +22,10 @@ export const paths = {
   run: ({ batch, task, attempt }: RunName) =>
     `${root}/${encodeURIComponent(batch)}/runs/${task.split("/").map(encodeURIComponent).join("/")}/${attempt}`,
   turn: (run: RunName, turn: number) => `${paths.run(run)}/turns/${turn}`,
-  request: (turn: string, index: number) => `${turn}/requests/${index}`,
+  detail: (turn: string, revision: string, index?: number) => {
+    const path = index === undefined ? turn : `${turn}/requests/${index}`;
+    return `${path}?${new URLSearchParams({ revision })}`;
+  },
 };
 
 const remembered = 50;

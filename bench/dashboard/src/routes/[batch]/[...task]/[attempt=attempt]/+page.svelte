@@ -32,6 +32,10 @@
   );
 
   const turns = $derived(run.timeline);
+  function measured(value: number, format = count) {
+    if (run.started === null && !value) return "Unknown";
+    return format(value);
+  }
   const start = $derived(run.started ?? turns[0]?.asked ?? 0);
   /** A run that runs or waits to run follows its newest turn until the reader scrolls away. */
   const following = $derived(live || run.status === "waiting" ? here.view.turn === null : null);
@@ -138,15 +142,15 @@
       <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
         <Fact label="Time"><Value text={duration(elapsed)} /></Fact>
         <Fact label="Cost"><Value text={money(run.usd, run.spent)} /></Fact>
-        <Fact label="Turns">{count(run.turns)}</Fact>
-        <Fact label="Tokens in"><Value text={compact(run.input_tokens)} /></Fact>
-        <Fact label="Tokens out"><Value text={compact(run.output_tokens)} /></Fact>
+        <Fact label="Turns">{measured(run.turns)}</Fact>
+        <Fact label="Tokens in"><Value text={measured(run.input_tokens, compact)} /></Fact>
+        <Fact label="Tokens out"><Value text={measured(run.output_tokens, compact)} /></Fact>
       </dl>
       <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 border-l border-line py-3 pl-6">
-        <Fact label="Requests">{count(run.requests)}</Fact>
-        <Fact label="4xx">{count(run.client_errors)}</Fact>
+        <Fact label="Requests">{measured(run.requests)}</Fact>
+        <Fact label="4xx">{measured(run.client_errors)}</Fact>
         <Fact label="5xx">
-          <span class={run.server_errors ? "text-trouble" : ""}>{count(run.server_errors)}</span>
+          <span class={run.server_errors ? "text-trouble" : ""}>{measured(run.server_errors)}</span>
         </Fact>
         {#if down}
           <Fact label="Target down"><TargetDown times={down} /></Fact>
@@ -155,6 +159,11 @@
     </div>
   </section>
 
+  {#if run.coverage.length}
+    <p role="status" class="border-b border-line px-6 py-2 text-xs text-trouble">
+      {run.coverage.join(" · ")}
+    </p>
+  {/if}
   {#if turns.length}
     <section aria-label="Timeline" class="shrink-0 border-b border-line bg-panel px-6 py-2">
       <RunTimeline {run} now={clock.now} selected={current} onselect={jump} />
@@ -198,7 +207,7 @@
   {:else if run.status === "waiting"}
     <Notice title="Waiting for earlier runs" />
   {:else if run.started === null}
-    <Notice title="No timeline">The run did not start, or an older Bench ran it.</Notice>
+    <Notice title="No timeline" />
   {:else}
     <Notice title="Ended before the first turn" />
   {/if}

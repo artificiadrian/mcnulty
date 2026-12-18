@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import fixture from "./api.fixture.json";
-import { askBatches, askRun, paths } from "./api";
+import { askBatches, askRun, askRequest, paths } from "./api";
 
 vi.mock("$app/paths", () => ({ resolve: (path: string) => "/" + path }));
 
@@ -35,4 +35,23 @@ test("missing resources discard old answers and recover independently", async ()
   await expect(askRun(send(null, 503), "removed")).rejects.toMatchObject({ status: 503 });
   await expect(askRun(send({}), "invalid")).rejects.toMatchObject({ status: 500 });
   await expect(askRun(send(fixture.runDetail), "removed")).resolves.toMatchObject({ attempt: 1 });
+});
+
+test("variant IDs and comparison names survive URL encoding", () => {
+  expect(paths.batch("b", "before & after")).toBe("/api/batches/b?against=before+%26+after");
+  expect(paths.batch("b", null)).toBe("/api/batches/b");
+  const turn = paths.turn({ batch: "b", task: "x/y/a b", attempt: 2 }, 3);
+  expect(turn).toBe("/api/batches/b/runs/x/y/a%20b/2/turns/3");
+  expect(paths.detail(turn, "new")).toBe(turn + "?revision=new");
+});
+
+test("body indexes belong to one revision and conflicts cannot reuse old data", async () => {
+  const turn = paths.turn({ batch: "b", task: "s/t", attempt: 1 }, 1);
+  const old = paths.detail(turn, "old", 0);
+  expect(old).toBe(turn + "/requests/0?revision=old");
+  await askRequest(send(fixture.requestBodies), old);
+  await expect(askRequest(send(null, 503), paths.detail(turn, "new", 0))).rejects.toMatchObject({
+    status: 503,
+  });
+  await expect(askRequest(send(null, 409), old)).rejects.toMatchObject({ status: 409 });
 });

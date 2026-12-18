@@ -35,6 +35,7 @@ function makeRun(task: string, attempt: number, status: Status, facts: Partial<R
     client_errors: 0,
     server_errors: 0,
     incidents: [],
+    coverage: [],
     strip: [],
     ...facts,
   };

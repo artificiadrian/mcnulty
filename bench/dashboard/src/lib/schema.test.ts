@@ -38,3 +38,19 @@ test("a step preserves missing, empty and unpaired outputs", () => {
   expect(turnDetail.parse(turn)).toEqual(turn);
   expect(turnDetail.safeParse({ ...turn, steps: [{ call: null, output: null }] }).success).toBe(false);
 });
+
+test("a request preview cannot expose an internal field or a body", () => {
+  const detail = fixture.turnDetail[0];
+  const preview = detail?.requests[0];
+  for (const extra of [{ internal: 1 }, { received: "text" }, { sent: { ...preview?.sent, body: "text" } }]) {
+    expect(turnDetail.safeParse({ ...detail, requests: [{ ...preview, ...extra }] }).success).toBe(false);
+  }
+  expect(requestBodies.safeParse({ ...fixture.requestBodies, internal: 1 }).success).toBe(false);
+});
+
+test("a timeline row must identify its detail revision", () => {
+  const row = fixture.runDetail.timeline[0];
+  expect(
+    runDetail.safeParse({ ...fixture.runDetail, timeline: [{ ...row, revision: undefined }] }).success,
+  ).toBe(false);
+});

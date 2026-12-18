@@ -64,6 +64,7 @@ export type StripPart = z.infer<typeof stripPart>;
 
 const runFacts = z.strictObject({
   started: time.nullable(),
+  coverage: z.array(z.string()),
   answer_turn: count.nullable(),
   /** Null while the run goes on, after a cancellation, and without a timeline. */
   ending: ending.nullable(),
@@ -156,6 +157,7 @@ const turnFacts = z.strictObject({
 const turn = z
   .strictObject({
     facts: turnFacts,
+    revision: z.string().min(1),
     first_line: z.string(),
     output_count: count,
     answered: z.boolean(),

@@ -41,6 +41,7 @@
         "facts": {
           "answer_turn": 1,
           "client_errors": 0,
+          "coverage": [],
           "ending": "reply",
           "incidents": [
             {
@@ -89,6 +90,7 @@
         "facts": {
           "answer_turn": null,
           "client_errors": 0,
+          "coverage": [],
           "ending": null,
           "incidents": [],
           "input_tokens": 0,
@@ -200,6 +202,7 @@
       "facts": {
         "answer_turn": 1,
         "client_errors": 0,
+        "coverage": [],
         "ending": "reply",
         "incidents": [
           {
@@ -257,6 +260,7 @@
           "thought": "",
           "usd": 0.5
         },
+        "revision": "turn-one",
         "first_line": "print(1)",
         "output_count": 1,
         "requests": [
@@ -286,6 +290,7 @@
           "thought": "",
           "usd": 0.5
         },
+        "revision": "turn-two",
         "first_line": "",
         "output_count": 0,
         "requests": [

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { isHttpError } from "@sveltejs/kit";
-  import { askTurn } from "../api";
+  import { askTurn, paths } from "../api";
   import { clock, compact, duration, money } from "../format";
   import type { Turn, TurnDetail } from "../schema";
   import { seconds, turnSpans } from "../timeline";
@@ -33,8 +33,8 @@
   } = $props();
 
   let near = $state(false);
-  let result = $state.raw<TurnDetail | string | null>(null);
-  const detail = $derived(typeof result === "string" ? null : result);
+  let result = $state.raw<{ data: TurnDetail; revision: string } | string | null>(null);
+  const detail = $derived(typeof result === "string" ? null : result?.data);
   let retry = $state(0);
 
   function watch(element: HTMLElement) {
@@ -50,19 +50,18 @@
     return () => observer.disconnect();
   }
 
-  // An earlier turn can receive a reply or tool output after the next turn starts.
-  const { replied, ended, first_line: firstLine, answered, output_count: outputs } = $derived(turn);
-  const requestCount = $derived(turn.requests.length);
+  const revision = $derived(turn.revision);
   $effect(() => {
     if (!near) return;
-    void [retry, replied, ended, firstLine, answered, outputs, requestCount];
+    void retry;
+    const requested = revision;
     let gone = false;
-    askTurn(fetch, address).then(
+    askTurn(fetch, paths.detail(address, requested)).then(
       (data) => {
-        if (!gone) result = data;
+        if (!gone) result = { data, revision: requested };
       },
       (error: unknown) => {
-        if (!gone && !detail) result = isHttpError(error, 404) ? "Turn not found" : "Turn unavailable";
+        if (!gone) result = isHttpError(error, 404) ? "Turn not found" : "Turn unavailable";
       },
     );
     return () => {
@@ -84,11 +83,11 @@
       .filter(Boolean)
       .map((text) => ({ title: /^\*\*(.+)\*\*$/.exec(text)?.[1], text })),
   );
-  const pending = $derived(result === null && (firstLine !== "" || answered));
+  const pending = $derived(result === null && (turn.first_line !== "" || turn.answered));
   const empty = $derived(
-    detail !== null &&
+    detail &&
       !turn.thought &&
-      !detail.answer &&
+      !turn.answered &&
       !turn.failure &&
       !detail.steps.length &&
       !detail.requests.length,
@@ -168,14 +167,16 @@
         </div>
       </section>
     {/each}
-    {#if detail?.answer}<TextBlock label="Final reply" text={detail.answer} strong />{/if}
-    {#if detail?.requests.length}<RequestList requests={detail.requests} start={turn.asked} {address} />{/if}
+    {#if detail && turn.answered}<TextBlock label="Final reply" text={detail.answer} strong />{/if}
+    {#if detail?.requests.length && typeof result !== "string" && result?.revision === revision}
+      {#key revision}<RequestList requests={detail.requests} start={turn.asked} {address} {revision} />{/key}
+    {/if}
     {#if typeof result === "string"}
       <p class="text-dim">
         {result}
         <button type="button" class="ml-2 text-text underline" onclick={() => retry++}>Retry</button>
       </p>
-    {:else if open && replied === null && !turn.failure}
+    {:else if open && turn.replied === null && !turn.failure}
       <p class="text-dim">Waiting for the model, {duration(seconds(spans.model))}</p>
     {:else if empty}
       <p class="text-dim">Nothing recorded</p>

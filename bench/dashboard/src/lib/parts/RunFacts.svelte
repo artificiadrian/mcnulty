@@ -25,6 +25,7 @@
 {#if run.detail && run.status !== "pass" && (!run.has_flag || run.status === "error")}
   <p>{cause(run.detail)}</p>
 {/if}
+{#if run.coverage.length}<p class="text-trouble">{run.coverage.join(" · ")}</p>{/if}
 {#if run.turns}
   {#if run.answer_turn !== null}
     <p class="flex items-center gap-2">

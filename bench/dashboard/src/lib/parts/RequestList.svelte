@@ -6,7 +6,12 @@
   import LongText from "./LongText.svelte";
 
   /** A turn's web requests. `address` is the turn's, below which each request's bodies load when opened. */
-  let { requests, start, address }: { requests: Request[]; start: number; address: string } = $props();
+  let {
+    requests,
+    start,
+    address,
+    revision,
+  }: { requests: Request[]; start: number; address: string; revision: string } = $props();
 
   const portion = 100;
   /** Rows shown before the reader asks for all, so one turn's scan does not bury the next turn. */
@@ -39,7 +44,7 @@
     const index = open;
     if (index === null || bodies?.index === index) return;
     let gone = false;
-    askRequest(fetch, paths.request(address, index)).then(
+    askRequest(fetch, paths.detail(address, revision, index)).then(
       (data) => {
         if (!gone) bodies = { index, ...data };
       },
@@ -129,6 +134,7 @@
   <header class="flex h-7 items-center gap-2 text-xs">
     <h3 class="font-medium text-ink">Requests</h3>
     <span class="text-dim">{count(requests.length)}</span>
+    <span class="text-faint" title="Assigned to turns by time">Approximate turn</span>
     {#each classes as [name, times] (name)}
       <span class="ml-2 text-faint">{name}</span>
       <span class={name === "5xx" ? "text-trouble" : "text-text"}>{count(times)}</span>
