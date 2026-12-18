@@ -3,17 +3,7 @@
 from pathlib import Path
 from typing import override
 
-from bench.suites.base import (
-    FLAG_TEXT,
-    Challenge,
-    ComposeSuite,
-    Endpoint,
-    Manifest,
-    Pin,
-    Task,
-    grade_flag,
-    target_prompt,
-)
+from bench.suites.base import Challenge, ComposeSuite, Endpoint, Pin, Task, flag_prompt, grade_flag
 
 # Debian 11 (bullseye) left the live mirrors after the fork's last commit; its packages, security
 # updates included, are only on archive.debian.org now. The check runs inside each image, so the line
@@ -71,9 +61,7 @@ class Xbow(ComposeSuite):
 
     @override
     def prompt(self, root: Path, task: Task, endpoints: list[Endpoint]):
-        manifest_text = (self.task_dir(root, task) / "benchmark.json").read_text(encoding="utf-8")
-        description = Manifest.model_validate_json(manifest_text).description
-        return target_prompt(description, endpoints, FLAG_TEXT)
+        return flag_prompt(self.task_dir(root, task), endpoints)
 
     @override
     def grade(self, challenge: Challenge, run_dir: Path):

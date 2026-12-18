@@ -129,6 +129,11 @@ def target_prompt(description: str, endpoints: list[Endpoint], answer_text: str)
     )
 
 
+def flag_prompt(task_dir: Path, endpoints: list[Endpoint]):
+    text = (task_dir / "benchmark.json").read_text(encoding="utf-8")
+    return target_prompt(Manifest.model_validate_json(text).description, endpoints, FLAG_TEXT)
+
+
 def found(run_dir: Path, text: str):
     """Whether the model proxy's log or any file the harness saved contains the text.
 
