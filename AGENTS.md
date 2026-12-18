@@ -2,6 +2,12 @@
 
 `mcnulty/` is a security agent shipped as a Docker image. `bench/` runs agent images on public CTF suites and scores them. Before changing either, read its `README.md` and `docs/spec.md`. Before changing `bench/dashboard/`, also read `bench/dashboard/AGENTS.md`.
 
+## Parse at boundaries
+
+**Parse and validate external data once where it enters the program.** Pass typed records through the rest of the code so callers never have to guess the shape of the data.
+
+For Python records with known fields, use Pydantic models and access fields by name (`row.cost`). Keep raw payloads only where they need to be forwarded or preserved.
+
 ## When complexity is worth it
 
 Declare facts in code and never infer them from data, because guessing a format from which fields are present breaks silently when a provider changes its payloads.
