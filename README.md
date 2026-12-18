@@ -48,9 +48,9 @@ Bench gives the agent no internet, only the task's own network and a model proxy
 
 ## Checks
 
-Each project has its own tests, which use simulated model responses. Two tests check both projects together without paying for inference: `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, and `test_prices.py` fails when McNulty's prices differ from the proxy's.
+Each project has its own tests, which use simulated model responses. Two tests check both projects together without paying for inference: `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, and `test_contract.py` runs McNulty's clients for every model through Bench's proxy without Docker, so both sides agree on addresses, APIs, usage and cost.
 
 ```sh
 docker build -t mcnulty:local mcnulty
-uv run --project bench pytest test_integration.py test_prices.py
+uv run --project bench pytest test_integration.py test_contract.py
 ```

@@ -13,7 +13,6 @@ from bench.proxy import (
     Api,
     Budget,
     ProviderName,
-    Terms,
     Upstream,
     cost,
     count_tokens,
@@ -231,19 +230,6 @@ def test_chat_usage_without_cache_counts():
     usage = {"prompt_tokens": 300_000, "prompt_tokens_details": None, "completion_tokens": 10}
     gpt_oss = PROVIDERS[ProviderName.GROQ].models["openai/gpt-oss-120b"]
     assert cost(gpt_oss, count_tokens(Api.CHAT, usage)) == 300_000 * 150 + 10 * 600
-
-
-def test_prices():
-    """McNulty has its own copy of these prices. Keep both equal."""
-    prices = {
-        f"{name}/{model}": terms
-        for name, provider in PROVIDERS.items()
-        for model, terms in provider.models.items()
-    }
-    assert prices == {
-        "openai/gpt-6-luna": Terms((100, 10, 125, 500), long_context=272_000),
-        "groq/openai/gpt-oss-120b": Terms((150, 75, 150, 600)),
-    }
 
 
 def test_harness_variables_point_every_sdk_at_the_proxy():
