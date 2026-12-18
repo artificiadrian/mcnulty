@@ -1,7 +1,7 @@
 import { cause, splitTask } from "./format";
 import type { BatchDetail, Ending, Run, Status, TaskScore } from "./schema";
 import { endings } from "./status";
-import { loopLength } from "./timeline";
+import { loopLength, outages } from "./timeline";
 
 export interface Task extends TaskScore {
   id: string;
@@ -24,10 +24,6 @@ const ended = new Set<Status>(["pass", "fail", "error", "ungraded"]);
 function mean(values: (number | null)[]) {
   if (!values.length || !values.every((value) => value !== null)) return null;
   return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
-export function outages(run: Run) {
-  return run.incidents.filter((incident) => incident.bad).length;
 }
 
 /** How a run that failed or had an error ended, or that a solved run kept the flag to itself. */

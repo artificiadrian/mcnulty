@@ -14,8 +14,7 @@
   import Value from "#lib/parts/Value.svelte";
   import { poll } from "#lib/poll.svelte.ts";
   import { endings, statuses } from "#lib/status.ts";
-  import { outages } from "#lib/tasks.ts";
-  import { firstTurn, loopLength } from "#lib/timeline.ts";
+  import { firstTurn, loopLength, outages } from "#lib/timeline.ts";
   import type { Show } from "#lib/view.ts";
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";

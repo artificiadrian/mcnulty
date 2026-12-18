@@ -2,8 +2,7 @@
   import { cause, count, duration, money, plural, sentence, splitTask } from "../format";
   import type { Run } from "../schema";
   import { endings, statuses } from "../status";
-  import { outages } from "../tasks";
-  import { loopLength } from "../timeline";
+  import { loopLength, outages } from "../timeline";
   import AnswerMark from "./AnswerMark.svelte";
   import StatusMark from "./StatusMark.svelte";
   import Value from "./Value.svelte";

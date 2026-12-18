@@ -84,6 +84,10 @@ export function findOutages(incidents: Incident[], end: number) {
   return outages;
 }
 
+export function outages(run: Run) {
+  return findOutages(run.incidents, run.incidents.at(-1)?.time ?? 0).length;
+}
+
 export function isServerError(status: number) {
   return status >= 500;
 }

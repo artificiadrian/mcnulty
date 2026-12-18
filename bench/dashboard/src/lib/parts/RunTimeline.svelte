@@ -149,7 +149,7 @@
       <path d={requests.failed} class="fill-trouble" />
       <path d="M0 {lanes.requests + row - 1.5}H{width}" class="stroke-edge" />
       <path d="M0 {lanes.target + row / 2}H{width}" class="stroke-line" stroke-width="2" />
-      {#each outages as outage (`${outage.service} ${outage.start}`)}
+      {#each outages as outage, index (index)}
         <rect
           x={at(outage.start)}
           y={lanes.target + 2}
@@ -202,7 +202,7 @@
       <dd class="text-right">{hovered.requests.length}</dd>
     </dl>
     {#if errors}<p class="text-trouble">5xx {count(errors)}</p>{/if}
-    {#each outages.filter((outage) => turnAt(turns, outage.start)?.number === hovered.number) as outage (outage.start)}
+    {#each outages.filter((outage) => turnAt(turns, outage.start)?.number === hovered.number) as outage, index (index)}
       <p class="text-trouble">{outage.service} {outage.texts.join(", ")}</p>
     {/each}
   </Tip>

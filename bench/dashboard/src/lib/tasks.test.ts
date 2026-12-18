@@ -247,3 +247,13 @@ test("the strip counts attempts across suites and omits empty statuses", () => {
     { status: "waiting", start: 8, size: 1 },
   ]);
 });
+
+test("repeated bad events count once until their service recovers", () => {
+  const incidents = [down, { ...down, time: 1 }, { ...down, time: 2, bad: false }, { ...down, time: 3 }];
+  const [task] = groupTasks({
+    runs: [makeRun("s/a", 1, "fail", { incidents })],
+    tasks: { "s/a": { rate: 0, before: null, change: null } },
+  });
+  expect(task?.outages).toBe(2);
+  expect(task?.runs[0]?.incidents).toHaveLength(4);
+});
