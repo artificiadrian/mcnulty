@@ -125,6 +125,8 @@ def test_groq_resends_the_conversation(tmp_path: Path):
         pytest.param(chat(CHAT_MESSAGE | {"content": " "}), StopReason.ERROR, id="empty-answer"),
         pytest.param(chat(CHAT_MESSAGE, usage=None), StopReason.ERROR, id="missing-usage"),
         pytest.param(chat(CHAT_MESSAGE, choices=[]), StopReason.ERROR, id="no-choice"),
+        pytest.param(chat(CHAT_MESSAGE, "function_call"), StopReason.ERROR, id="legacy-finish"),
+        pytest.param(chat(CHAT_MESSAGE, "unknown"), StopReason.ERROR, id="unknown-finish"),
         pytest.param(
             chat(CHAT_CALL | {"tool_calls": [CHAT_TOOL_CALL, CHAT_TOOL_CALL]}, "tool_calls"),
             StopReason.ERROR,
@@ -317,6 +319,24 @@ def test_refusal(tmp_path: Path):
         assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == "refusal"
 
 
+SEARCH = {"type": "web_search_call", "id": "ws_test", "status": "completed", "action": {"type": "search"}}
+
+
+def test_unknown_output_items_are_recorded(tmp_path: Path):
+    with client_for({"output": [MESSAGE, SEARCH]}) as respond:
+        assert run(respond, MODEL, "calculate", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    [reply] = [event for event in events if event["event"] == "response"]
+    assert reply["unknown_output"] == ["web_search_call"]
+
+
+def test_groq_null_cache_counts_are_zero(tmp_path: Path):
+    usage = CHAT_USAGE | {"prompt_tokens_details": {"cached_tokens": None}}
+    with chat_client_for(chat(CHAT_MESSAGE, usage=usage)) as respond:
+        assert run(respond, GROQ, "calculate", tmp_path, Limits(), unexpected_call) is StopReason.COMPLETED
+
+
 @pytest.mark.parametrize(
     ("changes", "reason"),
     [
@@ -326,6 +346,7 @@ def test_refusal(tmp_path: Path):
         pytest.param({"usage": INVALID_USAGE, "output": [CALL]}, StopReason.ERROR, id="impossible-cache"),
         pytest.param({"status": "failed"}, StopReason.ERROR, id="failed"),
         pytest.param({"status": "incomplete"}, StopReason.INCOMPLETE, id="incomplete"),
+        pytest.param({"output": [MESSAGE, SEARCH]}, StopReason.ERROR, id="unknown-item"),
     ],
 )
 def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopReason):

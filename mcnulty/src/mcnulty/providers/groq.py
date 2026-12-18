@@ -118,7 +118,8 @@ def usage_of(completion: ChatCompletion):
     try:
         return Usage(
             input_tokens=usage.prompt_tokens,
-            cached_tokens=prompt.cached_tokens if prompt else 0,
+            # Missing or null cache counts mean zero, as in Bench's proxy. The SDK does not validate them.
+            cached_tokens=(prompt.cached_tokens or 0) if prompt else 0,
             # Groq does not report cache writes.
             cache_write_tokens=0,
             output_tokens=usage.completion_tokens,
@@ -146,15 +147,17 @@ def send(client: Groq, request: Request):
     )
     usage = usage_of(completion)
     output = tuple(outputs(completion))
+    # The SDK does not validate replies, and its type lacks content_filter.
     finish: list[str] = [choice.finish_reason for choice in completion.choices]
-    if finish == ["length"]:
-        result = Failure.INCOMPLETE
-    elif finish == ["content_filter"]:
-        result = Failure.REFUSAL
-    elif len(finish) != 1 or usage is None:
-        result = Failure.ERROR
-    else:
-        result = decide(output)
+    match finish:
+        case ["length"]:
+            result = Failure.INCOMPLETE
+        case ["content_filter"]:
+            result = Failure.REFUSAL
+        case ["stop" | "tool_calls"] if usage is not None:
+            result = decide(output)
+        case _:
+            result = Failure.ERROR
     return Reply(
         id=completion.id,
         model=completion.model,

@@ -12,8 +12,10 @@ import traceback
 from threading import Lock, Thread
 from types import FrameType
 
-HEADER_BYTES = 3  # Exit status followed by the two-byte output length.
+LENGTH_BYTES = 2
+HEADER_BYTES = 1 + LENGTH_BYTES  # Exit status followed by the output length.
 OUTPUT_BYTES = 32 * 1024
+"""Up to one byte more is sent, to show truncation, so OUTPUT_BYTES + 1 must fit in LENGTH_BYTES."""
 LINGER_SECONDS = 1
 
 
@@ -81,7 +83,7 @@ def capture(code: str, namespace: dict[str, object], seconds: int):
         with lock:
             returned = True
             result = bytes(output)
-    return bytes([status]) + len(result).to_bytes(2) + result
+    return bytes([status]) + len(result).to_bytes(LENGTH_BYTES) + result
 
 
 def main():

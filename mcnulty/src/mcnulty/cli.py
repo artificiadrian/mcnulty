@@ -12,7 +12,7 @@ from mcnulty.providers import Model, model_ids
 from mcnulty.worker import session
 
 
-class Arguments(BaseModel, frozen=True):
+class Arguments(BaseModel, frozen=True, extra="forbid"):
     task: str | None
     """The task text, `-` for stdin, or None to read `prompt`."""
     prompt: Path

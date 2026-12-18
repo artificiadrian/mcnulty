@@ -1,13 +1,23 @@
 """OpenAI Responses API. The server stores the conversation, so each request sends only new inputs plus
 `previous_response_id`."""
 
-from collections.abc import Generator, Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from functools import partial
 from typing import Literal, TypeIs, get_args
 
 from openai import BadRequestError, OpenAI, RateLimitError
-from openai.types.responses import EasyInputMessageParam, FunctionToolParam, Response, ResponseInputItemParam
+from openai.types.responses import (
+    EasyInputMessageParam,
+    FunctionToolParam,
+    Response,
+    ResponseFunctionToolCall,
+    ResponseInputItemParam,
+    ResponseOutputMessage,
+    ResponseOutputRefusal,
+    ResponseOutputText,
+    ResponseReasoningItem,
+)
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
 from pydantic import NonNegativeInt, ValidationError
 
@@ -56,6 +66,8 @@ class Usage(model.Usage, frozen=True):
 class Reply(model.Reply, frozen=True):
     status: str | None
     service_tier: str | None
+    unknown_output: tuple[str, ...] = ()
+    """Types of output items McNulty does not read. Any makes the turn an error."""
 
 
 def item_param(item: Input) -> ResponseInputItemParam:
@@ -68,17 +80,28 @@ def item_param(item: Input) -> ResponseInputItemParam:
             )
 
 
-def outputs(response: Response) -> Iterator[Output]:
+def outputs(response: Response):
+    """The items McNulty reads, and the types of any others."""
+    found: list[Output] = []
+    unknown: list[str] = []
     for item in response.output:
-        if item.type == "reasoning":
-            # Raw reasoning stays private; only the summary is returned.
-            if text := "\n\n".join(part.text for part in item.summary):
-                yield Reasoning(text=text)
-        elif item.type == "function_call":
-            yield FunctionCall(call_id=item.call_id, name=item.name, arguments=item.arguments)
-        elif item.type == "message":
-            for part in item.content:
-                yield OutputText(text=part.text) if part.type == "output_text" else Refusal(text=part.refusal)
+        match item:
+            case ResponseReasoningItem():
+                # Raw reasoning stays private; only the summary is returned.
+                if text := "\n\n".join(part.text for part in item.summary):
+                    found.append(Reasoning(text=text))
+            case ResponseFunctionToolCall():
+                found.append(FunctionCall(call_id=item.call_id, name=item.name, arguments=item.arguments))
+            case ResponseOutputMessage():
+                for part in item.content:
+                    match part:
+                        case ResponseOutputText():
+                            found.append(OutputText(text=part.text))
+                        case ResponseOutputRefusal():
+                            found.append(Refusal(text=part.refusal))
+            case _:
+                unknown.append(item.type)
+    return tuple(found), tuple(unknown)
 
 
 def usage_of(response: Response):
@@ -115,10 +138,10 @@ def send(client: OpenAI, request: Request):
         service_tier="default",
     )
     usage = usage_of(response)
-    output = tuple(outputs(response))
+    output, unknown = outputs(response)
     if response.status == "incomplete":
         result = Failure.INCOMPLETE
-    elif response.status != "completed" or usage is None:
+    elif response.status != "completed" or usage is None or unknown:
         result = Failure.ERROR
     else:
         result = decide(output)
@@ -130,6 +153,7 @@ def send(client: OpenAI, request: Request):
         result=result,
         status=response.status,
         service_tier=response.service_tier,
+        unknown_output=unknown,
     )
 
 

@@ -26,7 +26,7 @@ from mcnulty.worker import Execution, Script, SessionError
 type Worker = Callable[[Script], Execution]
 
 
-class Limits(BaseModel, frozen=True, strict=True):
+class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
     turns: PositiveInt = 200
     minutes: PositiveInt | None = None
     """Checked between turns. Each call's timeout is also cut to the time left."""

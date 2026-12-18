@@ -26,7 +26,7 @@ KERNEL = files("mcnulty").joinpath("kernel.py").read_text(encoding="utf-8")
 
 class Script(BaseModel, frozen=True, extra="forbid", strict=True):
     code: str
-    # Required but nullable, the form strict tool schemas use for an optional value.
+    # Required but nullable, the form strict tool schemas use for an optional value. Tested.
     timeout: int | None = Field(
         description=f"Seconds before the call is stopped; null means {CALL_SECONDS}. Estimate how long the "
         + "code will run and set the timeout well above that for long work such as scans, brute force or "
