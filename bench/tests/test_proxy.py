@@ -105,6 +105,7 @@ def post(
         headers = {"Authorization": f"Bearer {auth}", "Content-Type": "application/json"}
         connection.request("POST", path, data, headers)
         response = connection.getresponse()
+        assert response.getheader("Content-Type") == "application/json"
         reply = json.loads(response.read())
         if response.status >= 400:
             assert response.getheader("x-should-retry") == (None if retry else "false")
@@ -260,15 +261,18 @@ def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
 
 def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        assert post(port, disconnect=True, retry=True)[0] == 502
-        assert post(port)[0] == 200
+        assert post(port, disconnect=True)[0] == 502
+        assert post(port)[0] == 502
     log = capsys.readouterr().out
     first, failure, *_ = [ROW.validate_json(line) for line in log.splitlines()]
     assert isinstance(first, RequestRow)
     assert isinstance(failure, ResponseRow)
     assert failure.id == first.id
     assert failure.status == 502
-    assert spending(log) == RESPONSE_COST / 1e9
+    assert failure.cost is None
+    assert len(seen) == 1
+    with pytest.raises(ValueError, match="unknown cost"):
+        spending(log)
 
 
 def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixture[str]):
@@ -469,3 +473,81 @@ def test_the_timeline_reads_the_real_log(capsys: pytest.CaptureFixture[str], tmp
     ]  # fmt: skip
     assert [event["input_tokens"] for event in events if event["kind"] == "replied"] == [100, 100]
     assert events[-1]["code"] == "bench_proxy"
+
+
+@pytest.mark.parametrize("stage", ["connect", "request", "getresponse"])
+def test_failed_exchange(monkeypatch: pytest.MonkeyPatch, stage: str, capsys: pytest.CaptureFixture[str]):
+    original = getattr(HTTPConnection, stage)
+    before_send = stage == "connect"
+    with proxy(cents=1) as port:
+
+        def fail(connection: HTTPConnection, *args: object, **kwargs: object):
+            if connection.port != port:
+                raise TimeoutError
+            return original(connection, *args, **kwargs)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(HTTPConnection, stage, fail)
+            assert post(port, retry=before_send)[0] == 502
+        assert post(port)[0] == (200 if before_send else 502)
+    rows = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
+    first, failure = rows[:2]
+    assert isinstance(first, RequestRow)
+    assert isinstance(failure, ResponseRow)
+    assert failure.id == first.id
+    assert failure.cost == (0 if before_send else None)
+    if not before_send:
+        assert len(rows) == 3
+        assert isinstance(rows[-1], RefusedRow)
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "retry"),
+    [
+        (401, "invalid_api_key", False),
+        (400, "context_length_exceeded", False),
+        (400, "tool_use_failed", False),
+        (400, None, False),
+        (429, "insufficient_quota", False),
+        (429, "rate_limit_exceeded", True),
+        (503, "plain", True),
+        (200, None, False),
+    ],
+)
+def test_reflected_keys_never_leave_the_proxy(
+    status: int, code: str | None, retry: bool, capsys: pytest.CaptureFixture[str]
+):
+    class Echo(FakeUpstream):
+        @override
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            key = self.headers["Authorization"]
+            detail = {"code": code, "message": f"{key} reduce the length", "param": "messages"}
+            if status == 200:
+                content = RESPONSE | {"data": [key, {"groq-key": "run-token"}]}
+            else:
+                content = {"error": detail, "debug": key}
+            data = key if code == "plain" else json.dumps(content).replace("openai", r"open\u0061i")
+            self.send_response(status)
+            self.send_header("Content-Type", key)
+            self.end_headers()
+            self.wfile.write(data.encode())
+
+    with proxy(cents=1, upstream_handler=Echo) as port:
+        result, body = post(port, retry=retry)
+    log = capsys.readouterr().out
+    assert result == status
+    for secret in ("openai-key", "groq-key", "run-token"):
+        assert secret not in log
+        assert secret not in json.dumps(body)
+    row = ROW.validate_json(log.splitlines()[1])
+    assert isinstance(row, ResponseRow)
+    assert not isinstance(row.response, str)
+    assert row.response.model_dump(exclude_unset=True) == body
+    if status == 200:
+        assert row.cost == RESPONSE_COST
+    elif code is None:
+        assert body["error"]["param"] == "messages"
+        assert "reduce the length" in body["error"]["message"]
+    else:
+        assert body["error"]["code"] == ("bench_proxy" if code == "plain" else code)

@@ -14,6 +14,7 @@ import hmac
 import os
 import sys
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -173,7 +174,7 @@ class ResponseRow(ModelRow, frozen=True):
     status: int
     usage: Tokens | None
     cost: NonNegativeInt | None
-    """Billionths of a USD. None when the provider succeeded but the charge is unknown."""
+    """Billionths of a USD. None when the charge is unknown."""
     spent: NonNegativeInt
     response: ResponseBody | str
 
@@ -222,9 +223,96 @@ class Budget:
     lock: Lock = field(default_factory=Lock)
 
 
+class ProviderError(BaseModel, frozen=True, strict=True):
+    code: str | None = None
+    param: str | None = None
+    message: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    status: int
+    body: ResponseBody
+    charge: int | None
+    usage: Tokens | None = None
+    retry: bool = False
+
+
+def rejection(status: int, data: bytes):
+    """Only these signals from upstream errors are useful to the SDK or controller."""
+    try:
+        detail = ProviderError.model_validate(ResponseBody.model_validate_json(data).error)
+    except ValidationError:
+        detail = ProviderError()
+    code = detail.code
+    if code not in {
+        "insufficient_quota",
+        "context_length_exceeded",
+        "invalid_api_key",
+        "rate_limit_exceeded",
+        "tool_use_failed",
+    }:
+        code = "bench_proxy"
+    error: dict[str, JsonValue] = {"message": f"provider returned HTTP {status}", "type": code, "code": code}
+    if detail.param == "messages" and "reduce the length" in detail.message:
+        error.update(param="messages", message="reduce the length of the messages")
+    retry = code != "insufficient_quota" and (status in (408, 409, 429) or status >= 500)
+    return Reply(status, ResponseBody(error=error), 0, retry=retry)
+
+
+JSON = TypeAdapter(JsonValue)
+
+
+def redact(value: JsonValue, secrets: tuple[str, ...]) -> JsonValue:
+    def clean(text: str):
+        for secret in secrets:
+            text = text.replace(secret, "[redacted]")
+        return text
+
+    match value:
+        case str():
+            return clean(value)
+        case list():
+            return [redact(item, secrets) for item in value]
+        case dict():
+            return {clean(key): redact(item, secrets) for key, item in value.items()}
+        case _:
+            return value
+
+
+def exchange(upstream: Upstream, route: Route, terms: Pricing, body: bytes, secrets: tuple[str, ...]):
+    """Only a failure before sending or an explicit rejection is known to cost zero."""
+    base = upstream.base
+    connection_type = HTTPSConnection if base.scheme == "https" else HTTPConnection
+    headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json"}
+    sent = False
+    try:
+        with closing(connection_type(base.netloc, timeout=UPSTREAM_SECONDS)) as connection:
+            connection.connect()
+            # Even a failed write may have sent the request.
+            sent = True
+            connection.request("POST", base.path + route.path, body, headers)
+            with connection.getresponse() as response:
+                data = response.read()
+                if not 200 <= response.status < 300:
+                    return rejection(response.status, data)
+    except (OSError, HTTPException, ValueError) as error:
+        failure = error_body(f"upstream failed: {type(error).__name__}", "bench_proxy")
+        return Reply(502, failure, None if sent else 0, retry=not sent)
+    try:
+        # Redact decoded strings, including escaped characters and JSON keys. Send the exact logged body.
+        reply = ResponseBody.model_validate(redact(JSON.validate_json(data), secrets))
+        usage = count_tokens(route.api, reply.usage)
+    except ValueError, RecursionError:
+        message = f"the {route.api} reply has no usage the proxy can count"
+        return Reply(502, error_body(message, "bench_proxy"), None)
+    return Reply(200, reply, cost(terms, usage), usage)
+
+
 def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):
     authorization = f"Bearer {token}".encode()
     ids = count(1)
+    secrets = (token, *(upstream.key for upstream in upstreams.values()))
 
     class Proxy(BaseHTTPRequestHandler):
         def reply(self, status: int, body: bytes, content_type: str = "application/json", retry: bool = True):
@@ -316,7 +404,7 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                     )  # fmt: skip
                     log(admitted)
             if admitted is not None:
-                self.forward(admitted, target.path, terms, upstream, body)
+                self.forward(admitted, target, terms, upstream, body)
             elif unpriced:
                 self.refuse(502, "the cost of an earlier reply is unknown", model)
             else:
@@ -326,62 +414,25 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
         def forward(
             self,
             request: RequestRow,
-            path: str,
+            target: Route,
             terms: Pricing,
             upstream: Upstream,
             body: bytes,
         ):
-            base = upstream.base
-            connection_type = HTTPSConnection if base.scheme == "https" else HTTPConnection
-            connection = connection_type(base.netloc, timeout=UPSTREAM_SECONDS)
-            headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json"}
-            usage: Tokens | None = None
-            charge: int | None = 0
-            reply: ResponseBody | str
-            try:
-                connection.request("POST", base.path.rstrip("/") + path, body, headers)
-                response = connection.getresponse()
-                status = response.status
-                if status == 200:
-                    # A dropped connection after success can still leave a billable request.
-                    charge = None
-                data = response.read()
-                content_type = response.getheader("Content-Type", "application/json")
-            except (OSError, HTTPException) as error:
-                status, content_type = 502, "application/json"
-                reply = error_body(f"upstream failed: {type(error).__name__}", "bench_proxy")
-                data = reply.encoded()
-            else:
-                try:
-                    reply = ResponseBody.model_validate_json(data)
-                except ValidationError:
-                    reply = data.decode(errors="replace")
-                if status == 200:
-                    raw_usage = reply.usage if isinstance(reply, ResponseBody) else None
-                    try:
-                        usage = count_tokens(request.api, raw_usage)
-                        charge = cost(terms, usage)
-                    except ValueError:
-                        # Grading searches the log, so record only what the harness received.
-                        message = f"the {request.api} reply has no usage the proxy can count"
-                        status, content_type = 502, "application/json"
-                        reply = error_body(message, "bench_proxy")
-                        data = reply.encoded()
-            finally:
-                connection.close()
+            reply = exchange(upstream, target, terms, body, secrets)
             with budget.lock:
-                if charge is None:
+                if reply.charge is None:
                     budget.unpriced = True
                 else:
-                    budget.spent += charge
+                    budget.spent += reply.charge
                 log(
                     ResponseRow(
                         time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
-                        provider=request.provider, api=request.api, model=request.model, status=status,
-                        usage=usage, cost=charge, spent=budget.spent, response=reply,
+                        provider=request.provider, api=request.api, model=request.model, status=reply.status,
+                        usage=reply.usage, cost=reply.charge, spent=budget.spent, response=reply.body,
                     )
                 )  # fmt: skip
-            self.reply(status, data, content_type, retry=charge is not None)
+            self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
 
         @override
         def log_message(self, format: str, *args: object):
