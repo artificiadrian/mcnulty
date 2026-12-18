@@ -21,10 +21,12 @@ from mcnulty.model import (
     FunctionCall,
     FunctionCallOutput,
     Message,
+    OutputText,
     Reply,
     Request,
     Respond,
     Usage,
+    latest,
 )
 from mcnulty.providers import groq, openai
 from mcnulty.worker import Execution, Script, SessionError, session
@@ -152,6 +154,20 @@ def test_groq_failed_turn(tmp_path: Path, turn: dict[str, object], reason: StopR
     assert not (tmp_path / "answer.txt").exists()
 
 
+def test_groq_keeps_both_choices_but_rejects_the_reply():
+    choices = [
+        {"index": i, "finish_reason": "stop", "message": CHAT_MESSAGE | {"content": text}}
+        for i, text in enumerate(("first", "second"))
+    ]
+    request = Request(GROQ.name, GROQ.effort, GROQ.terms.max_output_tokens, instructions(Limits()), ())
+    with chat_client_for({"choices": choices}) as respond:
+        reply = respond(request)
+    assert isinstance(reply, groq.Reply)
+    assert reply.result is Failure.ERROR
+    assert reply.finish_reason is None
+    assert reply.output == (OutputText(text="first"), OutputText(text="second"))
+
+
 def test_groq_invalid_arguments(tmp_path: Path):
     broken = CHAT_TOOL_CALL | {"function": {"name": "run_python", "arguments": "{}"}}
     with chat_client_for(chat(CHAT_CALL | {"tool_calls": [broken]}, "tool_calls")) as respond:
@@ -224,6 +240,16 @@ def test_openai_keeps_the_conversation(tmp_path: Path):
         {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
         {"type": "message", "role": "user", "content": "Used 1 of 200 turns."},
     )
+
+
+def test_latest_includes_inputs_after_rejected_calls():
+    first = Reply(id="first", model="fake", output=(), usage=None, result=Failure.ERROR)
+    second = Reply(id="second", model="fake", output=(), usage=None, result=Failure.ERROR)
+    task = Message(content="calculate")
+    rejected = Message(content=agent.REJECTED)
+    output = FunctionCallOutput(call_id="call_test", output="42")
+    assert latest((task, rejected)) == (None, (task, rejected))
+    assert latest((task, first, output, second, output, rejected)) == (second, (output, rejected))
 
 
 def test_the_loop_passes_the_whole_conversation(tmp_path: Path):

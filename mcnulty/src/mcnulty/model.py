@@ -138,11 +138,12 @@ type Conversation = tuple[Input | Reply, ...]
 
 def latest(conversation: Conversation) -> tuple[Reply | None, tuple[Input, ...]]:
     """Last reply and the inputs after it."""
-    last, start = None, 0
-    for index, entry in enumerate(conversation):
+    inputs: list[Input] = []
+    for entry in reversed(conversation):
         if isinstance(entry, Reply):
-            last, start = entry, index + 1
-    return last, tuple(entry for entry in conversation[start:] if not isinstance(entry, Reply))
+            return entry, tuple(reversed(inputs))
+        inputs.append(entry)
+    return None, tuple(reversed(inputs))
 
 
 @dataclass(frozen=True, slots=True)

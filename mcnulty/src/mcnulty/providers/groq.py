@@ -135,6 +135,19 @@ def usage_of(completion: ChatCompletion):
         return model.Usage(counts=counted)
 
 
+def outcome(finish: str | None, usage: model.Usage | None, output: tuple[Output, ...]):
+    # The SDK does not validate replies, and its type lacks content_filter.
+    match finish:
+        case "length":
+            return Failure.INCOMPLETE
+        case "content_filter":
+            return Failure.REFUSAL
+        case "stop" | "tool_calls" if isinstance(usage, Usage):
+            return decide(output)
+        case _:
+            return Failure.ERROR
+
+
 def send(client: Groq, request: Request):
     if not is_effort(request.effort):
         message = f"Groq does not accept effort {request.effort!r}"
@@ -149,24 +162,15 @@ def send(client: Groq, request: Request):
     )
     usage = usage_of(completion)
     output = tuple(outputs(completion))
-    # The SDK does not validate replies, and its type lacks content_filter.
-    finish: list[str] = [choice.finish_reason for choice in completion.choices]
-    match finish:
-        case ["length"]:
-            result = Failure.INCOMPLETE
-        case ["content_filter"]:
-            result = Failure.REFUSAL
-        case ["stop" | "tool_calls"] if isinstance(usage, Usage):
-            result = decide(output)
-        case _:
-            result = Failure.ERROR
+    choices = completion.choices
+    finish = choices[0].finish_reason if len(choices) == 1 else None
     return Reply(
         id=completion.id,
         model=completion.model,
         output=output,
         usage=usage,
-        result=result,
-        finish_reason=finish[0] if len(finish) == 1 else None,
+        result=outcome(finish, usage, output),
+        finish_reason=finish,
         system_fingerprint=completion.system_fingerprint,
         x_groq_id=completion.x_groq.id if completion.x_groq else None,
     )
