@@ -8,6 +8,8 @@
 
 For Python records with known fields, use Pydantic models and access fields by name (`row.cost`). Keep raw payloads only where they need to be forwarded or preserved.
 
+**Give each fact one authoritative representation so copies cannot drift.** Derive other forms only at boundaries where a consumer needs them.
+
 ## When complexity is worth it
 
 Declare facts in code and never infer them from data, because guessing a format from which fields are present breaks silently when a provider changes its payloads.
@@ -22,7 +24,7 @@ Declare facts in code and never infer them from data, because guessing a format 
 
 This covers:
 
-- Everything in `bench/runs/` and `mcnulty/runs/`: prompts, traces, `model.jsonl`, `events.jsonl`, answers, logs, results and workspaces.
+- Everything in `bench/runs/` and `mcnulty/runs/`, including prompts, traces, generated model.jsonl and events.jsonl files, answers, logs, results and workspaces.
 - Everything in `bench/checkouts/`: task descriptions, challenge source, solutions and exploit scripts.
 - The same content by another route: `bench watch` pages and screenshots of real runs, container logs, `/task` and `/out` in a container, the suites' websites and repositories, and old session histories that quote any of it.
 
