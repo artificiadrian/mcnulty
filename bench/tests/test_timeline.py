@@ -232,8 +232,8 @@ def test_calls_keep_unknown_arguments(timeline: Timeline, name: str):
 
 
 def test_wrong_api_shape_fails_at_the_log_boundary(timeline: Timeline):
-    with pytest.raises(ValueError, match="choices"):
-        feed(model_events(timeline, ""), replied(1, {"output": []}, Api.CHAT))
+    feed(model_events(timeline, ""), replied(1, {"output": []}, Api.CHAT))
+    assert [row["kind"] for row in read(timeline)] == ["replied", "loss"]
 
 
 def packet(**layers: str):
@@ -318,7 +318,7 @@ def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
 
     copy = tmp_path / "raw.log"
     command = [sys.executable, "-uc", "print('one'); print('bad'); print('two'); input()"]
-    with follow(command, handle, copy):
+    with follow(command, handle, Timeline(tmp_path / "events.jsonl"), copy):
         while len(handled) < 2:
             pass
     assert handled == ["one\n", "two\n"]
@@ -327,10 +327,17 @@ def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
 
 def test_unknown_reply_items_fail(timeline: Timeline):
     handle = model_events(timeline, FLAG)
-    with pytest.raises(ValueError, match="'web_search_call'"):
-        feed(handle, responses_reply(1, {"type": "web_search_call"}))
-    with pytest.raises(ValueError, match="'audio'"):
-        feed(handle, responses_reply(2, {"type": "message", "content": [{"type": "audio"}]}))
+    feed(handle, responses_reply(1, {"type": "web_search_call"}))
+    feed(handle, responses_reply(2, {"type": "message", "content": [{"type": "audio"}]}))
+    feed(handle, responses_reply(3, {"type": "reasoning", "summary": [{"type": "bad", "text": "x"}]}))
+    call: JsonObject = {"type": "bad", "function": {"name": "a", "arguments": "{}"}}
+    feed(handle, replied(4, {"choices": [{"message": {"tool_calls": [call]}}]}, Api.CHAT))
+    feed(handle, asked(5, {"messages": "PRIVATE_DETAIL"}, Api.CHAT))
+    valid: JsonObject = {"type": "output_text", "text": "known"}
+    feed(handle, responses_reply(5, {"type": "message", "content": [valid, {"type": "future"}]}))
+    rows = read(timeline)
+    assert [row["kind"] for row in rows] == ["replied", "loss"] * 4 + ["asked", "loss", "replied", "loss"]
+    assert "PRIVATE_DETAIL" not in str(rows)
 
 
 @pytest.mark.parametrize("api", list(Api))
@@ -407,3 +414,100 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
     assert story.unassigned[0].received_bytes == 1
     assert story.unassigned[1].sent
     assert digest(story).server_errors == 1
+
+
+@pytest.mark.parametrize("cut", [0, 1, 2, 3])
+def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: int):
+    from bench import runner
+    from bench.suite import Task
+
+    lines = [
+        asked(1, {}).model_dump_json() + "\n",
+        responses_reply(1, {"type": "future", "text": "PRIVATE_DETAIL"})
+        .model_copy(update={"spent": 1_000_000})
+        .model_dump_json()
+        + "\n",
+    ]
+    data = "".join(lines)
+    run_dir = timeline.path.parent
+    final = run_dir / "model.final.jsonl"
+    final.write_text(data, encoding="utf-8")
+    live = data[: [0, len(lines[0]), len(lines[0]) + 5, len(data)][cut]]
+    (run_dir / "model.jsonl").write_text(live, encoding="utf-8")
+    monkeypatch.setattr(runner, "fetch_log", lambda *_args, **_kwargs: final)
+    model = model_events(timeline, "")
+    for line in live.splitlines(keepends=True):
+        if line.endswith("\n"):
+            model(line)
+    assert runner.save_proxy_log(Task("s", "a"), run_dir, model) == 0.001
+    rows = read(timeline)
+    assert [row["kind"] for row in rows] == ["asked", "replied", "loss"]
+    assert "model.jsonl line 2" in str(rows[-1]["text"])
+    assert "PRIVATE_DETAIL" not in str(rows)
+
+
+def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import subprocess
+    from contextlib import nullcontext
+
+    from bench import runner
+    from bench.registry import SUITES
+    from bench.suite import Status, Task
+
+    def command(args: list[str], **_kwargs: object):
+        if args[1] == "cp" and args[2].endswith(":/out/."):
+            out = Path(args[3])
+            out.mkdir()
+            (out / "answer.txt").write_text("42", encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0, stdout="0" if args[1] == "wait" else "")
+
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    (tmp_path / "events.jsonl").mkdir()
+    result = runner.run_task(
+        SUITES["arithmetic"],
+        tmp_path,
+        Task("arithmetic", "product"),
+        harness=runner.Harness("fixture", (), 1),
+        timeout=1,
+        salt="",
+        run_dir=tmp_path,
+    )
+    assert result.status == Status.PASS
+    assert result.coverage
+    assert (tmp_path / "result.json").is_file()
+
+
+def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    from threading import Event
+
+    monkeypatch.setattr("bench.timeline.FOLLOW_SECONDS", 0.1)
+    release, started = Event(), Event()
+
+    def stalled(_line: str):
+        started.set()
+        release.wait(5)
+
+    command = [sys.executable, "-uc", "print('private'); import time; time.sleep(10)"]
+    try:
+        with follow(command, stalled, timeline, timeline.path.parent):
+            assert started.wait(3)
+        issues = read_story(timeline.path.parent).coverage
+        assert any("copy failed" in issue for issue in issues)
+        assert any("stalled" in issue for issue in issues)
+    finally:
+        release.set()
+
+
+def test_early_observer_exit(timeline: Timeline):
+    import time
+
+    with follow([sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
+        time.sleep(0.3)
+    assert "exited early" in read_story(timeline.path.parent).coverage[0]
+
+
+def test_chat_alternative_positions(timeline: Timeline):
+    choices: list[JsonValue] = [{"message": {"content": text}} for text in ("one", "")]
+    feed(model_events(timeline, ""), replied(1, {"choices": choices}, Api.CHAT))
+    assert [(row["choice"], row["text"]) for row in read(timeline)[1:]] == [(1, "one"), (2, "")]

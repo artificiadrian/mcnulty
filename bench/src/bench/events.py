@@ -96,11 +96,13 @@ class Replied(TurnEvent):
 
 
 class Thought(TurnEvent):
+    choice: int | None = None
     kind: Literal[Kind.THOUGHT] = Kind.THOUGHT
     text: str
 
 
 class Answer(TurnEvent):
+    choice: int | None = None
     kind: Literal[Kind.ANSWER] = Kind.ANSWER
     text: str
 
@@ -119,6 +121,7 @@ class Refused(Event):
 
 
 class Call(TurnEvent):
+    choice: int | None = None
     kind: Literal[Kind.CALL] = Kind.CALL
     name: str
     call_id: str | None = None

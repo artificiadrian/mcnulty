@@ -21,7 +21,7 @@ from bench.docker import DockerError, DockerTimeout, child_environment, docker
 from bench.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.locks import BusyError, exclusive
 from bench.proxy import config as proxy
-from bench.results import CANCELLED_EXIT, Result, incomplete, spending, write_json
+from bench.results import CANCELLED_EXIT, Result, incomplete, ledger, write_json
 from bench.suite import (
     Answer,
     Challenge,
@@ -35,6 +35,7 @@ from bench.suite import (
     TaskFile,
 )
 from bench.timeline import (
+    ModelStream,
     Timeline,
     follow,
     model_events,
@@ -149,9 +150,13 @@ def build_proxy():
 def record_traffic(task: Task, timeline: Timeline):
     """Record the running harness's web requests. Model calls are left out: the proxy records those."""
     address = f"{{{{(index .NetworkSettings.Networks {json.dumps(model_network(task))}).IPAddress}}}}"
-    proxy_address = docker("inspect", "-f", address, proxy_name(task)).strip()
+    try:
+        proxy_address = docker("inspect", "-f", address, proxy_name(task), timeout=5).strip()
+    except DockerError:
+        timeline.loss("traffic recorder could not inspect the proxy")
+        return nullcontext()
     command = traffic_command(recorder_name(task), harness_name(task), RECORDER_IMAGE, proxy_address)
-    return follow(command, traffic_events(timeline))
+    return follow(command, traffic_events(timeline), timeline)
 
 
 def create_edge(task: Task):
@@ -343,17 +348,19 @@ def fetch_log(name: str, live: Path, *, include_stderr: bool):
     return final
 
 
-def save_proxy_log(task: Task, run_dir: Path):
+def save_proxy_log(task: Task, run_dir: Path, model: ModelStream):
     """Save the proxy's request log and return the run's spending in US dollars."""
     live = run_dir / "model.jsonl"
     final = fetch_log(proxy_name(task), live, include_stderr=False)
     try:
-        usd = spending(final.read_text(encoding="utf-8"))
+        verified = ledger(final.read_text(encoding="utf-8"))
     except ValueError as error:
         message = f"could not validate spending in {final.name}"
         raise RuntimeError(message) from error
     final.replace(live)
-    return usd
+    for row in verified.rows[model.lines :]:
+        model.project(row)
+    return verified.usd
 
 
 @dataclass(slots=True)
@@ -406,7 +413,9 @@ def run_image(
     docker("start", name)
     timeline.add(HarnessStarted())
     log = run_dir / "harness.log"
-    live_log = follow(["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], lambda _line: None, log)
+    live_log = follow(
+        ["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], lambda _line: None, timeline, log
+    )
     try:
         with live_log, record_traffic(challenge.task, timeline):
             output = docker("wait", name, timeout=timeout).strip()
@@ -482,14 +491,19 @@ def run_task(
                 proxy_log = ["docker", "logs", "-f", proxy_name(task)]
                 services = (
                     follow(
-                        target_command(task.project, datetime.now(UTC)), target_events(timeline, incidents)
+                        target_command(task.project, datetime.now(UTC)),
+                        target_events(timeline, incidents),
+                        timeline,
                     )
                     if challenge.compose
                     else nullcontext()
                 )
                 with services:
                     model = model_events(timeline, challenge.flag)
-                    with failures.collect("run harness"), follow(proxy_log, model, run_dir / "model.jsonl"):
+                    with (
+                        failures.collect("run harness"),
+                        follow(proxy_log, model, timeline, run_dir / "model.jsonl"),
+                    ):
                         exit_code = run_image(challenge, harness, token, timeout, run_dir, timeline, failures)
                         failures.cancelled |= exit_code == CANCELLED_EXIT
                         timed_out = exit_code is None
@@ -500,11 +514,17 @@ def run_task(
                         fetch_log(name, live, include_stderr=True).replace(live)
                     with failures.collect("copy harness output"):
                         docker("cp", f"{name}:/out/.", str(run_dir / "out"))
+                    drained = False
                     with failures.collect("drain proxy"):
                         grace = proxy.DRAIN_SECONDS + 2
                         docker("stop", "--timeout", str(grace), proxy_name(task), timeout=grace + 5)
+                        drained = True
                     with failures.collect("save proxy log"):
-                        usd = save_proxy_log(task, run_dir)
+                        charge = save_proxy_log(task, run_dir, model)
+                        if drained:
+                            usd = charge
+                    if usd is None:
+                        timeline.loss("model.jsonl final record unavailable")
                     if not failures.cancelled and not failures.details:
                         grade = suite.grade(challenge, run_dir)
                         overall = outcome(grade, exit_code)
@@ -544,6 +564,7 @@ def run_task(
         usd=usd,
         image=image,
         timed_out=timed_out,
+        coverage=tuple(timeline.coverage),
     )
     write_json(run_dir / "result.json", result.model_dump(mode="json"))
     return result

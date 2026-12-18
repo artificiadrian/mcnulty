@@ -10,6 +10,7 @@ import re
 import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock, Thread
@@ -18,6 +19,7 @@ from typing import Annotated, Literal
 from catalog import Api
 from pydantic import Field, JsonValue, ValidationError
 
+from bench.docker import child_environment
 from bench.events import (
     Answer,
     Asked,
@@ -34,7 +36,7 @@ from bench.events import (
     Thought,
     TimelineEvent,
 )
-from bench.proxy.records import ROW, RefusedRow, RequestRow
+from bench.proxy.records import ROW, RefusedRow, RequestRow, Row
 from bench.suite import Model
 
 logger = logging.getLogger(__name__)
@@ -74,42 +76,65 @@ class Timeline:
         self.add(Loss(text=text))
 
 
-@contextmanager
-def follow(command: list[str], handle: Callable[[str], None], copy: Path | None = None):
-    """Run a command and handle each line it prints as it arrives, and optionally keep the raw output.
+FOLLOW_SECONDS = 1
 
-    A line that cannot be handled is logged and skipped: what Bench shows must never end a run.
-    """
-    with subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        # Bench stops it below. A Ctrl-C in the terminal must not end the record early.
-        start_new_session=True,
-    ) as process:
+
+@contextmanager
+def follow(command: list[str], handle: Callable[[str], None], timeline: Timeline, copy: Path | None = None):
+    """Observation must never hold up grading or cleanup."""
+    source = copy.name if copy else command[1]
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=child_environment(),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError:
+        timeline.loss(f"{source} follower could not start")
+        yield
+        return
+
+    def read():
         output = process.stdout
         assert output is not None  # noqa: S101 - PIPE always sets it
-
-        def read():
-            for line in output:
-                try:
-                    if copy:
+        with output:
+            for number, line in enumerate(output, 1):
+                if copy:
+                    try:
                         with copy.open("a", encoding="utf-8") as file:
-                            _ = file.write(line)
-                    handle(line)
-                except Exception:
-                    logger.exception("Could not record a line of %s", command[1])
+                            file.write(line)
+                    except OSError:
+                        timeline.loss(f"{source} line {number} copy failed")
+                # A cut in a live stream can leave a partial record for final reconciliation.
+                if line.endswith("\n"):
+                    try:
+                        handle(line)
+                    except Exception:
+                        timeline.loss(f"{source} line {number} unreadable")
 
-        thread = Thread(target=read)
-        thread.start()
-        try:
-            yield
-        finally:
+    thread = Thread(target=read, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        if process.poll() is None:
             process.terminate()
-            thread.join()
+            try:
+                process.wait(timeout=FOLLOW_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=FOLLOW_SECONDS)
+                timeline.loss(f"{source} follower did not stop")
+        elif process.returncode or copy is None:
+            timeline.loss(f"{source} follower exited early")
+        thread.join(FOLLOW_SECONDS)
+        if thread.is_alive():
+            timeline.loss(f"{source} reader stalled")
 
 
 # The parts of provider bodies the timeline reads. Other fields are ignored.
@@ -265,25 +290,44 @@ class ChatReply(Model):
     choices: list[ChatChoice]
 
     def parts(self, time: datetime, turn: int) -> Iterator[ReplyPart]:
-        for choice in self.choices:
-            message = choice.message
+        for position, alternative in enumerate(self.choices, 1):
+            choice = position if len(self.choices) > 1 else None
+            message = alternative.message
             if message.reasoning:
-                yield Thought(time=time, turn=turn, text=message.reasoning)
+                yield Thought(time=time, turn=turn, text=message.reasoning, choice=choice)
             for call in message.tool_calls or []:
                 function = call.function
                 yield Call(
                     time=time,
                     turn=turn,
                     call_id=call.id,
+                    choice=choice,
                     name=function.name,
                     text=call_text(function.name, function.arguments),
                 )
             if message.content is not None:
-                yield Answer(time=time, turn=turn, text=message.content)
+                yield Answer(time=time, turn=turn, text=message.content, choice=choice)
 
 
 REQUESTS = {Api.RESPONSES: ResponsesRequest, Api.CHAT: ChatRequest}
 REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
+
+
+@dataclass(slots=True)
+class ModelStream:
+    timeline: Timeline
+    emit: Callable[[Row], None]
+    lines: int = 0
+
+    def __call__(self, line: str):
+        self.project(ROW.validate_json(line))
+
+    def project(self, row: Row):
+        self.lines += 1
+        try:
+            self.emit(row)
+        except ValidationError:
+            self.timeline.loss(f"model.jsonl line {self.lines} has unsupported detail")
 
 
 def model_events(timeline: Timeline, flag: str):
@@ -292,9 +336,8 @@ def model_events(timeline: Timeline, flag: str):
     calls: dict[tuple[Api, str | None], tuple[int, int] | None] = {}
     seen: set[tuple[Api, str, str]] = set()
 
-    def handle(line: str):
+    def handle(row: Row):
         nonlocal flag_seen
-        row = ROW.validate_json(line)
         time = row.time
         if isinstance(row, RefusedRow):
             timeline.add(Refused(time=time, status=row.status, code=row.code, text=row.refused))
@@ -339,11 +382,11 @@ def model_events(timeline: Timeline, flag: str):
                     calls[key] = None if key in calls else (row.id, index)
                     index += 1
                 timeline.add(part)
-        if flag and not flag_seen and flag in line:
+        if flag and not flag_seen and flag in row.model_dump_json():
             flag_seen = True
             timeline.add(FlagSeen(time=time, turn=flag_turn))
 
-    return handle
+    return ModelStream(timeline, handle)
 
 
 def traffic_command(container: str, harness: str, image: str, ignored_address: str):

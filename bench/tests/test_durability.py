@@ -36,7 +36,9 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "create_edge", lambda _task: CHALLENGE)
 
-    def follow(command: list[str], handle: Callable[[str], None], _copy: Path | None = None):
+    def follow(
+        command: list[str], handle: Callable[[str], None], _timeline: object, _copy: Path | None = None
+    ):
         if command[1] == "events":
             handle(STOPPED)
         return nullcontext()

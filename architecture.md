@@ -36,7 +36,8 @@ These checks come from the proxy, runner and dependency reviews.
   - bench/tests/test_execution.py test_salt_publication and test_invalid_or_interrupted_salt both failed before atomic publication. Both passed afterward (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp8hyo0wto.log).
 - [x] R07 Inspect synthetic launch environments for proxy, harness, Compose and grader. Only the proxy gets real provider credentials. Verify the intended network attachments, manual handoff and readiness checks. Document default bridge exposure, standalone key inheritance and optional runtime isolation accurately.
   - test_provider_keys_do_not_reach_compose, test_readiness_limits_each_probe, arithmetic lifecycle and manual settings tests passed with synthetic keys. See bench/README.md for the default bridge and runtime limits (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp_i568c2b.log).
-- [ ] R08 Simulate a blocked readiness command, stalled follower and unexpected producer exit. Shutdown is bounded, loss is reported and an optional observer failure cannot prevent final result publication.
+- [x] R08 Simulate a blocked readiness command, stalled follower and unexpected producer exit. Shutdown is bounded, loss is reported and an optional observer failure cannot prevent final result publication.
+  - test_execution.py readiness, test_timeline.py early exit, stalled reader, failed copy and lost append cases passed. Optional loss remained visible and the result was published (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpsf2q3yot.log).
 
 ## Proxy accounting and bursts
 
@@ -59,7 +60,8 @@ The proxy review distinguishes real accounting behavior from possible capacity p
 
 The events and runner reviews cover distinct guarantees for the ledger, display and grade.
 
-- [ ] E01 Exercise empty, matching, extended, split and mismatched final logs. Recover a verified unprojected suffix exactly once. A missing pair, parser failure or failed append cannot produce a misleading complete timeline. Preserve validated cost independently.
+- [x] E01 Exercise empty, matching, extended, split and mismatched final logs. Recover a verified unprojected suffix exactly once. A missing pair, parser failure or failed append cannot produce a misleading complete timeline. Preserve validated cost independently.
+  - test_timeline.py test_final_suffix covered empty, complete, extended and partial prefixes. test_results.py rejected unmatched rows. test_arithmetic.py retained mismatches. Parser and append failures kept verified charges separate (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpsf2q3yot.log).
 - [x] E02 Fail multiple transfers together. Attempt independent collections, retain usable files and secondary diagnostics, and preserve cancellation. Missing required evidence cannot quietly become a scored miss.
   - The multiple failure case in test_failed_finalization retains both logs' errors and the copy error. test_arithmetic.py checks saved files, grades and cancellation (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpifdld53b.log).
 - [ ] E03 Feed malformed requests, mixed valid and unknown reply parts and a failed copy. Keep known identity and usage, mark missing detail and report source and position without validation input. Unreliable turns stay out of comparisons while trustworthy grades remain visible.

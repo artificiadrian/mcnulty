@@ -8,7 +8,7 @@ from statistics import mean, stdev
 from pydantic import Field, TypeAdapter
 
 from bench.locks import BusyError, batch_lock, exclusive
-from bench.proxy.records import ROW, RequestRow, ResponseRow
+from bench.proxy.records import ROW, RequestRow, ResponseRow, Row
 from bench.suite import Answer, Model, Status, Task
 
 CANCELLED_EXIT = 130
@@ -59,12 +59,22 @@ def incomplete(task: Task, attempt: int, answer: Answer):
 
 
 def spending(log: str):
+    return ledger(log).usd
+
+
+@dataclass(frozen=True, slots=True)
+class Ledger:
+    rows: list[Row]
+    usd: float
+
+
+def ledger(log: str):
     """Return dollars only for a complete log. Requests are numbered in order, replies may race."""
     total = 0
     expected = 1
     pending: dict[int, RequestRow] = {}
-    for line in log.splitlines():
-        row = ROW.validate_json(line)
+    rows = [ROW.validate_json(line) for line in log.splitlines()]
+    for row in rows:
         if isinstance(row, RequestRow):
             if row.id != expected:
                 message = f"expected model request {expected}, got {row.id}"
@@ -92,7 +102,7 @@ def spending(log: str):
     if pending:
         message = f"missing response for model request {next(iter(pending))}"
         raise ValueError(message)
-    return total / 1e9
+    return Ledger(rows, total / 1e9)
 
 
 def write_json(path: Path, data: object):
