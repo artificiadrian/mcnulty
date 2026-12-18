@@ -140,6 +140,8 @@ def test_traffic_pairs_requests_with_answers(timeline: Timeline):
                http_file_data=b"user=a".hex()),
         packet(frame_number="5", ip_dst="10.0.0.2", tcp_dstport="8080", http_request_method="GET",
                http_request_uri="/"),
+        # An interim answer to an upload is printed before its request and is not a request's answer.
+        packet(frame_number="3", http_response_code="100"),
         packet(frame_number="6", http_request_in="5", http_response_code="200", http_time="0.0125"),
         packet(frame_number="7", http_request_in="4", http_response_code="500",
                http_file_data=b"broken".hex()),

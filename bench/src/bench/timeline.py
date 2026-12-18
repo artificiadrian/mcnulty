@@ -357,12 +357,16 @@ def traffic_events(timeline: Timeline):
                 method=method, host=host, url=first("http_request_uri"), body=body, bytes=body_size(layers)
             )
             return
+        status = int(first("http_response_code"))
+        # An interim answer such as 100 Continue comes before tshark has read the request and links to none.
+        if status < 200:
+            return
         count += 1
         seconds = first("http_time")
         timeline.add(
             Request(
                 time=time, sent=requests.pop(first("http_request_in"), None),
-                status=int(first("http_response_code")),
+                status=status,
                 ms=round(float(seconds) * 1000, 1) if seconds else None, type=first("http_content_type"),
                 received=body, received_bytes=body_size(layers),
             )
