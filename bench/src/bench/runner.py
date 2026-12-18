@@ -18,7 +18,7 @@ from time import monotonic, sleep
 from catalog import PROVIDERS
 
 from bench import proxy
-from bench.docker import DockerError, docker
+from bench.docker import DockerError, DockerTimeout, docker
 from bench.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.results import CANCELLED_EXIT, Result, incomplete, spending, write_json
 from bench.suite import (
@@ -332,7 +332,8 @@ def fetch_log(name: str, live: Path, *, include_stderr: bool):
             start_new_session=True,
         )
     if result.returncode:
-        raise DockerError(("logs", name), result.stderr or f"See {final.name}")
+        message = f"docker logs failed with exit code {result.returncode} for {final.name}"
+        raise DockerError(message)
     if live.exists():
         # Compare as text because the live reader normalizes newlines and replaces invalid UTF-8.
         with live.open(encoding="utf-8") as before, final.open(encoding="utf-8", errors="replace") as after:
@@ -397,7 +398,7 @@ def run_image(
     except KeyboardInterrupt:
         docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
         output = str(CANCELLED_EXIT)
-    except subprocess.TimeoutExpired:
+    except DockerTimeout:
         # Give the harness time to save its output, as it would get on cancellation.
         docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
         output = None
@@ -405,7 +406,8 @@ def run_image(
     if output is None:
         return None
     if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
-        raise DockerError(("wait", name), f"Invalid exit code {output!r}")
+        message = "docker wait returned an invalid exit code"
+        raise DockerError(message)
     return int(output)
 
 

@@ -22,7 +22,8 @@ Stay on main. Keep the shell-tool work separate. Respect the source restrictions
 
 These checks come from the proxy, runner and dependency reviews.
 
-- [ ] R01 Fail proxy and harness creation, a flagged build and a command timeout with distinct markers in arguments, output and nested errors. Logs, events, results, summary and API omit all markers and identify the failed operation.
+- [x] R01 Fail proxy and harness creation, a flagged build and a command timeout with distinct markers in arguments, output and nested errors. Logs, events, results, summary and API omit all markers and identify the failed operation.
+  - bench/tests/test_execution.py test_private_failure failed all four cases before the fix. All four passed across logs, events, results, summary and API with the arithmetic suite (36 passed, ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpaui9_fs9.log).
 - [ ] R02 Simulate reflected credentials in provider JSON, plain errors and priced replies. Neither the client nor saved data gets a credential. Preserve usable error codes, retry decisions, known charges and agreement between delivered and gradable material.
 - [ ] R03 Send an interrupt during wait, transfer and cleanup. Even after a failed stop, repeated signal or failed final read, attempt two never starts, cancellation survives and the CLI returns 130. Harness exit 130 still cancels. A timeout still permits grading saved work.
 - [ ] R04 Simulate failed Docker and Git inspections, surviving resources, task-built images and clean inventories. Unknown or dirty state blocks startup. Manual cleanup reports failure. Final cleanup preserves the original verdict and diagnostics and leaves unrelated resources alone.

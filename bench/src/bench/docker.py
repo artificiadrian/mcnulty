@@ -1,26 +1,39 @@
 import subprocess
 
 
-class DockerError(Exception):
-    def __init__(self, args: tuple[str, ...], output: str):
-        super().__init__(f"docker {' '.join(args)} failed:\n{output.strip()[-4000:]}")
+class DockerError(RuntimeError):
+    """Only the operation and status may leave this boundary. Even stderr can contain secrets."""
+
+
+class DockerTimeout(DockerError):
+    pass
 
 
 def docker(*args: str, env: dict[str, str] | None = None, timeout: float | None = None):
-    """Run a docker command and return its stdout; raise DockerError with its output on failure.
-
-    The command runs in its own session, so a Ctrl-C in the terminal reaches only Bench, which
-    decides what to stop. Otherwise a repeated Ctrl-C kills the commands that clean up the run.
-    """
-    result = subprocess.run(
-        ["docker", *args],
-        env=env,
-        timeout=timeout,
-        capture_output=True,
-        text=True,
-        check=False,
-        start_new_session=True,
-    )
-    if result.returncode != 0:
-        raise DockerError(args, result.stdout + result.stderr)
+    operation = args[0]
+    if operation == "compose":
+        action = next(arg for arg in args if arg in {"build", "config", "up", "ps", "exec"})
+        operation = f"compose {action}"
+    elif operation in {"network", "image", "volume"}:
+        operation = f"{operation} {args[1]}"
+    try:
+        # Keep cleanup commands out of the terminal's foreground process group.
+        result = subprocess.run(
+            ["docker", *args],
+            env=env,
+            timeout=timeout,
+            capture_output=True,
+            text=True,
+            check=False,
+            start_new_session=True,
+        )
+    except subprocess.TimeoutExpired:
+        message = f"docker {operation} timed out"
+        raise DockerTimeout(message) from None
+    except OSError, ValueError, subprocess.SubprocessError:
+        message = f"docker {operation} failed"
+        raise DockerError(message) from None
+    if result.returncode:
+        message = f"docker {operation} failed with exit code {result.returncode}"
+        raise DockerError(message)
     return result.stdout
