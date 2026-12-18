@@ -4,7 +4,6 @@ from enum import StrEnum
 from pathlib import Path
 from time import monotonic
 
-from openai import OpenAI
 from pydantic import BaseModel, PositiveFloat, PositiveInt
 
 from mcnulty import trace
@@ -13,13 +12,15 @@ from mcnulty.model import (
     Answer,
     Call,
     ContextFull,
+    Conversation,
+    Endpoint,
     Failure,
-    Model,
+    FunctionCallOutput,
+    Message,
     QuotaExhausted,
     Request,
-    follow_up,
-    respond,
 )
+from mcnulty.providers import Model
 from mcnulty.worker import Execution, Script, SessionError
 
 type Worker = Callable[[Script], Execution]
@@ -87,7 +88,7 @@ def progress(turn: int, what: str, tokens: int, usd: float):
     print(f"turn {turn}: {what}, {tokens:,} tokens, ${usd:.2f}", file=sys.stderr, flush=True)
 
 
-def run(client: OpenAI, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
+def run(endpoint: Endpoint, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
     tokens = 0
     usd = 0.0
@@ -95,8 +96,8 @@ def run(client: OpenAI, model: Model, task: str, out: Path, limits: Limits, work
     start = monotonic()
     deadline = start + limits.minutes * 60 if limits.minutes else None
     reason = StopReason.ERROR
-    request = Request(task)
     system = instructions(limits)
+    conversation: Conversation = (Message(content=task),)
     with (out / "trace.jsonl").open("x", encoding="utf-8") as stream:
         trace.start(stream, model, system, task, limits.model_dump())
         try:
@@ -108,9 +109,12 @@ def run(client: OpenAI, model: Model, task: str, out: Path, limits: Limits, work
                     reason = StopReason.TIME_LIMIT
                     break
                 turn += 1
-                trace.request(stream, turn, request, model)
+                request = Request(
+                    endpoint.model, model.effort, model.terms.max_output_tokens, system, conversation
+                )
+                trace.request(stream, turn, request)
                 try:
-                    reply = respond(client, model, system, request)
+                    reply = model.provider.respond(endpoint.client, request)
                 except QuotaExhausted:
                     reason = StopReason.COST_LIMIT
                     break
@@ -154,7 +158,8 @@ def run(client: OpenAI, model: Model, task: str, out: Path, limits: Limits, work
                 seconds = monotonic() - before
                 trace.result(stream, turn, action.call_id, result, seconds)
                 progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd)
-                request = follow_up(model, action, result.message, request, reply)
+                output = FunctionCallOutput(call_id=action.call_id, output=result.message)
+                conversation = (*conversation, reply, output)
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:

@@ -9,7 +9,8 @@ from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
 from mcnulty.agent import Limits, StopReason, run
-from mcnulty.model import MODELS, Model
+from mcnulty.model import Endpoint
+from mcnulty.providers import Model, model_ids
 from mcnulty.worker import session
 
 
@@ -38,8 +39,8 @@ def parse_args(argv: list[str]):
     _ = parser.add_argument("--out", type=Path, default=Path("/out"), help="folder for the trace and answer")
     _ = parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL.name,
-        help=f"one of {', '.join(MODELS)} (default {DEFAULT_MODEL.name})",
+        default=DEFAULT_MODEL.id,
+        help=f"one of {', '.join(model_ids())} (default {DEFAULT_MODEL.id})",
     )
     _ = parser.add_argument(
         "--effort", default=DEFAULT_MODEL.effort, help=f"reasoning effort (default {DEFAULT_MODEL.effort})"
@@ -54,7 +55,7 @@ def parse_args(argv: list[str]):
                 "task": fields.pop("task", None),
                 "prompt": fields.pop("prompt"),
                 "out": fields.pop("out"),
-                "model": {"name": fields.pop("model"), "effort": fields.pop("effort")},
+                "model": {"id": fields.pop("model"), "effort": fields.pop("effort")},
                 "limits": fields,
             }
         )
@@ -94,16 +95,16 @@ def give_to_owner(folder: Path):
 
 
 def connect(model: Model):
-    """A client for the model's provider. Bench sets OPENAI_BASE_URL to its proxy, which takes every
-    provider's models with OPENAI_API_KEY."""
+    """The model's provider, or Bench's proxy when OPENAI_BASE_URL names it. The proxy takes every
+    provider's models with OPENAI_API_KEY, and needs the whole id to know the provider."""
     if os.environ.get("OPENAI_BASE_URL"):
-        return OpenAI()
+        return Endpoint(OpenAI(), model.id)
     provider = model.provider
     key = os.environ.get(provider.key_variable)
     if not key:
         message = f"{provider.key_variable} is not set"
         raise SystemExit(message)
-    return OpenAI(base_url=provider.base_url, api_key=key)
+    return Endpoint(OpenAI(base_url=provider.base_url, api_key=key), model.name)
 
 
 def main():
@@ -113,11 +114,8 @@ def main():
     _ = signal.signal(signal.SIGTERM, terminate)
     task = read_task(args)
     try:
-        with (
-            connect(args.model) as client,
-            session(args.out / "workspace") as execute,
-        ):
-            reason = run(client, args.model, task, args.out, args.limits, execute)
+        with connect(args.model) as endpoint, session(args.out / "workspace") as execute:
+            reason = run(endpoint, args.model, task, args.out, args.limits, execute)
     finally:
         if args.out.is_dir():
             give_to_owner(args.out)

@@ -7,20 +7,34 @@ from openai import BadRequestError, OpenAI, RateLimitError
 
 from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, instructions, next_action, run
-from mcnulty.model import Failure
+from mcnulty.model import (
+    Call,
+    Endpoint,
+    Failure,
+    FunctionCall,
+    FunctionCallOutput,
+    Message,
+    Provider,
+    Reply,
+    Request,
+    Terms,
+    Usage,
+)
+from mcnulty.providers import PROVIDERS, ProviderName
 from mcnulty.worker import Execution, Script, SessionError, session
 from tests.responses import (
     CALL,
     CHAT_CALL,
     CHAT_MESSAGE,
     CHAT_TOOL_CALL,
+    CHAT_TOOL_CALL_ARGUMENTS,
     CHAT_USAGE,
     GROQ,
     INVALID_USAGE,
     MESSAGE,
     MODEL,
     ChatRequest,
-    Request,
+    OpenAIRequest,
     chat,
     chat_client_for,
     client_for,
@@ -43,8 +57,8 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert [event["turn"] for event in events] == [0, 1, 1, 1, 2, 2, 2]
     assert events[0]["instructions"] == instructions(Limits(turns=2))
     assert "You have 2 turns." in trace
-    assert events[4]["previous_response_id"] == "resp_test"
-    assert events[4]["input"] == {"call_id": "call_test", "output": "42\n"}
+    assert events[1]["input"] == [{"type": "message", "role": "user", "content": "calculate"}]
+    assert events[4]["input"] == [{"type": "function_call_output", "call_id": "call_test", "output": "42\n"}]
     assert events[-1]["tokens"] == 220
     assert [event["event"] for event in events] == [
         "start",
@@ -77,11 +91,18 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     assert second.messages == (system, task, CHAT_CALL, output)
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
-    assert events[0]["provider"] == "groq"
-    assert events[0]["summary"] is None
-    # The trace keeps only what is new each turn.
-    assert events[4]["input"] == {"call_id": "call_test", "output": "42\n"}
-    assert all(event.get("previous_response_id") is None for event in events)
+    assert events[0]["model"] == "groq/openai/gpt-oss-120b"
+    # The trace keeps only what is new each turn, and the reply as items like any provider's.
+    assert events[4]["input"] == [{"type": "function_call_output", "call_id": "call_test", "output": "42\n"}]
+    assert events[2]["output"] == [
+        {"type": "reasoning", "text": "Multiply."},
+        {
+            "type": "function_call",
+            "call_id": "call_test",
+            "name": "run_python",
+            "arguments": CHAT_TOOL_CALL_ARGUMENTS,
+        },
+    ]
     # Two turns of 80 fresh, 20 cached and 10 output tokens at Groq's rates.
     assert events[-1]["usd"] == pytest.approx(2 * (80 * 0.15 + 20 * 0.075 + 10 * 0.60) / 1e6)
 
@@ -121,22 +142,51 @@ def test_groq_full_context_is_an_outcome(tmp_path: Path):
     message = "Please reduce the length of the messages or completion."
     error = {"error": {"message": message, "type": "invalid_request_error", "param": "messages"}}
     transport = httpx2.MockTransport(lambda _request: httpx2.Response(400, json=error))
-    with OpenAI(api_key="fixture", http_client=httpx2.Client(transport=transport)) as client:
-        assert run(client, GROQ, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
+    client = OpenAI(api_key="fixture", http_client=httpx2.Client(transport=transport))
+    with Endpoint(client, GROQ.name) as endpoint:
+        assert run(endpoint, GROQ, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
 
 
 def test_openai_keeps_the_conversation(tmp_path: Path):
-    sent: list[Request] = []
+    sent: list[OpenAIRequest] = []
     with (
         client_for({"output": [CALL]}, {"output": [MESSAGE]}, sent=sent) as client,
         session(tmp_path / "workspace") as execute,
     ):
         assert run(client, MODEL, "calculate", tmp_path, Limits(), execute) == "completed"
     first, second = sent
-    assert first.input == "calculate"
+    assert first.input == ({"type": "message", "role": "user", "content": "calculate"},)
     assert first.service_tier == "default"
     assert second.previous_response_id == "resp_test"
     assert second.input == ({"type": "function_call_output", "call_id": "call_test", "output": "42\n"},)
+
+
+def test_the_loop_knows_providers_only_by_their_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Each request carries the whole conversation, whatever the provider sends of it."""
+    seen: list[Request] = []
+    usage = Usage(input_tokens=100, cached_tokens=0, cache_write_tokens=0, output_tokens=10)
+    call = FunctionCall(call_id="call_test", name="run_python", arguments="")
+    called = Reply("first", "fake", (call,), usage, Call("call_test", Script(code="print(42)", timeout=None)))
+    replies = iter([called, Reply("second", "fake", (), usage, Failure.REFUSAL)])
+
+    def respond(_client: OpenAI, request: Request):
+        seen.append(request)
+        return next(replies)
+
+    fake = Provider("http://fake.invalid", "FAKE_KEY", {GROQ.name: Terms(100, (1.0, 0, 0, 2.0))}, respond)
+    monkeypatch.setitem(PROVIDERS, ProviderName.GROQ, fake)
+    with Endpoint(OpenAI(api_key="fixture"), "fake") as endpoint, session(tmp_path / "workspace") as execute:
+        assert run(endpoint, GROQ, "calculate", tmp_path, Limits(), execute) == "refusal"
+    first, second = seen
+    assert (second.model, second.effort, second.max_output_tokens) == ("fake", "medium", 100)
+    task = Message(content="calculate")
+    assert first.conversation == (task,)
+    assert second.conversation == (task, called, FunctionCallOutput(call_id="call_test", output="42\n"))
+    # Usage is priced with the provider's terms: two replies of 100 input and 10 output tokens.
+    events = [
+        json.loads(line) for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert events[-1]["usd"] == pytest.approx(2 * (100 * 1.0 + 10 * 2.0) / 1e6)
 
 
 def unexpected_call(_script: Script):
@@ -204,7 +254,8 @@ def refusing_client(status: int, code: str, requests: list[httpx2.Request]):
         error = {"error": {"message": "refused", "type": code, "code": code}}
         return httpx2.Response(status, json=error, headers={"x-should-retry": "false"})
 
-    return OpenAI(api_key="fixture", http_client=httpx2.Client(transport=httpx2.MockTransport(refuse)))
+    client = OpenAI(api_key="fixture", http_client=httpx2.Client(transport=httpx2.MockTransport(refuse)))
+    return Endpoint(client, MODEL.name)
 
 
 def test_spent_quota_is_a_cost_limit(tmp_path: Path):

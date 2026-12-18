@@ -4,7 +4,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TextIO
 
-from mcnulty.model import TOOL, Api, Model, Reply, Request
+from mcnulty.model import TOOL, Reply, Request, latest
+from mcnulty.providers import Model
 from mcnulty.worker import Execution
 
 
@@ -31,25 +32,24 @@ def start(stream: TextIO, model: Model, instructions: str, task: str, limits: di
         stream,
         0,
         Event.START,
-        model=model.name,
+        model=model.id,
         effort=model.effort,
-        provider=model.terms.provider,
-        summary="auto" if model.provider.api is Api.RESPONSES else None,
         limits=limits,
         instructions=instructions,
-        tool=TOOL,
+        tool=asdict(TOOL),
         task=task,
     )
 
 
-def request(stream: TextIO, turn: int, sent: Request, model: Model):
+def request(stream: TextIO, turn: int, sent: Request):
+    """The request's new input. The rest of the conversation is in earlier events."""
+    _, inputs = latest(sent.conversation)
     record(
         stream,
         turn,
         Event.REQUEST,
-        input=sent.inputs if isinstance(sent.inputs, str) else asdict(sent.inputs),
-        previous_response_id=sent.previous,
-        max_output_tokens=model.terms.max_output_tokens,
+        input=[item.model_dump() for item in inputs],
+        max_output_tokens=sent.max_output_tokens,
     )
 
 
@@ -60,9 +60,8 @@ def response(stream: TextIO, turn: int, reply: Reply, tokens: int, usd: float):
         Event.RESPONSE,
         id=reply.id,
         model=reply.model,
-        status=reply.status,
-        output=reply.output,
-        usage=reply.raw_usage,
+        output=[item.model_dump() for item in reply.output],
+        usage=reply.usage.model_dump() if reply.usage else None,
         tokens=tokens,
         usd=usd,
     )
