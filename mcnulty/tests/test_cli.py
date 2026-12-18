@@ -8,7 +8,7 @@ from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.model import Terms
-from mcnulty.providers import PROVIDERS, Model, groq, openai
+from mcnulty.providers import PROVIDERS, Model, ProviderName, groq, openai
 from tests.responses import GROQ, MESSAGE, openai_client
 
 
@@ -111,3 +111,13 @@ def test_groq_base_url_is_the_api_base_url(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GROQ_BASE_URL", "https://api.groq.com")
     with pytest.raises(ValueError, match="must end with /openai/v1"), connect(GROQ):
         pass
+
+
+SDK_EFFORTS = {ProviderName.OPENAI: openai.is_effort, ProviderName.GROQ: groq.is_effort}
+
+
+def test_every_listed_effort_is_one_the_sdk_accepts():
+    assert SDK_EFFORTS.keys() == PROVIDERS.keys()
+    for name, provider in PROVIDERS.items():
+        for terms in provider.models.values():
+            assert all(map(SDK_EFFORTS[name], terms.efforts)), name

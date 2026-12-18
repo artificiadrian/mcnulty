@@ -111,6 +111,7 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope", "--cents", "300"])
     assert cli.main() == 0
     settings = capsys.readouterr().err

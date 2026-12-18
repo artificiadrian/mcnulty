@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from time import monotonic
-from typing import IO, cast
 
 from pydantic import BaseModel, Field
 
@@ -86,8 +85,11 @@ def session(workspace: Path):
         cwd=workspace,
         start_new_session=True,
     )
-    # Both are pipes, because the call above asks for them.
-    requests, output = cast("IO[bytes]", process.stdin), cast("IO[bytes]", process.stdout)
+    requests, output = process.stdin, process.stdout
+    if requests is None or output is None:
+        process.kill()
+        message = "Python interpreter started without pipes"
+        raise SessionError(message)
     replies = output.fileno()
 
     def run_python(script: Script):

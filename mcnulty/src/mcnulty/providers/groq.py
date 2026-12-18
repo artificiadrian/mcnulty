@@ -5,7 +5,7 @@ import os
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from functools import partial
-from typing import Literal, cast
+from typing import Literal, TypeIs, get_args
 
 from groq import BadRequestError, Groq, RateLimitError
 from groq.types.chat import (
@@ -40,7 +40,12 @@ from mcnulty.model import (
     decide,
 )
 
-type Effort = Literal["none", "default", "low", "medium", "high"]
+Effort = Literal["none", "default", "low", "medium", "high"]
+
+
+def is_effort(effort: str) -> TypeIs[Effort]:
+    return effort in get_args(Effort)
+
 
 TOOL_PARAM: ChatCompletionToolParam = {
     "type": "function",
@@ -128,13 +133,15 @@ def usage_of(completion: ChatCompletion):
 
 
 def send(client: Groq, request: Request):
+    if not is_effort(request.effort):
+        message = f"Groq does not accept effort {request.effort!r}"
+        raise ValueError(message)
     completion = client.chat.completions.create(
         model=request.model,
         messages=list(messages(request.instructions, request.conversation)),
         tools=[TOOL_PARAM],
         parallel_tool_calls=False,
-        # Model checks the effort against Terms.efforts.
-        reasoning_effort=cast(Effort, request.effort),
+        reasoning_effort=request.effort,
         max_completion_tokens=request.max_output_tokens,
     )
     usage = usage_of(completion)

@@ -18,6 +18,7 @@ from bench.proxy import (
     count_tokens,
     handler,
     harness_variables,
+    upstreams,
 )
 from bench.results import spending
 
@@ -34,7 +35,7 @@ class FakeUpstream(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         seen.append((self.path, self.headers.get("Authorization"), request["model"]))
-        if self.path.endswith("/input_tokens"):
+        if self.path.endswith("/input_tokens") or request.get("no_usage"):
             body: dict[str, object] = {"input_tokens": 100}
         else:
             body = {"usage": CHAT_USAGE if self.path.endswith("/chat/completions") else USAGE}
@@ -182,6 +183,39 @@ def test_a_provider_without_a_key_is_refused():
     assert status == 403
     assert body["error"]["message"] == "GROQ_API_KEY is not set for the proxy"
     assert seen == []
+
+
+def test_a_reply_without_usage_is_withheld(capsys: pytest.CaptureFixture[str]):
+    with proxy(cents=1) as port:
+        status, body = post(port, no_usage=True)
+    assert status == 502
+    assert body["error"]["message"] == "the responses reply has no usage the proxy can count"
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [row["event"] for row in rows] == ["request", "response", "refused"]
+    assert (rows[1]["usage"], rows[1]["cost"]) == (None, 0)
+
+
+def test_upstreams_take_api_base_urls():
+    keys = {"OPENAI_API_KEY": "openai-key", "GROQ_API_KEY": "groq-key"}
+    assert upstreams(keys) == {
+        ProviderName.OPENAI: Upstream("https://api.openai.com/v1", "openai-key"),
+        ProviderName.GROQ: Upstream("https://api.groq.com/openai/v1", "groq-key"),
+    }
+    local = {"GROQ_API_KEY": "groq-key", "GROQ_BASE_URL": "http://host.docker.internal:9000/openai/v1/"}
+    assert upstreams(local) == {
+        ProviderName.GROQ: Upstream("http://host.docker.internal:9000/openai/v1", "groq-key")
+    }
+    assert upstreams({"GROQ_BASE_URL": "https://api.groq.com"}) == {}
+
+
+@pytest.mark.parametrize(
+    "base_url", ["https://api.groq.com", "https://api.groq.com/v1", "api.groq.com/openai/v1"]
+)
+def test_upstreams_refuse_other_base_urls(base_url: str):
+    with pytest.raises(
+        ValueError, match="GROQ_BASE_URL must be an http\\(s\\) API base URL ending in /openai/v1"
+    ):
+        _ = upstreams({"GROQ_API_KEY": "groq-key", "GROQ_BASE_URL": base_url})
 
 
 def test_long_context_rates():

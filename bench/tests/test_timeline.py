@@ -49,8 +49,7 @@ def replied(turn: int, *output: dict[str, object]):
 
 def test_model_log(timeline: Timeline):
     thought = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Multiply."}]}
-    # Groq sends no summary, only the reasoning itself.
-    raw_thought = {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "Done."}]}
+    second_thought = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Done."}]}
     code = json.dumps({"code": "print(42)"})
     call: dict[str, object] = {"type": "function_call", "name": "run_python", "arguments": code}
     earlier = {"type": "function_call_output", "output": "shown before"}
@@ -62,7 +61,7 @@ def test_model_log(timeline: Timeline):
         replied(1, thought, call),
         # A harness may send the whole conversation, and only the last call's output is new.
         asked(2, [earlier, call, result]),
-        replied(2, raw_thought, answer),
+        replied(2, second_thought, answer),
         {"event": "refused", "time": TIME, "path": "/openai/v1/responses", "status": 429, "refused": "spent"},
     )
     events = read(timeline)
@@ -177,3 +176,11 @@ def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
             pass
     assert handled == ["one\n", "two\n"]
     assert copy.read_text(encoding="utf-8") == "one\nbad\ntwo\n"
+
+
+def test_unknown_reply_items_fail(timeline: Timeline):
+    handle = model_events(timeline, FLAG)
+    with pytest.raises(ValueError, match="unknown Responses output item 'web_search_call'"):
+        feed(handle, replied(1, {"type": "web_search_call"}))
+    with pytest.raises(ValueError, match="unknown Responses message part 'audio'"):
+        feed(handle, replied(2, {"type": "message", "content": [{"type": "audio"}]}))

@@ -110,6 +110,16 @@ def start_by_hand(task: Task):
     print(f"stop:    uv run bench down {task.id}")
 
 
+def check_upstreams(parser: argparse.ArgumentParser):
+    """Stops before any container starts when no provider key is set or a base URL is wrong."""
+    try:
+        found = proxy.upstreams(os.environ)
+    except ValueError as error:
+        parser.error(str(error))
+    if not found:
+        parser.error(f"set {' or '.join(KEY_VARIABLES)}")
+
+
 def serve_proxy(network: str, cents: int):
     """Run a model proxy on `network` for a machine started by hand, until Ctrl-C.
 
@@ -278,6 +288,7 @@ def main():
     elif args.command == "proxy":
         if args.cents <= 0:
             proxy_parser.error("--cents must be positive")
+        check_upstreams(proxy_parser)
         return serve_proxy(args.network, args.cents)
     elif args.command == "run":
         if not math.isfinite(args.timeout) or args.timeout <= 0:
@@ -286,8 +297,7 @@ def main():
             run_parser.error("--cents must be positive")
         if args.repeat <= 0:
             run_parser.error("--repeat must be positive")
-        if not any(os.environ.get(variable) for variable in KEY_VARIABLES):
-            run_parser.error(f"set {' or '.join(KEY_VARIABLES)}")
+        check_upstreams(run_parser)
         harness = Harness(args.image, image_args, args.cents, args.runtime)
         tasks = selected(args.patterns, args.exclude)
         build_recorder()

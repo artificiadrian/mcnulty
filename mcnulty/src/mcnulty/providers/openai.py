@@ -4,12 +4,11 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from functools import partial
-from typing import cast
+from typing import Literal, TypeIs, get_args
 
 from openai import BadRequestError, OpenAI, RateLimitError
 from openai.types.responses import EasyInputMessageParam, FunctionToolParam, Response, ResponseInputItemParam
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
-from openai.types.shared import ReasoningEffort
 from pydantic import NonNegativeInt, ValidationError
 
 from mcnulty import model
@@ -41,6 +40,13 @@ TOOL_PARAM: FunctionToolParam = {
     "parameters": TOOL.parameters,
     "strict": True,
 }
+
+# ReasoningEffort without None. Pyright checks it against the SDK where it is passed.
+Effort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+
+def is_effort(effort: str) -> TypeIs[Effort]:
+    return effort in get_args(Effort)
 
 
 class Usage(model.Usage, frozen=True):
@@ -92,6 +98,9 @@ def usage_of(response: Response):
 
 
 def send(client: OpenAI, request: Request):
+    if not is_effort(request.effort):
+        message = f"OpenAI does not accept effort {request.effort!r}"
+        raise ValueError(message)
     previous, inputs = latest(request.conversation)
     response = client.responses.create(
         model=request.model,
@@ -100,8 +109,7 @@ def send(client: OpenAI, request: Request):
         input=[item_param(item) for item in inputs],
         previous_response_id=previous.id if previous else None,
         parallel_tool_calls=False,
-        # Model checks the effort against Terms.efforts.
-        reasoning={"effort": cast(ReasoningEffort, request.effort), "summary": "auto"},
+        reasoning={"effort": request.effort, "summary": "auto"},
         max_output_tokens=request.max_output_tokens,
         # Flex and priority tiers are priced differently.
         service_tier="default",

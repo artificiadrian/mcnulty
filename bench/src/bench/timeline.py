@@ -97,17 +97,16 @@ def trailing_outputs(items: list[dict[str, Any]], output: Callable[[dict[str, An
 
 def responses_outputs(request: dict[str, Any]):
     items = request.get("input")
+    # Input may also be a single string. Messages may omit "type".
     return trailing_outputs(
         items if isinstance(items, list) else [],
-        lambda item: item.get("output", "") if item.get("type") == "function_call_output" else None,
+        lambda item: item["output"] if item.get("type") == "function_call_output" else None,
     )
 
 
 def chat_outputs(request: dict[str, Any]):
-    messages = request.get("messages")
     return trailing_outputs(
-        messages if isinstance(messages, list) else [],
-        lambda message: message.get("content", "") if message.get("role") == "tool" else None,
+        request["messages"], lambda message: message["content"] if message["role"] == "tool" else None
     )
 
 
@@ -121,33 +120,43 @@ def call_text(arguments: str):
 
 
 def responses_parts(response: dict[str, Any]) -> Iterator[tuple[Source, str, dict[str, object]]]:
-    for item in response.get("output", []):
-        if item["type"] == "reasoning":
-            # Summary from OpenAI, full text from other providers.
-            parts = item.get("summary") or item.get("content") or []
-            if text := "\n\n".join(part["text"] for part in parts):
-                yield Source.MODEL, "thought", {"text": text}
-        elif item["type"] == "function_call":
-            yield Source.CODE, "call", {"name": item["name"], "text": call_text(item["arguments"])}
-        elif item["type"] == "message":
-            text = "\n".join(part.get("text") or part.get("refusal", "") for part in item["content"])
-            yield Source.MODEL, "answer", {"text": text}
+    for item in response["output"]:
+        match item["type"]:
+            case "reasoning":
+                # OpenAI returns a summary only.
+                if text := "\n\n".join(part["text"] for part in item["summary"]):
+                    yield Source.MODEL, "thought", {"text": text}
+            case "function_call":
+                yield Source.CODE, "call", {"name": item["name"], "text": call_text(item["arguments"])}
+            case "message":
+                text = "\n".join(message_part(part) for part in item["content"])
+                yield Source.MODEL, "answer", {"text": text}
+            case other:
+                message = f"unknown Responses output item {other!r}"
+                raise ValueError(message)
+
+
+def message_part(part: dict[str, Any]) -> str:
+    match part["type"]:
+        case "output_text":
+            return part["text"]
+        case "refusal":
+            return part["refusal"]
+        case other:
+            message = f"unknown Responses message part {other!r}"
+            raise ValueError(message)
 
 
 def chat_parts(response: dict[str, Any]) -> Iterator[tuple[Source, str, dict[str, object]]]:
-    for choice in response.get("choices", []):
-        message = choice.get("message") or {}
-        # Groq adds the model's whole reasoning to the message.
+    for choice in response["choices"]:
+        message = choice["message"]
+        # Groq adds the model's whole reasoning to the message. Each of these fields is optional or null.
         if text := message.get("reasoning"):
             yield Source.MODEL, "thought", {"text": text}
         for call in message.get("tool_calls") or []:
-            function = call.get("function") or {}
-            yield (
-                Source.CODE,
-                "call",
-                {"name": function.get("name"), "text": call_text(function.get("arguments", ""))},
-            )
-        if text := message.get("content") or message.get("refusal"):
+            function = call["function"]
+            yield Source.CODE, "call", {"name": function["name"], "text": call_text(function["arguments"])}
+        if text := message.get("content"):
             yield Source.MODEL, "answer", {"text": text}
 
 

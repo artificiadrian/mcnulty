@@ -153,6 +153,22 @@ class Upstream:
     key: str
 
 
+def upstreams(environ: Mapping[str, str]):
+    """Providers whose key is in `environ`. Raises ValueError for a base URL whose path is not the
+    provider's API base path, since the proxy appends API paths to it."""
+    found: dict[ProviderName, Upstream] = {}
+    for name, provider in PROVIDERS.items():
+        if not (key := environ.get(provider.key_variable)):
+            continue
+        base_url = (environ.get(provider.url_variable) or provider.base_url).rstrip("/")
+        parts, path = urlsplit(base_url), urlsplit(provider.base_url).path
+        if parts.scheme not in {"http", "https"} or not parts.path.endswith(path):
+            message = f"{provider.url_variable} must be an http(s) API base URL ending in {path}"
+            raise ValueError(message)
+        found[name] = Upstream(base_url, key)
+    return found
+
+
 @dataclass(slots=True)
 class Budget:
     """The run's spending so far, shared by the request threads, in billionths of a dollar."""
@@ -273,19 +289,24 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             except ValueError:
                 reply = data.decode(errors="replace")
             usage, charge = None, 0
-            if target.api is not None and response.status == 200 and isinstance(reply, dict):
+            if target.api is not None and response.status == 200:
+                usage = reply.get("usage") if isinstance(reply, dict) else None
                 try:
-                    usage = reply.get("usage")
-                    charge = cost(terms, count_tokens(target.api, usage)) if isinstance(usage, dict) else 0
+                    charge = cost(terms, count_tokens(target.api, usage)) if isinstance(usage, dict) else None
                 except KeyError, TypeError, ValueError:
-                    usage = None
+                    charge = None
             with budget.lock:
-                budget.spent += charge
+                budget.spent += charge or 0
                 spent = budget.spent
             log(
                 event="response", id=number, path=self.path, provider=target.provider, api=target.api,
-                model=model, status=response.status, usage=usage, cost=charge, spent=spent, response=reply,
+                model=model, status=response.status, usage=usage if charge is not None else None,
+                cost=charge or 0, spent=spent, response=reply,
             )  # fmt: skip
+            if charge is None:
+                # A reply the budget cannot count must not reach the harness.
+                self.refuse(502, f"the {target.api} reply has no usage the proxy can count", model)
+                return
             self.reply(response.status, data, response.getheader("Content-Type", "application/json"))
 
         @override
@@ -301,12 +322,7 @@ def log(**row: object):
 
 def main():
     budget = Budget(int(os.environ["CENTS"]) * 10_000_000)
-    upstreams = {
-        name: Upstream(os.environ.get(provider.url_variable) or provider.base_url, key)
-        for name, provider in PROVIDERS.items()
-        if (key := os.environ.get(provider.key_variable))
-    }
-    proxy = handler(upstreams, os.environ["PROXY_TOKEN"], budget)
+    proxy = handler(upstreams(os.environ), os.environ["PROXY_TOKEN"], budget)
     with ThreadingHTTPServer(("", PORT), proxy) as server:
         server.serve_forever()
 
