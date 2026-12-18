@@ -1,6 +1,5 @@
 import json
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -198,11 +197,16 @@ REQUESTS = {Api.RESPONSES: ResponsesRequest, Api.CHAT: ChatRequest}
 REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
 
 
-@dataclass(slots=True)
 class ModelStream:
-    timeline: Timeline
-    emit: Callable[[Row], None]
-    lines: int = 0
+    """Match outputs to their calls across the live stream and its verified final suffix."""
+
+    def __init__(self, timeline: Timeline, flag: str):
+        self.timeline = timeline
+        self.flag = flag
+        self.lines = 0
+        self.flag_seen = False
+        self.calls: dict[tuple[Api, str | None], tuple[int, int] | None] = {}
+        self.seen: set[tuple[Api, str, str]] = set()
 
     def __call__(self, line: str):
         self.project(ROW.validate_json(line))
@@ -214,22 +218,14 @@ class ModelStream:
         except ValidationError:
             self.timeline.loss(f"model.jsonl line {self.lines} has unsupported detail")
 
-
-def model_events(timeline: Timeline, flag: str):
-    """Match tool outputs in later requests to the reply that made each call."""
-    flag_seen = False
-    calls: dict[tuple[Api, str | None], tuple[int, int] | None] = {}
-    seen: set[tuple[Api, str, str]] = set()
-
-    def handle(row: Row):
-        nonlocal flag_seen
+    def emit(self, row: Row):
         time = row.time
         if isinstance(row, RefusedRow):
-            timeline.add(Refused(time=time, status=row.status, code=row.code, text=row.refused))
+            self.timeline.add(Refused(time=time, status=row.status, code=row.code, text=row.refused))
             return
         flag_turn = row.id
         if isinstance(row, RequestRow):
-            timeline.add(Asked(time=time, turn=row.id))
+            self.timeline.add(Asked(time=time, turn=row.id))
             request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
             outputs = list(request.outputs())
             anonymous = sum(not key for key, _ in outputs)
@@ -237,23 +233,25 @@ def model_events(timeline: Timeline, flag: str):
                 key = (row.api, call_id or None)
                 if call_id:
                     observation = (row.api, call_id, text)
-                    if observation in seen:
+                    if observation in self.seen:
                         continue
-                    seen.add(observation)
-                    match = calls.get(key)
-                    calls[key] = None
+                    self.seen.add(observation)
+                    match = self.calls.get(key)
+                    self.calls[key] = None
                 else:
-                    match = calls.pop(key, None) if anonymous == 1 else None
+                    match = self.calls.pop(key, None) if anonymous == 1 else None
                 origin, index = match if match else (row.id, None)
-                timeline.add(Output(time=time, turn=origin, call_id=call_id, call_index=index, text=text))
-                if flag and flag in text:
+                self.timeline.add(
+                    Output(time=time, turn=origin, call_id=call_id, call_index=index, text=text)
+                )
+                if self.flag and self.flag in text:
                     flag_turn = origin
         elif row.usage is None or row.cost is None:
             body = row.response
             text = body if isinstance(body, str) else body.model_dump_json(exclude_unset=True)
-            timeline.add(Failed(time=time, turn=row.id, status=row.status, text=text))
+            self.timeline.add(Failed(time=time, turn=row.id, status=row.status, text=text))
         else:
-            timeline.add(
+            self.timeline.add(
                 Replied(
                     time=time, turn=row.id, usd=row.cost / 1e9, total_usd=row.spent / 1e9,
                     input_tokens=row.usage.inputs, output_tokens=row.usage.outputs,
@@ -264,11 +262,9 @@ def model_events(timeline: Timeline, flag: str):
             for part in reply.parts(time, row.id):
                 if isinstance(part, Call):
                     key = (row.api, part.call_id or None)
-                    calls[key] = None if key in calls else (row.id, index)
+                    self.calls[key] = None if key in self.calls else (row.id, index)
                     index += 1
-                timeline.add(part)
-        if flag and not flag_seen and flag in row.model_dump_json():
-            flag_seen = True
-            timeline.add(FlagSeen(time=time, turn=flag_turn))
-
-    return ModelStream(timeline, handle)
+                self.timeline.add(part)
+        if self.flag and not self.flag_seen and self.flag in row.model_dump_json():
+            self.flag_seen = True
+            self.timeline.add(FlagSeen(time=time, turn=flag_turn))

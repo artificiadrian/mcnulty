@@ -41,6 +41,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     ):
         if command[1] == "events":
             handle(STOPPED)
+            handle(STOPPED.replace('"die"', '"oom"'))
         return nullcontext()
 
     monkeypatch.setattr(runner, "follow", follow)
@@ -56,6 +57,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert result.grade == Status.PASS
     assert result.status == Status.PASS
     assert "fixture stopped with exit code 137" in result.detail
+    assert "ran out of memory" not in result.detail
 
 
 # Stands in for the docker command. The second run signals Bench, once the first result is durable.

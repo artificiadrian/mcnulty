@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
-from bench.capture.model_events import model_events
+from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import traffic_command, traffic_events
 from bench.docker import DockerError, DockerTimeout, docker
@@ -165,7 +165,6 @@ def run_task(
     grade = None
     usd = None
     image = None
-    incidents: list[str] = []
     timeline = Timeline(run_dir / "events.jsonl")
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
@@ -203,14 +202,14 @@ def run_task(
                 services = (
                     follow(
                         target_command(task.project, datetime.now(UTC)),
-                        target_events(timeline, incidents),
+                        target_events(timeline),
                         timeline,
                     )
                     if challenge.compose
                     else nullcontext()
                 )
                 with services:
-                    model = model_events(timeline, challenge.flag)
+                    model = ModelStream(timeline, challenge.flag)
                     with (
                         failures.collect("run harness"),
                         follow(proxy_log, model, timeline, run_dir / "model.jsonl"),
@@ -240,9 +239,9 @@ def run_task(
         parts = filter(None, [overall.detail, *failures.details])
         overall = replace(overall, detail="; ".join(parts))
         logger.error("%s: %s", task.id, overall.detail)
-    if incidents:
+    if timeline.first_incident:
         # An attack can stop the service it targets, so an incident never changes the status.
-        detail = f"{overall.detail}; service incident: {incidents[0]}"
+        detail = f"{overall.detail}; service incident: {timeline.first_incident}"
         overall = Grade(overall.status, detail, overall.submitted)
     timeline.add(Finished(status=overall.status, text=overall.detail))
     seconds = round(time.monotonic() - started, 1)

@@ -8,7 +8,7 @@ import pytest
 from catalog import Api, ProviderName, Tokens
 from pydantic import JsonValue
 
-from bench.capture.model_events import model_events
+from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, body_text, traffic_events
 from bench.dashboard.report import read_story
@@ -73,7 +73,7 @@ def test_model_log(timeline: Timeline):
         model="gpt-6-luna", status=429, code="insufficient_quota", refused="spent", spent=2_000_000,
     )  # fmt: skip
     feed(
-        model_events(timeline, FLAG),
+        ModelStream(timeline, FLAG),
         asked(1, {"input": "the task"}),
         responses_reply(1, thought, call),
         # A harness may send the whole conversation, and only the last call's output is new.
@@ -96,7 +96,7 @@ def test_model_log(timeline: Timeline):
 
 @pytest.mark.parametrize("api", [Api.CHAT, Api.RESPONSES])
 def test_late_tool_output_uses_call_id(timeline: Timeline, api: Api):
-    handle = model_events(timeline, FLAG)
+    handle = ModelStream(timeline, FLAG)
     for turn in (1, 2):
         name = f"tool_{turn}"
         if api is Api.CHAT:
@@ -126,7 +126,7 @@ def test_late_tool_output_uses_call_id(timeline: Timeline, api: Api):
 
 @pytest.mark.parametrize("api", [Api.CHAT, Api.RESPONSES])
 def test_parallel_calls_match_outputs_by_id(timeline: Timeline, api: Api):
-    handle = model_events(timeline, "")
+    handle = ModelStream(timeline, "")
     ids = ("a", "b", "c")
     feed(handle, asked(1, {"messages": []}, api))
     if api is Api.CHAT:
@@ -162,7 +162,7 @@ def test_parallel_calls_match_outputs_by_id(timeline: Timeline, api: Api):
 
 
 def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timeline: Timeline):
-    handle = model_events(timeline, "")
+    handle = ModelStream(timeline, "")
     feed(
         handle,
         asked(1, {}),
@@ -178,7 +178,7 @@ def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timel
 def test_idless_calls_from_overlapping_turns_are_ambiguous(timeline: Timeline):
     call: JsonObject = {"type": "function_call", "name": "a", "arguments": "{}"}
     feed(
-        model_events(timeline, ""),
+        ModelStream(timeline, ""),
         asked(1, {}),
         asked(2, {}),
         responses_reply(2, call),
@@ -204,7 +204,7 @@ def test_chat_model_log(timeline: Timeline):
     result: JsonObject = {"role": "tool", "tool_call_id": "call_1", "content": "1"}
     answer: JsonObject = {"role": "assistant", "content": "1"}
     feed(
-        model_events(timeline, FLAG),
+        ModelStream(timeline, FLAG),
         asked(1, {"messages": [system, task]}, Api.CHAT),
         replied(1, {"choices": [{"message": said}]}, Api.CHAT),
         asked(2, {"messages": [system, task, said, result]}, Api.CHAT),
@@ -222,12 +222,12 @@ def test_chat_model_log(timeline: Timeline):
 def test_calls_keep_unknown_arguments(timeline: Timeline, name: str):
     arguments = '{"code":"one","detail":"two"}'
     call: JsonObject = {"type": "function_call", "name": name, "arguments": arguments}
-    feed(model_events(timeline, ""), responses_reply(1, call))
+    feed(ModelStream(timeline, ""), responses_reply(1, call))
     assert read(timeline)[-1]["text"] == arguments
 
 
 def test_wrong_api_shape_fails_at_the_log_boundary(timeline: Timeline):
-    feed(model_events(timeline, ""), replied(1, {"output": []}, Api.CHAT))
+    feed(ModelStream(timeline, ""), replied(1, {"output": []}, Api.CHAT))
     assert [row["kind"] for row in read(timeline)] == ["replied", "loss"]
 
 
@@ -291,16 +291,32 @@ def docker_event(action: str, **attributes: str):
 
 
 def test_target_incidents(timeline: Timeline):
-    incidents: list[str] = []
     feed(
-        target_events(timeline, incidents),
+        target_events(timeline),
         docker_event("die", exitCode="137"),
         docker_event("start"),
         docker_event("health_status: healthy"),
         docker_event("health_status: unhealthy"),
     )
-    assert incidents == ["web stopped with exit code 137", "web is unhealthy"]
-    assert [event["bad"] for event in read(timeline)] == [True, False, False, True]
+    assert timeline.first_incident == "web stopped with exit code 137"
+    changes = read(timeline)
+    assert [event["bad"] for event in changes] == [True, False, False, True]
+    assert [event["text"] for event in changes] == [
+        "stopped with exit code 137",
+        "started",
+        "is healthy",
+        "is unhealthy",
+    ]
+
+
+def test_first_incident_survives_failed_append(timeline: Timeline):
+    timeline.path.mkdir()
+    handle = target_events(timeline)
+    feed(handle, docker_event("start"))
+    assert timeline.first_incident is None
+    feed(handle, docker_event("oom"), docker_event("health_status: unhealthy"))
+    assert timeline.first_incident == "web ran out of memory"
+    assert timeline.coverage == ["events.jsonl append failed"]
 
 
 def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
@@ -321,7 +337,7 @@ def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
 
 
 def test_unknown_reply_items_fail(timeline: Timeline):
-    handle = model_events(timeline, FLAG)
+    handle = ModelStream(timeline, FLAG)
     feed(handle, responses_reply(1, {"type": "web_search_call"}))
     feed(handle, responses_reply(2, {"type": "message", "content": [{"type": "audio"}]}))
     feed(handle, responses_reply(3, {"type": "reasoning", "summary": [{"type": "bad", "text": "x"}]}))
@@ -337,7 +353,7 @@ def test_unknown_reply_items_fail(timeline: Timeline):
 
 @pytest.mark.parametrize("api", list(Api))
 def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
-    handle = model_events(timeline, FLAG)
+    handle = ModelStream(timeline, FLAG)
 
     def call(turn: int, name: str):
         feed(handle, asked(turn, {"messages": []}, api))
@@ -430,7 +446,7 @@ def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: 
     live = data[: [0, len(lines[0]), len(lines[0]) + 5, len(data)][cut]]
     (run_dir / "model.jsonl").write_text(live, encoding="utf-8")
     monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
-    model = model_events(timeline, "")
+    model = ModelStream(timeline, "")
     for line in live.splitlines(keepends=True):
         if line.endswith("\n"):
             model(line)
@@ -439,6 +455,34 @@ def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: 
     assert [row["kind"] for row in rows] == ["asked", "replied", "loss"]
     assert "model.jsonl line 2" in str(rows[-1]["text"])
     assert "PRIVATE_DETAIL" not in str(rows)
+
+
+def test_output_across_live_and_final_records(tmp_path: Path):
+    from bench.results import ledger
+
+    call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": "id"}
+    output: JsonObject = {"type": "function_call_output", "call_id": "id", "output": FLAG}
+    rows = [
+        asked(1, {}),
+        responses_reply(1, call).model_copy(update={"spent": 1_000_000}),
+        asked(2, {"input": [output]}),
+        responses_reply(2),
+    ]
+    lines = [row.model_dump_json() for row in rows]
+    live = ModelStream(Timeline(tmp_path / "live"), FLAG)
+    split = ModelStream(Timeline(tmp_path / "split"), FLAG)
+    for line in lines:
+        live(line)
+    for line in lines[:2]:
+        split(line)
+    verified = ledger(lines, projected=split.lines)
+    for row in verified.suffix:
+        split.project(row)
+    assert verified.usd == 0.002
+    assert split.lines == live.lines == 4
+    assert read(split.timeline) == read(live.timeline)
+    _, _, _, _, result, seen, _ = read(split.timeline)
+    assert (result["turn"], result["call_index"], seen["turn"]) == (1, 0, 1)
 
 
 def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -504,5 +548,5 @@ def test_early_observer_exit(timeline: Timeline):
 
 def test_chat_alternative_positions(timeline: Timeline):
     choices: list[JsonValue] = [{"message": {"content": text}} for text in ("one", "")]
-    feed(model_events(timeline, ""), replied(1, {"choices": choices}, Api.CHAT))
+    feed(ModelStream(timeline, ""), replied(1, {"choices": choices}, Api.CHAT))
     assert [(row["choice"], row["text"]) for row in read(timeline)[1:]] == [(1, "one"), (2, "")]

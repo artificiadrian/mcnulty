@@ -20,7 +20,7 @@ import pytest
 from catalog import ProviderName
 from test_proxy import RESPONSE, post, serve
 
-from bench.capture.model_events import model_events
+from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
 from bench.proxy import server
 from bench.proxy.config import Upstream
@@ -120,7 +120,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
     after = resources()
     rows = stream.getvalue().splitlines()
     timeline = Timeline(tmp_path / "events.jsonl")
-    project = model_events(timeline, "")
+    project = ModelStream(timeline, "")
     for row in rows:
         project(row)
     events = timeline.path.read_text(encoding="utf-8").splitlines() if rows else []

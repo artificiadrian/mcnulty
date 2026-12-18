@@ -14,11 +14,7 @@ from threading import Lock, Thread
 
 from pydantic import Field
 
-from bench.capture.events import (
-    Loss,
-    State,
-    TimelineEvent,
-)
+from bench.capture.events import Loss, State, TimelineEvent
 from bench.docker import child_environment
 from bench.suites.base import Model
 
@@ -30,6 +26,7 @@ class Timeline:
         self.path = path
         self.lock = Lock()
         self.coverage: list[str] = []
+        self.first_incident: str | None = None
 
     def add(self, event: TimelineEvent):
         line = event.model_dump_json()
@@ -136,7 +133,7 @@ class DockerEvent(Model):
     time_nano: int = Field(alias="timeNano")
 
 
-def target_events(timeline: Timeline, incidents: list[str]):
+def target_events(timeline: Timeline):
     """Handle Docker's events for the task's services, which are all up when the harness starts."""
 
     def handle(line: str):
@@ -147,8 +144,8 @@ def target_events(timeline: Timeline, incidents: list[str]):
             return
         text, bad = action
         state = text.format(code=attributes.get("exitCode"))
-        if bad:
-            incidents.append(f"{service} {state}")
+        if bad and timeline.first_incident is None:
+            timeline.first_incident = f"{service} {state}"
         timeline.add(
             State(time=datetime.fromtimestamp(row.time_nano / 1e9, UTC), service=service, text=state, bad=bad)
         )

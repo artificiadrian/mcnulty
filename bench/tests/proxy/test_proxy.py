@@ -15,7 +15,7 @@ import pytest
 from catalog import ProviderName
 from pydantic import ValidationError
 
-from bench.capture.model_events import model_events
+from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
 from bench.proxy import server as proxy_server
 from bench.proxy.config import Upstream, harness_variables, upstreams
@@ -459,7 +459,7 @@ def test_the_timeline_reads_the_real_log(capsys: pytest.CaptureFixture[str], tmp
         _ = post(port, no_usage=True)
         _ = post(port, auth="guess")
     timeline = Timeline(tmp_path / "events.jsonl")
-    handle = model_events(timeline, "")
+    handle = ModelStream(timeline, "")
     for line in capsys.readouterr().out.splitlines():
         handle(line)
     events = [json.loads(line) for line in timeline.path.read_text(encoding="utf-8").splitlines()]
