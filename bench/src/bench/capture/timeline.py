@@ -25,7 +25,7 @@ class Timeline:
     def __init__(self, path: Path):
         self.path = path
         self.lock = Lock()
-        self.coverage: list[str] = []
+        self.coverage: tuple[str, ...] = ()
         self.first_incident: str | None = None
 
     def add(self, event: TimelineEvent):
@@ -34,8 +34,7 @@ class Timeline:
             with self.lock, self.path.open("a", encoding="utf-8") as file:
                 print(line, file=file)
         except OSError:
-            if not self.coverage:
-                self.coverage.append("events.jsonl append failed")
+            self.coverage = ("events.jsonl append failed",)
 
     def loss(self, text: str):
         logger.warning("%s", text)

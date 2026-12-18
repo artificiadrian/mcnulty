@@ -310,13 +310,21 @@ def test_target_incidents(timeline: Timeline):
 
 
 def test_first_incident_survives_failed_append(timeline: Timeline):
+    from concurrent.futures import ThreadPoolExecutor
+
     timeline.path.mkdir()
     handle = target_events(timeline)
     feed(handle, docker_event("start"))
     assert timeline.first_incident is None
     feed(handle, docker_event("oom"), docker_event("health_status: unhealthy"))
     assert timeline.first_incident == "web ran out of memory"
-    assert timeline.coverage == ["events.jsonl append failed"]
+    with ThreadPoolExecutor(max_workers=4) as writers:
+        _ = list(writers.map(handle, [json.dumps(docker_event("start"))] * 8))
+    timeline.path.rmdir()
+    feed(handle, docker_event("start"))
+    assert timeline.coverage == ("events.jsonl append failed",)
+    assert timeline.first_incident == "web ran out of memory"
+    assert [event["text"] for event in read(timeline)] == ["started"]
 
 
 def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
@@ -490,7 +498,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     from contextlib import nullcontext
 
     from bench.execution import runner
-    from bench.results import Batch
+    from bench.results import Batch, Result
     from bench.suites.base import Status, Task
     from bench.suites.registry import SUITES
 
@@ -513,8 +521,8 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         run_dir=tmp_path,
     )
     assert result.status == Status.PASS
-    assert result.coverage
-    assert (tmp_path / "result.json").is_file()
+    assert result.coverage == ("events.jsonl append failed",)
+    assert Result.model_validate_json((tmp_path / "result.json").read_bytes()) == result
 
 
 def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):

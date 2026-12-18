@@ -128,10 +128,8 @@ def run_image(
     except DockerTimeout:
         # Give the harness time to save its output, as it would get on cancellation.
         docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
-        output = None
-
-    if output is None:
         return None
+
     if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
         message = "docker wait returned an invalid exit code"
         raise DockerError(message)
@@ -248,7 +246,7 @@ def run_task(
         usd=usd,
         image=image,
         timed_out=timed_out,
-        coverage=tuple(timeline.coverage),
+        coverage=timeline.coverage,
     )
     write_json(run_dir / "result.json", result.model_dump(mode="json"))
     return result
