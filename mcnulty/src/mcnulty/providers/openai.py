@@ -61,7 +61,7 @@ def is_effort(effort: str) -> TypeIs[Effort]:
 
 
 class Usage(model.Usage, frozen=True):
-    reasoning_tokens: NonNegativeInt
+    reasoning_tokens: NonNegativeInt | None
 
 
 class Reply(model.Reply, frozen=True):
@@ -110,16 +110,15 @@ def usage_of(response: Response):
         return None
     usage = response.usage
     try:
-        counted = count_tokens(Api.RESPONSES, usage.model_dump())
-        return Usage(
-            input_tokens=counted.inputs,
-            cached_tokens=counted.cached,
-            cache_write_tokens=counted.written,
-            output_tokens=counted.outputs,
-            reasoning_tokens=usage.output_tokens_details.reasoning_tokens,
-        )
+        counted = count_tokens(Api.RESPONSES, usage)
     except ValueError:
         return None
+    try:
+        details = usage.output_tokens_details
+        return Usage(counts=counted, reasoning_tokens=details.reasoning_tokens if details else None)
+    except AttributeError, ValueError:
+        # Invalid provider details fail the reply but leave the charge intact.
+        return model.Usage(counts=counted)
 
 
 def send(client: OpenAI, request: Request):
@@ -143,7 +142,7 @@ def send(client: OpenAI, request: Request):
     output, unknown = outputs(response)
     if response.status == "incomplete":
         result = Failure.INCOMPLETE
-    elif response.status != "completed" or usage is None or unknown:
+    elif response.status != "completed" or not isinstance(usage, Usage) or unknown:
         result = Failure.ERROR
     else:
         result = decide(output)

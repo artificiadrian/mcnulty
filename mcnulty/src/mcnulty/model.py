@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Literal
 
 from catalog import Pricing, Tokens, cost
-from pydantic import BaseModel, NonNegativeInt, ValidationError
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, ValidationError, model_serializer
 
 from mcnulty.worker import Script
 
@@ -105,19 +105,25 @@ class Terms:
 class Usage(BaseModel, frozen=True, strict=True):
     """Built from `catalog.count_tokens`, which checks the counts."""
 
-    input_tokens: NonNegativeInt
-    cached_tokens: NonNegativeInt
-    cache_write_tokens: NonNegativeInt
-    output_tokens: NonNegativeInt
-    """Includes reasoning tokens."""
+    counts: Tokens = Field(exclude=True)
+
+    @model_serializer(mode="wrap")
+    def trace(self, serialize: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """The trace keeps token counts beside provider-specific fields."""
+        return dict(
+            input_tokens=self.counts.inputs,
+            cached_tokens=self.counts.cached,
+            cache_write_tokens=self.counts.written,
+            output_tokens=self.counts.outputs,
+            **serialize(self),
+        )
 
     @property
     def tokens(self):
-        return self.input_tokens + self.output_tokens
+        return self.counts.inputs + self.counts.outputs
 
     def usd(self, pricing: Pricing):
-        counted = Tokens(self.input_tokens, self.cached_tokens, self.cache_write_tokens, self.output_tokens)
-        return cost(pricing, counted) / 1e9
+        return cost(pricing, self.counts) / 1e9
 
 
 class Reply(BaseModel, frozen=True):

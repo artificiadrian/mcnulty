@@ -115,23 +115,23 @@ def usage_of(completion: ChatCompletion):
     if completion.usage is None:
         return None
     usage = completion.usage
-    completion_details = usage.completion_tokens_details
     try:
-        # Missing or null cache counts mean zero. Groq does not report cache writes.
-        counted = count_tokens(Api.CHAT, usage.model_dump())
+        counted = count_tokens(Api.CHAT, usage)
+    except ValueError:
+        return None
+    try:
+        completion_details = usage.completion_tokens_details
         return Usage(
-            input_tokens=counted.inputs,
-            cached_tokens=counted.cached,
-            cache_write_tokens=counted.written,
-            output_tokens=counted.outputs,
+            counts=counted,
             reasoning_tokens=completion_details.reasoning_tokens if completion_details else None,
             queue_time=usage.queue_time,
             prompt_time=usage.prompt_time,
             completion_time=usage.completion_time,
             total_time=usage.total_time,
         )
-    except ValueError:
-        return None
+    except AttributeError, ValueError:
+        # Invalid provider details fail the reply but leave the charge intact.
+        return model.Usage(counts=counted)
 
 
 def send(client: Groq, request: Request):
@@ -155,7 +155,7 @@ def send(client: Groq, request: Request):
             result = Failure.INCOMPLETE
         case ["content_filter"]:
             result = Failure.REFUSAL
-        case ["stop" | "tool_calls"] if usage is not None:
+        case ["stop" | "tool_calls"] if isinstance(usage, Usage):
             result = decide(output)
         case _:
             result = Failure.ERROR

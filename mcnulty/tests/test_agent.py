@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import httpx2
 import pytest
+from catalog import Tokens
 from groq import BadRequestError as GroqBadRequestError
 from openai import BadRequestError, OpenAI, RateLimitError
 
@@ -14,6 +15,7 @@ from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, budget_used, instructions, next_action, run
 from mcnulty.kernel import OUTPUT_BYTES
 from mcnulty.model import (
+    Answer,
     Call,
     Failure,
     FunctionCall,
@@ -37,6 +39,7 @@ from tests.responses import (
     INVALID_USAGE,
     MESSAGE,
     MODEL,
+    USAGE,
     ChatRequest,
     OpenAIRequest,
     chat,
@@ -225,7 +228,7 @@ def test_openai_keeps_the_conversation(tmp_path: Path):
 
 def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     seen: list[Request] = []
-    usage = Usage(input_tokens=100, cached_tokens=0, cache_write_tokens=0, output_tokens=10)
+    usage = Usage(counts=Tokens(inputs=100, cached=0, written=0, outputs=10))
     call = FunctionCall(call_id="call_test", name="run_python", arguments="")
     script = Script(code="print(42)", timeout=None)
     called = Reply(id="first", model="fake", output=(call,), usage=usage, result=Call("call_test", script))
@@ -381,6 +384,49 @@ def test_groq_null_cache_counts_are_zero(tmp_path: Path):
     usage = CHAT_USAGE | {"prompt_tokens_details": {"cached_tokens": None}}
     with chat_client_for(chat(CHAT_MESSAGE, usage=usage)) as respond:
         assert run(respond, GROQ, "calculate", tmp_path, Limits(), unexpected_call) is StopReason.COMPLETED
+
+
+@pytest.mark.parametrize("details", [None, {}, {"reasoning_tokens": None}])
+def test_optional_reasoning_details_do_not_affect_billing(details: object):
+    usage = USAGE | {"output_tokens_details": details}
+    request = Request(MODEL.name, MODEL.effort, MODEL.terms.max_output_tokens, instructions(Limits()), ())
+    with client_for({"output": [MESSAGE], "usage": usage}) as respond:
+        reply = respond(request)
+    assert isinstance(reply.result, Answer)
+    assert isinstance(reply.usage, openai.Usage)
+    assert reply.usage.reasoning_tokens is None
+    assert reply.usage.usd(MODEL.pricing) == 0.00001345
+
+
+def test_missing_reasoning_details_keep_the_charge():
+    usage = {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}
+    request = Request(MODEL.name, MODEL.effort, MODEL.terms.max_output_tokens, instructions(Limits()), ())
+    with client_for({"output": [MESSAGE], "usage": usage}) as respond:
+        reply = respond(request)
+    assert isinstance(reply.result, Answer)
+    assert isinstance(reply.usage, openai.Usage)
+    assert reply.usage.reasoning_tokens is None
+    assert reply.usage.usd(MODEL.pricing) == 0.000015
+
+
+def test_bad_reasoning_count_keeps_the_charge():
+    usage = USAGE | {"output_tokens_details": {"reasoning_tokens": -1}}
+    request = Request(MODEL.name, MODEL.effort, MODEL.terms.max_output_tokens, instructions(Limits()), ())
+    with client_for({"output": [MESSAGE], "usage": usage}) as respond:
+        reply = respond(request)
+    assert reply.result is Failure.ERROR
+    assert reply.usage is not None
+    assert reply.usage.usd(MODEL.pricing) == 0.00001345
+
+
+def test_bad_timing_keeps_the_charge():
+    usage = CHAT_USAGE | {"total_time": -1}
+    request = Request(GROQ.name, GROQ.effort, GROQ.terms.max_output_tokens, instructions(Limits()), ())
+    with chat_client_for(chat(CHAT_MESSAGE, usage=usage)) as respond:
+        reply = respond(request)
+    assert reply.result is Failure.ERROR
+    assert reply.usage is not None
+    assert reply.usage.usd(GROQ.pricing) == 0.000021
 
 
 @pytest.mark.parametrize(

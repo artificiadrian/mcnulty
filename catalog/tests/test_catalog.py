@@ -1,6 +1,6 @@
 import pytest
 
-from catalog import PROVIDERS, Api, ProviderName, cost, count_tokens
+from catalog import PROVIDERS, Api, ProviderName, Tokens, cost, count_tokens
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
          "output_tokens": 10}  # fmt: skip
@@ -40,3 +40,9 @@ def test_chat_usage_without_cache_counts():
 def test_token_counts_must_be_counts(usage: dict[str, object]):
     with pytest.raises(ValueError):  # noqa: PT011 - pydantic's message varies by field.
         _ = count_tokens(Api.CHAT, usage)
+
+
+@pytest.mark.parametrize("cached", [-1, 0.5, True, "1", 10])
+def test_stored_counts_enforce_the_same_limits(cached: object):
+    with pytest.raises(ValueError):  # noqa: PT011 - different type and range errors.
+        _ = Tokens.model_validate({"inputs": 10, "outputs": 2, "cached": cached, "written": 1})

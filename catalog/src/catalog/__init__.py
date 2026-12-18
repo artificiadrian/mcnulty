@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import assert_never
 
-from pydantic import BaseModel, NonNegativeInt
+from pydantic import BaseModel, NonNegativeInt, model_validator
 
 
 class Api(StrEnum):
@@ -66,51 +66,56 @@ def model_ids():
     return [f"{name}/{model}" for name, provider in PROVIDERS.items() for model in provider.models]
 
 
-@dataclass(frozen=True, slots=True)
-class Tokens:
-    inputs: int
-    cached: int
-    written: int
-    outputs: int
+class Tokens(BaseModel, frozen=True, strict=True):
+    inputs: NonNegativeInt
+    cached: NonNegativeInt
+    written: NonNegativeInt
+    outputs: NonNegativeInt
     """Includes reasoning tokens."""
+
+    @model_validator(mode="after")
+    def check_cache(self):
+        if self.cached + self.written > self.inputs:
+            message = f"{self.cached} cached and {self.written} written of {self.inputs} input tokens"
+            raise ValueError(message)
+        return self
 
 
 class Details(BaseModel, frozen=True, strict=True):
     # Missing or null cache counts mean zero. Groq sends null.
-    cached_tokens: NonNegativeInt | None = None
-    cache_write_tokens: NonNegativeInt | None = None
+    cached_tokens: int | None = None
+    cache_write_tokens: int | None = None
 
 
 class ResponsesUsage(BaseModel, frozen=True, strict=True):
-    input_tokens: NonNegativeInt
-    output_tokens: NonNegativeInt
+    input_tokens: int
+    output_tokens: int
     input_tokens_details: Details | None = None
 
 
 class ChatUsage(BaseModel, frozen=True, strict=True):
-    prompt_tokens: NonNegativeInt
-    completion_tokens: NonNegativeInt
+    prompt_tokens: int
+    completion_tokens: int
     prompt_tokens_details: Details | None = None
 
 
 def tokens(inputs: int, outputs: int, details: Details | None):
-    cached = (details and details.cached_tokens) or 0
-    written = (details and details.cache_write_tokens) or 0
-    if cached + written > inputs:
-        message = f"{cached} cached and {written} written of {inputs} input tokens"
-        raise ValueError(message)
-    return Tokens(inputs, cached, written, outputs)
+    return Tokens(
+        inputs=inputs,
+        outputs=outputs,
+        cached=(details and details.cached_tokens) or 0,
+        written=(details and details.cache_write_tokens) or 0,
+    )
 
 
-def count_tokens(api: Api, usage: Mapping[str, object]):
-    """A reply's usage object as the API sends it. Raises ValueError for anything but non-negative int
-    counts, with cache counts within the input."""
+def count_tokens(api: Api, usage: object):
+    """Read the same counts from an SDK reply or the proxy's JSON at the API boundary."""
     match api:
         case Api.RESPONSES:
-            parsed = ResponsesUsage.model_validate(usage)
+            parsed = ResponsesUsage.model_validate(usage, from_attributes=True)
             return tokens(parsed.input_tokens, parsed.output_tokens, parsed.input_tokens_details)
         case Api.CHAT:
-            chat = ChatUsage.model_validate(usage)
+            chat = ChatUsage.model_validate(usage, from_attributes=True)
             return tokens(chat.prompt_tokens, chat.completion_tokens, chat.prompt_tokens_details)
         case _:
             assert_never(api)
