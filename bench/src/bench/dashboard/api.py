@@ -14,9 +14,10 @@ from litestar.params import FromPath, FromQuery
 from litestar.response import File
 from litestar.static_files import create_static_files_router
 
-from bench.report import BatchDetail, BatchSummary, Bodies, Library, RunDetail, TurnDetail, bodies, show_turn
+from bench.dashboard.report import BatchDetail, BatchSummary, Library, RunDetail
+from bench.dashboard.story import Bodies, TurnDetail, bodies, show_turn
 
-PAGE = Path(__file__).with_name("page")
+PAGE = Path(__file__).parents[1] / "page"
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
 FALLBACK = "200.html"
 PORT = 8321

@@ -1,5 +1,7 @@
 import inspect
 import json
+import subprocess
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,27 +11,24 @@ import pytest
 from litestar import Litestar
 from litestar.testing import TestClient
 
-from bench import cli, dashboard, report
-from bench.capture import events
-from bench.capture.events import EVENT, Kind, TimelineEvent
+from bench import cli
 from bench.execution.runner import Harness
-from bench.locks import batch_lock, exclusive
-from bench.report import (
+from bench.capture import events
+from bench.dashboard import api as dashboard
+from bench.dashboard import report
+from bench.dashboard.report import Average, Library, Shown, SuiteChange, Usage, describe_run
+from bench.dashboard.story import (
     SHOWN_CHARS,
-    Average,
     Ending,
-    Library,
-    Shown,
     Stretch,
-    SuiteChange,
-    Usage,
     clip,
-    describe_run,
     describe_turn,
     digest,
     show_turn,
     tell,
 )
+from bench.capture.events import EVENT, Kind, TimelineEvent
+from bench.locks import batch_lock, exclusive
 from bench.results import Result, describe_difference, describe_scores, save_summary
 from bench.suite import Answer, Status, Task
 
@@ -407,6 +406,19 @@ def client(
     monkeypatch.setattr(dashboard, "PAGE", page)
     with TestClient(dashboard.make_app(library.root), base_url="http://bench.localhost") as client:
         yield client
+
+
+def test_dashboard_imports_without_execution():
+    script = """
+import sys
+from bench.dashboard import api
+assert "bench.execution.runner" not in sys.modules
+assert "bench.proxy.server" not in sys.modules
+assert "bench.registry" not in sys.modules
+assert "bench.suites.xbow" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, text=True)
+    assert Path(__file__).parents[1] / "src/bench/page" == dashboard.PAGE
 
 
 def test_server(client: TestClient[Litestar]):
