@@ -34,6 +34,7 @@ from mcnulty.model import (
     Provider,
     QuotaExhausted,
     Reasoning,
+    RejectedCall,
     Request,
     Respond,
     Terms,
@@ -170,34 +171,35 @@ def send(client: Groq, request: Request):
     )
 
 
-class ErrorDetail(BaseModel):
-    message: str = ""
+class Error(BaseModel, frozen=True):
+    message: str
     code: str | None = None
+    """Groq sends none for a full context."""
     param: str | None = None
 
 
-class ErrorBody(BaseModel):
-    error: ErrorDetail = ErrorDetail()
+class ErrorBody(BaseModel, frozen=True):
+    """Groq's SDK keeps the error body unparsed, unlike OpenAI's, which reads `code` and `param` itself."""
 
-
-def error_detail(body: object):
-    try:
-        return ErrorBody.model_validate(body).error
-    except ValidationError:
-        return ErrorDetail()
+    error: Error
 
 
 def respond(client: Groq, request: Request):
     try:
         return send(client, request)
-    except RateLimitError as error:
+    except (RateLimitError, BadRequestError) as error:
+        try:
+            detail = ErrorBody.model_validate(error.body).error
+        except ValidationError:
+            # A body of another shape keeps the SDK's error.
+            raise error from None
         # Bench's proxy uses OpenAI's code for a spent budget.
-        if error_detail(error.body).code == "insufficient_quota":
+        if detail.code == "insufficient_quota":
             raise QuotaExhausted from error
-        raise
-    except BadRequestError as error:
+        # Groq checks the model's tool-call arguments and answers with this code when they are not JSON.
+        if detail.code == "tool_use_failed":
+            raise RejectedCall from error
         # Groq sends no error code for a full context.
-        detail = error_detail(error.body)
         if detail.param == "messages" and "reduce the length" in detail.message:
             raise ContextFull from error
         raise

@@ -14,6 +14,7 @@ class Event(StrEnum):
     REQUEST = "request"
     RESPONSE = "response"
     TOOL_RESULT = "tool_result"
+    REJECTED = "rejected"
     FINISH = "finish"
 
 
@@ -64,6 +65,10 @@ def response(stream: TextIO, turn: int, reply: Reply, tokens: int, usd: float):
         tokens=tokens,
         usd=usd,
     )
+
+
+def rejected(stream: TextIO, turn: int, message: str):
+    record(stream, turn, Event.REJECTED, message=message)
 
 
 def result(stream: TextIO, turn: int, call_id: str, execution: Execution, seconds: float):

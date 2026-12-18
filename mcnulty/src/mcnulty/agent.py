@@ -17,6 +17,7 @@ from mcnulty.model import (
     FunctionCallOutput,
     Message,
     QuotaExhausted,
+    RejectedCall,
     Request,
     Respond,
 )
@@ -89,6 +90,9 @@ def next_action(result: Call | Answer | Failure, turn: int, limits: Limits):
     return result
 
 
+REJECTED = "Your tool call did not run, because its arguments were not valid JSON."
+
+
 def budget_used(limits: Limits, turn: int, seconds: float, usd: float):
     """Only the limits McNulty sets. A caller's own limits are unknown here."""
     used = [f"{turn} of {limits.turns} turns"]
@@ -136,6 +140,16 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                 except ContextFull:
                     reason = StopReason.CONTEXT_LIMIT
                     break
+                except RejectedCall:
+                    # No reply exists to add, so the model learns of its call only from this message.
+                    trace.rejected(stream, turn, REJECTED)
+                    progress(turn, "call rejected", tokens, usd)
+                    if turn >= limits.turns:
+                        reason = StopReason.TURN_LIMIT
+                        break
+                    used = budget_used(limits, turn, monotonic() - start, usd)
+                    conversation = (*conversation, Message(content=f"{REJECTED} {used}"))
+                    continue
                 if reply.usage:
                     tokens += reply.usage.tokens
                     usd += reply.usage.usd(model.terms)

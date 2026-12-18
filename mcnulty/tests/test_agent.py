@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import httpx2
 import pytest
+from groq import BadRequestError as GroqBadRequestError
 from openai import BadRequestError, OpenAI, RateLimitError
 
 from mcnulty import agent
@@ -161,6 +162,39 @@ def test_groq_full_context_is_an_outcome(tmp_path: Path):
     with groq_client(transport) as client:
         respond = partial(groq.respond, client)
         assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
+
+
+def test_groq_rejected_call_is_reported_to_the_model(tmp_path: Path):
+    """Groq answers 400 when the model's tool-call arguments are not JSON. The run goes on."""
+    error = {
+        "error": {
+            "message": "Failed to parse tool call arguments as JSON",
+            "type": "invalid_request_error",
+            "code": "tool_use_failed",
+            "failed_generation": "{",
+        }
+    }
+    sent: list[ChatRequest] = []
+    with chat_client_for(httpx.Response(400, json=error), chat(CHAT_MESSAGE), sent=sent) as respond:
+        assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "completed"
+    assert sent[1].messages[-1] == {"role": "user", "content": f"{agent.REJECTED} Used 1 of 200 turns."}
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["event"] for line in lines] == [
+        "start", "request", "rejected", "request", "response", "finish",
+    ]  # fmt: skip
+
+
+def test_groq_rejected_call_counts_as_a_turn(tmp_path: Path):
+    error = {"error": {"message": "invalid", "type": "invalid_request_error", "code": "tool_use_failed"}}
+    rejected = httpx.Response(400, json=error)
+    with chat_client_for(rejected, rejected) as respond:
+        assert run(respond, GROQ, "test", tmp_path, Limits(turns=2), unexpected_call) == "turn_limit"
+
+
+def test_groq_unknown_error_body_raises(tmp_path: Path):
+    unknown = httpx.Response(400, text="bad gateway")
+    with chat_client_for(unknown) as respond, pytest.raises(GroqBadRequestError):
+        _ = run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call)
 
 
 def test_groq_spent_proxy_budget_is_a_cost_limit(tmp_path: Path):

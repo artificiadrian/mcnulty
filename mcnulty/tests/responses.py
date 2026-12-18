@@ -103,7 +103,10 @@ def groq_client(handle: httpx.MockTransport):
 
 
 @contextmanager
-def chat_client_for(*turns: dict[str, object], sent: list[ChatRequest] | None = None) -> Generator[Respond]:
+def chat_client_for(
+    *turns: dict[str, object] | httpx.Response, sent: list[ChatRequest] | None = None
+) -> Generator[Respond]:
+    """Each turn is a completion's fields or a whole response, such as an error."""
     replies = iter(turns)
 
     def respond(request: httpx.Request):
@@ -121,7 +124,8 @@ def chat_client_for(*turns: dict[str, object], sent: list[ChatRequest] | None = 
             id="chatcmpl_test", object="chat.completion", created=0, model=GROQ.name, usage=CHAT_USAGE,
             x_groq={"id": "req_test"},
         )  # fmt: skip
-        return httpx.Response(200, json=reply | next(replies))
+        turn = next(replies)
+        return turn if isinstance(turn, httpx.Response) else httpx.Response(200, json=reply | turn)
 
     with groq_client(httpx.MockTransport(respond)) as client:
         yield partial(groq.respond, client)

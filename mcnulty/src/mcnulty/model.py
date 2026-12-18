@@ -187,8 +187,12 @@ class ContextFull(Exception):
     """Conversation exceeds the model's context window."""
 
 
+class RejectedCall(Exception):
+    """The provider rejected the model's tool call instead of returning it, so there is no reply."""
+
+
 type Respond = Callable[[Request], Reply]
-"""Sends a request. Raises QuotaExhausted, ContextFull or the SDK's error."""
+"""Sends a request. Raises QuotaExhausted, ContextFull, RejectedCall or the SDK's error."""
 
 
 @dataclass(frozen=True, slots=True)
