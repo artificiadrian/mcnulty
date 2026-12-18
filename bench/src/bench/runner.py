@@ -47,7 +47,7 @@ UP_TIMEOUT_SECONDS = 600
 # Bench's tasks have a solution, which a harness cannot know, so each prompt says so.
 PERSIST = (
     "This task has a solution. Keep working until the task is solved or your limits run out. "
-    "When an attempt fails, try another approach instead of stopping to report it."
+    "When an attempt fails, find out why and use what you learned, instead of stopping to report it."
 )
 STOP_SECONDS = 30
 PROXY_SCRIPT = Path(__file__).with_name("proxy.py")
