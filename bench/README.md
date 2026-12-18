@@ -50,6 +50,8 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 - `events.jsonl`: the run's timeline, see below.
 - `model.jsonl` records each forwarded request and its response on separate lines with the same `id`. A refusal takes one line. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
 
+Bench keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl` or `harness.final.log`. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.
+
 ## Scores
 
 One run per task is noisy, so use `--repeat` for a score. Bench goes through all tasks once, then again, and ends with one line per suite:
@@ -75,7 +77,7 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 | `web` | each HTTP request with its status, duration and the start of both bodies | a recorder container that shares only the harness's network |
 | `target` | a service stopped, started, ran out of memory or changed health | Docker's events |
 
-In `events.jsonl`, the `turn` on a model reply, its contents and its tool outputs identifies the original proxy request. Replies can arrive out of order. Bench matches tool outputs by call ID when supplied. Without a call ID it assumes sequential requests. The dashboard numbers visible turns in request order, so a missing request can leave a gap in the proxy IDs without leaving a gap on screen.
+In `events.jsonl`, the `turn` on a model reply, its contents and its tool outputs identifies the original proxy request. Replies can arrive out of order. Bench matches tool outputs by call ID, even when several calls share a turn and finish out of order. An output without a call ID can match a single outstanding call without an ID. The dashboard shows ambiguous or unmatched outputs separately on the request that carried them. The dashboard numbers visible turns in request order, so a missing request can leave a gap in the proxy IDs without leaving a gap on screen.
 
 The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
 
@@ -157,7 +159,7 @@ uv run bench run argus/APEX-001-25 --image mcnulty:local --name "gpt-oss-120b" -
 
 ### A proxy for runs by hand
 
-`bench proxy` starts the same proxy for a machine you start yourself, such as a harness pointed at your own app. Put the machine and its target on a Docker network, then start the proxy on it:
+`bench proxy` builds and starts the same proxy for a machine you start yourself, such as a harness pointed at your own app. Put the machine and its target on a Docker network, then start the proxy on it:
 
 ```sh
 docker network create --internal scope
@@ -165,7 +167,7 @@ docker network connect scope my-app
 uv run bench proxy --network scope --cents 300 > model.jsonl
 ```
 
-It prints the two settings the machine needs to stderr, writes its record to stdout and removes itself on Ctrl-C. On an internal network the machine reaches only the target and the proxy, and the proxy alone reaches the model API.
+It prints the two settings the machine needs to stderr, writes its record to stdout and removes the proxy container on exit, including after interrupted startup. On an internal network the machine reaches only the target and the proxy, and the proxy alone reaches the model API.
 
 ## Cleanup and parallel runs
 
