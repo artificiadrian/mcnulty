@@ -7,6 +7,7 @@ import pytest
 from bench import cli
 from bench.dashboard.report import Library
 from bench.execution import evidence, resources, runner
+from bench.results import Batch
 from bench.suites.base import Challenge, Task
 
 
@@ -34,7 +35,7 @@ def test_private_failure(
     monkeypatch.setattr(subprocess, "run", command)
     folder = tmp_path / "20261218-121212-000000"
     folder.mkdir()
-    assert cli.run_batch(folder, [task], runner.Harness("fixture", (), 1), 5, 1) == 1
+    assert cli.run_batch(folder, [task], Batch("fixture", (), 1, 5, 1)) == 1
     api = Library(tmp_path).run(folder.name, task.id, 1)
     assert api
     assert api.run.has_flag == (stage == "build")
@@ -77,7 +78,7 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
 
     monkeypatch.setattr(subprocess, "run", command)
     repeat = 1 if stage == "multiple" else 2
-    code = cli.run_batch(tmp_path, [task], runner.Harness("fixture", (), 1), 5, repeat)
+    code = cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, repeat))
     assert code == (1 if stage == "multiple" else 130)
     assert seen.count("wait") == 1
     assert seen.count("logs") == 2
@@ -112,7 +113,7 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
         return subprocess.CompletedProcess(args, 0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", command)
-    code = cli.run_batch(tmp_path, [task], runner.Harness("fixture", (), 1), 5, 1)
+    code = cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1))
     assert code == (130 if cancelled else 1)
     assert transfers == ["cp", "logs", "cp", "logs"]
     [result] = cli.load_summary(tmp_path)
@@ -184,7 +185,7 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(subprocess, "run", command)
     task = Task("arithmetic", "product")
-    assert cli.run_batch(tmp_path, [task], runner.Harness("fixture", (), 1), 5, 1) == 0
+    assert cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1)) == 0
     [saved] = cli.load_summary(tmp_path)
     assert "product matches" in saved.detail
     assert ("docker ps timed out" if stall else "docker ps failed") in saved.detail

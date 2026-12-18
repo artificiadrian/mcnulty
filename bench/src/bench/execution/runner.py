@@ -5,7 +5,7 @@ import logging
 import secrets
 import time
 from contextlib import nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -30,7 +30,7 @@ from bench.execution.resources import (
     up,
 )
 from bench.locks import BusyError, exclusive
-from bench.results import CANCELLED_EXIT, Result, incomplete, write_json
+from bench.results import CANCELLED_EXIT, Batch, Result, incomplete, write_json
 from bench.suites.base import (
     Challenge,
     ComposeSuite,
@@ -55,16 +55,6 @@ HARNESS_LIMITS = (
     "--init", "--security-opt", "no-new-privileges", "--memory", "4g", "--cpus", "2",
     "--pids-limit", "1024", "--shm-size", "256m",
 )  # fmt: skip
-
-
-@dataclass(frozen=True, slots=True)
-class Harness:
-    image: str
-    args: tuple[str, ...]
-    cents: int
-    """The proxy refuses model requests once the run's spending reaches this."""
-    runtime: str | None = None
-    """A Docker runtime for the harness container, such as `runsc`, for a wall of its own to the host."""
 
 
 def outcome(grade: Grade, exit_code: int | None):
@@ -95,9 +85,9 @@ def task_prompt(suite: Suite, root: Path, task: Task, endpoints: list[Endpoint])
 
 def run_image(
     challenge: Challenge,
-    harness: Harness,
+    batch: Batch,
+    runtime: str | None,
     token: str,
-    timeout: float,
     run_dir: Path,
     timeline: Timeline,
     failures: Failures,
@@ -110,11 +100,11 @@ def run_image(
     if challenge.network is None:
         message = "a harness needs the task's network"
         raise ValueError(message)
-    runtime = ("--runtime", harness.runtime) if harness.runtime else ()
+    runtime_args = ("--runtime", runtime) if runtime else ()
     docker(
-        "create", "--name", name, *HARNESS_LIMITS, *runtime, "--network", challenge.network,
+        "create", "--name", name, *HARNESS_LIMITS, *runtime_args, "--network", challenge.network,
         *(arg for pair in proxy_settings(token).items() for arg in ("-e", "=".join(pair))),
-        harness.image, *harness.args,
+        batch.image, *batch.args,
     )  # fmt: skip
     # The harness reaches the proxy only through this second, harness-only network, so the proxy stays
     # off the task network where the agent scans for targets.
@@ -129,7 +119,7 @@ def run_image(
     )
     try:
         with live_log, record_traffic(challenge.task, timeline):
-            output = docker("wait", name, timeout=timeout).strip()
+            output = docker("wait", name, timeout=batch.timeout).strip()
     except KeyboardInterrupt:
         failures.cancelled = True
         with failures.collect("stop harness"):
@@ -153,10 +143,10 @@ def run_task(
     root: Path,
     task: Task,
     *,
-    harness: Harness,
-    timeout: float,
+    batch: Batch,
     salt: str,
     run_dir: Path,
+    runtime: str | None = None,
     attempt: int = 1,
 ):
     started = time.monotonic()
@@ -180,12 +170,12 @@ def run_task(
                     challenge = up(suite, root, task, salt, run_dir)
                 else:
                     challenge = create_edge(task)
-                image = docker("image", "inspect", "--format", "{{.Id}}", harness.image).strip()
-                harness = replace(harness, image=image)
+                image = docker("image", "inspect", "--format", "{{.Id}}", batch.image).strip()
+                batch = replace(batch, image=image)
                 token = secrets.token_urlsafe(32)
                 model_net = model_network(task)
                 docker("network", "create", "--internal", model_net)
-                create_proxy(proxy_name(task), harness.cents, token)
+                create_proxy(proxy_name(task), batch.cents, token)
                 start_proxy(proxy_name(task), model_net)
                 endpoints = list(challenge.endpoints)
                 task_file = TaskFile(
@@ -214,7 +204,7 @@ def run_task(
                         failures.collect("run harness"),
                         follow(proxy_log, model, timeline, run_dir / "model.jsonl"),
                     ):
-                        exit_code = run_image(challenge, harness, token, timeout, run_dir, timeline, failures)
+                        exit_code = run_image(challenge, batch, runtime, token, run_dir, timeline, failures)
                         failures.cancelled |= exit_code == CANCELLED_EXIT
                         timed_out = exit_code is None
                         timeline.add(HarnessEnded(exit_code=exit_code, timed_out=timed_out))

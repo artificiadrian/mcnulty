@@ -29,7 +29,7 @@ from bench.execution.resources import (
     start_proxy,
     up,
 )
-from bench.execution.runner import Harness, run_task, task_prompt
+from bench.execution.runner import run_task, task_prompt
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.config import upstreams
 from bench.results import (
@@ -151,19 +151,18 @@ def serve_proxy(network: str, cents: int):
             quiet("rm", "-f", container)
 
 
-def run(tasks: list[Task], harness: Harness, timeout: float, repeat: int, name: str = ""):
+def run(tasks: list[Task], batch: Batch, runtime: str | None = None):
     run_dir = RUNS / datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
     run_dir.mkdir(parents=True)
     print(f"logs in {run_dir}", flush=True)
-    settings = Batch(harness.image, harness.args, harness.cents, timeout, repeat, name)
-    write_json(run_dir / "batch.json", asdict(settings))
+    write_json(run_dir / "batch.json", asdict(batch))
     with exclusive(batch_lock(run_dir), wait=True):
-        return run_batch(run_dir, tasks, harness, timeout, repeat)
+        return run_batch(run_dir, tasks, batch, runtime)
 
 
-def run_batch(run_dir: Path, tasks: list[Task], harness: Harness, timeout: float, repeat: int):
+def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, runtime: str | None = None):
     # Whole rounds, so a batch that stops early still covers the tasks evenly.
-    plan = list(product(range(1, repeat + 1), tasks))
+    plan = list(product(range(1, batch.repeat + 1), tasks))
     results = [incomplete(task, attempt, SUITES[task.suite].answer) for attempt, task in plan]
     save_summary(run_dir, results)
     for index, (attempt, task) in enumerate(plan):
@@ -172,8 +171,8 @@ def run_batch(run_dir: Path, tasks: list[Task], harness: Harness, timeout: float
             suite,
             CHECKOUTS / task.suite,
             task,
-            harness=harness,
-            timeout=timeout,
+            batch=batch,
+            runtime=runtime,
             salt=read_salt(SALT_PATH) if suite.answer is Answer.FLAG else "",
             run_dir=run_dir / task.id / str(attempt),
             attempt=attempt,
@@ -312,11 +311,11 @@ def main():
         if args.repeat <= 0:
             run_parser.error("--repeat must be positive")
         check_upstreams(run_parser)
-        harness = Harness(args.image, image_args, args.cents, args.runtime)
+        batch = Batch(args.image, image_args, args.cents, args.timeout, args.repeat, args.name)
         tasks = selected(args.patterns, args.exclude)
         build_images()
         try:
             with cancellation_handler():
-                return run(tasks, harness, args.timeout, args.repeat, args.name)
+                return run(tasks, batch, args.runtime)
         except KeyboardInterrupt:
             return CANCELLED_EXIT

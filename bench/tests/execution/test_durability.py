@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from bench.execution import runner
-from bench.execution.runner import Harness
+from bench.results import Batch
 from bench.suites.base import Challenge, Endpoint, Status, Task
 from bench.suites.registry import SUITES
 
@@ -49,8 +49,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         SUITES["arithmetic"],
         tmp_path,
         TASK,
-        harness=Harness("fixture", (), 1),
-        timeout=3,
+        batch=Batch("fixture", (), 1, 3, 1),
         salt="",
         run_dir=tmp_path / "run",
     )
@@ -66,6 +65,8 @@ import os, sys, time
 from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
 command, args = sys.argv[1], sys.argv[2:]
+if command == "image" and args[-1] == "fixture":
+    print("sha256:second" if (state / "ran").exists() else "sha256:first")
 if command == "wait" and (state / "ran").exists():
     os.kill(os.getppid(), int(os.environ["FAKE_SIGNAL"]))
     time.sleep(5)
@@ -112,11 +113,13 @@ sys.exit(cli.main())
     [batch] = runs.iterdir()
     first, second = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
     assert first["status"] == "pass"
+    assert first["image"] == "sha256:first"
     assert second["status"] == ("incomplete" if killed else "cancelled")
     for result in (first, second):
         path = batch / result["task"] / str(result["attempt"]) / "result.json"
         assert result == json.loads(path.read_text(encoding="utf-8"))
     if not killed:
+        assert second["image"] == "sha256:second"
         assert (batch / second["task"] / "2/out/partial").read_text(encoding="utf-8") == "saved"
 
 

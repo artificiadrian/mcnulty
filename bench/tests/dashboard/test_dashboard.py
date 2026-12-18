@@ -27,9 +27,8 @@ from bench.dashboard.story import (
     show_turn,
     tell,
 )
-from bench.execution.runner import Harness
 from bench.locks import batch_lock, exclusive
-from bench.results import Result, attempt_folder, describe_difference, describe_scores, save_summary
+from bench.results import Batch, Result, attempt_folder, describe_difference, describe_scores, save_summary
 from bench.suites.base import Answer, Status, Task
 
 BATCH = "20261218-070000-000000"
@@ -480,7 +479,7 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(cli, "RUNS", tmp_path)
     monkeypatch.setattr(cli, "SALT_PATH", tmp_path / ".salt")
     monkeypatch.setattr(cli, "run_task", run_task)
-    assert cli.run(tasks, Harness("image", (), 1), 1, 1) == 0
+    assert cli.run(tasks, Batch("image", (), 1, 1, 1)) == 0
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
 
 

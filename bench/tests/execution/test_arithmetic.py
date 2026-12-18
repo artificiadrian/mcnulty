@@ -10,14 +10,15 @@ import pytest
 from bench import cli
 from bench.execution import resources, runner
 from bench.execution.resources import edge_network, harness_name, model_network
-from bench.execution.runner import PERSIST, Harness, run_task
+from bench.execution.runner import PERSIST, run_task
 from bench.locks import exclusive
-from bench.results import CANCELLED_EXIT, scores
+from bench.results import CANCELLED_EXIT, Batch, scores
 from bench.suites.base import Challenge, Status, Task
 from bench.suites.registry import SUITES
 
 PRODUCT = Task("arithmetic", "product")
 SUITE = SUITES[PRODUCT.suite]
+BATCH = Batch("fixture", (), 1, 1, 1)
 
 
 def test_discovery_before_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -76,6 +77,8 @@ def test_offline_lifecycle(
     def docker(args: list[str] | tuple[str, ...], **_kwargs: object):
         assert args[0] == "docker"
         commands.append(" ".join(args[1:3]) if args[1] == "network" else args[1])
+        if args[1] == "image":
+            assert args[-1] == "fixture"
         if args[1] == "create":
             env = _kwargs["env"]
             assert isinstance(env, dict)
@@ -83,6 +86,8 @@ def test_offline_lifecycle(
                 assert "OPENAI_API_KEY" not in env
             else:
                 assert env["OPENAI_API_KEY"] == "fixture"
+                assert "CENTS=37" in args
+                assert "--runtime" not in args
                 assert "--network" not in args
                 assert "fixture" not in args
         if args[1] == "create" and args[3] == name:
@@ -97,8 +102,10 @@ def test_offline_lifecycle(
                 ["--internal", edge_network(PRODUCT)],
                 ["--internal", model_network(PRODUCT)],
             )
-        if args[1] == "wait" and timeout:
-            raise subprocess.TimeoutExpired(args, 1)
+        if args[1] == "wait":
+            assert _kwargs["timeout"] == 2.5
+            if timeout:
+                raise subprocess.TimeoutExpired(args, 2.5)
         if args[1] == "cp" and args[2] == f"{name}:/out/.":
             out = Path(args[3])
             out.mkdir()
@@ -109,15 +116,23 @@ def test_offline_lifecycle(
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["bench", "run", PRODUCT.id, "--image", "fixture", "--runtime", "runsc", "--", "--timeout", "5"],
-    )
+    arguments = [
+        "bench", "run", PRODUCT.id, "--image", "fixture", "--runtime", "runsc",
+        "--timeout", "2.5", "--cents", "37", "--name", "offline", "--", "--timeout", "5",
+    ]  # fmt: skip
+    monkeypatch.setattr(sys, "argv", arguments)
     assert cli.main() == (0 if status is Status.PASS else 1)
     assert sentinel.read_text(encoding="utf-8") == "keep"
     assert not cli.SALT_PATH.exists()
     [run_dir] = cli.RUNS.iterdir()
+    assert json.loads((run_dir / "batch.json").read_text(encoding="utf-8")) == {
+        "image": "fixture",
+        "args": ["--timeout", "5"],
+        "cents": 37,
+        "timeout": 2.5,
+        "repeat": 1,
+        "name": "offline",
+    }
     task = run_dir / PRODUCT.id / "1/task"
     assert (task / "prompt.md").read_text(encoding="utf-8").endswith(f"\n\n{PERSIST}\n")
     assert json.loads((task / "task.json").read_text(encoding="utf-8")) == {
@@ -223,9 +238,7 @@ def test_incomplete_evidence_is_never_scored(
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    result = run_task(
-        SUITE, tmp_path, PRODUCT, harness=Harness("fixture", (), 1), timeout=1, salt="", run_dir=tmp_path
-    )
+    result = run_task(SUITE, tmp_path, PRODUCT, batch=BATCH, salt="", run_dir=tmp_path)
     assert result.status == (Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR)
     assert result.grade is None
     assert scores([result]).suites[0].scored == 0
@@ -257,11 +270,10 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    harness = Harness("fixture", (), 1)
 
     def run(folder: str):
         run_dir = tmp_path / folder
-        return run_task(SUITE, tmp_path, PRODUCT, harness=harness, timeout=1, salt="", run_dir=run_dir)
+        return run_task(SUITE, tmp_path, PRODUCT, batch=BATCH, salt="", run_dir=run_dir)
 
     result = run("a")
     assert result.status is Status.ERROR

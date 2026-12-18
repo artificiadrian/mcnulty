@@ -490,6 +490,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     from contextlib import nullcontext
 
     from bench.execution import runner
+    from bench.results import Batch
     from bench.suites.base import Status, Task
     from bench.suites.registry import SUITES
 
@@ -507,8 +508,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         SUITES["arithmetic"],
         tmp_path,
         Task("arithmetic", "product"),
-        harness=runner.Harness("fixture", (), 1),
-        timeout=1,
+        batch=Batch("fixture", (), 1, 1, 1),
         salt="",
         run_dir=tmp_path,
     )
