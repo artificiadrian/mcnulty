@@ -19,21 +19,45 @@ import traceback
 from collections.abc import Sized
 from contextlib import suppress
 from pathlib import Path
+from struct import Struct
 from threading import Lock, Thread
 from time import sleep
 from types import FrameType, ModuleType
 from typing import cast
 
-LENGTH_BYTES = 2
-HEADER_BYTES = 1 + 2 * LENGTH_BYTES  # Exit status, output length and state length.
+HEADER = Struct("!BHH")  # Exit status, output length and state length.
 OUTPUT_BYTES = 8 * 1024
-"""Up to one byte more is sent, to show truncation, so OUTPUT_BYTES + 1 must fit in LENGTH_BYTES."""
+"""One extra byte signals truncation."""
 LINGER_SECONDS = 1
 STATE_CHARACTERS = 600
 """Per list of names. The oldest names give way first."""
 CONTAINERS = (list, tuple, dict, set, frozenset)
 # Linux prctl operation. Orphans of this process are reparented here instead of to init.
 PR_SET_CHILD_SUBREAPER = 36
+
+
+def transcript_path(workspace: Path, number: int):
+    return workspace / "calls" / f"{number:04d}.out"
+
+
+def encode_request(seconds: int, code: str):
+    return f"{seconds} ".encode() + base64.b64encode(code.encode()) + b"\n"
+
+
+def decode_request(request: bytes):
+    seconds, code = request.split(b" ", 1)
+    return int(seconds), base64.b64decode(code).decode()
+
+
+def decode_header(header: bytes):
+    if len(header) != HEADER.size:
+        message = "Short Python interpreter header"
+        raise ValueError(message)
+    status, size, state_size = cast("tuple[int, int, int]", HEADER.unpack(header))
+    if size > OUTPUT_BYTES + 1:
+        message = "Invalid Python interpreter response"
+        raise ValueError(message)
+    return status, size, state_size
 
 
 class CallTimeout(BaseException):
@@ -273,8 +297,7 @@ def capture(code: str, namespace: dict[str, object], seconds: int, transcript: P
                     raise failures[0]
                 result = bytes(output)
     state = describe(namespace)
-    lengths = len(result).to_bytes(LENGTH_BYTES) + len(state).to_bytes(LENGTH_BYTES)
-    return bytes([status]) + lengths + result + state
+    return HEADER.pack(status, len(result), len(state)) + result + state
 
 
 def main():
@@ -290,9 +313,8 @@ def main():
     namespace: dict[str, object] = {"__name__": "__main__"}
     with requests, replies:
         for number, request in enumerate(requests, start=1):
-            seconds, code = request.split(b" ", 1)
-            transcript = origin / "calls" / f"{number:04d}.out"
-            reply = capture(base64.b64decode(code).decode(), namespace, int(seconds), transcript)
+            seconds, code = decode_request(request)
+            reply = capture(code, namespace, seconds, transcript_path(origin, number))
             _ = replies.write(reply)
             replies.flush()
 

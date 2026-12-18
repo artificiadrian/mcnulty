@@ -9,13 +9,16 @@ import pytest
 
 from mcnulty.interpreter import tool
 from mcnulty.interpreter import worker as worker_module
-from mcnulty.interpreter.kernel import LENGTH_BYTES, OUTPUT_BYTES, STATE_CHARACTERS
+from mcnulty.interpreter.kernel import HEADER, OUTPUT_BYTES, STATE_CHARACTERS, decode_header
 from mcnulty.interpreter.tool import Script
 from mcnulty.interpreter.worker import SessionError, session
 
 
 def test_output_length_fits_the_header():
-    assert OUTPUT_BYTES + 1 < 256**LENGTH_BYTES
+    fields = (255, OUTPUT_BYTES + 1, 0)
+    assert decode_header(HEADER.pack(*fields)) == fields
+    with pytest.raises(ValueError, match="Short"):
+        _ = decode_header(b"\x00")
 
 
 def test_slow_reader_does_not_drop_buffered_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

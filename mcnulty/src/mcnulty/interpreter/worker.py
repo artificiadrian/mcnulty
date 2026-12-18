@@ -1,4 +1,3 @@
-import base64
 import os
 import select
 import shutil
@@ -9,7 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 from time import monotonic
 
-from mcnulty.interpreter.kernel import HEADER_BYTES, LENGTH_BYTES, OUTPUT_BYTES
+from mcnulty.interpreter.kernel import HEADER, OUTPUT_BYTES, decode_header, encode_request, transcript_path
 from mcnulty.interpreter.tool import Execution, Script
 
 # The kernel stops a call itself. This much later the controller gives up on it.
@@ -65,25 +64,21 @@ def session(workspace: Path):
         nonlocal calls
         calls += 1
         try:
-            _ = requests.write(f"{script.seconds} ".encode() + base64.b64encode(script.code.encode()) + b"\n")
+            _ = requests.write(encode_request(script.seconds, script.code))
             requests.flush()
         except BrokenPipeError as error:
             message = "Python interpreter exited during execution"
             raise SessionError(message) from error
         deadline = monotonic() + script.seconds + GRACE_SECONDS
-        header = read_exactly(replies, HEADER_BYTES, deadline)
-        status = header[0]
-        size, state_size = (
-            int.from_bytes(header[1 : 1 + LENGTH_BYTES]),
-            int.from_bytes(header[1 + LENGTH_BYTES :]),
-        )
-        if size > OUTPUT_BYTES + 1:
-            message = "Invalid Python interpreter response"
-            raise SessionError(message)
+        header = read_exactly(replies, HEADER.size, deadline)
+        try:
+            status, size, state_size = decode_header(header)
+        except ValueError as error:
+            raise SessionError(str(error)) from error
         data = read_exactly(replies, size, deadline)
         state = read_exactly(replies, state_size, deadline).decode(errors="replace") if state_size else ""
         truncated = size > OUTPUT_BYTES
-        full = (workspace / "calls" / f"{calls:04d}.out").resolve() if truncated else None
+        full = transcript_path(workspace, calls).resolve() if truncated else None
         return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, truncated, full, state)
 
     try:
