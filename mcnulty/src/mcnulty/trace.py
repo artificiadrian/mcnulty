@@ -54,7 +54,7 @@ def request(stream: TextIO, turn: int, sent: Request):
     )
 
 
-def response(stream: TextIO, turn: int, reply: Reply, tokens: int, usd: float):
+def response(stream: TextIO, turn: int, reply: Reply, tokens: int, usd: float | None):
     # Includes provider-specific fields of Reply and Usage subclasses.
     fields: dict[str, object] = reply.model_dump(mode="json", exclude={"result"}, serialize_as_any=True)
     record(
@@ -84,5 +84,5 @@ def result(stream: TextIO, turn: int, call_id: str, execution: Execution, second
     )
 
 
-def finish(stream: TextIO, turn: int, reason: StrEnum, tokens: int, usd: float, seconds: float):
+def finish(stream: TextIO, turn: int, reason: StrEnum, tokens: int, usd: float | None, seconds: float):
     record(stream, turn, Event.FINISH, reason=reason, seconds=seconds, tokens=tokens, usd=usd)

@@ -9,10 +9,13 @@ from mcnulty.worker import Script
 from tests.responses import (
     CALL,
     CHAT_CALL,
+    CHAT_MESSAGE,
     CHAT_TOOL_CALL,
+    CHAT_USAGE,
     GROQ,
     MESSAGE,
     MODEL,
+    USAGE,
     chat,
     chat_client_for,
     client_for,
@@ -74,3 +77,53 @@ def test_unknown_part_keeps_known_summary_and_refusal(tmp_path: Path):
     reply = Event.model_validate_json(lines[-2])
     assert reply.output[:2] == (Reasoning(text="why"), Refusal(text="no"))
     assert reply.unknown_output == ("future",)
+
+
+@pytest.mark.parametrize("groq", [False, True])
+@pytest.mark.parametrize("ending", ["complete", "incomplete", "refused"])
+@pytest.mark.parametrize("billing", ["priced", "missing", "invalid", "bad_details"])
+def test_standalone_total(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], groq: bool, ending: str, billing: str
+):
+    if groq:
+        finish = {"complete": "stop", "incomplete": "length", "refused": "content_filter"}[ending]
+        chat_usage = {
+            "priced": CHAT_USAGE,
+            "missing": None,
+            "invalid": CHAT_USAGE | {"prompt_tokens": -1},
+            "bad_details": CHAT_USAGE | {"total_time": -1},
+        }[billing]
+        client = chat_client_for(chat(CHAT_MESSAGE, finish, usage=chat_usage))
+    else:
+        refusal = {"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}
+        status = "incomplete" if ending == "incomplete" else "completed"
+        usage = {
+            "priced": USAGE,
+            "missing": None,
+            "invalid": USAGE | {"output_tokens": -1},
+            "bad_details": USAGE | {"output_tokens_details": {"reasoning_tokens": -1}},
+        }[billing]
+        client = client_for(
+            {
+                "status": status,
+                "usage": usage,
+                "output": [refusal if ending == "refused" else MESSAGE],
+            }
+        )
+
+    with client as respond:
+        reason = run(respond, GROQ if groq else MODEL, "test", tmp_path, Limits(), unexpected)
+    if ending == "incomplete":
+        assert reason is StopReason.INCOMPLETE
+    elif ending == "refused" and (groq or billing == "priced"):
+        assert reason is StopReason.REFUSAL
+    else:
+        assert reason is (StopReason.COMPLETED if billing == "priced" else StopReason.ERROR)
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    _, _, reply, final = map(Event.model_validate_json, lines)
+    if billing in {"missing", "invalid"}:
+        assert reply.usd is None
+        assert final.usd is None
+        assert "cost unknown" in capsys.readouterr().err
+    else:
+        assert reply.usd == final.usd == (0.000021 if groq else 0.00001345)

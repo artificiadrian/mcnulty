@@ -12,8 +12,10 @@ def test_cache_counts_are_priced_apart():
 
 
 def test_long_context_rates():
-    usage = USAGE | {"input_tokens": 272_001}
     luna = PROVIDERS[ProviderName.OPENAI].models["gpt-6-luna"]
+    usage = USAGE | {"input_tokens": 272_000}
+    assert cost(luna, count_tokens(Api.RESPONSES, usage)) == 271_970 * 100 + 1450 + 10 * 500
+    usage = USAGE | {"input_tokens": 272_001}
     assert cost(luna, count_tokens(Api.RESPONSES, usage)) == (271_971 * 100 + 1450) * 2 + 10 * 750
 
 

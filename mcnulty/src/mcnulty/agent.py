@@ -88,24 +88,25 @@ def next_action(result: Call | Answer | Failure, turn: int, limits: Limits):
 REJECTED = "Your tool call did not run, because its arguments were not valid JSON."
 
 
-def budget_used(limits: Limits, turn: int, seconds: float, usd: float):
+def budget_used(limits: Limits, turn: int, seconds: float, usd: float | None):
     """Only the limits McNulty sets. A caller's own limits are unknown here."""
     used = [f"{turn} of {limits.turns} turns"]
     if limits.minutes:
         used.append(f"{seconds / 60:.0f} of {limits.minutes} minutes")
-    if limits.usd:
+    if limits.usd and usd is not None:
         used.append(f"${usd:.2f} of ${limits.usd:.2f}")
     return "Used " + (", ".join(used[:-1]) + " and " + used[-1] if len(used) > 1 else used[0]) + "."
 
 
-def progress(turn: int, what: str, tokens: int, usd: float):
-    print(f"turn {turn}: {what}, {tokens:,} tokens, ${usd:.2f}", file=sys.stderr, flush=True)
+def progress(turn: int, what: str, tokens: int, usd: float | None):
+    total = "tokens and cost unknown" if usd is None else f"{tokens:,} tokens, ${usd:.2f}"
+    print(f"turn {turn}: {what}, {total}", file=sys.stderr, flush=True)
 
 
 def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
     tokens = 0
-    spent: int = 0
+    spent: int | None = 0
     turn = 0
     start = monotonic()
     deadline = start + limits.minutes * 60 if limits.minutes else None
@@ -115,13 +116,13 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
 
     def usd():
         # Sum integer charges before conversion so rounding cannot buy another turn.
-        return spent / 1e9
+        return spent / 1e9 if spent is not None else None
 
     with (out / "trace.jsonl").open("x", encoding="utf-8") as stream:
         trace.start(stream, model, system, task, limits.model_dump())
         try:
             while True:
-                if limits.usd and usd() >= limits.usd:
+                if limits.usd and (total := usd()) is not None and total >= limits.usd:
                     reason = StopReason.COST_LIMIT
                     break
                 if deadline and monotonic() >= deadline:
@@ -150,9 +151,11 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     used = budget_used(limits, turn, monotonic() - start, usd())
                     conversation = (*conversation, Message(content=f"{REJECTED} {used}"))
                     continue
-                if reply.usage:
+                if reply.usage and spent is not None:
                     tokens += reply.usage.tokens
                     spent += cost(model.pricing, reply.usage.counts)
+                else:
+                    spent = None
                 trace.response(stream, turn, reply, tokens, usd())
                 action = next_action(reply.result, turn, limits)
                 if isinstance(action, StopReason):
