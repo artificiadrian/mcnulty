@@ -29,8 +29,8 @@ class Terms:
     long_context: int | None
     """Above this many input tokens a response costs twice the input rates and 1.5 times the output."""
     openai: bool
-    """Whether OpenAI serves the model. Its API keeps the conversation and takes a service tier. Groq's
-    keeps nothing, so each request sends the whole conversation."""
+    """Whether OpenAI serves the model. Its API keeps the conversation, summarizes reasoning and takes a
+    service tier. Groq's does none of these, so each request sends the whole conversation."""
 
 
 MODELS = {
@@ -201,7 +201,7 @@ def respond(client: OpenAI, model: Model, instructions: str, request: Request):
             input=inputs if openai else [*request.history, *items(request.inputs)],
             previous_response_id=request.previous if openai else omit,
             parallel_tool_calls=False,
-            reasoning={"effort": model.effort, "summary": "auto"},
+            reasoning={"effort": model.effort, "summary": "auto"} if openai else {"effort": model.effort},
             max_output_tokens=model.terms.max_output_tokens,
             service_tier="default" if openai else omit,
         )

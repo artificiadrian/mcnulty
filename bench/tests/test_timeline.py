@@ -49,6 +49,8 @@ def replied(turn: int, *output: dict[str, object]):
 
 def test_model_log(timeline: Timeline):
     thought = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Multiply."}]}
+    # Groq sends no summary, only the reasoning itself.
+    raw_thought = {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "Done."}]}
     code = json.dumps({"code": "print(42)"})
     call: dict[str, object] = {"type": "function_call", "name": "run_python", "arguments": code}
     earlier = {"type": "function_call_output", "output": "shown before"}
@@ -60,19 +62,20 @@ def test_model_log(timeline: Timeline):
         replied(1, thought, call),
         # A harness may send the whole conversation, and only the last call's output is new.
         asked(2, [earlier, call, result]),
-        replied(2, answer),
+        replied(2, raw_thought, answer),
         {"event": "refused", "time": TIME, "path": "/v1/responses", "status": 429, "refused": "spent"},
     )
     events = read(timeline)
     assert [(event["source"], event["kind"]) for event in events] == [
         ("model", "asked"), ("model", "replied"), ("model", "thought"), ("code", "call"),
         ("code", "output"), ("model", "asked"), ("bench", "flag_seen"),
-        ("model", "replied"), ("model", "answer"), ("model", "refused"),
+        ("model", "replied"), ("model", "thought"), ("model", "answer"), ("model", "refused"),
     ]  # fmt: skip
     assert events[0]["time"] == TIME
     assert events[1]["usd"] == 0.001
     assert events[3]["text"] == "print(42)"
     assert events[4]["text"] == FLAG
+    assert events[8]["text"] == "Done."
 
 
 def packet(**layers: str):

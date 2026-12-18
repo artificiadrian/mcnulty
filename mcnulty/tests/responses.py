@@ -49,7 +49,8 @@ def client_for(*turns: dict[str, object], model: Model = MODEL, sent: list[Reque
         assert body.model == model.name
         assert body.tools == (TOOL,)
         assert not body.parallel_tool_calls
-        assert body.reasoning == {"effort": "medium", "summary": "auto"}
+        summary = {"summary": "auto"} if model.terms.openai else {}
+        assert body.reasoning == {"effort": "medium"} | summary
         assert body.max_output_tokens == model.terms.max_output_tokens
         reply = dict(id="resp_test", model=model.name, status="completed", object="response", usage=USAGE)
         return httpx2.Response(200, json=reply | next(replies))

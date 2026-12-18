@@ -32,7 +32,7 @@ def start(stream: TextIO, model: Model, instructions: str, task: str, limits: di
         Event.START,
         model=model.name,
         effort=model.effort,
-        summary="auto",
+        summary="auto" if model.terms.openai else None,
         limits=limits,
         instructions=instructions,
         tool=TOOL,

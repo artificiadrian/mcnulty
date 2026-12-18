@@ -106,7 +106,9 @@ def call_text(arguments: str):
 def reply_parts(response: dict[str, Any]) -> Iterator[tuple[Source, str, dict[str, object]]]:
     for item in response.get("output", []):
         if item["type"] == "reasoning":
-            if text := "\n\n".join(part["text"] for part in item.get("summary", [])):
+            # OpenAI sends a summary of its reasoning. Groq sends the reasoning itself as content.
+            parts = item.get("summary") or item.get("content") or []
+            if text := "\n\n".join(part["text"] for part in parts):
                 yield Source.MODEL, "thought", {"text": text}
         elif item["type"] == "function_call":
             yield Source.CODE, "call", {"name": item["name"], "text": call_text(item["arguments"])}
