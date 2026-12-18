@@ -14,7 +14,7 @@ from litestar.params import FromPath, FromQuery
 from litestar.response import File
 from litestar.static_files import create_static_files_router
 
-from bench.report import Library
+from bench.report import BatchDetail, BatchSummary, Bodies, Library, RunDetail, TurnDetail
 
 PAGE = Path(__file__).with_name("page")
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
@@ -52,11 +52,11 @@ def make_app(runs: Path):
     library = Library(runs)
 
     @get("/api/batches", sync_to_thread=True)
-    def batches() -> list[object]:
+    def batches() -> list[BatchSummary]:
         return list(library.batches())
 
     @get("/api/batches/{name:str}", sync_to_thread=True)
-    def batch(name: FromPath[str], against: FromQuery[str | None] = None) -> object:
+    def batch(name: FromPath[str], against: FromQuery[str | None] = None) -> BatchDetail:
         return found(library.batch(name, against))
 
     def paths(rest: str):
@@ -72,7 +72,7 @@ def make_app(runs: Path):
         task: FromPath[str],
         attempt: FromPath[int],
         variant: FromPath[str] = "",
-    ) -> object:
+    ) -> RunDetail:
         return found(library.run(name, task_id(suite, task, variant), attempt))
 
     @get(paths("{attempt:int}/turns/{number:int}"), sync_to_thread=True)
@@ -83,7 +83,7 @@ def make_app(runs: Path):
         attempt: FromPath[int],
         number: FromPath[int],
         variant: FromPath[str] = "",
-    ) -> object:
+    ) -> TurnDetail:
         return found(library.turn(name, task_id(suite, task, variant), attempt, number))
 
     @get(paths("{attempt:int}/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
@@ -95,7 +95,7 @@ def make_app(runs: Path):
         number: FromPath[int],
         index: FromPath[int],
         variant: FromPath[str] = "",
-    ) -> object:
+    ) -> Bodies:
         return found(library.request(name, task_id(suite, task, variant), attempt, number, index))
 
     # Every other address is the page's own. It never reaches a file of a run.

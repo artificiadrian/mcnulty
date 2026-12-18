@@ -21,12 +21,31 @@ from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from threading import Lock
-from typing import Any, Literal, TypedDict, assert_never, override
+from typing import Literal, TypedDict, TypeIs, assert_never, override
 from urllib.parse import urlsplit
 
 PORT = 8000
 UPSTREAM_SECONDS = 600
 MAX_BODY_BYTES = 64 * 1024 * 1024
+
+
+# JSON
+
+type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
+type JsonObject = dict[str, Json]
+
+
+def is_object(value: object) -> TypeIs[JsonObject]:
+    """For values from `json.loads`, whose objects always have string keys."""
+    return isinstance(value, dict)
+
+
+def json_object(data: bytes) -> JsonObject | None:
+    try:
+        value: object = json.loads(data)
+    except ValueError:
+        return None
+    return value if is_object(value) else None
 
 
 # APIs
@@ -212,7 +231,7 @@ class RequestRow(TypedDict):
     provider: ProviderName
     api: Api
     model: str
-    request: dict[str, Any]
+    request: JsonObject
 
 
 class ResponseRow(TypedDict):
@@ -226,12 +245,12 @@ class ResponseRow(TypedDict):
     api: Api
     model: str
     status: int
-    usage: dict[str, object] | None
+    usage: JsonObject | None
     """Present only when the reply was counted."""
     cost: int
     """Billionths of a USD."""
     spent: int
-    response: dict[str, Any] | str
+    response: JsonObject | str
     """The reply's JSON object, or its text when it is not one."""
 
 
@@ -239,7 +258,8 @@ class RefusedRow(TypedDict):
     time: str
     event: Literal[LogEvent.REFUSED]
     path: str
-    model: object
+    model: Json
+    """The request's `model` as sent, which may be missing or of any type."""
     status: int
     code: RefusalCode
     refused: str
@@ -257,7 +277,7 @@ def log(row: Row):
     print(json.dumps(row), flush=True)
 
 
-def error_body(message: str, code: RefusalCode):
+def error_body(message: str, code: RefusalCode) -> JsonObject:
     return {"error": {"message": message, "type": code, "code": code}}
 
 
@@ -289,7 +309,7 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             self,
             status: int,
             message: str,
-            model: object = None,
+            model: Json = None,
             code: RefusalCode = "bench_proxy",
             retry: bool = False,
         ):
@@ -330,11 +350,8 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 self.refuse(400, "missing or oversized body")
                 return
             body = self.rfile.read(size)
-            try:
-                request: Any = json.loads(body)
-            except ValueError:
-                request = None
-            if not isinstance(request, dict):
+            request = json_object(body)
+            if request is None:
                 self.refuse(400, "body is not a JSON object")
                 return
             provider = PROVIDERS[target.provider]
@@ -363,7 +380,7 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             terms: Terms,
             upstream: Upstream,
             body: bytes,
-            request: dict[str, Any],
+            request: JsonObject,
         ):
             number = next(ids)
             log(
@@ -385,18 +402,13 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 return
             finally:
                 connection.close()
-            try:
-                parsed: Any = json.loads(data)
-            except ValueError:
-                parsed = None
-            reply: dict[str, Any] | str = (
-                parsed if isinstance(parsed, dict) else data.decode(errors="replace")
-            )
-            usage: dict[str, object] | None = None
+            parsed = json_object(data)
+            reply: JsonObject | str = data.decode(errors="replace") if parsed is None else parsed
+            usage: JsonObject | None = None
             charge: int | None = 0
             if response.status == 200:
-                found: object = reply.get("usage") if isinstance(reply, dict) else None
-                usage = found if isinstance(found, dict) else None
+                found = reply.get("usage") if isinstance(reply, dict) else None
+                usage = found if is_object(found) else None
                 try:
                     charge = cost(terms, count_tokens(target.api, usage)) if usage is not None else None
                 except KeyError, ValueError:

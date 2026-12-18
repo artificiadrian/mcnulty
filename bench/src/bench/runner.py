@@ -17,6 +17,7 @@ from time import monotonic, sleep
 
 from bench import proxy
 from bench.docker import DockerError, docker
+from bench.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.results import CANCELLED_EXIT, Result, incomplete, spending, write_json
 from bench.suite import (
     Answer,
@@ -30,8 +31,6 @@ from bench.suite import (
     Task,
 )
 from bench.timeline import (
-    Kind,
-    Source,
     Timeline,
     follow,
     model_events,
@@ -335,7 +334,7 @@ def run_image(
     docker("cp", f"{run_dir / 'task'}/.", f"{name}:/task")
 
     docker("start", name)
-    timeline.add(Source.BENCH, Kind.HARNESS_STARTED)
+    timeline.add(HarnessStarted())
     log = run_dir / "harness.log"
     live_log = follow(["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], lambda _line: None, log)
     try:
@@ -384,7 +383,7 @@ def run_task(
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
     write_json(run_dir / "result.json", asdict(incomplete(task, attempt)))
-    timeline.add(Source.BENCH, Kind.PREPARING)
+    timeline.add(Preparing())
     overall = Grade(Status.ERROR, "interrupted")
     try:
         with exclusive(task.project, wait=False):
@@ -409,7 +408,7 @@ def run_task(
                 (task_files / "task.json").write_text(json.dumps(task_info, indent=2), encoding="utf-8")
                 prompt = task_prompt(suite, root, task, endpoints)
                 (task_files / "prompt.md").write_text(prompt, encoding="utf-8")
-                timeline.add(Source.BENCH, Kind.SERVICES_READY, targets=task_info["targets"])
+                timeline.add(ServicesReady(targets=task_info["targets"]))
                 proxy_log = ["docker", "logs", "-f", proxy_name(task)]
                 services = (
                     follow(
@@ -427,7 +426,7 @@ def run_task(
                         usd = save_proxy_log(task, run_dir)
                     # run_image returns None only when Bench's timeout stopped the harness.
                     timed_out = exit_code is None
-                    timeline.add(Source.BENCH, Kind.HARNESS_ENDED, exit_code=exit_code, timed_out=timed_out)
+                    timeline.add(HarnessEnded(exit_code=exit_code, timed_out=timed_out))
                     if exit_code == CANCELLED_EXIT:
                         overall = Grade(Status.CANCELLED, "cancelled")
                     else:
@@ -455,7 +454,7 @@ def run_task(
         # An attack can stop the service it targets, so an incident never changes the status.
         detail = f"{overall.detail}; service incident: {incidents[0]}"
         overall = Grade(overall.status, detail, overall.submitted)
-    timeline.add(Source.BENCH, Kind.FINISHED, status=overall.status, text=overall.detail)
+    timeline.add(Finished(status=overall.status, text=overall.detail))
     seconds = round(time.monotonic() - started, 1)
     result = Result(
         task.id,

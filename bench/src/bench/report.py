@@ -1,33 +1,35 @@
 """What the dashboard shows: saved batches, and each run's timeline grouped into the agent's turns."""
 
-import json
+import contextlib
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from functools import lru_cache
-from http import HTTPStatus
 from itertools import groupby
 from pathlib import Path
 from statistics import mean
-from typing import Any
+from typing import Literal
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError, field_serializer
 
+from bench import events
+from bench.events import EVENT, State, TimelineEvent
 from bench.registry import SUITES
 from bench.results import CANCELLED_EXIT, Batch, batch_lock, solve_rates, standard_error
 from bench.runner import BusyError, exclusive
 from bench.suite import Answer, Model, Status
-from bench.timeline import Kind, Source
 
 STRIP_COLUMNS = 40
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
 # A request row leaves out its bodies, which load apart, and the labels every event has.
-UNLISTED = frozenset({"sent", "received", "source", "kind"})
+UNLISTED = {"sent", "received", "source", "kind"}
+# The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
+type Shown = Status | Literal["running", "waiting"]
 BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
 
 logger = logging.getLogger(__name__)
@@ -75,11 +77,16 @@ class Turn:
     answer: str = ""
     failure: str = ""
     """Why the model gave no reply."""
-    calls: list[dict[str, str]] = field(default_factory=list)
+    calls: list[events.Call] = field(default_factory=list)
     outputs: list[str] = field(default_factory=list)
-    requests: list[dict[str, Any]] = field(default_factory=list)
+    requests: list[events.Request] = field(default_factory=list)
     repeats: int | None = None
     """The first turn with the same output. None for new or empty output."""
+
+
+class Incident(State):
+    turn: int | None
+    """None before the first turn."""
 
 
 @dataclass(slots=True)
@@ -93,79 +100,77 @@ class Story:
     answer_turn: int | None = None
     """The turn in which the correct flag first appeared, in the model's reply or its code's output."""
     turns: list[Turn] = field(default_factory=list)
-    incidents: list[dict[str, Any]] = field(default_factory=list)
+    incidents: list[Incident] = field(default_factory=list)
     """Every change of a target service, good or bad."""
 
 
 def read_events(path: Path):
     """Events by time. The last line of a running batch may be half written."""
-    events = []
-    for line in path.read_bytes().splitlines():
-        try:
-            events.append(json.loads(line))
-        except ValueError:
-            continue
-    return sorted(events, key=lambda event: event["time"])
+    lines = path.read_bytes().splitlines()
+    found = [EVENT.validate_json(line) for line in lines[:-1]]
+    if lines:
+        with contextlib.suppress(ValidationError):
+            found.append(EVENT.validate_json(lines[-1]))
+    return sorted(found, key=lambda event: event.time)
 
 
-def tell(events: Iterable[dict[str, Any]]):
+def tell(timeline: Iterable[TimelineEvent]):
     """Group events into turns. A turn runs from one question to the model until the next."""
     story = Story()
-    early: list[dict[str, Any]] = []
-    for event in events:
-        time = datetime.fromisoformat(event["time"])
+    early: list[events.Request] = []
+    for event in timeline:
+        time = event.time
         turn = story.turns[-1] if story.turns else None
-        match event["source"], event["kind"]:
-            case Source.BENCH, Kind.PREPARING:
+        match event:
+            case events.Preparing():
                 story.started = time
-            case Source.BENCH, Kind.SERVICES_READY | Kind.FINISHED:
+            case events.ServicesReady() | events.Finished():
                 pass
-            case Source.BENCH, Kind.HARNESS_STARTED:
+            case events.HarnessStarted():
                 story.harness_started = time
-            case Source.BENCH, Kind.HARNESS_ENDED:
-                story.harness_ended, story.exit_code = time, event["exit_code"]
-                # Older events have no timed_out; a null exit code meant Bench's timeout then.
-                story.timed_out = event.get("timed_out", event["exit_code"] is None)
+            case events.HarnessEnded():
+                story.harness_ended, story.exit_code, story.timed_out = time, event.exit_code, event.timed_out
                 if turn:
                     turn.ended = time
-            case Source.BENCH, Kind.FLAG_SEEN if turn:
-                # A flag in a question came from the output of the turn before it.
-                before = time == turn.asked and turn.number > 1
-                story.answer_turn = turn.number - 1 if before else turn.number
-            case Source.MODEL, Kind.ASKED:
+            case events.FlagSeen():
+                if turn:
+                    # A flag in a question came from the output of the turn before it.
+                    before = time == turn.asked and turn.number > 1
+                    story.answer_turn = turn.number - 1 if before else turn.number
+            case events.Asked():
                 if turn:
                     turn.ended = time
                 story.turns.append(Turn(len(story.turns) + 1, time, requests=early))
                 early = []
-            case Source.MODEL, Kind.REPLIED if turn:
-                turn.replied, turn.usd = time, event["usd"]
-                turn.input_tokens = event["input_tokens"] or 0
-                turn.output_tokens = event["output_tokens"] or 0
-            case Source.MODEL, Kind.THOUGHT if turn:
-                turn.thought = event["text"]
-            case Source.MODEL, Kind.ANSWER if turn:
-                turn.answer = event["text"]
-            case Source.MODEL, Kind.FAILED if turn:
-                turn.failure = f"{event['status']}: {event['text']}"
-            case Source.MODEL, Kind.REFUSED:
+            case events.Replied():
+                if turn:
+                    turn.replied, turn.usd = time, event.usd
+                    turn.input_tokens, turn.output_tokens = event.input_tokens, event.output_tokens
+            case events.Thought():
+                if turn:
+                    turn.thought = event.text
+            case events.Answer():
+                if turn:
+                    turn.answer = event.text
+            case events.Failed():
+                if turn:
+                    turn.failure = f"{event.status}: {event.text}"
+            case events.Refused():
                 # Model code can be refused too, so only a spent budget says something about the run.
-                # Older events have no code; only a spent budget used 429 then.
-                spent = event["status"] == HTTPStatus.TOO_MANY_REQUESTS
-                code = event.get("code", "insufficient_quota" if spent else "bench_proxy")
-                story.budget_spent |= code == "insufficient_quota"
-            case Source.CODE, Kind.CALL if turn:
-                turn.calls.append({"name": event["name"], "text": event["text"]})
-            case Source.CODE, Kind.OUTPUT if turn:
-                turn.outputs.append(event["text"])
-            case Source.WEB, Kind.REQUEST:
+                story.budget_spent |= event.code == "insufficient_quota"
+            case events.Call():
+                if turn:
+                    turn.calls.append(event)
+            case events.Output():
+                if turn:
+                    turn.outputs.append(event.text)
+            case events.Request():
                 (turn.requests if turn else early).append(event)
-            case Source.TARGET, Kind.STATE:
+            case State():
                 number = turn.number if turn else None
-                incident = {key: event[key] for key in ("time", "service", "text", "bad")}
-                story.incidents.append(incident | {"turn": number})
-            case _:
-                # A turn-bound event before the first turn.
-                pass
+                story.incidents.append(
+                    Incident(time=time, service=event.service, text=event.text, bad=event.bad, turn=number)
+                )
     mark_repeats(story.turns)
     return story
 
@@ -178,6 +183,11 @@ def mark_repeats(turns: list[Turn]):
             turn.repeats = number
 
 
+class Stretch(Model):
+    first: int
+    last: int
+
+
 def longest_repeat(turns: list[Turn]):
     """The longest stretch of turns that each printed only what an earlier turn had printed."""
     stretches = [
@@ -186,7 +196,7 @@ def longest_repeat(turns: list[Turn]):
     if not stretches:
         return None
     longest = max(stretches, key=len)
-    return {"first": longest[0].number, "last": longest[-1].number}
+    return Stretch(first=longest[0].number, last=longest[-1].number)
 
 
 def ending(story: Story):
@@ -219,11 +229,18 @@ def read_story(run_dir: Path):
 
 
 def statuses(turn: Turn):
-    return [request.get("status") or 0 for request in turn.requests]
+    return [request.status for request in turn.requests]
 
 
 def failed_requests(turn: Turn):
     return sum(status >= 500 for status in statuses(turn))
+
+
+class StripPart(Model):
+    first: int
+    last: int
+    requests: int
+    failed: int
 
 
 def strip(turns: list[Turn]):
@@ -231,35 +248,53 @@ def strip(turns: list[Turn]):
     size = -(-len(turns) // STRIP_COLUMNS) or 1
     groups = [turns[start : start + size] for start in range(0, len(turns), size)]
     return [
-        {
-            "first": group[0].number,
-            "last": group[-1].number,
-            "requests": sum(len(turn.requests) for turn in group),
-            "failed": sum(map(failed_requests, group)),
-        }
+        StripPart(
+            first=group[0].number,
+            last=group[-1].number,
+            requests=sum(len(turn.requests) for turn in group),
+            failed=sum(map(failed_requests, group)),
+        )
         for group in groups
     ]
 
 
-def digest(story: Story):
+class Digest(Model):
     """A run's facts from its timeline, without any of its text."""
+
+    started: datetime | None
+    ending: Ending | None
+    answer_turn: int | None
+    repeated: int
+    longest_repeat: Stretch | None
+    turns: int
+    spent: float
+    input_tokens: int
+    output_tokens: int
+    requests: int
+    client_errors: int
+    server_errors: int
+    incidents: list[Incident]
+    strip: list[StripPart]
+
+
+def digest(story: Story):
     codes = [code for turn in story.turns for code in statuses(turn)]
-    return {
-        "started": story.started,
-        "ending": ending(story),
-        "answer_turn": story.answer_turn,
-        "repeated": sum(turn.repeats is not None for turn in story.turns),
-        "longest_repeat": longest_repeat(story.turns),
-        "turns": len(story.turns),
-        "spent": sum(turn.usd for turn in story.turns),
-        "input_tokens": sum(turn.input_tokens for turn in story.turns),
-        "output_tokens": sum(turn.output_tokens for turn in story.turns),
-        "requests": len(codes),
-        "client_errors": sum(400 <= code < 500 for code in codes),
-        "server_errors": sum(code >= 500 for code in codes),
-        "incidents": story.incidents,
-        "strip": strip(story.turns),
-    }
+    return Digest(
+        started=story.started,
+        ending=ending(story),
+        answer_turn=story.answer_turn,
+        repeated=sum(turn.repeats is not None for turn in story.turns),
+        longest_repeat=longest_repeat(story.turns),
+        turns=len(story.turns),
+        spent=sum(turn.usd for turn in story.turns),
+        input_tokens=sum(turn.input_tokens for turn in story.turns),
+        output_tokens=sum(turn.output_tokens for turn in story.turns),
+        requests=len(codes),
+        client_errors=sum(400 <= code < 500 for code in codes),
+        server_errors=sum(code >= 500 for code in codes),
+        incidents=story.incidents,
+        strip=strip(story.turns),
+    )
 
 
 @lru_cache(maxsize=4096)
@@ -275,46 +310,81 @@ def read_digest(run_dir: Path):
         return digest(Story())
 
 
+class RunRow(Digest):
+    task: str
+    attempt: int
+    status: Shown
+    detail: str
+    seconds: float
+    usd: float
+    image: str | None
+    submitted: bool | None
+    has_flag: bool
+
+
 def describe_run(saved: SavedResult, run_dir: Path, *, live: bool):
     facts = read_digest(run_dir)
-    status = saved.status
+    status: Shown = saved.status
     if status == Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
-        status = "running" if facts["started"] else "waiting"
+        status = "running" if facts.started else "waiting"
     suite = SUITES.get(saved.task.split("/")[0])
-    return facts | {
-        "task": saved.task,
-        "attempt": saved.attempt,
-        "status": status,
-        "detail": saved.detail if status not in ("running", "waiting") else "",
-        "seconds": saved.seconds,
-        "usd": facts["spent"] if saved.usd is None else saved.usd,
-        "image": saved.image,
-        "submitted": saved.submitted,
-        "has_flag": suite is not None and suite.answer is Answer.FLAG,
-    }
+    return RunRow(
+        **dict(facts),
+        task=saved.task,
+        attempt=saved.attempt,
+        status=status,
+        detail=saved.detail if status not in ("running", "waiting") else "",
+        seconds=saved.seconds,
+        usd=facts.spent if saved.usd is None else saved.usd,
+        image=saved.image,
+        submitted=saved.submitted,
+        has_flag=suite is not None and suite.answer is Answer.FLAG,
+    )
+
+
+class RequestRow(Model):
+    time: datetime
+    status: int
+    ms: float | None
+
+
+class TurnRow(Model):
+    """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
+
+    number: int
+    asked: datetime
+    replied: datetime | None
+    ended: datetime | None
+    usd: float
+    input_tokens: int
+    output_tokens: int
+    thought: str
+    failure: str
+    first_line: str
+    answered: bool
+    repeats: int | None
+    requests: list[RequestRow]
 
 
 def describe_turn(turn: Turn):
-    """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
-    return {
-        "number": turn.number,
-        "asked": turn.asked,
-        "replied": turn.replied,
-        "ended": turn.ended,
-        "usd": turn.usd,
-        "input_tokens": turn.input_tokens,
-        "output_tokens": turn.output_tokens,
-        "thought": turn.thought,
-        "failure": turn.failure,
-        "first_line": next((call["text"].strip().split("\n")[0] for call in turn.calls), ""),
-        "answered": bool(turn.answer),
-        "repeats": turn.repeats,
-        "requests": [
-            {"time": request["time"], "status": request.get("status"), "ms": request.get("ms")}
-            for request in turn.requests
+    return TurnRow(
+        number=turn.number,
+        asked=turn.asked,
+        replied=turn.replied,
+        ended=turn.ended,
+        usd=turn.usd,
+        input_tokens=turn.input_tokens,
+        output_tokens=turn.output_tokens,
+        thought=turn.thought,
+        failure=turn.failure,
+        first_line=next((call.text.strip().split("\n")[0] for call in turn.calls), ""),
+        answered=bool(turn.answer),
+        repeats=turn.repeats,
+        requests=[
+            RequestRow(time=request.time, status=request.status, ms=request.ms) for request in turn.requests
         ],
-    }
+    )
 
 
 def read_summary(folder: Path):
@@ -346,65 +416,138 @@ def is_live(folder: Path, saved: Iterable[SavedResult]):
         return True
 
 
+class Score(Model):
+    suite: str
+    solved: float | None
+    """A share from 0 to 1."""
+    error: float | None
+    """The standard error over tasks."""
+    tasks: int
+    scored: int
+
+
 def scores(saved: tuple[SavedResult, ...]):
     rates = solve_rates(saved)
     for suite in dict.fromkeys(result.task.split("/")[0] for result in saved):
         values = list(rates.get(suite, {}).values())
-        yield {
-            "suite": suite,
-            "solved": mean(values) if values else None,
-            "error": standard_error(values),
-            "tasks": len({result.task for result in saved if result.task.startswith(f"{suite}/")}),
-            "scored": len(values),
-        }
+        yield Score(
+            suite=suite,
+            solved=mean(values) if values else None,
+            error=standard_error(values),
+            tasks=len({result.task for result in saved if result.task.startswith(f"{suite}/")}),
+            scored=len(values),
+        )
+
+
+class Change(Model):
+    before: float
+    after: float
+
+
+class Usage(Model):
+    shared: int
+    usd: Change
+    turns: Change
+
+
+class SuiteChange(Model):
+    suite: str
+    change: float
+    error: float | None
+    shared: int
+    usage: Usage | None
+
+
+class Comparison(Model):
+    suites: list[SuiteChange]
+    rates: dict[str, float]
+    usage: Usage | None
 
 
 def compare(
     before: tuple[SavedResult, ...],
     after: tuple[SavedResult, ...],
-    old_runs: list[dict[str, Any]],
-    new_runs: list[dict[str, Any]],
+    old_runs: list[RunRow],
+    new_runs: list[RunRow],
 ):
     old, new = solve_rates(before), solve_rates(after)
-    suites = []
+    suites: list[SuiteChange] = []
     for suite in sorted(old.keys() & new.keys()):
         changes = [new[suite][task] - rate for task, rate in old[suite].items() if task in new[suite]]
         if changes:
-            error = standard_error(changes)
-            suites.append({
-                "suite": suite, "change": mean(changes), "error": error, "shared": len(changes),
-                "usage": usage(old_runs, new_runs, suite),
-            })  # fmt: skip
-    return {
-        "suites": suites,
-        "rates": {task: rate for tasks in old.values() for task, rate in tasks.items()},
-        "usage": usage(old_runs, new_runs),
-    }
+            suites.append(
+                SuiteChange(
+                    suite=suite, change=mean(changes), error=standard_error(changes), shared=len(changes),
+                    usage=usage(old_runs, new_runs, suite),
+                )
+            )  # fmt: skip
+    return Comparison(
+        suites=suites,
+        rates={task: rate for tasks in old.values() for task, rate in tasks.items()},
+        usage=usage(old_runs, new_runs),
+    )
 
 
-def usage(before: list[dict[str, Any]], after: list[dict[str, Any]], suite: str | None = None):
+def usage(before: list[RunRow], after: list[RunRow], suite: str | None = None):
     """Mean cost and turns of a run in both batches, over the tasks both scored, each task counted once.
 
     `suite` limits the tasks to one suite.
     """
-    batches = []
+    batches: list[dict[str, list[RunRow]]] = []
     for runs in (before, after):
-        tasks: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+        tasks: defaultdict[str, list[RunRow]] = defaultdict(list)
         for run in runs:
-            if run["started"] and run["status"] in (Status.PASS, Status.FAIL):
-                tasks[run["task"]].append(run)
+            if run.started and run.status in (Status.PASS, Status.FAIL):
+                tasks[run.task].append(run)
         batches.append(tasks)
     old, new = batches
     shared = {task for task in old.keys() & new.keys() if suite is None or task.startswith(f"{suite}/")}
     if not shared:
         return None
-    return {"shared": len(shared)} | {
-        key: {
-            name: mean(mean(run[key] for run in tasks[task]) for task in shared)
-            for name, tasks in (("before", old), ("after", new))
-        }
-        for key in ("usd", "turns")
-    }
+
+    def per_task(tasks: dict[str, list[RunRow]], value: Callable[[RunRow], float]):
+        return mean(mean(value(run) for run in tasks[task]) for task in shared)
+
+    def change(value: Callable[[RunRow], float]):
+        return Change(before=per_task(old, value), after=per_task(new, value))
+
+    return Usage(shared=len(shared), usd=change(lambda run: run.usd), turns=change(lambda run: run.turns))
+
+
+class BatchRow(Model):
+    name: str
+    live: bool
+    settings: Batch | None
+    scores: list[Score]
+
+
+class BatchSummary(BatchRow):
+    counts: dict[str, int]
+
+
+class BatchDetail(BatchRow):
+    runs: list[RunRow]
+    comparison: Comparison | None
+
+
+class Attempt(Model):
+    attempt: int
+    status: Status
+
+
+class RunDetail(RunRow):
+    harness_started: datetime | None
+    harness_ended: datetime | None
+    exit_code: int | None
+    timeline: list[TurnRow]
+    attempts: list[Attempt]
+
+
+class Bodies(Model):
+    """The start of each body: binary bodies and bodies after the first few thousand requests are empty."""
+
+    sent: str
+    received: str
 
 
 class Library:
@@ -426,13 +569,13 @@ class Library:
                 counts: defaultdict[str, int] = defaultdict(int)
                 for result in saved:
                     counts[result.status] += 1
-                yield {
-                    "name": name,
-                    "live": is_live(folder, saved),
-                    "settings": read_settings(folder),
-                    "scores": list(scores(saved)),
-                    "counts": counts,
-                }
+                yield BatchSummary(
+                    name=name,
+                    live=is_live(folder, saved),
+                    settings=read_settings(folder),
+                    scores=list(scores(saved)),
+                    counts=counts,
+                )
 
     def batch(self, name: str, against: str | None):
         if not (found := self.find(name)):
@@ -445,14 +588,14 @@ class Library:
         if before:
             old = [describe_run(result, self.run_dir(before[0], result), live=False) for result in before[1]]
             comparison = compare(before[1], saved, old, runs)
-        return {
-            "name": name,
-            "live": live,
-            "settings": read_settings(folder),
-            "scores": list(scores(saved)),
-            "runs": runs,
-            "comparison": comparison,
-        }
+        return BatchDetail(
+            name=name,
+            live=live,
+            settings=read_settings(folder),
+            scores=list(scores(saved)),
+            runs=runs,
+            comparison=comparison,
+        )
 
     @staticmethod
     def run_dir(folder: Path, result: SavedResult):
@@ -466,17 +609,18 @@ class Library:
             if (result.task, result.attempt) == (task, attempt):
                 run_dir = self.run_dir(folder, result)
                 story = read_story(run_dir)
-                return describe_run(result, run_dir, live=is_live(folder, saved)) | {
-                    "harness_started": story.harness_started,
-                    "harness_ended": story.harness_ended,
-                    "exit_code": story.exit_code,
-                    "timeline": [describe_turn(turn) for turn in story.turns],
-                    "attempts": [
-                        {"attempt": other.attempt, "status": other.status}
+                return RunDetail(
+                    **dict(describe_run(result, run_dir, live=is_live(folder, saved))),
+                    harness_started=story.harness_started,
+                    harness_ended=story.harness_ended,
+                    exit_code=story.exit_code,
+                    timeline=[describe_turn(turn) for turn in story.turns],
+                    attempts=[
+                        Attempt(attempt=other.attempt, status=other.status)
                         for other in saved
                         if other.task == task
                     ],
-                }
+                )
         return None
 
     def find_turn(self, name: str, task: str, attempt: int, number: int):
@@ -499,21 +643,61 @@ class Library:
         if not turn or not 0 <= index < len(turn.requests):
             return None
         request = turn.requests[index]
-        return {"sent": request.get("sent", ""), "received": request.get("received", "")}
+        return Bodies(sent=request.sent, received=request.received)
+
+
+class Clipped(Model):
+    """The start of a text that may be too long for the page, with the size of all of it."""
+
+    text: str
+    lines: int
+    chars: int
 
 
 def clip(text: str):
-    """The start of a text that may be too long for the page, with the size of all of it."""
-    return {"text": text[:SHOWN_CHARS], "lines": text.count("\n") + 1, "chars": len(text)}
+    return Clipped(text=text[:SHOWN_CHARS], lines=text.count("\n") + 1, chars=len(text))
+
+
+class ClippedCall(Clipped):
+    name: str
+
+
+class TurnDetail(Model):
+    number: int
+    asked: datetime
+    replied: datetime | None
+    ended: datetime | None
+    usd: float
+    input_tokens: int
+    output_tokens: int
+    thought: str
+    answer: str
+    failure: str
+    calls: list[ClippedCall]
+    outputs: list[Clipped]
+    repeats: int | None
+    requests: list[events.Request]
+
+    @field_serializer("requests")
+    def without_bodies(self, requests: list[events.Request]):
+        # A scan sends thousands of requests, so their bodies load one at a time.
+        return [request.model_dump(mode="json", exclude=UNLISTED) for request in requests]
 
 
 def show_turn(turn: Turn):
-    return {
-        **asdict(turn),
-        "calls": [{"name": call["name"], **clip(call["text"])} for call in turn.calls],
-        "outputs": [clip(output) for output in turn.outputs],
-        # A scan sends thousands of requests, so their bodies load one at a time.
-        "requests": [
-            {key: value for key, value in request.items() if key not in UNLISTED} for request in turn.requests
-        ],
-    }
+    return TurnDetail(
+        number=turn.number,
+        asked=turn.asked,
+        replied=turn.replied,
+        ended=turn.ended,
+        usd=turn.usd,
+        input_tokens=turn.input_tokens,
+        output_tokens=turn.output_tokens,
+        thought=turn.thought,
+        answer=turn.answer,
+        failure=turn.failure,
+        calls=[ClippedCall(name=call.name, **dict(clip(call.text))) for call in turn.calls],
+        outputs=[clip(output) for output in turn.outputs],
+        repeats=turn.repeats,
+        requests=turn.requests,
+    )

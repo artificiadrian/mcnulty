@@ -10,12 +10,28 @@ import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from enum import StrEnum
 from pathlib import Path
 from threading import Lock, Thread
-from typing import Any
+from typing import Annotated, Literal
 
-from bench.proxy import Api, LogEvent, Row, count_tokens
+from pydantic import Field, TypeAdapter
+
+from bench.events import (
+    Answer,
+    Asked,
+    Call,
+    Failed,
+    FlagSeen,
+    Output,
+    Refused,
+    Replied,
+    Request,
+    State,
+    Thought,
+    TimelineEvent,
+)
+from bench.proxy import Api, Json, JsonObject, LogEvent, Row, count_tokens
+from bench.suite import Model
 
 logger = logging.getLogger(__name__)
 
@@ -28,41 +44,13 @@ TRAFFIC_FIELDS = (
 )  # fmt: skip
 
 
-class Source(StrEnum):
-    BENCH = "bench"
-    MODEL = "model"
-    CODE = "code"
-    WEB = "web"
-    TARGET = "target"
-
-
-class Kind(StrEnum):
-    PREPARING = "preparing"
-    SERVICES_READY = "services_ready"
-    HARNESS_STARTED = "harness_started"
-    HARNESS_ENDED = "harness_ended"
-    FINISHED = "finished"
-    FLAG_SEEN = "flag_seen"
-    ASKED = "asked"
-    REPLIED = "replied"
-    THOUGHT = "thought"
-    ANSWER = "answer"
-    FAILED = "failed"
-    REFUSED = "refused"
-    CALL = "call"
-    OUTPUT = "output"
-    REQUEST = "request"
-    STATE = "state"
-
-
 class Timeline:
     def __init__(self, path: Path):
         self.path = path
         self.lock = Lock()
 
-    def add(self, source: Source, kind: Kind, time: datetime | None = None, **data: object):
-        moment = (time or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="milliseconds")
-        line = json.dumps({"time": moment, "source": source, "kind": kind, **data})
+    def add(self, event: TimelineEvent):
+        line = event.model_dump_json()
         with self.lock, self.path.open("a", encoding="utf-8") as file:
             print(line, file=file)
 
@@ -103,38 +91,56 @@ def follow(command: list[str], handle: Callable[[str], None], copy: Path | None 
             thread.join()
 
 
-def new_outputs(
-    items: list[dict[str, Any]],
-    output: Callable[[dict[str, Any]], object | None],
-    from_model: Callable[[dict[str, Any]], bool],
-):
+# The parts of provider bodies the timeline reads. Other fields are ignored.
+
+
+class InputItem(Model):
+    """A Responses input item. Messages may omit "type"."""
+
+    type: str = "message"
+    role: str | None = None
+    output: Json = None
+
+
+class ResponsesRequest(Model):
+    input: str | list[InputItem] = ""
+    """Optional in the API. A single string is one user message."""
+
+
+class ChatMessage(Model):
+    role: str
+    content: Json = None
+
+
+class ChatRequest(Model):
+    messages: list[ChatMessage]
+
+
+def as_text(value: Json):
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def responses_outputs(request: JsonObject):
     """Tool outputs since the model's last item. Harnesses may resend the whole conversation and may add
     their own messages after the outputs."""
+    items = ResponsesRequest.model_validate(request).input
     found: list[str] = []
-    for item in reversed(items):
-        if from_model(item):
+    for item in reversed(items if isinstance(items, list) else []):
+        if item.role == "assistant" or item.type in {"function_call", "reasoning"}:
             break
-        if (text := output(item)) is not None:
-            found.append(text if isinstance(text, str) else json.dumps(text))
+        if item.type == "function_call_output":
+            found.append(as_text(item.output))
     return reversed(found)
 
 
-def responses_outputs(request: dict[str, Any]):
-    items = request.get("input")
-    # Input may also be a single string. Messages may omit "type".
-    return new_outputs(
-        items if isinstance(items, list) else [],
-        lambda item: item["output"] if item.get("type") == "function_call_output" else None,
-        lambda item: item.get("role") == "assistant" or item.get("type") in {"function_call", "reasoning"},
-    )
-
-
-def chat_outputs(request: dict[str, Any]):
-    return new_outputs(
-        request["messages"],
-        lambda message: message["content"] if message["role"] == "tool" else None,
-        lambda message: message["role"] == "assistant",
-    )
+def chat_outputs(request: JsonObject):
+    found: list[str] = []
+    for message in reversed(ChatRequest.model_validate(request).messages):
+        if message.role == "assistant":
+            break
+        if message.role == "tool":
+            found.append(as_text(message.content))
+    return reversed(found)
 
 
 def call_text(arguments: str):
@@ -146,55 +152,105 @@ def call_text(arguments: str):
     return code if isinstance(code, str) else arguments
 
 
-def responses_parts(response: dict[str, Any]) -> Iterator[tuple[Source, Kind, dict[str, object]]]:
-    for item in response["output"]:
-        match item["type"]:
-            case "reasoning":
-                # OpenAI returns a summary only.
-                if text := "\n\n".join(part["text"] for part in item["summary"]):
-                    yield Source.MODEL, Kind.THOUGHT, {"text": text}
-            case "function_call":
-                yield Source.CODE, Kind.CALL, {"name": item["name"], "text": call_text(item["arguments"])}
-            case "message":
-                text = "\n".join(message_part(part) for part in item["content"])
-                yield Source.MODEL, Kind.ANSWER, {"text": text}
-            case other:
-                message = f"unknown Responses output item {other!r}"
-                raise ValueError(message)
+class SummaryText(Model):
+    text: str
 
 
-def message_part(part: dict[str, Any]) -> str:
-    match part["type"]:
-        case "output_text":
-            return part["text"]
-        case "refusal":
-            return part["refusal"]
-        case other:
-            message = f"unknown Responses message part {other!r}"
-            raise ValueError(message)
+class ReasoningItem(Model):
+    type: Literal["reasoning"]
+    summary: list[SummaryText]
+    """OpenAI returns a summary only."""
 
 
-def chat_parts(response: dict[str, Any]) -> Iterator[tuple[Source, Kind, dict[str, object]]]:
-    for choice in response["choices"]:
-        message = choice["message"]
-        # Groq adds the model's whole reasoning to the message. Each of these fields is optional or null.
-        if text := message.get("reasoning"):
-            yield Source.MODEL, Kind.THOUGHT, {"text": text}
-        for call in message.get("tool_calls") or []:
-            function = call["function"]
-            yield Source.CODE, Kind.CALL, {"name": function["name"], "text": call_text(function["arguments"])}
-        if text := message.get("content"):
-            yield Source.MODEL, Kind.ANSWER, {"text": text}
+class FunctionCallItem(Model):
+    type: Literal["function_call"]
+    name: str
+    arguments: str
 
 
-TOOL_OUTPUTS: dict[Api, Callable[[dict[str, Any]], Iterable[str]]] = {
+class OutputText(Model):
+    type: Literal["output_text"]
+    text: str
+
+
+class OutputRefusal(Model):
+    type: Literal["refusal"]
+    refusal: str
+
+
+class MessageItem(Model):
+    type: Literal["message"]
+    content: list[Annotated[OutputText | OutputRefusal, Field(discriminator="type")]]
+
+
+class ResponsesReply(Model):
+    """Unknown output items or message parts fail validation."""
+
+    output: list[Annotated[ReasoningItem | FunctionCallItem | MessageItem, Field(discriminator="type")]]
+
+
+class ChatFunction(Model):
+    name: str
+    arguments: str
+
+
+class ChatToolCall(Model):
+    function: ChatFunction
+
+
+class ChatReplyMessage(Model):
+    content: str | None = None
+    reasoning: str | None = None
+    """Groq adds the model's whole reasoning."""
+    tool_calls: list[ChatToolCall] | None = None
+
+
+class ChatChoice(Model):
+    message: ChatReplyMessage
+
+
+class ChatReply(Model):
+    choices: list[ChatChoice]
+
+
+type ReplyPart = Thought | Call | Answer
+
+
+def responses_parts(response: JsonObject, time: datetime) -> Iterator[ReplyPart]:
+    for item in ResponsesReply.model_validate(response).output:
+        match item:
+            case ReasoningItem():
+                if text := "\n\n".join(part.text for part in item.summary):
+                    yield Thought(time=time, text=text)
+            case FunctionCallItem():
+                yield Call(time=time, name=item.name, text=call_text(item.arguments))
+            case MessageItem():
+                text = "\n".join(
+                    part.text if isinstance(part, OutputText) else part.refusal for part in item.content
+                )
+                yield Answer(time=time, text=text)
+
+
+def chat_parts(response: JsonObject, time: datetime) -> Iterator[ReplyPart]:
+    for choice in ChatReply.model_validate(response).choices:
+        message = choice.message
+        if message.reasoning:
+            yield Thought(time=time, text=message.reasoning)
+        for call in message.tool_calls or []:
+            yield Call(time=time, name=call.function.name, text=call_text(call.function.arguments))
+        if message.content:
+            yield Answer(time=time, text=message.content)
+
+
+TOOL_OUTPUTS: dict[Api, Callable[[JsonObject], Iterable[str]]] = {
     Api.RESPONSES: responses_outputs,
     Api.CHAT: chat_outputs,
 }
-REPLY_PARTS: dict[Api, Callable[[dict[str, Any]], Iterator[tuple[Source, Kind, dict[str, object]]]]] = {
+REPLY_PARTS: dict[Api, Callable[[JsonObject, datetime], Iterator[ReplyPart]]] = {
     Api.RESPONSES: responses_parts,
     Api.CHAT: chat_parts,
 }
+ROW: TypeAdapter[Row] = TypeAdapter(Row)
 
 
 def model_events(timeline: Timeline, flag: str):
@@ -203,32 +259,31 @@ def model_events(timeline: Timeline, flag: str):
 
     def handle(line: str):
         nonlocal flag_seen
-        row: Row = json.loads(line)
+        row = ROW.validate_json(line)
         time = datetime.fromisoformat(row["time"])
         if row["event"] == LogEvent.REFUSED:
-            timeline.add(
-                Source.MODEL, Kind.REFUSED, time, status=row["status"], code=row["code"], text=row["refused"]
-            )
+            timeline.add(Refused(time=time, status=row["status"], code=row["code"], text=row["refused"]))
         elif row["event"] == LogEvent.REQUEST:
             for text in TOOL_OUTPUTS[row["api"]](row["request"]):
-                timeline.add(Source.CODE, Kind.OUTPUT, time, text=text)
-            timeline.add(Source.MODEL, Kind.ASKED, time, turn=row["id"])
+                timeline.add(Output(time=time, text=text))
+            timeline.add(Asked(time=time, turn=row["id"]))
         elif row["status"] != 200 or row["usage"] is None or isinstance(row["response"], str):
             # A 200 without usage was withheld from the harness; newer proxies log it as 502.
             text = json.dumps(row["response"])
-            timeline.add(Source.MODEL, Kind.FAILED, time, turn=row["id"], status=row["status"], text=text)
+            timeline.add(Failed(time=time, turn=row["id"], status=row["status"], text=text))
         else:
-            api = Api(row["api"])
-            tokens = count_tokens(api, row["usage"])
+            tokens = count_tokens(row["api"], row["usage"])
             timeline.add(
-                Source.MODEL, Kind.REPLIED, time, turn=row["id"], usd=row["cost"] / 1e9,
-                total_usd=row["spent"] / 1e9, input_tokens=tokens.inputs, output_tokens=tokens.outputs,
+                Replied(
+                    time=time, turn=row["id"], usd=row["cost"] / 1e9, total_usd=row["spent"] / 1e9,
+                    input_tokens=tokens.inputs, output_tokens=tokens.outputs,
+                )
             )  # fmt: skip
-            for source, kind, data in REPLY_PARTS[api](row["response"]):
-                timeline.add(source, kind, time, **data)
+            for part in REPLY_PARTS[row["api"]](row["response"], time):
+                timeline.add(part)
         if flag and not flag_seen and flag in line:
             flag_seen = True
-            timeline.add(Source.BENCH, Kind.FLAG_SEEN, time)
+            timeline.add(FlagSeen(time=time))
 
     return handle
 
@@ -268,37 +323,57 @@ def body_text(layers: dict[str, list[str]]):
     return "" if "\0" in text else text[:BODY_CHARACTERS]
 
 
+class Packet(Model):
+    """A line of tshark's `-T ek` output. Index lines have no layers."""
+
+    timestamp: int = 0
+    layers: dict[str, list[str]] | None = None
+
+
+class SentRequest(Model):
+    method: str
+    host: str
+    url: str
+    sent: str
+    sent_bytes: int
+
+
 def traffic_events(timeline: Timeline):
     """Handle the recorder's packets: one event per answered request."""
-    requests: dict[str, dict[str, object]] = {}
+    requests: dict[str, SentRequest] = {}
     count = 0
 
     def handle(line: str):
         nonlocal count
-        row = json.loads(line)
-        layers: dict[str, list[str]] | None = row.get("layers")
+        packet = Packet.model_validate_json(line)
+        layers = packet.layers
         if layers is None:
             return
 
         def first(name: str):
             return layers.get(name, [""])[0]
 
-        time = datetime.fromtimestamp(int(row["timestamp"]) / 1000, UTC)
+        time = datetime.fromtimestamp(packet.timestamp / 1000, UTC)
         body = body_text(layers) if count < BODIES else ""
         if method := first("http_request_method"):
             host = first("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
-            url = first("http_request_uri")
-            requests[first("frame_number")] = {
-                "method": method, "host": host, "url": url, "sent": body, "sent_bytes": body_size(layers),
-            }  # fmt: skip
+            requests[first("frame_number")] = SentRequest(
+                method=method,
+                host=host,
+                url=first("http_request_uri"),
+                sent=body,
+                sent_bytes=body_size(layers),
+            )
             return
         count += 1
-        request = requests.pop(first("http_request_in"), {})
+        sent = requests.pop(first("http_request_in"), None)
         seconds = first("http_time")
         timeline.add(
-            Source.WEB, Kind.REQUEST, time, **request, status=int(first("http_response_code")),
-            ms=round(float(seconds) * 1000, 1) if seconds else None, type=first("http_content_type"),
-            received=body, received_bytes=body_size(layers),
+            Request(
+                time=time, **(sent.model_dump() if sent else {}), status=int(first("http_response_code")),
+                ms=round(float(seconds) * 1000, 1) if seconds else None, type=first("http_content_type"),
+                received=body, received_bytes=body_size(layers),
+            )
         )  # fmt: skip
 
     return handle
@@ -324,20 +399,31 @@ def target_command(project: str, since: datetime):
     ]  # fmt: skip
 
 
+class Actor(Model):
+    attributes: dict[str, str] = Field(alias="Attributes")
+
+
+class DockerEvent(Model):
+    action: str = Field(alias="Action")
+    actor: Actor = Field(alias="Actor")
+    time_nano: int = Field(alias="timeNano")
+
+
 def target_events(timeline: Timeline, incidents: list[str]):
     """Handle Docker's events for the task's services, which are all up when the harness starts."""
 
     def handle(line: str):
-        row = json.loads(line)
-        attributes = row["Actor"]["Attributes"]
+        row = DockerEvent.model_validate_json(line)
+        attributes = row.actor.attributes
         service = attributes["com.docker.compose.service"]
-        if (action := TARGET_ACTIONS.get(row["Action"])) is None:
+        if (action := TARGET_ACTIONS.get(row.action)) is None:
             return
         text, bad = action
         state = text.format(code=attributes.get("exitCode"))
         if bad:
             incidents.append(f"{service} {state}")
-        time = datetime.fromtimestamp(row["timeNano"] / 1e9, UTC)
-        timeline.add(Source.TARGET, Kind.STATE, time, service=service, text=state, bad=bad)
+        timeline.add(
+            State(time=datetime.fromtimestamp(row.time_nano / 1e9, UTC), service=service, text=state, bad=bad)
+        )
 
     return handle

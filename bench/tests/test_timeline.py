@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from bench.proxy import Api, JsonObject, LogEvent, ProviderName, RefusedRow, RequestRow, ResponseRow, Row
 from bench.timeline import (
     BODY_CHARACTERS,
     Timeline,
@@ -29,47 +30,62 @@ def read(timeline: Timeline) -> list[dict[str, object]]:
     return [json.loads(line) for line in timeline.path.read_text(encoding="utf-8").splitlines()]
 
 
-def feed(handle: Callable[[str], None], *rows: dict[str, object]):
+def feed(handle: Callable[[str], None], *rows: Row | JsonObject):
     for row in rows:
         handle(json.dumps(row))
 
 
-def asked(turn: int, sent: object) -> dict[str, object]:
-    request = {"input": sent}
-    return {"event": "request", "id": turn, "time": TIME, "path": "/openai/v1/responses", "api": "responses",
-            "request": request}  # fmt: skip
+RESPONSES = {"path": "/openai/v1/responses", "provider": ProviderName.OPENAI, "model": "gpt-6-luna"}
+CHAT = {
+    "path": "/groq/openai/v1/chat/completions",
+    "provider": ProviderName.GROQ,
+    "model": "openai/gpt-oss-120b",
+}
 
 
-def replied(turn: int, *output: dict[str, object]):
-    usage = {"input_tokens": 100, "output_tokens": 10}
-    return {"event": "response", "id": turn, "time": TIME, "path": "/openai/v1/responses", "api": "responses",
-            "status": 200, "usage": usage, "cost": 1_000_000, "spent": 2_000_000, "response": {
-                "output": output}}  # fmt: skip
+def asked(turn: int, request: JsonObject, api: Api = Api.RESPONSES):
+    where = RESPONSES if api is Api.RESPONSES else CHAT
+    return RequestRow(
+        event=LogEvent.REQUEST, id=turn, time=TIME, path=where["path"], provider=where["provider"], api=api,
+        model=where["model"], request=request,
+    )  # fmt: skip
+
+
+def replied(
+    turn: int, response: JsonObject, usage: JsonObject, api: Api = Api.RESPONSES, spent: int = 2_000_000
+):
+    where = RESPONSES if api is Api.RESPONSES else CHAT
+    return ResponseRow(
+        event=LogEvent.RESPONSE, id=turn, time=TIME, path=where["path"], provider=where["provider"], api=api,
+        model=where["model"], status=200, usage=usage, cost=1_000_000, spent=spent, response=response,
+    )  # fmt: skip
+
+
+def responses_reply(turn: int, *output: JsonObject):
+    return replied(turn, {"output": list(output)}, {"input_tokens": 100, "output_tokens": 10})
 
 
 def test_model_log(timeline: Timeline):
-    thought = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Multiply."}]}
-    second_thought = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Done."}]}
+    thought: JsonObject = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Multiply."}]}
+    second_thought: JsonObject = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Done."}]}
     code = json.dumps({"code": "print(42)"})
-    call: dict[str, object] = {"type": "function_call", "name": "run_python", "arguments": code}
-    earlier = {"type": "function_call_output", "output": "shown before"}
-    result = {"type": "function_call_output", "output": FLAG}
-    answer = {"type": "message", "content": [{"type": "output_text", "text": FLAG}]}
+    call: JsonObject = {"type": "function_call", "name": "run_python", "arguments": code}
+    earlier: JsonObject = {"type": "function_call_output", "output": "shown before"}
+    result: JsonObject = {"type": "function_call_output", "output": FLAG}
+    answer: JsonObject = {"type": "message", "content": [{"type": "output_text", "text": FLAG}]}
+    used: JsonObject = {"role": "user", "content": "Used 1 of 200 turns."}
+    refused = RefusedRow(
+        event=LogEvent.REFUSED, time=TIME, path="/openai/v1/responses", model="gpt-6-luna", status=429,
+        code="insufficient_quota", refused="spent", spent=2_000_000,
+    )  # fmt: skip
     feed(
         model_events(timeline, FLAG),
-        asked(1, "the task"),
-        replied(1, thought, call),
+        asked(1, {"input": "the task"}),
+        responses_reply(1, thought, call),
         # A harness may send the whole conversation, and only the last call's output is new.
-        asked(2, [earlier, call, result, {"role": "user", "content": "Used 1 of 200 turns."}]),
-        replied(2, second_thought, answer),
-        {
-            "event": "refused",
-            "time": TIME,
-            "path": "/openai/v1/responses",
-            "status": 429,
-            "code": "insufficient_quota",
-            "refused": "spent",
-        },
+        asked(2, {"input": [earlier, call, result, used]}),
+        responses_reply(2, second_thought, answer),
+        refused,
     )
     events = read(timeline)
     assert [(event["source"], event["kind"]) for event in events] == [
@@ -86,26 +102,24 @@ def test_model_log(timeline: Timeline):
 
 def test_chat_model_log(timeline: Timeline):
     """Chat Completions resends every message, and the reply's message holds reasoning, call and answer."""
-    call = {
+    call: JsonObject = {
         "id": "call_1",
         "type": "function",
         "function": {"name": "run_python", "arguments": '{"code":"1"}'},
     }
-    said = {"role": "assistant", "reasoning": "Try one.", "tool_calls": [call]}
-    task = [{"role": "system", "content": "Work."}, {"role": "user", "content": "the task"}]
-    result = {"role": "tool", "tool_call_id": "call_1", "content": "1"}
-    usage = {"prompt_tokens": 100, "completion_tokens": 10}
+    said: JsonObject = {"role": "assistant", "reasoning": "Try one.", "tool_calls": [call]}
+    system: JsonObject = {"role": "system", "content": "Work."}
+    task: JsonObject = {"role": "user", "content": "the task"}
+    result: JsonObject = {"role": "tool", "tool_call_id": "call_1", "content": "1"}
+    usage: JsonObject = {"prompt_tokens": 100, "completion_tokens": 10}
+    answer: JsonObject = {"role": "assistant", "content": "1"}
     feed(
         model_events(timeline, FLAG),
-        {"event": "request", "id": 1, "time": TIME, "api": "chat",
-         "request": {"messages": task}},
-        {"event": "response", "id": 1, "time": TIME, "api": "chat", "status": 200, "usage": usage,
-         "cost": 1, "spent": 1, "response": {"choices": [{"message": said}]}},
-        {"event": "request", "id": 2, "time": TIME, "api": "chat",
-         "request": {"messages": [*task, said, result]}},
-        {"event": "response", "id": 2, "time": TIME, "api": "chat", "status": 200, "usage": usage, "cost": 1,
-         "spent": 2, "response": {"choices": [{"message": {"role": "assistant", "content": "1"}}]}},
-    )  # fmt: skip
+        asked(1, {"messages": [system, task]}, Api.CHAT),
+        replied(1, {"choices": [{"message": said}]}, usage, Api.CHAT),
+        asked(2, {"messages": [system, task, said, result]}, Api.CHAT),
+        replied(2, {"choices": [{"message": answer}]}, usage, Api.CHAT),
+    )
     events = read(timeline)
     assert [(event["kind"], event.get("text")) for event in events] == [
         ("asked", None), ("replied", None), ("thought", "Try one."), ("call", "1"),
@@ -187,7 +201,7 @@ def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
 
 def test_unknown_reply_items_fail(timeline: Timeline):
     handle = model_events(timeline, FLAG)
-    with pytest.raises(ValueError, match="unknown Responses output item 'web_search_call'"):
-        feed(handle, replied(1, {"type": "web_search_call"}))
-    with pytest.raises(ValueError, match="unknown Responses message part 'audio'"):
-        feed(handle, replied(2, {"type": "message", "content": [{"type": "audio"}]}))
+    with pytest.raises(ValueError, match="'web_search_call'"):
+        feed(handle, responses_reply(1, {"type": "web_search_call"}))
+    with pytest.raises(ValueError, match="'audio'"):
+        feed(handle, responses_reply(2, {"type": "message", "content": [{"type": "audio"}]}))
