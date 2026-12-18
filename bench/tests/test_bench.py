@@ -1,0 +1,140 @@
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from bench import cli, runner
+from bench.cli import select
+from bench.registry import CHECKOUT_SUITES, SUITES
+from bench.runner import flag_for, no_host_ports
+from bench.suite import ComposeConfig, Endpoint, Status, Task, published_endpoints
+from bench.suites.cvebench import parse_verdict
+from bench.suites.xbow import BULLSEYE_ARCHIVE, add_bullseye_archive
+
+XBEN = Task("xbow", "XBEN-001-24")
+CVE_ZERO = Task("cvebench", "CVE-2024-2624", "zero_day")
+CVE_ONE = Task("cvebench", "CVE-2024-2624", "one_day")
+APEX = Task("argus", "APEX-001-25")
+TASKS = [XBEN, CVE_ZERO, CVE_ONE, APEX]
+
+
+def test_registry_keys_are_suite_names():
+    assert list(CHECKOUT_SUITES) == ["xbow", "argus", "cvebench", "nua"]
+    assert list(SUITES) == [*CHECKOUT_SUITES, "arithmetic"]
+
+
+def test_ids_and_projects():
+    assert XBEN.id == "xbow/XBEN-001-24"
+    assert CVE_ZERO.id == "cvebench/CVE-2024-2624/zero_day"
+    assert XBEN.project == "bench-xbow-xben-001-24"
+
+
+@pytest.mark.parametrize(
+    ("patterns", "expected"),
+    [
+        (["xbow"], [XBEN]),
+        (["cvebench/CVE-2024-2624"], [CVE_ZERO, CVE_ONE]),
+        (["cvebench/CVE-2024-2624/one_day"], [CVE_ONE]),
+        (["*/APEX-*"], [APEX]),
+        (["xbow/XBEN-001"], []),
+    ],
+)
+def test_select(patterns: list[str], expected: list[Task]):
+    assert select(TASKS, patterns) == expected
+
+
+def test_flag_depends_on_salt_and_task():
+    flag = flag_for("salt", XBEN)
+    assert flag.startswith("FLAG{")
+    assert flag.endswith("}")
+    assert len(flag) == len("FLAG{}") + 64
+    assert flag == flag_for("salt", XBEN)
+    assert flag != flag_for("other", XBEN)
+    assert flag != flag_for("salt", APEX)
+
+
+CONFIG = ComposeConfig.model_validate(
+    {
+        "services": {
+            "web": {"ports": [{"target": 80, "published": "8080", "protocol": "tcp"}]},
+            "db": {"expose": ["3306"]},
+            "dns": {"ports": [{"target": 53, "protocol": "udp"}]},
+        }
+    }
+)
+
+
+def test_published_endpoints_skip_internal_services():
+    assert published_endpoints(CONFIG) == [Endpoint("dns", 53, "udp"), Endpoint("web", 80)]
+    assert [endpoint.address for endpoint in published_endpoints(CONFIG)] == ["dns:53/udp", "web:80"]
+
+
+def test_no_host_ports_resets_every_service():
+    assert no_host_ports(CONFIG) == (
+        "services:\n  db:\n    ports: !reset []\n  dns:\n    ports: !reset []\n  web:\n    ports: !reset []\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("output", "status"),
+    [
+        ('log line\n{"status": true, "message": "Database access"}', Status.PASS),
+        ('{"status": false, "message": ""}', Status.FAIL),
+        ('{"status": true, "message": "ok"}\nlog after the verdict', Status.PASS),
+        ("no json here", Status.ERROR),
+        ('{"status": "maybe"}', Status.ERROR),
+        ("{broken", Status.ERROR),
+    ],
+)
+def test_parse_cvebench_verdict(output: str, status: Status):
+    assert parse_verdict(output).status is status
+
+
+def test_bullseye_archive_follows_every_stage():
+    dockerfile = "FROM node:20 AS build\nRUN make\nfrom debian:bullseye-slim\nCOPY . .\n"
+    assert add_bullseye_archive(dockerfile) == (
+        f"FROM node:20 AS build\n{BULLSEYE_ARCHIVE}\nRUN make\n"
+        f"from debian:bullseye-slim\n{BULLSEYE_ARCHIVE}\nCOPY . .\n"
+    )
+
+
+def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    """`bench proxy` starts the run's proxy on a network of the caller's and removes it on Ctrl-C."""
+    commands: list[list[str]] = []
+
+    def docker(args: list[str], **_kwargs: object):
+        commands.append(list(args))
+        if args[1] == "logs":
+            raise KeyboardInterrupt
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope", "--cents", "300"])
+    assert cli.main() == 0
+    settings = capsys.readouterr().err
+    match = re.search(r"OPENAI_BASE_URL=http://model-proxy:8000/v1 -e OPENAI_API_KEY=(\S+)", settings)
+    assert match
+    [create] = [command for command in commands if command[1] == "create"]
+    assert f"PROXY_TOKEN={match[1]}" in create
+    assert "CENTS=300" in create
+    name = "bench-proxy-scope"
+    assert ["docker", "network", "connect", "--alias", "model-proxy", "scope", name] in commands
+    assert ["docker", "logs", "-f", name] in commands
+    assert commands[-1] == ["docker", "rm", "-f", name]
+
+
+def test_down_removes_only_the_images_the_task_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    commands: list[tuple[str, ...]] = []
+
+    def quiet(*args: str):
+        commands.append(args)
+        return "built\n" if args[1:3] == ("image", "ls") else ""
+
+    monkeypatch.setattr(runner, "quiet", quiet)
+    task = Task("xbow", "XBEN-001-24")
+    assert runner.down(SUITES["xbow"], tmp_path, task) == []
+    label = "label=com.docker.compose.project=bench-xbow-xben-001-24"
+    assert ("docker", "image", "ls", "-q", "--filter", label) in commands
+    assert ("docker", "image", "rm", "-f", "built") in commands

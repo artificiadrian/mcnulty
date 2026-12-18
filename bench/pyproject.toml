@@ -1,0 +1,70 @@
+[project]
+name = "bench"
+version = "0.1.0"
+description = "Runs a pentest harness image against XBOW, Argus, CVE-Bench, and Nua-Bench tasks"
+readme = "README.md"
+authors = [
+    { name = "artificiadrian", email = "36929853+artificiadrian@users.noreply.github.com" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "litestar>=2.25.0",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+bench = "bench.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+    "types-pyyaml>=6.0.12.20261206",
+]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+# Preview rules run only when selected by their full code.
+preview = true
+explicit-preview-rules = true
+select = ["E", "F", "W", "I", "UP", "B", "S", "DTZ", "G", "LOG", "PT", "SIM", "TRY", "RUF", "TID", "PLW1510", "PLW1514"]
+# S603/S607: the runner's job is to call docker and git with argument lists it builds itself.
+ignore = ["S603", "S607"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"__future__.annotations".msg = "Write annotations without it."
+
+[tool.ruff.format]
+# ruff also formats Python blocks in Markdown, which rewrites code that a document quotes as it is.
+exclude = ["*.md"]
+
+[tool.basedpyright]
+# "recommended" asks for annotations on every class attribute and every partly inferred return,
+# which buries the suite files in ceremony; external data is validated with pydantic instead.
+typeCheckingMode = "standard"
+# A suite works by overriding Suite's defaults; @override turns a misspelled override into an error.
+reportImplicitOverride = "error"
+reportMatchNotExhaustive = "error"
+# The suite checkouts hold thousands of unrelated files.
+exclude = ["checkouts", "runs", ".venv"]
+
+[tool.pytest]
+# The suite checkouts contain their own tests.
+testpaths = ["tests"]
+strict = true
+filterwarnings = ["error"]

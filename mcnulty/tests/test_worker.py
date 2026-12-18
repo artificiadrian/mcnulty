@@ -1,0 +1,139 @@
+import shutil
+from pathlib import Path
+
+import pytest
+
+from mcnulty import worker as worker_module
+from mcnulty.worker import Script, SessionError, session
+
+
+def test_clipping_preserves_later_writes(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        result = worker(
+            Script(timeout=None, code="print('x' * 32767 + '€' * 500000); open('done', 'w').write('ok')")
+        )
+        assert result.truncated
+        assert result.output.endswith("�")
+        assert result.exit_code == 0
+        assert worker(Script(timeout=None, code="print(open('done').read())")).output == "ok\n"
+    assert (tmp_path / "workspace/done").read_text(encoding="utf-8") == "ok"
+
+
+def test_file_survives_timeout(tmp_path: Path):
+    directory = tmp_path / "workspace"
+
+    def run():
+        with session(directory) as worker:
+            result = worker(Script(timeout=None, code="open('partial', 'w').write('saved')"))
+            assert result.exit_code == 0
+            raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        run()
+    assert (directory / "partial").read_text(encoding="utf-8") == "saved"
+
+
+def test_session(tmp_path: Path):
+    with session(tmp_path / "first/workspace") as worker:
+        first = """from pathlib import Path
+import os
+Path('factors.txt').write_text('6\\n7\\n')
+print(os.getcwd())"""
+        assert (
+            worker(Script(timeout=None, code=first)).message
+            == f"{(tmp_path / 'first/workspace').resolve()}\n"
+        )
+        second = """a, b = map(int, Path('factors.txt').read_text().split())
+print(a * b)"""
+        assert worker(Script(timeout=None, code=second)).message == "42\n"
+        assert (
+            "ZeroDivisionError" in worker(Script(timeout=None, code="f = open('factors.txt'); 1/0")).message
+        )
+        assert worker(Script(timeout=None, code="print(f.read().strip()); f.close()")).message == "6\n7\n"
+        assert "SyntaxError" in worker(Script(timeout=None, code="for")).message
+        assert worker(Script(timeout=None, code="os.chdir('/'); print(a)")).message == "6\n"
+        assert worker(Script(timeout=None, code="print(os.getcwd())")).message == "/\n"
+    with session(tmp_path / "second/workspace") as worker:
+        assert "NameError" in worker(Script(timeout=None, code="print(a)")).message
+
+
+def test_output_channels(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        code = """import os, subprocess
+print('one')
+os.write(2, b'two\\n')
+subprocess.run(['sh', '-c', 'echo three; echo four >&2'])
+print('five', end='')"""
+        assert worker(Script(timeout=None, code=code)).message == "one\ntwo\nthree\nfour\nfive"
+        assert "EOFError" in worker(Script(timeout=None, code="input()")).message
+        assert worker(Script(timeout=None, code="print(6)")).message == "6\n"
+        background = "p = subprocess.Popen(['sh', '-c', 'echo seven; sleep 60; echo late'])"
+        assert worker(Script(timeout=None, code=background)).message == "seven\n"
+        assert worker(Script(timeout=None, code="print(8); p.kill(); p.wait()")).message == "8\n"
+
+
+def test_interpreter_exit(tmp_path: Path):
+    directory = tmp_path / "workspace"
+    with session(directory) as worker, pytest.raises(SessionError, match="interpreter"):
+        _ = worker(Script(timeout=None, code="import os; open('partial', 'w').write('ok'); os._exit(5)"))
+    assert (directory / "partial").read_text(encoding="utf-8") == "ok"
+
+
+def test_call_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The kernel stops a long call itself and the session continues with its earlier names."""
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    directory = tmp_path / "workspace"
+    with session(directory) as worker:
+        code = """value = 6
+open('partial', 'w').write('ok')
+import time
+try:
+    time.sleep(20)
+except Exception:
+    pass"""
+        result = worker(Script(timeout=None, code=code))
+        assert result.exit_code == 1
+        assert "stopped after 1 seconds" in result.output
+        assert worker(Script(timeout=None, code="print(value * 7)")).message == "42\n"
+    assert (directory / "partial").read_text(encoding="utf-8") == "ok"
+
+
+def test_call_that_ignores_the_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(worker_module, "GRACE_SECONDS", 1)
+    code = """import time
+while True:
+    try:
+        time.sleep(20)
+    except BaseException:
+        pass"""
+    with session(tmp_path / "workspace") as worker, pytest.raises(SessionError, match="did not stop"):
+        _ = worker(Script(timeout=None, code=code))
+
+
+def test_machine_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Model code runs on the first python3 on PATH with the controller's environment."""
+    monkeypatch.setenv("MCNULTY_TEST", "inherited")
+    with session(tmp_path / "workspace") as worker:
+        code = "import os, shutil, sys; print(os.environ['MCNULTY_TEST'], sys.executable)"
+        result = worker(Script(timeout=None, code=code))
+    assert result.message == f"inherited {shutil.which('python3')}\n"
+
+
+def test_traceback_shows_only_model_code(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        result = worker(Script(timeout=None, code="def divide():\n    return 1 / 0\ndivide()"))
+    assert result.output.startswith("Traceback (most recent call last):\n")
+    assert 'File "<call>", line 3' in result.output
+    assert "ZeroDivisionError" in result.output
+    assert "exec(" not in result.output
+    assert "kernel" not in result.output
+
+
+def test_call_sets_its_own_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    with session(tmp_path / "workspace") as worker:
+        longer = Script(code="import time; time.sleep(2); print('done')", timeout=5)
+        assert worker(longer).message == "done\n"
+        shorter = worker(Script(code="time.sleep(5)", timeout=1))
+        assert "stopped after 1 seconds" in shorter.output

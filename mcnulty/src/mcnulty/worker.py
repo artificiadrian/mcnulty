@@ -1,0 +1,118 @@
+import base64
+import os
+import select
+import shutil
+import signal
+import subprocess
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from importlib.resources import files
+from pathlib import Path
+from time import monotonic
+from typing import IO, cast
+
+from pydantic import BaseModel, Field
+
+from mcnulty.kernel import HEADER_BYTES, OUTPUT_BYTES
+
+CALL_SECONDS = 300
+# Longer than any run, so a model's timeout cannot overflow the kernel's alarm.
+MAX_CALL_SECONDS = 86_400
+# The kernel stops a call itself. This much later the controller gives up on it.
+GRACE_SECONDS = 30
+# The kernel runs on the first python3 on PATH, which in the image is the machine's own Python and not the
+# controller's environment, so it imports what the model installs. Its source travels as an argument.
+KERNEL = files("mcnulty").joinpath("kernel.py").read_text(encoding="utf-8")
+
+
+class Script(BaseModel, frozen=True, extra="forbid", strict=True):
+    code: str
+    # Required but nullable, the form strict tool schemas use for an optional value.
+    timeout: int | None = Field(
+        description=f"Seconds before the call is stopped; null means {CALL_SECONDS}. Estimate how long the "
+        + "code will run and set the timeout well above that for long work such as scans, brute force or "
+        + "large downloads, so the call finishes instead of being cut off."
+    )
+
+    @property
+    def seconds(self):
+        return min(max(1, self.timeout or CALL_SECONDS), MAX_CALL_SECONDS)
+
+
+@dataclass(frozen=True, slots=True)
+class Execution:
+    output: str
+    exit_code: int = 0
+    truncated: bool = False
+
+    @property
+    def message(self):
+        prefix = f"[exit {self.exit_code}]\n" if self.exit_code else ""
+        suffix = "\n[output truncated]" if self.truncated else ""
+        return prefix + self.output + suffix
+
+
+class SessionError(RuntimeError):
+    """The interpreter stopped responding. Its namespace cannot be recovered."""
+
+
+def read_exactly(descriptor: int, size: int, deadline: float):
+    data = bytearray()
+    while len(data) < size:
+        ready, _, _ = select.select([descriptor], [], [], max(0, deadline - monotonic()))
+        if not ready:
+            message = "Python interpreter did not stop the call"
+            raise SessionError(message)
+        chunk = os.read(descriptor, size - len(data))
+        if not chunk:
+            message = "Python interpreter exited during execution"
+            raise SessionError(message)
+        data.extend(chunk)
+    return bytes(data)
+
+
+@contextmanager
+def session(workspace: Path):
+    """Start a fresh interpreter in `workspace` and yield a function that runs one script in it."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    python = shutil.which("python3")
+    if python is None:
+        message = "No python3 on PATH to run model code"
+        raise SessionError(message)
+    process = subprocess.Popen(  # noqa: S603 - the machine's python3 and the kernel's own source.
+        [python, "-u", "-c", KERNEL],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        cwd=workspace,
+        start_new_session=True,
+    )
+    # Both are pipes, because the call above asks for them.
+    requests, output = cast("IO[bytes]", process.stdin), cast("IO[bytes]", process.stdout)
+    replies = output.fileno()
+
+    def run_python(script: Script):
+        try:
+            _ = requests.write(f"{script.seconds} ".encode() + base64.b64encode(script.code.encode()) + b"\n")
+            requests.flush()
+        except BrokenPipeError as error:
+            message = "Python interpreter exited during execution"
+            raise SessionError(message) from error
+        deadline = monotonic() + script.seconds + GRACE_SECONDS
+        header = read_exactly(replies, HEADER_BYTES, deadline)
+        status, size = header[0], int.from_bytes(header[1:])
+        if size > OUTPUT_BYTES + 1:
+            message = "Invalid Python interpreter response"
+            raise SessionError(message)
+        data = read_exactly(replies, size, deadline)
+        return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, size > OUTPUT_BYTES)
+
+    try:
+        yield run_python
+    finally:
+        # Stop the interpreter and whatever it started, such as a browser. macOS refuses to signal a
+        # group whose leader has exited but is not yet reaped.
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        _ = process.wait()
+        requests.close()
+        output.close()

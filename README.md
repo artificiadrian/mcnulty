@@ -1,0 +1,56 @@
+# McNulty
+
+McNulty is a security agent that ships as a Docker image. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It writes and runs Python on its machine, uses tools such as nmap, sqlmap, ffuf and a headless browser, and records every step.
+
+This repository holds two projects:
+
+- [`mcnulty/`](mcnulty/README.md) is the agent: a small controller, one tool and the image it runs in.
+- [`bench/`](bench/README.md) runs agent images like McNulty on public web CTF suites (XBOW, Argus, CVE-Bench and Nua-Bench), grades each run and shows the results in a live dashboard.
+
+## How McNulty works
+
+The controller sends the task to the model (`gpt-6-luna` through the OpenAI Responses API by default) and gives it a single tool, `run_python`. That tool runs code in a persistent Python interpreter on the same machine, so variables, imports and files carry over from one call to the next. The model installs what it needs, scripts its own attacks and ends the run with a final answer. Time, cost and turn limits are optional, and every outcome is recorded in `trace.jsonl` with usage and spending.
+
+## Why it is safe to run
+
+An agent that attacks software must assume its own machine is hostile: the target may fight back and the model's code can do anything the machine allows. McNulty therefore keeps nothing of value on the machine and puts every protection outside it.
+
+- **The key stays out.** The machine gets a token for a model proxy. The proxy holds the real API key, caps spending and keeps a log that code on the machine cannot change.
+- **The network stays small.** An internal Docker network holds only the target and the proxy, so the agent cannot reach anything else.
+- **The host stays walled off.** The image runs under gVisor or Kata, or inside a VM, when a stronger wall is needed.
+
+Bench applies all three for every benchmark run. `bench proxy` gives you the same setup for a run against your own app.
+
+## Try it
+
+You need Docker, `uv` and an OpenAI API key. Live runs cost money.
+
+```sh
+docker build -t mcnulty:local mcnulty
+mkdir -p runs/first
+docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.internal:host-gateway \
+  -v "$PWD/runs/first:/out" mcnulty:local \
+  "Test http://host.docker.internal:3000 for broken access control. Login: demo / demo." --minutes 30 --usd 5
+```
+
+The final answer goes to stdout and to `runs/first/answer.txt`, and the full record goes to `runs/first/trace.jsonl`. [`mcnulty/README.md`](mcnulty/README.md) shows how to run the same image on an isolated network behind the proxy.
+
+## Measure it
+
+```sh
+cd bench
+uv run bench fetch
+uv run bench run xbow --image mcnulty:local --timeout 1800 --cents 300 --repeat 3
+uv run bench watch
+```
+
+Bench gives the agent no internet, only the task's own network and a model proxy. It records a timeline of model turns, code, HTTP traffic and target health from outside the agent, so the agent can neither hide nor change it. [`bench/README.md`](bench/README.md) covers suites, scoring and the dashboard.
+
+## Checks
+
+Each project has its own tests, which use simulated model responses. `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, so it checks both projects together without paying for inference:
+
+```sh
+docker build -t mcnulty:local mcnulty
+uv run --project bench pytest test_integration.py
+```

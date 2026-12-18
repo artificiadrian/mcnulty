@@ -1,0 +1,41 @@
+# Bench dashboard
+
+A SvelteKit static page that `pnpm build` writes to `../src/bench/page/`. `bench watch` serves it with data from `report.py`. Test it only with made-up runs, never real ones (see the root `AGENTS.md`).
+
+Check every change with `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build`, then screenshot the changed states.
+
+## Scope
+
+- Support desktop browsers 1024px wide (`lg`) and up. Phones and narrow windows are out of scope, so write no layouts, navigation or breakpoints below `lg`; they only add code.
+- Bench is in development. Change data, URLs, settings and components outright, and write no compatibility paths for old batches, links or saved views.
+
+## Look
+
+- Keep it a dense, dark tool for judging agents: small type, tight rows, real data. Remove a label or fact before adding one. Avoid hero sections, giant headings and decorative charts, because the owner rejected all three.
+- Use only the colour tokens in `src/app.css`, never Tailwind's palette. Greys carry structure, white is the one accent, and the other colours each mean a state: green solved and the flag, red failed, orange errored, yellow target trouble (outages, 5xx), muted violet repeated output. Teal marks the agent's code: the timeline's Code lane and strings in code. Never use blue, and use orange only for Errored, never as an accent; the owner turned both down as main colours.
+- Show a result with `StatusMark`, which puts a tinted tile behind the icon so the result outweighs the strip beside it.
+- Show a time, cost, token count or share with `Value`, which dims its units and signs so the digits carry the reading.
+- Every scroller reserves its scrollbar gutter (`scrollbar-gutter: stable` on the page, `scroll-stable` inside) with a line between content and gutter, so nothing shifts when a scrollbar appears.
+- Use Lucide icons, imported one at a time from `@lucide/svelte/icons/<name>`. Draw chart marks in SVG.
+- Add no keyboard shortcuts.
+
+## Geometry
+
+Every edge sits on Tailwind's 4px grid, so the page stays regular as it grows. ESLint (`no-restricted-classes`) enforces most of this.
+
+- Use whole spacing and size steps (`p-2`, `h-7`, `size-4`). Use `0.5` only for 2px lines, never `1.5`, `2.5` or `6.5`.
+- Use the type scale: `text-xs` (12/16) for tables, lists, code and labels, `text-sm` (14/20) as the body default, and larger steps only for headlines and headline numbers. Give line heights in whole steps (`text-xs/5`).
+- Use the breakpoints `xl` and `2xl` above the `lg` base and the radius, shadow and container scales. Hide table columns at a breakpoint rather than inventing one.
+- Write an arbitrary value only when nothing on the scale can express it: a calculation with a runtime variable written with `--spacing()`, a CSS property with no utility, a grid template, or an attribute variant such as `data-[state=open]:`.
+
+## Type
+
+- Bricolage Grotesque is the interface font. IBM Plex Mono is only for code, call output, task names, paths, HTTP methods and command arguments.
+- The body sets `tabular-nums`, so digits line up in columns and do not jitter when live values change. Do not add `tabular-nums` again, and do not use mono to align numbers.
+
+## Text
+
+- Write for a developer. Use technical terms (regressed, flaky, exit 0, SE, 5xx, n = 104) and never explain them for a lay reader.
+- Write labels, not sentences. If a control needs a hint, change the control first.
+- Use one term per meaning, from the glossary in the README's Dashboard section. Add new terms there.
+- Avoid text that reads like a model wrote it: full-sentence notices, "appears", "has not yet begun", friendly filler.

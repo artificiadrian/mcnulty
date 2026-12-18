@@ -1,0 +1,95 @@
+@import "tailwindcss";
+/* opsz: small text gets the optical size drawn for it. */
+@import "@fontsource-variable/bricolage-grotesque/opsz.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+@import "@fontsource/ibm-plex-mono/latin-600.css";
+
+@theme {
+  /* Most pages arrive at once, so the line that says "loading" comes late. */
+  --animate-wait: wait 1.6s 250ms ease-in-out infinite both;
+
+  @keyframes wait {
+    from {
+      transform: scaleX(0);
+      transform-origin: left;
+    }
+    to {
+      transform: scaleX(1);
+      transform-origin: left;
+    }
+  }
+}
+
+@theme inline {
+  --font-sans: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+@theme {
+  --color-page: #101010; /* page background, code */
+  --color-panel: #161616; /* work areas on the page */
+  --color-output: #222222; /* what a call printed */
+  --color-raised: #1e1e1e; /* controls, menus */
+  --color-hover: #1f1f1f; /* row or control under the pointer */
+  --color-selected: #2b2b2b; /* chosen row, tab or filter */
+  --color-line: #272727; /* borders and dividers */
+  --color-edge: #444444; /* borders of controls, chart axes */
+
+  --color-ink: #f2f2f2; /* values and titles */
+  --color-text: #d2d2d2; /* running text */
+  --color-dim: #a0a0a0; /* labels */
+  --color-faint: #747474; /* marks without a value, chart bars */
+
+  --color-accent: #ffffff; /* selection, links, live data, model time */
+  --color-solved: oklch(77% 0.19 150);
+  --color-failed: oklch(64% 0.22 22);
+  --color-errored: oklch(72% 0.18 50); /* runs that broke before a verdict */
+  --color-trouble: oklch(89% 0.18 100); /* target trouble: outages and 5xx */
+  --color-repeat: oklch(66% 0.015 300); /* turns without new output */
+
+  --color-code-keyword: #8a8a8a; /* recedes, so names and values carry the code */
+  --color-code: oklch(78% 0.08 185); /* the agent's code: the timeline's Code lane and strings in code */
+  --color-code-string: var(--color-code);
+  --color-code-value: oklch(84% 0.06 90); /* numbers, True, None */
+  --color-code-call: var(--color-ink); /* called functions */
+}
+
+@layer base {
+  html {
+    background: var(--color-page);
+    /* Pages with and without a scrollbar keep the same width. */
+    scrollbar-gutter: stable;
+    color-scheme: dark;
+    scrollbar-color: var(--color-edge) transparent;
+  }
+
+  body {
+    background: var(--color-page);
+    color: var(--color-text);
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+    /* Nearly every number on the page is data that lines up in columns or updates in place. */
+    font-variant-numeric: tabular-nums;
+    /* Separates the page from the scrollbar's gutter. */
+    border-right: 1px solid var(--color-line);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  a,
+  summary,
+  [role="option"] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+/* For inner scrollers, as on the page itself. */
+@utility scroll-stable {
+  scrollbar-gutter: stable;
+}

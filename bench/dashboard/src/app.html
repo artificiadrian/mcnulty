@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    %sveltekit.head%
+    <style>
+      /* Shown until the first data is here. It comes late, so a quick start shows no flash of it. */
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        font: 13px system-ui;
+        opacity: 0.7;
+        animation: late 0s 300ms backwards;
+      }
+      @keyframes late {
+        from {
+          visibility: hidden;
+        }
+      }
+      body:has(header) #loading {
+        display: none;
+      }
+    </style>
+  </head>
+  <!-- Each row of a table links to a run of up to 200 KB, so hovering alone loads nothing. -->
+  <body data-sveltekit-preload-data="tap">
+    <p id="loading">Loading</p>
+    <div style="display: contents">%sveltekit.body%</div>
+  </body>
+</html>

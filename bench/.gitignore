@@ -1,0 +1,15 @@
+__pycache__/
+*.py[oc]
+.venv
+
+# Suite checkouts, fetched by `bench fetch` at pinned commits.
+/checkouts/
+# Run results, harness output, and logs.
+/runs/
+# Secret salt the flags are derived from.
+/.salt
+.pytest_cache/
+.ruff_cache/
+
+# Page built by `pnpm build` in dashboard/.
+/src/bench/page/

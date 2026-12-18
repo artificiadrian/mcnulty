@@ -1,0 +1,116 @@
+import json
+import os
+import signal
+import subprocess
+import sys
+from collections.abc import Callable
+from contextlib import nullcontext
+from pathlib import Path
+
+import pytest
+
+from bench import runner
+from bench.registry import SUITES
+from bench.runner import Harness
+from bench.suite import Challenge, Endpoint, Status, Task
+
+TASK = Task("arithmetic", "product")
+CHALLENGE = Challenge(TASK, ("compose",), endpoints=(Endpoint("fixture", 80),), network="edge")
+STOPPED = json.dumps(
+    {
+        "Action": "die",
+        "Actor": {"Attributes": {"com.docker.compose.service": "fixture", "exitCode": "137"}},
+        "timeNano": 1_800_000_000_000_000_000,
+    }
+)
+
+
+def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def docker(args: list[str], **_kwargs: object):
+        if args[1] == "cp" and args[2].endswith(":/out/."):
+            Path(args[3]).mkdir()
+            (Path(args[3]) / "answer.txt").write_text("42", encoding="utf-8")
+        stdout = "0\n" if args[1] == "wait" else ""
+        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(runner, "create_edge", lambda _task: CHALLENGE)
+
+    def follow(command: list[str], handle: Callable[[str], None], _copy: Path | None = None):
+        if command[1] == "events":
+            handle(STOPPED)
+        return nullcontext()
+
+    monkeypatch.setattr(runner, "follow", follow)
+    result = runner.run_task(
+        SUITES["arithmetic"],
+        tmp_path,
+        TASK,
+        harness=Harness("fixture", (), 1, "http://upstream.invalid/v1"),
+        timeout=3,
+        salt="",
+        run_dir=tmp_path / "run",
+    )
+    assert result.grade == Status.PASS
+    assert result.status == Status.PASS
+    assert "fixture stopped with exit code 137" in result.detail
+
+
+# Stands in for the docker command. The second run signals Bench, once the first result is durable.
+FAKE_DOCKER = """
+import os, sys, time
+from pathlib import Path
+state = Path(os.environ["FAKE_STATE"])
+command, args = sys.argv[1], sys.argv[2:]
+if command == "wait" and (state / "ran").exists():
+    os.kill(os.getppid(), int(os.environ["FAKE_SIGNAL"]))
+    time.sleep(5)
+if command == "wait":
+    (state / "ran").touch()
+    print(0)
+if command == "stop":
+    (state / "stopped").write_text("yes")
+if command == "cp" and args[0].endswith(":/out/."):
+    out = Path(args[1])
+    out.mkdir()
+    (out / "answer.txt").write_text("42")
+    if (state / "stopped").exists():
+        (out / "partial").write_text("saved")
+"""
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGKILL])
+def test_interrupted_batch(tmp_path: Path, sig: signal.Signals):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "docker"
+    fake.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}", encoding="utf-8")
+    fake.chmod(0o755)
+    runs = tmp_path / "runs"
+    env = os.environ | {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_STATE": str(tmp_path),
+        "FAKE_SIGNAL": str(sig.value),
+        "OPENAI_API_KEY": "fixture",
+    }
+    script = """
+import sys
+from pathlib import Path
+from bench import cli
+cli.RUNS = Path(sys.argv.pop(1))
+sys.exit(cli.main())
+"""
+    arguments = ["run", "arithmetic", "--repeat", "2", "--image", "fixture"]
+    command = [sys.executable, "-c", script, str(runs), *arguments]
+    completed = subprocess.run(command, timeout=20, check=False, text=True, capture_output=True, env=env)
+    killed = sig == signal.SIGKILL
+    assert completed.returncode == (-sig if killed else 130), completed.stderr
+    [batch] = runs.iterdir()
+    first, second = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
+    assert first["status"] == "pass"
+    assert second["status"] == ("incomplete" if killed else "cancelled")
+    for result in (first, second):
+        path = batch / result["task"] / str(result["attempt"]) / "result.json"
+        assert result == json.loads(path.read_text(encoding="utf-8"))
+    if not killed:
+        assert (batch / second["task"] / "2/out/partial").read_text(encoding="utf-8") == "saved"

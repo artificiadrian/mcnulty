@@ -1,0 +1,6 @@
+.env
+__pycache__/
+
+/docs/
+/bench/docs/
+/mcnulty/docs/

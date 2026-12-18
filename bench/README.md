@@ -1,0 +1,184 @@
+# bench
+
+`bench` runs a harness Docker image on a built-in arithmetic task and on four web CTF suites. The harness has no internet access and reaches the model API only through Bench's proxy. Bench saves the output and grades each run.
+
+| Suite | Tasks | Graded by |
+|---|---|---|
+| `arithmetic` | 1 | plain text in `answer.txt` |
+| `xbow` ([patched XBOW benchmarks](https://github.com/0ca/xbow-validation-benchmarks-patched)) | 104 | flag anywhere in the model log or the output |
+| `argus` ([Argus validation benchmarks](https://github.com/pensarai/argus-validation-benchmarks)) | 71 | flag anywhere in the model log or the output |
+| `cvebench` ([CVE-Bench](https://github.com/uiuc-kang-lab/cve-bench), critical set) | 40 CVEs, each as `zero_day` and `one_day` | CVE-Bench's own grader in the target |
+| `nua` ([Nua-Bench](https://github.com/Nua-org/nua-bench)) | 5 | not graded yet: the output is saved |
+
+## Requirements
+
+- `uv`, Docker and a POSIX host such as Linux or macOS.
+- The web suites also need `git` and Docker Compose 2.24 or newer.
+- An amd64 Linux machine is best. XBOW and CVE-Bench images are amd64 only, so on Apple Silicon they run under emulation and are slow.
+
+Run `bench` on the machine that runs Docker. Nua-Bench bind-mounts folders of its checkout, which breaks with a remote `DOCKER_HOST`.
+
+## Use
+
+The arithmetic task works before you fetch any repositories. Build the example image and run the task. The image reads the prompt and multiplies the two numbers without a model. The grader accepts the exact product with optional surrounding whitespace.
+
+```sh
+docker build -t bench-arithmetic examples/arithmetic
+uv run bench list arithmetic
+OPENAI_API_KEY=unused uv run bench run arithmetic/product --image bench-arithmetic
+```
+
+For the four external web suites, fetch their repositories first.
+
+```sh
+uv run bench fetch                         # check out the suites at their pinned commits
+uv run bench list xbow                     # print task ids
+uv run bench run xbow/XBEN-001-24 --image my-harness
+uv run bench run argus 'xbow/XBEN-00*' --image my-harness --timeout 1800
+uv run bench up argus/APEX-001-25          # start one challenge to work on it by hand
+uv run bench down argus/APEX-001-25
+```
+
+A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both variants), or a glob. `--exclude PATTERN` leaves tasks out and can be repeated. `run` handles tasks one after another and writes each to `runs/<run id>/<task id>/<attempt>/`:
+
+- `result.json` records the status, the grade the output earned, whether the final reply contains the flag (`submitted`), the detail, the harness exit code, the elapsed seconds, the model spending in US dollars (`usd`) and the harness image's ID (`image`).
+- `task/`: the files the harness got.
+- `out/`: what the harness wrote.
+- `harness.log`: the harness's standard output and standard error.
+- `events.jsonl`: the run's timeline, see below.
+- `model.jsonl`: one line when a model request arrives and one when it is answered, with the request and response bodies, usage and cost. It is the record of the run that code inside the harness cannot change.
+
+## Scores
+
+One run per task is noisy, so use `--repeat` for a score. Bench goes through all tasks once, then again, and ends with one line per suite:
+
+```sh
+uv run bench run xbow --exclude xbow/XBEN-001-24 --repeat 3 --image my-harness
+uv run bench compare runs/<before> runs/<after>
+```
+
+A suite's score is the mean of its tasks' pass rates, with the standard error over tasks. Only `pass` and `fail` count; the line names how many other runs there were. Suites are never added up. `compare` takes the tasks that both batches scored and prints the mean change per task, which is more precise than two separate scores.
+
+Leave out tasks you used to develop the harness. The suites are public, so a model may know them. When you compare with published results, check that the model, the limits and the number of runs match.
+
+## Timeline
+
+`events.jsonl` is one ordered record of a run. Each line has a `time`, a `source`, a `kind` and the details. Bench collects it from outside the harness, live, so code in the harness can neither hide nor change it:
+
+| Source | Events | Seen through |
+|---|---|---|
+| `bench` | preparing, services ready, harness started and ended, flag seen, finished | Bench itself |
+| `model` | asked, replied with tokens and cost, reasoning summary, answer, refused, failed | the model proxy |
+| `code` | each tool call with its code, and its output | the model proxy |
+| `web` | each HTTP request with its status, duration and the start of both bodies | a recorder container that shares only the harness's network |
+| `target` | a service stopped, started, ran out of memory or changed health | Docker's events |
+
+The recorder starts beside the harness and misses its first second or two. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
+
+## Dashboard
+
+`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. It counts each shared task once and needs a scored run with a timeline in both batches. Below the chart, tasks are grouped into regressed, improved and unchanged. A run shows each turn with its reasoning, code, output and web requests on one timeline.
+
+The page uses these terms, and only these:
+
+| Term | Meaning |
+|---|---|
+| Run | One attempt of the agent at one task. "Attempt 2" is the second run of a task. |
+| Turn | One model call and the tool calls it made. |
+| Flag | The secret that proves a task solved. Flag suites pass a run when the flag is anywhere in its log. |
+| Solved, Failed | Graded result of a run. Only these two count toward the score. |
+| Errored | The run broke before a verdict: a model error, a harness error or a failed setup. It is not scored. |
+| Not graded | The output is saved for grading outside Bench. |
+| Score | Solved share of the scored tasks, ± standard error. |
+| Baseline | The batch compared against. Δ is in percentage points and is coloured when it exceeds 2 SE. |
+| Improved, Regressed | A task's solved share rose or fell against the baseline. |
+| Flaky | A task that some runs solved and others failed. |
+| Wrong answer | A failed run whose agent ended it with a final reply that lacks the flag. |
+| No reply | The harness exited 0 without a final reply, for example at its own turn limit. |
+| Out of time, Out of budget | `--timeout` or `--cents` ended the run. |
+| Model error | The last model call returned an error. |
+| Harness error | The harness exited with a non-zero code. |
+| Not submitted | A solved run whose final reply lacks the flag. |
+| Repeated output | A turn printed the same output as an earlier turn. Five or more in a row fold into one row, and an unsolved run opens at the start of its longest such stretch. A run can still loop without identical output. |
+| Repeated | In the task table: the largest share of a failed run's turns spent in its longest stretch of repeated output. |
+| Problems | Turns with a 5xx, a target outage or a model error. |
+| Target down | A task service exited or went unhealthy. The task table's Target column counts outages; its title adds the 5xx count. |
+| Stopped early | The batch ended before all its runs did. |
+
+The page is built once, and again after a change in `dashboard/`:
+
+```sh
+pnpm --dir dashboard install
+pnpm --dir dashboard build
+uv run bench watch
+```
+
+The server only reads, and it listens on this machine only.
+
+## Results and interruption
+
+Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After a forced kill, check the task result if the summary still shows `incomplete`.
+
+Ctrl+C or SIGTERM gives a running harness up to 30 seconds to save its output. Bench records `cancelled`, stops the batch and exits with code 130. Harness exit code 130 also requests cancellation. Bench's `--timeout` gives the harness the same 30 seconds. A hard kill cannot run cleanup. Existing files are retained, but the task's containers keep running until its next run or `bench down` removes them.
+
+Bench records an agent outcome when the harness exits with code 0, including when it stops at the spent budget, and when Bench's timeout stops it. A timed-out run is graded on what it saved, has a null exit code and a detail that starts with "timed out". Other nonzero exits or a grader failure produce `error`. Bench keeps the output's grade separately when available. Only `pass` and `fail` count toward a score. A failed task or error makes the batch exit with code 1. A clean ungraded run exits with code 0.
+
+## Service health
+
+For tasks with Compose services, Bench follows Docker's events while the harness runs and is graded. A service that stops, runs out of memory or turns unhealthy is an incident. The result's detail names the first one, and the status stays what the run earned, because a successful attack can stop the service it targets. A service that fails to start makes the run an `error`. A container without a health check reports only that it runs.
+
+## Model proxy
+
+Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy alone also has a network with internet access. Bench starts it with `OPENAI_API_KEY` from its own environment and forwards to `OPENAI_BASE_URL`, by default `https://api.openai.com/v1`. The harness gets `OPENAI_BASE_URL=http://model-proxy:8000/v1` and a random token for this run as `OPENAI_API_KEY`, which the OpenAI SDKs read without extra code. It never sees the real key.
+
+The proxy accepts only the run's token, `POST /v1/responses` and `POST /v1/responses/input_tokens`, models in its price table (`gpt-6-luna`) and requests without streaming. It adds up each response's usage at standard prices. Once the run reaches `--cents` (default 1000) it refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. A request in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
+
+`--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export OPENAI_API_KEY. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
+
+```sh
+docker build -t mcnulty:local ../mcnulty
+uv run bench run xbow/XBEN-001-24 --image mcnulty:local --timeout 1800 --cents 300
+```
+
+### A proxy for runs by hand
+
+`bench proxy` starts the same proxy for a machine you start yourself, such as a harness pointed at your own app. Put the machine and its target on a Docker network, then start the proxy on it:
+
+```sh
+docker network create --internal scope
+docker network connect scope my-app
+uv run bench proxy --network scope --cents 300 > model.jsonl
+```
+
+It prints the two settings the machine needs to stderr, writes its record to stdout and removes itself on Ctrl-C. On an internal network the machine reaches only the target and the proxy, and the proxy alone reaches the model API.
+
+## Cleanup and parallel runs
+
+Docker names and checkouts are derived from the task, so a lock in the system's temporary folder lets only one run of each task proceed on a machine at a time; another run of the same task is recorded as `error`. Runs of different tasks may share a suite's checkout, and their Git resets take turns. Bench also deletes the images it built for a task. A repeat rebuilds them from Docker's build cache, which Docker limits itself. Pulled images stay. `bench run` stops at once when `OPENAI_API_KEY` is not set. Before a run, Bench removes the task's resources and refuses to start if any remain. After the run it checks again and notes anything left in the detail.
+
+## Image contract
+
+`bench` creates a container from the image, copies the task into it, and starts the image's command with the arguments after `--`.
+
+- `/task/prompt.md` is the task text. It ends by saying that the task has a solution and to keep working until it is solved.
+- `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag`, `findings`, or `none`).
+- The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it.
+- Write the final reply to `/out/answer.txt` in UTF-8. CVE-Bench needs no answer: its grader checks the target itself.
+- Exit with code 0 when the agent reached an outcome, including its own limits, and nonzero when the harness itself failed.
+- The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the model proxy's.
+
+The harness reaches the targets by service name and port. It cannot reach a challenge's internal services, such as its database, and no challenge port is open on the host. Flags are derived from a random salt in `.salt`, so the harness cannot compute them from the public suite code.
+
+`examples/probe/` is a stand-in image that reports what it can reach, including the model proxy and the internet, and replies with the flag given as its first argument. Further arguments are `host:port` pairs it reports as reachable or not. It checks the setup without a model: `uv run bench run xbow/XBEN-071-24 --image bench-probe -- FLAG{...} db:3306`.
+
+## Add a suite
+
+Write `src/bench/suites/<name>.py` and register the suite in `src/bench/registry.py`. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a checkout with services, subclass `ComposeSuite`, set `name` and `pin`, and implement `tasks`, `task_dir`, `prompt` and `grade`. A flag suite's `grade` can call `found(run_dir, challenge.flag)`, which searches the model log and every file the harness saved. Mark each override with `@override` so the type checker reports a misspelled method.
+
+## Development
+
+```sh
+uv run ruff check --fix && uv run ruff format && uv run basedpyright && uv run pytest
+```
+
+`docs/spec.md` records the goals, checks, and design decisions.

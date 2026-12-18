@@ -1,0 +1,192 @@
+import json
+from pathlib import Path
+
+import httpx2
+import pytest
+from openai import BadRequestError, OpenAI, RateLimitError
+
+from mcnulty import agent
+from mcnulty.agent import Limits, StopReason, instructions, next_action, run
+from mcnulty.model import Failure
+from mcnulty.worker import Execution, Script, SessionError, session
+from tests.responses import CALL, INVALID_USAGE, MESSAGE, MODEL, client_for
+
+
+def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    with (
+        client_for({"output": [CALL]}, {"output": [MESSAGE]}) as client,
+        session(tmp_path / "workspace") as execute,
+    ):
+        assert run(client, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
+    assert (tmp_path / "answer.txt").read_text(encoding="utf-8") == "42"
+    first, second = capsys.readouterr().err.splitlines()
+    assert first.startswith("turn 1: exit 0 in ")
+    assert first.endswith(" s, 110 tokens, $0.00")
+    assert second == "turn 2: answered, 220 tokens, $0.00"
+    trace = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
+    events: list[dict[str, object]] = [json.loads(line) for line in trace.splitlines()]
+    assert [event["turn"] for event in events] == [0, 1, 1, 1, 2, 2, 2]
+    assert events[0]["instructions"] == instructions(Limits(turns=2))
+    assert "You have 2 turns." in trace
+    assert events[4]["previous_response_id"] == "resp_test"
+    assert events[4]["input"] == [{"type": "function_call_output", "call_id": "call_test", "output": "42\n"}]
+    assert events[-1]["tokens"] == 220
+    assert [event["event"] for event in events] == [
+        "start",
+        "request",
+        "response",
+        "tool_result",
+        "request",
+        "response",
+        "finish",
+    ]
+    assert '"effort": "medium"' in trace
+    assert '"output": "42\\n"' in trace
+    assert '"tokens": 220' in trace
+    assert "fixture" not in trace
+
+
+def unexpected_call(_script: Script):
+    pytest.fail("Unexpected worker call")
+
+
+def test_answer_never_replaces_a_file(tmp_path: Path):
+    target = tmp_path / "elsewhere.txt"
+    (tmp_path / "answer.txt").symlink_to(target)
+    with client_for({"output": [MESSAGE]}) as client, pytest.raises(FileExistsError):
+        _ = run(client, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    assert not target.exists()
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    assert events[-1]["reason"] == "error"
+
+
+def test_turn_limit(tmp_path: Path):
+    with client_for({"output": [CALL]}) as client:
+        assert run(client, MODEL, "test", tmp_path, Limits(turns=1), unexpected_call) == "turn_limit"
+
+
+def test_prompt_states_every_limit():
+    assert "You have 200 turns." in instructions(Limits())
+    both = instructions(Limits(turns=9, minutes=30, usd=2.5))
+    assert "You have 9 turns, 30 minutes and $2.50 of model spending." in both
+
+
+def test_cost_limit_stops_between_turns(tmp_path: Path):
+    calls: list[Script] = []
+
+    def record(script: Script):
+        calls.append(script)
+        return Execution("ok\n")
+
+    # One response at the fixture's usage costs $0.00001345, so the second turn is never requested.
+    with client_for({"output": [CALL]}) as client:
+        assert run(client, MODEL, "test", tmp_path, Limits(usd=0.00001), record) == "cost_limit"
+    assert len(calls) == 1
+    events = [
+        json.loads(line) for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert events[-1]["usd"] == 0.00001345
+
+
+def test_time_limit_cuts_calls_and_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    clock = [0.0]
+    monkeypatch.setattr(agent, "monotonic", lambda: clock[0])
+    timeouts: list[int] = []
+
+    def slow(script: Script):
+        timeouts.append(script.seconds)
+        clock[0] += 61
+        return Execution("ok\n")
+
+    with client_for({"output": [CALL]}) as client:
+        assert run(client, MODEL, "test", tmp_path, Limits(minutes=1), slow) == "time_limit"
+    # The model asked for the default 300 seconds; only the 60 left were granted.
+    assert timeouts == [60]
+
+
+def refusing_client(status: int, code: str, requests: list[httpx2.Request]):
+    def refuse(request: httpx2.Request):
+        requests.append(request)
+        error = {"error": {"message": "refused", "type": code, "code": code}}
+        return httpx2.Response(status, json=error, headers={"x-should-retry": "false"})
+
+    return OpenAI(api_key="fixture", http_client=httpx2.Client(transport=httpx2.MockTransport(refuse)))
+
+
+def test_spent_quota_is_a_cost_limit(tmp_path: Path):
+    """The caller's budget ends the run as an outcome, after one request despite the client's retries."""
+    requests: list[httpx2.Request] = []
+    with refusing_client(429, "insufficient_quota", requests) as client:
+        assert run(client, MODEL, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
+    assert len(requests) == 1
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    assert events[-1]["reason"] == "cost_limit"
+
+
+def test_other_rate_limits_are_errors(tmp_path: Path):
+    with refusing_client(429, "rate_limit_exceeded", []) as client, pytest.raises(RateLimitError):
+        _ = run(client, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    assert events[-1]["reason"] == "error"
+
+
+def test_full_context_is_an_outcome(tmp_path: Path):
+    with refusing_client(400, "context_length_exceeded", []) as client:
+        assert run(client, MODEL, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
+
+
+def test_other_bad_requests_are_errors(tmp_path: Path):
+    with refusing_client(400, "invalid_value", []) as client, pytest.raises(BadRequestError):
+        _ = run(client, MODEL, "test", tmp_path, Limits(), unexpected_call)
+
+
+def test_lost_interpreter_is_an_outcome(tmp_path: Path):
+    def lose(_script: Script) -> Execution:
+        raise SessionError
+
+    with client_for({"output": [CALL]}) as client:
+        assert run(client, MODEL, "test", tmp_path, Limits(), lose) == "interpreter_lost"
+
+
+def test_invalid_arguments(tmp_path: Path):
+    with client_for({"output": [CALL | {"arguments": "{}"}]}) as client:
+        assert run(client, MODEL, "test", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
+
+
+def test_refusal(tmp_path: Path):
+    message = dict(type="message", content=[dict(type="refusal", refusal="declined")])
+    with client_for({"output": [message]}) as client:
+        assert run(client, MODEL, "test", tmp_path, Limits(), unexpected_call) == "refusal"
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        pytest.param({"output": [CALL | {"name": "unknown"}]}, StopReason.ERROR, id="unknown-tool"),
+        pytest.param({"output": [CALL, CALL | {"call_id": "second"}]}, StopReason.ERROR, id="multiple-calls"),
+        pytest.param({"usage": None}, StopReason.ERROR, id="missing-usage"),
+        pytest.param({"usage": INVALID_USAGE, "output": [CALL]}, StopReason.ERROR, id="impossible-cache"),
+        pytest.param({"status": "failed"}, StopReason.ERROR, id="failed"),
+        pytest.param({"status": "incomplete"}, StopReason.INCOMPLETE, id="incomplete"),
+    ],
+)
+def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopReason):
+    with client_for({"output": [MESSAGE]} | changes) as client:
+        assert run(client, MODEL, "calculate", tmp_path, Limits(), unexpected_call) is reason
+
+    assert not (tmp_path / "answer.txt").exists()
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    assert [event["event"] for event in events].count("finish") == 1
+    finish = events[-1]
+    assert finish["event"] == "finish"
+    assert finish["reason"] == reason
+    assert finish["tokens"] == (0 if "usage" in changes else 110)
+
+
+@pytest.mark.parametrize("failure", list(Failure))
+def test_every_model_failure_stops_the_run(failure: Failure):
+    assert next_action(failure, 1, Limits()) is StopReason(failure.value)

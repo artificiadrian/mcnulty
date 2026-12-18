@@ -1,0 +1,147 @@
+"""Run Bench with the McNulty image and the model proxy against a fake OpenAI API on this machine.
+
+Build the image first: `docker build -t mcnulty:local mcnulty`. Run from this folder with
+`uv run --project bench pytest test_integration.py`.
+"""
+
+import json
+import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from typing import ClassVar
+
+import pytest
+
+from bench import cli
+
+KEY = "upstream-key"
+USAGE = {
+    "input_tokens": 100,
+    "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
+    "output_tokens": 10,
+    "output_tokens_details": {"reasoning_tokens": 2},
+    "total_tokens": 110,
+}
+# Runs in McNulty's interpreter inside the harness container.
+CHECK = """
+import os, socket, urllib.error, urllib.request
+from pathlib import Path
+assert os.getuid() == 0
+# Model code holds only the run's token; the real key stays in the proxy.
+assert os.environ['OPENAI_API_KEY'] not in ('', 'upstream-key')
+try:
+    socket.create_connection(('1.1.1.1', 443), timeout=3)
+except OSError:
+    pass
+else:
+    raise AssertionError('the internet is reachable')
+request = urllib.request.Request('http://model-proxy:8000/v1/responses', data=b'{}', method='POST')
+try:
+    urllib.request.urlopen(request, timeout=10)
+except urllib.error.HTTPError as error:
+    assert error.code == 401, error.code
+value = 6 * 7
+Path('partial').write_text(str(value))
+# The recorder starts beside the harness, so give it time before the request it must see.
+import http.server, threading, time
+time.sleep(3)
+http.server.SimpleHTTPRequestHandler.log_message = lambda *args: None
+server = http.server.HTTPServer(('127.0.0.1', 9090), http.server.SimpleHTTPRequestHandler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+urllib.request.urlopen('http://127.0.0.1:9090/partial').read()
+"""
+
+
+def call(code: str):
+    arguments = json.dumps({"code": code, "timeout": None})
+    return {"type": "function_call", "call_id": "call_test", "name": "run_python", "arguments": arguments}
+
+
+TURNS = [
+    call(CHECK),
+    call("print(value)"),
+    {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "42"}]},
+]
+
+
+class FakeOpenAI(BaseHTTPRequestHandler):
+    turn: ClassVar[int] = 0
+    authorizations: ClassVar[list[str | None]] = []
+
+    def do_POST(self):
+        _ = self.rfile.read(int(self.headers["Content-Length"]))
+        FakeOpenAI.authorizations.append(self.headers.get("Authorization"))
+        body = {"id": "resp_test", "object": "response", "model": "gpt-6-luna", "status": "completed",
+                "usage": USAGE, "output": [TURNS[FakeOpenAI.turn]]}  # fmt: skip
+        FakeOpenAI.turn += 1
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        _ = self.wfile.write(data)
+
+
+@contextmanager
+def fake_openai() -> Iterator[int]:
+    # Docker Desktop and Linux both route host.docker.internal to this machine's interfaces.
+    with ThreadingHTTPServer(("0.0.0.0", 0), FakeOpenAI) as server:  # noqa: S104
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server.server_address[1]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def listed(*args: str):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=True).stdout.split()
+
+
+def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli, "RUNS", tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    with fake_openai() as port:
+        monkeypatch.setenv("OPENAI_BASE_URL", f"http://host.docker.internal:{port}/v1")
+        argv = ["bench", "run", "arithmetic/product", "--image", "mcnulty:local", "--timeout", "120"]
+        monkeypatch.setattr(sys, "argv", argv)
+        status = cli.main()
+
+    [batch] = tmp_path.iterdir()
+    run = batch / "arithmetic/product/1"
+    assert status == 0, (run / "harness.log").read_text(encoding="utf-8")
+    [result] = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
+    assert result["status"] == result["grade"] == "pass"
+    assert result["exit_code"] == 0
+    assert result["usd"] == 3 * 13_450 / 1e9
+    assert FakeOpenAI.authorizations == [f"Bearer {KEY}"] * 3
+    out = run / "out"
+    events = [json.loads(row) for row in (out / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events[0]["task"] == (run / "task/prompt.md").read_text(encoding="utf-8")
+    assert [row["output"] for row in events if row["event"] == "tool_result"] == ["", "42\n"]
+    assert events[-1]["reason"] == "completed"
+    assert (out / "answer.txt").read_text(encoding="utf-8") == "42"
+    assert (out / "workspace/partial").read_text(encoding="utf-8") == "42"
+    requests = [json.loads(row) for row in (run / "model.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [row["status"] for row in requests if row["event"] != "request"] == [200, 401, 200, 200]
+    # The proxy's log is the record of the run, outside the harness.
+    assert [row["response"]["output"] for row in requests if row.get("status") == 200] == [
+        [turn] for turn in TURNS
+    ]
+    timeline = [json.loads(row) for row in (run / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    kinds = [event["kind"] for event in timeline]
+    assert kinds[:3] == ["preparing", "services_ready", "harness_started"]
+    assert kinds[-2:] == ["harness_ended", "finished"]
+    assert [event["text"] for event in timeline if event["kind"] == "output"] == ["", "42\n"]
+    [web] = [event for event in timeline if event["source"] == "web"]
+    assert (web["method"], web["host"], web["url"]) == ("GET", "127.0.0.1:9090", "/partial")
+    assert (web["status"], web["received"]) == (200, "42")
+    assert result["image"].startswith("sha256:")
+    project = "name=bench-arithmetic-product"
+    assert listed("ps", "-aq", "--filter", project) == []
+    assert listed("network", "ls", "-q", "--filter", project) == []

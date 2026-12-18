@@ -1,0 +1,201 @@
+<script lang="ts">
+  import { paths } from "#lib/api.ts";
+  import { Clock } from "#lib/clock.svelte.ts";
+  import { cause, compact, count, duration, money, splitTask } from "#lib/format.ts";
+  import { here, setView } from "#lib/here.svelte.ts";
+  import AnswerMark from "#lib/parts/AnswerMark.svelte";
+  import Fact from "#lib/parts/Fact.svelte";
+  import Notice from "#lib/parts/Notice.svelte";
+  import RunTimeline from "#lib/parts/RunTimeline.svelte";
+  import StatusMark from "#lib/parts/StatusMark.svelte";
+  import Transcript from "#lib/parts/Transcript.svelte";
+  import TargetDown from "#lib/parts/TargetDown.svelte";
+  import TurnList from "#lib/parts/TurnList.svelte";
+  import Value from "#lib/parts/Value.svelte";
+  import { poll } from "#lib/poll.svelte.ts";
+  import { endings, statuses } from "#lib/status.ts";
+  import { outages } from "#lib/tasks.ts";
+  import { firstTurn, loopLength } from "#lib/timeline.ts";
+  import type { Show } from "#lib/view.ts";
+  import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
+  import type { PageProps } from "./$types";
+
+  let { data, params }: PageProps = $props();
+
+  const run = $derived(data.run);
+  const live = $derived(run.status === "running");
+  const clock = new Clock(() => live);
+  poll(
+    () => paths.run(params),
+    () => (live || run.status === "waiting" ? 1000 : 15_000),
+  );
+
+  const turns = $derived(run.timeline);
+  const start = $derived(run.started ?? turns[0]?.asked ?? 0);
+  /** A run that runs or waits to run follows its newest turn until the reader scrolls away. */
+  const following = $derived(live || run.status === "waiting" ? here.view.turn === null : null);
+  const key = $derived(paths.run(params));
+  /** The first turns of the folded stretches that the reader opened, shared by the list and the transcript. */
+  const folds = $derived.by(() => {
+    void key;
+    return new SvelteSet<number>();
+  });
+  /** The turn at the top of the transcript. Each run starts at the turn in the address, or where it opens. */
+  let current = $derived.by(() => {
+    void key;
+    return untrack(() => here.view.turn ?? firstTurn(run));
+  });
+  let transcript = $state<{ jump: (turn: number) => Promise<void> }>();
+
+  const name = $derived(splitTask(run.task));
+  const down = $derived(outages(run));
+  const loop = $derived(loopLength(run.longest_repeat) ? run.longest_repeat : null);
+  /** How an unsolved run ended. Flag suites fail only without the flag, so their detail adds nothing. */
+  const headline = $derived.by(() => {
+    if (run.status === "pass") return "";
+    const ending =
+      run.ending === "reply" && run.has_flag && run.status === "fail"
+        ? "Final reply without the flag"
+        : run.ending && endings[run.ending].sentence;
+    const detail = run.detail && (!run.has_flag || run.status === "error") ? cause(run.detail) : "";
+    return [ending, detail].filter(Boolean).join(". ");
+  });
+  const elapsed = $derived(live ? Math.max(0, clock.now - start) / 1000 : run.seconds);
+
+  function jump(number: number) {
+    current = number;
+    void transcript?.jump(number);
+    void setView({ turn: number });
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The address follows the reader, a moment after the scrolling stops. */
+  function scrolled(top: number, end: boolean) {
+    current = top;
+    if (following && end) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (here.view.turn !== top) void setView({ turn: top });
+    }, 300);
+  }
+</script>
+
+<svelte:head><title>{name.name}, attempt {run.attempt}, McNulty Bench</title></svelte:head>
+
+<!-- Another run starts with fresh lists, at their own scroll positions. -->
+{#key paths.run(params)}
+  <section
+    aria-label="Result"
+    class="flex shrink-0 flex-wrap items-center justify-between gap-x-10 border-b border-line px-6"
+  >
+    <div class="min-w-0 py-3">
+      <h1 class="flex flex-wrap items-center gap-x-4 gap-y-1 text-lg/6 text-ink">
+        <span class="min-w-0 truncate font-mono font-semibold" title={run.task}>
+          {#if name.suite}<span class="font-normal text-dim">{name.suite}/</span>{/if}{name.name}
+        </span>
+        <span class="flex items-center gap-2">
+          <StatusMark status={run.status} quiet class="size-5" />
+          <span class="font-semibold">{statuses[run.status].word}</span>
+          {#if headline}
+            <span class="text-text" title={(run.ending && endings[run.ending].hint) || undefined}>
+              {headline}
+            </span>
+          {/if}
+        </span>
+      </h1>
+      <p class="flex min-h-5 flex-wrap items-center gap-x-2 text-dim">
+        {#if run.has_flag && run.answer_turn}
+          <AnswerMark />
+          <button
+            type="button"
+            class="text-text underline decoration-edge underline-offset-2 hover:text-ink hover:decoration-accent"
+            onclick={() => jump(run.answer_turn ?? 1)}
+          >
+            Flag first seen in turn {run.answer_turn} of {run.turns}
+          </button>
+          {#if run.submitted === false}<span>, not submitted</span>{/if}
+        {:else if loop && !live}
+          <button
+            type="button"
+            class="text-text underline decoration-edge underline-offset-2 hover:text-ink hover:decoration-accent"
+            onclick={() => jump(loop.first)}
+          >
+            Turns {loop.first} to {loop.last}
+          </button>
+          <span>repeated earlier output</span>
+        {:else if run.has_flag && live && run.turns}
+          Flag not seen yet
+        {/if}
+      </p>
+    </div>
+    <div class="flex items-stretch gap-6 self-stretch">
+      <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
+        <Fact label="Time"><Value text={duration(elapsed)} /></Fact>
+        <Fact label="Cost"><Value text={money(run.usd)} /></Fact>
+        <Fact label="Turns">{count(run.turns)}</Fact>
+        <Fact label="Tokens in"><Value text={compact(run.input_tokens)} /></Fact>
+        <Fact label="Tokens out"><Value text={compact(run.output_tokens)} /></Fact>
+      </dl>
+      <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 border-l border-line py-3 pl-6">
+        <Fact label="Requests">{count(run.requests)}</Fact>
+        <Fact label="4xx">{count(run.client_errors)}</Fact>
+        <Fact label="5xx">
+          <span class={run.server_errors ? "text-trouble" : ""}>{count(run.server_errors)}</span>
+        </Fact>
+        {#if down}
+          <Fact label="Target down"><TargetDown times={down} /></Fact>
+        {/if}
+      </dl>
+    </div>
+  </section>
+
+  {#if turns.length}
+    <section aria-label="Timeline" class="shrink-0 border-b border-line bg-panel px-6 py-2">
+      <RunTimeline {run} now={clock.now} selected={current} onselect={jump} />
+    </section>
+
+    <div class="flex min-h-0 flex-1">
+      <section aria-label="Turns" class="flex min-h-0 w-md shrink-0 flex-col border-r border-line 2xl:w-xl">
+        <TurnList
+          {run}
+          now={clock.now}
+          {current}
+          {following}
+          {folds}
+          show={here.view.show}
+          onjump={jump}
+          onfilter={(show: Show) => void setView({ show })}
+          onfollow={(follow: boolean) => {
+            // A place saved from scrolling just before must not turn following off again.
+            clearTimeout(timer);
+            void setView({ turn: follow ? null : current });
+          }}
+        />
+      </section>
+      <section aria-label="Transcript" class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <Transcript
+          bind:this={transcript}
+          {run}
+          name={params}
+          now={clock.now}
+          {live}
+          {start}
+          {folds}
+          {following}
+          initial={current}
+          onscrolled={scrolled}
+        />
+      </section>
+    </div>
+  {:else if run.status === "running"}
+    <Notice title="Starting" />
+  {:else if run.status === "waiting"}
+    <Notice title="Waiting for earlier runs" />
+  {:else if run.started === null}
+    <Notice title="No timeline">The run did not start, or an older Bench ran it.</Notice>
+  {:else}
+    <Notice title="Ended before the first turn" />
+  {/if}
+{/key}

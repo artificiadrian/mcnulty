@@ -1,0 +1,226 @@
+import { describe, expect, test } from "vitest";
+import type { Run, Status } from "./schema";
+import {
+  arrange,
+  change,
+  countTasks,
+  endingOf,
+  groupByChange,
+  groupTasks,
+  mainRun,
+  runSegments,
+  suiteRows,
+} from "./tasks";
+
+function makeRun(task: string, attempt: number, status: Status, facts: Partial<Run> = {}): Run {
+  return {
+    task,
+    attempt,
+    status,
+    detail: "",
+    seconds: 10,
+    usd: 0.1,
+    has_flag: true,
+    started: 0,
+    answer_turn: null,
+    submitted: null,
+    ending: null,
+    longest_repeat: null,
+    turns: 4,
+    input_tokens: 0,
+    output_tokens: 0,
+    requests: 0,
+    client_errors: 0,
+    server_errors: 0,
+    incidents: [],
+    strip: [],
+    ...facts,
+  };
+}
+
+const down = { time: 0, service: "web", text: "is unhealthy", bad: true, turn: 1 };
+
+const runs = [
+  makeRun("s/solved", 1, "pass", { answer_turn: 3, submitted: false }),
+  makeRun("s/failed", 1, "fail", {
+    detail: "timed out. no answer submitted",
+    turns: 10,
+    ending: "time",
+    longest_repeat: { first: 2, last: 9 },
+  }),
+  makeRun("s/mixed", 1, "pass", { answer_turn: 2 }),
+  makeRun("s/error", 1, "error", { detail: "harness exited with code 1. no answer submitted" }),
+  makeRun("s/waiting", 1, "waiting"),
+  makeRun("s/solved", 2, "pass", { answer_turn: 5 }),
+  makeRun("s/failed", 2, "fail", {
+    detail: "timed out. answer is wrong",
+    turns: 20,
+    ending: "time",
+    incidents: [down],
+  }),
+  makeRun("s/mixed", 2, "fail", { detail: "answer is wrong", ending: "reply" }),
+];
+const comparison = { suites: [], rates: { "s/solved": 0.5, "s/mixed": 1, "s/failed": 0 }, usage: null };
+const tasks = groupTasks({ runs, comparison });
+const start = { filter: "all", query: "", sort: "result", direction: "down" } as const;
+
+function find(name: string) {
+  const task = tasks.find((task) => task.name === name);
+  if (!task) throw new Error(name);
+  return task;
+}
+
+describe("groupTasks", () => {
+  test("counts only passes and fails in the rate", () => {
+    expect(find("mixed").rate).toBe(0.5);
+    expect(find("error").rate).toBeNull();
+    expect(find("waiting").rate).toBeNull();
+  });
+
+  test("shows the facts of an ungraded run without scoring it, and no facts of a cancelled one", () => {
+    const [ungraded, cancelled] = groupTasks({
+      runs: [makeRun("s/open", 1, "ungraded"), makeRun("s/stopped", 1, "cancelled")],
+      comparison: null,
+    });
+    expect(ungraded).toMatchObject({ rate: null, turns: 4 });
+    expect(cancelled).toMatchObject({ rate: null, turns: null });
+    expect([ungraded, cancelled].map((task) => task?.runs.map(endingOf))).toEqual([[null], [null]]);
+  });
+
+  test("takes the ending of a run without a timeline from its detail", () => {
+    const old = makeRun("s/old", 1, "fail", { started: null, detail: "answer is wrong; web stopped" });
+    expect(endingOf(old)).toBe("Answer is wrong");
+  });
+
+  test("names how each attempt ended", () => {
+    expect(find("failed").runs.map(endingOf)).toEqual(["Out of time", "Out of time"]);
+    expect(endingOf(makeRun("s/quiet", 1, "pass", { submitted: false }))).toBe("Not submitted");
+    expect(endingOf(makeRun("s/won", 1, "pass"))).toBeNull();
+  });
+
+  test("takes the largest share of turns a failed run spent repeating", () => {
+    expect([find("failed").repeated, find("solved").repeated]).toEqual([0.8, 0]);
+  });
+
+  test("averages the runs that ended", () => {
+    expect(find("failed").turns).toBe(15);
+    expect(find("waiting").turns).toBeNull();
+  });
+
+  test("compares with the baseline only where both have a score", () => {
+    expect(change(find("solved"))).toBe(0.5);
+    expect(change(find("mixed"))).toBe(-0.5);
+    expect(change(find("error"))).toBeNull();
+  });
+});
+
+describe("arrange", () => {
+  test("puts failed tasks first and tasks without a result last", () => {
+    expect(arrange(tasks, start)).toEqual(["s/failed", "s/mixed", "s/error", "s/solved", "s/waiting"]);
+  });
+
+  test("keeps tasks without a value last in both directions", () => {
+    const up = arrange(tasks, { ...start, sort: "turns", direction: "up" });
+    const down = arrange(tasks, { ...start, sort: "turns", direction: "down" });
+    expect([up[0], up.at(-1)]).toEqual(["s/error", "s/waiting"]);
+    expect([down[0], down.at(-1)]).toEqual(["s/failed", "s/waiting"]);
+  });
+
+  test("finds words in the name and in the full reason", () => {
+    expect(arrange(tasks, { ...start, query: "WRONG mix" })).toEqual(["s/mixed"]);
+    expect(arrange(tasks, { ...start, query: "no answer" })).toEqual(["s/failed", "s/error"]);
+  });
+
+  test("filters", () => {
+    expect(arrange(tasks, { ...start, filter: "time" })).toEqual(["s/failed"]);
+    expect(arrange(tasks, { ...start, filter: "unsubmitted" })).toEqual(["s/solved"]);
+    expect(arrange(tasks, { ...start, filter: "better" })).toEqual(["s/solved"]);
+  });
+});
+
+test("a row opens the run its filter asks for, else the first that failed", () => {
+  expect(mainRun(find("mixed"), "all")?.attempt).toBe(2);
+  expect(mainRun(find("failed"), "down")?.attempt).toBe(2);
+  expect(mainRun(find("solved"), "unsubmitted")?.attempt).toBe(1);
+});
+
+test("groupByChange puts tasks that got worse first", () => {
+  const names = groupByChange(tasks).map(({ name, tasks }) => [name, tasks.map((task) => task.name)]);
+  expect(names).toEqual([
+    ["worse", ["mixed"]],
+    ["better", ["solved"]],
+    ["same", ["failed"]],
+    ["apart", ["error", "waiting"]],
+  ]);
+});
+
+test("countTasks counts each filter", () => {
+  expect(countTasks(tasks)).toEqual({
+    all: 5,
+    failed: 2,
+    reply: 1,
+    stopped: 0,
+    time: 1,
+    budget: 0,
+    model: 0,
+    harness: 0,
+    unsubmitted: 1,
+    mixed: 1,
+    down: 1,
+    error: 1,
+    better: 1,
+    worse: 1,
+  });
+});
+
+describe("suiteRows", () => {
+  const score = (suite: string) => ({ suite, solved: 0.5, error: null, tasks: 2, scored: 2 });
+  const usage = { shared: 2, usd: { before: 0.3, after: 0.2 }, turns: { before: 9, after: 8 } };
+  const batch = {
+    name: "b",
+    live: false,
+    settings: null,
+    scores: [score("x"), score("y")],
+    runs: [
+      makeRun("x/a", 1, "pass", { usd: 1, turns: 2 }),
+      makeRun("x/a", 2, "fail", { usd: 3, turns: 4 }),
+      makeRun("x/b", 1, "pass", { usd: 5, turns: 6 }),
+      makeRun("x/c", 1, "error", { usd: 100 }),
+      makeRun("y/a", 1, "waiting", { started: null }),
+    ],
+    comparison: {
+      suites: [{ suite: "x", change: 0.1, error: 0.05, shared: 2, usage }],
+      rates: {},
+      usage,
+    },
+  };
+
+  test("a suite with tasks in both compares over them", () => {
+    const [x] = suiteRows(batch);
+    expect(x).toMatchObject({ score: { suite: "x" }, usd: 0.2, turns: 8, baseline: { usd: 0.3, turns: 9 } });
+    expect(x?.counts).toMatchObject({ pass: 2, fail: 1, error: 1 });
+  });
+
+  test("without a baseline, each task's runs count once and unscored runs not at all", () => {
+    const [x, y] = suiteRows({ ...batch, comparison: null });
+    expect(x).toMatchObject({ usd: (2 + 5) / 2, turns: (3 + 6) / 2, baseline: undefined });
+    expect(y).toMatchObject({ score: { suite: "y" }, usd: null, change: undefined });
+  });
+
+  test("only suites scored in both batches have a change", () => {
+    const [x, y] = suiteRows(batch);
+    expect(x?.change?.shared).toBe(2);
+    expect(y?.change).toBeUndefined();
+  });
+});
+
+test("the strip counts attempts across suites and omits empty statuses", () => {
+  expect(runSegments([])).toEqual([]);
+  expect(runSegments([...runs, makeRun("other/task", 1, "running")])).toEqual([
+    { status: "pass", start: 0, size: 3 },
+    { status: "fail", start: 3, size: 3 },
+    { status: "error", start: 6, size: 1 },
+    { status: "running", start: 7, size: 1 },
+    { status: "waiting", start: 8, size: 1 },
+  ]);
+});
