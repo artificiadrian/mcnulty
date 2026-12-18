@@ -4,12 +4,15 @@ from typing import BinaryIO
 
 from catalog import PROVIDERS
 
+PROVIDER_VARIABLES = tuple(
+    name for provider in PROVIDERS.values() for name in (provider.key_variable, provider.url_variable)
+)
+
 
 def child_environment():
     env = os.environ.copy()
-    for provider in PROVIDERS.values():
-        env.pop(provider.key_variable, None)
-        env.pop(provider.url_variable, None)
+    for name in PROVIDER_VARIABLES:
+        env.pop(name, None)
     return env
 
 

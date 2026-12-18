@@ -106,15 +106,31 @@ def test_bullseye_archive_follows_every_stage():
 def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
     """`bench proxy` starts the run's proxy on a network of the caller's and removes it on Ctrl-C."""
     commands: list[list[str]] = []
+    variables = {
+        "OPENAI_API_KEY": "openai-key",
+        "OPENAI_BASE_URL": "https://example.test/v1",
+        "GROQ_API_KEY": "groq-key",
+        "GROQ_BASE_URL": "https://example.test/openai/v1",
+    }
+    for key, value in variables.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("UNRELATED", "keep")
 
-    def docker(args: list[str], **_kwargs: object):
+    def docker(args: list[str], env: dict[str, str] | None = None, **_kwargs: object):
         commands.append(list(args))
+        if args[1] != "logs":
+            assert env is not None
+            assert env["UNRELATED"] == "keep"
+            if args[1] == "create":
+                assert variables.items() <= env.items()
+                assert all(value not in arg for value in variables.values() for arg in args)
+            else:
+                assert variables.keys().isdisjoint(env)
         if args[1] == "logs":
             raise KeyboardInterrupt
         return subprocess.CompletedProcess(args, 0, stdout="fixture-id", stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope", "--cents", "300"])
     before = signal.getsignal(signal.SIGINT)
     assert cli.main() == 0
@@ -130,6 +146,7 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     assert resources.PROXY_IMAGE in build
     assert commands.index(build) < commands.index(create)
     assert f"PROXY_TOKEN={match[1]}" in create
+    assert [arg for arg in create if arg in variables] == list(variables)
     assert "CENTS=300" in create
     assert create[3] == "bench-proxy-scope"
     name = "fixture-id"

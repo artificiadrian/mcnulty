@@ -8,9 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from time import monotonic, sleep
 
-from catalog import PROVIDERS
-
-from bench.docker import DockerError, DockerTimeout, child_environment, docker, run_docker
+from bench.docker import PROVIDER_VARIABLES, DockerError, DockerTimeout, child_environment, docker, run_docker
 from bench.locks import exclusive
 from bench.proxy import config as proxy
 from bench.suites.base import (
@@ -232,12 +230,7 @@ def create_proxy(name: str, cents: int, token: str):
     return docker(
         "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
         # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
-        *(
-            arg
-            for provider in PROVIDERS.values()
-            for variable in (provider.key_variable, provider.url_variable)
-            for arg in ("-e", variable)
-        ),
+        *(arg for variable in PROVIDER_VARIABLES for arg in ("-e", variable)),
         "-e", f"PROXY_TOKEN={token}",
         "-e", f"CENTS={cents}", PROXY_IMAGE, env=os.environ.copy(),
     ).strip()  # fmt: skip

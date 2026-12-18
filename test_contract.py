@@ -6,7 +6,6 @@ usage is read and what it costs, and the spent-budget answer. Run from this fold
 """
 
 import json
-import os
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -17,10 +16,11 @@ from typing import ClassVar, override
 from urllib.parse import urlsplit
 
 import pytest
-
-import catalog
+from bench.docker import child_environment
 from bench.proxy import config, server
 from bench.proxy.records import ROW, RefusedRow, ResponseRow
+
+import catalog
 
 KEY = "upstream-key"
 TOKEN = "run-token"
@@ -125,14 +125,7 @@ def proxied(cents: int) -> Iterator[int]:
 
 def mcnulty(port: int, model_ids: list[str]) -> dict[str, object]:
     variables = config.harness_variables(f"http://127.0.0.1:{port}", TOKEN)
-    names = {
-        name
-        for provider in catalog.PROVIDERS.values()
-        for name in (provider.key_variable, provider.url_variable)
-    }
-    environment = {
-        name: value for name, value in os.environ.items() if name not in names
-    } | variables
+    environment = child_environment() | variables
     output = subprocess.run(
         [
             "uv",
