@@ -4,6 +4,7 @@ from enum import StrEnum
 from pathlib import Path
 from time import monotonic
 
+from catalog import cost
 from pydantic import BaseModel, PositiveFloat, PositiveInt
 
 from mcnulty import trace
@@ -104,18 +105,23 @@ def progress(turn: int, what: str, tokens: int, usd: float):
 def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
     tokens = 0
-    usd = 0.0
+    spent: int = 0
     turn = 0
     start = monotonic()
     deadline = start + limits.minutes * 60 if limits.minutes else None
     reason = StopReason.ERROR
     system = instructions(limits)
     conversation: Conversation = (Message(content=task),)
+
+    def usd():
+        # Sum integer charges before conversion so rounding cannot buy another turn.
+        return spent / 1e9
+
     with (out / "trace.jsonl").open("x", encoding="utf-8") as stream:
         trace.start(stream, model, system, task, limits.model_dump())
         try:
             while True:
-                if limits.usd and usd >= limits.usd:
+                if limits.usd and usd() >= limits.usd:
                     reason = StopReason.COST_LIMIT
                     break
                 if deadline and monotonic() >= deadline:
@@ -137,28 +143,28 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                 except RejectedCall:
                     # No reply exists to add, so the model learns of its call only from this message.
                     trace.rejected(stream, turn, REJECTED)
-                    progress(turn, "call rejected", tokens, usd)
+                    progress(turn, "call rejected", tokens, usd())
                     if turn >= limits.turns:
                         reason = StopReason.TURN_LIMIT
                         break
-                    used = budget_used(limits, turn, monotonic() - start, usd)
+                    used = budget_used(limits, turn, monotonic() - start, usd())
                     conversation = (*conversation, Message(content=f"{REJECTED} {used}"))
                     continue
                 if reply.usage:
                     tokens += reply.usage.tokens
-                    usd += reply.usage.usd(model.pricing)
-                trace.response(stream, turn, reply, tokens, usd)
+                    spent += cost(model.pricing, reply.usage.counts)
+                trace.response(stream, turn, reply, tokens, usd())
                 action = next_action(reply.result, turn, limits)
                 if isinstance(action, StopReason):
                     reason = action
-                    progress(turn, action, tokens, usd)
+                    progress(turn, action, tokens, usd())
                     break
                 if isinstance(action, Answer):
                     # Exclusive creation never replaces an earlier answer or writes through a link.
                     with (out / "answer.txt").open("x", encoding="utf-8") as answer:
                         _ = answer.write(action.text)
                     reason = StopReason.COMPLETED
-                    progress(turn, "answered", tokens, usd)
+                    progress(turn, "answered", tokens, usd())
                     break
                 script = action.script
                 if deadline:
@@ -180,12 +186,12 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     break
                 seconds = monotonic() - before
                 trace.result(stream, turn, action.call_id, result, seconds)
-                progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd)
+                progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd())
                 output = FunctionCallOutput(call_id=action.call_id, output=result.message)
-                used = Message(content=budget_used(limits, turn, monotonic() - start, usd))
+                used = Message(content=budget_used(limits, turn, monotonic() - start, usd()))
                 conversation = (*conversation, reply, output, used)
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:
-            trace.finish(stream, turn, reason, tokens, usd, monotonic() - start)
+            trace.finish(stream, turn, reason, tokens, usd(), monotonic() - start)
     return reason

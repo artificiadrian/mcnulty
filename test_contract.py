@@ -28,6 +28,7 @@ OUTPUTS = 10
 # Sends one request per model id with McNulty's own client and prints what McNulty made of each reply.
 MCNULTY = """
 import json, sys
+from catalog import cost
 from mcnulty.cli import connect
 from mcnulty.model import Answer, Message, QuotaExhausted, Request
 from mcnulty.providers import resolve
@@ -42,7 +43,8 @@ for model_id in json.loads(sys.argv[1]):
         results[model_id] = "quota"
         continue
     answered = isinstance(reply.result, Answer)
-    results[model_id] = {"answered": answered, "usd": reply.usage.usd(model.pricing) if reply.usage else None}
+    charge = cost(model.pricing, reply.usage.counts) if reply.usage else None
+    results[model_id] = {"answered": answered, "cost": charge}
 print(json.dumps(results))
 """
 
@@ -169,15 +171,12 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     charged = {}
     for row in replies:
         assert row.cost is not None
-        charged[f"{row.provider}/{row.model}"] = row.cost / 1e9
+        charged[f"{row.provider}/{row.model}"] = row.cost
     assert {row.status for row in replies} == {200}
     assert {
         model: result["answered"] for model, result in results.items()
     } == dict.fromkeys(model_ids(), True)
-    assert {
-        model: pytest.approx(result["usd"], rel=1e-9)
-        for model, result in results.items()
-    } == charged
+    assert {model: result["cost"] for model, result in results.items()} == charged
     expected = {
         (urlsplit(provider.base_url).path + path, f"Bearer {KEY}")
         for provider in catalog.PROVIDERS.values()

@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import httpx2
 import pytest
-from catalog import Tokens
+from catalog import Tokens, cost
 from groq import BadRequestError as GroqBadRequestError
 from openai import BadRequestError, OpenAI, RateLimitError
 
@@ -292,6 +292,18 @@ def test_cost_limit_stops_between_turns(tmp_path: Path):
     assert events[-1]["usd"] == 0.00001345
 
 
+def test_cost_limit_stops_at_exactly_ten_cents(tmp_path: Path):
+    sent: list[OpenAIRequest] = []
+    usage = {"input_tokens": 50_000, "output_tokens": 10_000, "total_tokens": 60_000}
+    penny: dict[str, object] = {"output": [CALL], "usage": usage}
+    with client_for(*([penny] * 11), sent=sent) as respond:
+        reason = run(respond, MODEL, "test", tmp_path, Limits(usd=0.1), lambda _: Execution("ok"))
+    assert reason is StopReason.COST_LIMIT
+    assert len(sent) == 10
+    last = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+    assert json.loads(last)["usd"] == 0.1
+
+
 def test_time_limit_cuts_calls_and_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     clock = [0.0]
     monkeypatch.setattr(agent, "monotonic", lambda: clock[0])
@@ -395,7 +407,7 @@ def test_optional_reasoning_details_do_not_affect_billing(details: object):
     assert isinstance(reply.result, Answer)
     assert isinstance(reply.usage, openai.Usage)
     assert reply.usage.reasoning_tokens is None
-    assert reply.usage.usd(MODEL.pricing) == 0.00001345
+    assert cost(MODEL.pricing, reply.usage.counts) == 13_450
 
 
 def test_missing_reasoning_details_keep_the_charge():
@@ -406,7 +418,7 @@ def test_missing_reasoning_details_keep_the_charge():
     assert isinstance(reply.result, Answer)
     assert isinstance(reply.usage, openai.Usage)
     assert reply.usage.reasoning_tokens is None
-    assert reply.usage.usd(MODEL.pricing) == 0.000015
+    assert cost(MODEL.pricing, reply.usage.counts) == 15_000
 
 
 def test_bad_reasoning_count_keeps_the_charge():
@@ -416,7 +428,7 @@ def test_bad_reasoning_count_keeps_the_charge():
         reply = respond(request)
     assert reply.result is Failure.ERROR
     assert reply.usage is not None
-    assert reply.usage.usd(MODEL.pricing) == 0.00001345
+    assert cost(MODEL.pricing, reply.usage.counts) == 13_450
 
 
 def test_bad_timing_keeps_the_charge():
@@ -426,7 +438,7 @@ def test_bad_timing_keeps_the_charge():
         reply = respond(request)
     assert reply.result is Failure.ERROR
     assert reply.usage is not None
-    assert reply.usage.usd(GROQ.pricing) == 0.000021
+    assert cost(GROQ.pricing, reply.usage.counts) == 21_000
 
 
 @pytest.mark.parametrize(

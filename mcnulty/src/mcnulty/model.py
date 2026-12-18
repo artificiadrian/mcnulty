@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
-from catalog import Pricing, Tokens, cost
+from catalog import Tokens
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, ValidationError, model_serializer
 
 from mcnulty.worker import Script
@@ -121,9 +121,6 @@ class Usage(BaseModel, frozen=True, strict=True):
     @property
     def tokens(self):
         return self.counts.inputs + self.counts.outputs
-
-    def usd(self, pricing: Pricing):
-        return cost(pricing, self.counts) / 1e9
 
 
 class Reply(BaseModel, frozen=True):
