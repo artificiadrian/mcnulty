@@ -71,11 +71,11 @@ class StopReason(StrEnum):
     COST_LIMIT = "cost_limit"
     CONTEXT_LIMIT = "context_limit"
     INTERPRETER_LOST = "interpreter_lost"
-    REFUSAL = "refusal"
-    INCOMPLETE = "incomplete"
-    INVALID_ARGUMENTS = "invalid_arguments"
+    REFUSAL = Failure.REFUSAL.value
+    INCOMPLETE = Failure.INCOMPLETE.value
+    INVALID_ARGUMENTS = Failure.INVALID_ARGUMENTS.value
     CANCELLED = "cancelled"
-    ERROR = "error"
+    ERROR = Failure.ERROR.value
 
 
 def next_action(result: Call | Answer | Failure, turn: int, limits: Limits):

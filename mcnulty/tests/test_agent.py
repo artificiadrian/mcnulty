@@ -563,5 +563,10 @@ def test_prompt_lines_end_sentences():
     assert [line for line in lines if not line.endswith(".")] == []
 
 
-def test_every_failure_is_a_stop_reason():
-    assert {failure.value for failure in Failure} <= {reason.value for reason in StopReason}
+def test_saved_failure_reasons():
+    assert {failure.name: StopReason(failure.value).value for failure in Failure} == {
+        "INVALID_ARGUMENTS": "invalid_arguments",
+        "REFUSAL": "refusal",
+        "INCOMPLETE": "incomplete",
+        "ERROR": "error",
+    }
