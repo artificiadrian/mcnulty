@@ -1,3 +1,18 @@
+# Builds the controller's environment. Only that environment reaches the final image, not the source.
+FROM python:3.15-slim AS build
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
+# The environment links to this image's Python, which the final image shares. A downloaded Python would
+# stay behind in this stage.
+ENV UV_PYTHON_DOWNLOADS=never
+# Built from the repository root for the shared catalog, which sits beside McNulty as in the repository.
+COPY catalog/pyproject.toml catalog/uv.lock catalog/README.md /opt/catalog/
+COPY catalog/src /opt/catalog/src
+WORKDIR /opt/mcnulty
+COPY mcnulty/pyproject.toml mcnulty/uv.lock mcnulty/README.md ./
+RUN uv sync --locked --no-dev --no-editable --no-install-project
+COPY mcnulty/src src
+RUN uv sync --locked --no-dev --no-editable
+
 FROM python:3.15-slim
 
 # Outside any home directory, so any user on the machine can start the browser.
@@ -24,17 +39,12 @@ RUN apt-get update \
        done \
     && rm -rf /var/lib/apt/lists/*
 
+# For the agent: the machine offers uv for its own installs.
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
-# Built from the repository root for the shared catalog, which sits beside McNulty as in the repository.
-COPY catalog/pyproject.toml catalog/uv.lock catalog/README.md /opt/catalog/
-COPY catalog/src /opt/catalog/src
 # The controller has its own environment off PATH, so packages the agent installs cannot break it.
 WORKDIR /opt/mcnulty
-COPY mcnulty/pyproject.toml mcnulty/uv.lock mcnulty/README.md ./
-RUN uv sync --locked --no-dev --no-install-project
-COPY mcnulty/src src
-RUN uv sync --locked --no-dev --no-editable \
-    && ln -s /opt/mcnulty/.venv/bin/mcnulty /usr/local/bin/mcnulty \
+COPY --from=build /opt/mcnulty/.venv .venv
+RUN ln -s /opt/mcnulty/.venv/bin/mcnulty /usr/local/bin/mcnulty \
     && install -d /out
 # tini reaps the browsers and tools model code leaves behind; -s keeps it quiet beside docker's --init.
 ENTRYPOINT ["tini", "-s", "--", "mcnulty"]
