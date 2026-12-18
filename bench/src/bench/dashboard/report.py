@@ -59,13 +59,10 @@ def read_events(lines: Iterable[bytes], *, live: bool) -> Iterator[TimelineEvent
 
 def read_story(run_dir: Path, *, live: bool = False):
     path = run_dir / "events.jsonl"
-    try:
-        if not path.is_file(follow_symlinks=False):
-            return Story(coverage=["Timeline missing"])
-        with path.open("rb") as file:
-            return tell(read_events(file, live=live))
-    except OSError:
-        return Story(coverage=["Timeline unreadable"])
+    if not path.is_file(follow_symlinks=False):
+        return Story(coverage=["Timeline missing"])
+    with path.open("rb") as file:
+        return tell(read_events(file, live=live))
 
 
 type Source = tuple[int, int, int, int, bool]
@@ -99,9 +96,13 @@ class Timelines:
     def read(self, batch: Snapshot, row: Result, *, detail: bool):
         live = batch.live and row.status == Status.INCOMPLETE
         try:
-            run_dir = attempt_folder(batch.folder, row)
-            path = run_dir / "events.jsonl"
-            stamp = identity(path, live=live)
+            try:
+                run_dir = attempt_folder(batch.folder, row)
+                path = run_dir / "events.jsonl"
+                stamp = identity(path, live=live)
+            except FileNotFoundError:
+                story = Story(coverage=[] if live else ["Timeline missing"])
+                return Timeline(digest(story), story)
             with self.lock:
                 saved = self.summaries.get(path)
                 if saved and saved.source == stamp:
@@ -112,9 +113,6 @@ class Timelines:
                     if not detail:
                         return Timeline(saved.facts, None)
             story = read_story(run_dir, live=live)
-        except FileNotFoundError:
-            story = Story(coverage=[] if live else ["Timeline missing"])
-            return Timeline(digest(story), story)
         except ValueError, OSError:
             story = Story(coverage=["Timeline unreadable"])
             return Timeline(digest(story), story)
@@ -295,7 +293,8 @@ class RunDetail(Model):
 @dataclass(frozen=True, slots=True)
 class SavedRun:
     batch: Snapshot
-    row: RunRow
+    result: Result
+    facts: Digest
     story: Story
 
 
@@ -363,7 +362,7 @@ class Library:
                 timeline = self.timelines.read(batch, result, detail=True)
                 if timeline.story is None:
                     return None
-                return SavedRun(batch, describe_run(result, timeline.facts, live=batch.live), timeline.story)
+                return SavedRun(batch, result, timeline.facts, timeline.story)
         return None
 
     def run(self, name: str, task: str, attempt: int):
@@ -371,7 +370,7 @@ class Library:
             return None
         story = found.story
         return RunDetail(
-            run=found.row,
+            run=describe_run(found.result, found.facts, live=found.batch.live),
             harness_started=story.harness_started,
             harness_ended=story.harness_ended,
             exit_code=story.exit_code,

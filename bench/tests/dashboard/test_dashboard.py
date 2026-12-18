@@ -19,6 +19,7 @@ from bench.dashboard import report
 from bench.dashboard.report import Average, Library, Shown, SuiteChange, Usage, describe_run
 from bench.dashboard.story import (
     SHOWN_CHARS,
+    Digest,
     Ending,
     Stretch,
     clip,
@@ -483,6 +484,21 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
 
 
+def test_lazy_details_skip_the_run_row(client: TestClient[Litestar], monkeypatch: pytest.MonkeyPatch):
+    projected: list[str] = []
+
+    def counted(saved: Result, facts: Digest, *, live: bool):
+        projected.append(saved.task)
+        return describe_run(saved, facts, live=live)
+
+    monkeypatch.setattr(report, "describe_run", counted)
+    root = f"/api/batches/{BATCH}/runs/xbow/a/1"
+    params = {"revision": client.get(root).json()["timeline"][0]["revision"]}
+    assert client.get(f"{root}/turns/1", params=params).status_code == 200
+    assert client.get(f"{root}/turns/1/requests/1", params=params).status_code == 200
+    assert projected == ["xbow/a"]
+
+
 def test_late_call_changes_only_its_turn(client: TestClient[Litestar], library: Library):
     path = library.root / BATCH / "xbow/a/1/events.jsonl"
     run = f"/api/batches/{BATCH}/runs/xbow/a/1"
@@ -558,16 +574,38 @@ def test_empty_and_partial_first_line(tmp_path: Path):
     assert report.read_story(tmp_path, live=True).coverage == []
 
 
-def test_read_failure_discards_the_partial_story(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("detail", [False, True])
+def test_read_failure_discards_the_partial_story(
+    library: Library, monkeypatch: pytest.MonkeyPatch, detail: bool
+):
     def interrupted(_lines: object, *, live: bool):
         yield asked(1)
         raise OSError
 
-    (tmp_path / "events.jsonl").touch()
-    monkeypatch.setattr(report, "read_events", interrupted)
-    story = report.read_story(tmp_path)
-    assert story.coverage == ["Timeline unreadable"]
-    assert story.turns == []
+    with monkeypatch.context() as patch:
+        patch.setattr(report, "read_events", interrupted)
+        if detail:
+            first = library.run(BATCH, "xbow/a", 1)
+            assert first
+            assert not first.timeline
+            facts = first.run.facts
+        else:
+            scanned = library.batch(BATCH, None)
+            assert scanned
+            assert not scanned.usage
+            facts = scanned.runs[0].facts
+        assert facts.coverage == ["Timeline unreadable"]
+        assert facts.turns == 0
+
+    # A successful read and a cache hit must agree without the file changing.
+    for _ in range(2):
+        run = library.run(BATCH, "xbow/a", 1)
+        assert run
+        assert run.run.facts.turns == len(run.timeline) == 2
+        assert not run.run.facts.coverage
+    batch = library.batch(BATCH, None)
+    assert batch
+    assert batch.usage["xbow"] == Average(usd=1, turns=2)
 
 
 def test_traffic_before_the_first_turn(library: Library):
