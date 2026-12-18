@@ -96,6 +96,37 @@ def test_model_log(timeline: Timeline):
     assert events[3]["text"] == "print(42)"
     assert events[4]["text"] == FLAG
     assert events[8]["text"] == "Done."
+    assert [event["turn"] for event in events[:-1]] == [1, 1, 1, 1, 1, 2, 1, 2, 2, 2]
+
+
+@pytest.mark.parametrize("api", [Api.CHAT, Api.RESPONSES])
+def test_late_tool_output_uses_call_id(timeline: Timeline, api: Api):
+    handle = model_events(timeline, FLAG)
+    for turn in (1, 2):
+        name = f"tool_{turn}"
+        if api is Api.CHAT:
+            call: JsonObject = {"id": name, "function": {"name": name, "arguments": "{}"}}
+            feed(handle, asked(turn, {"messages": []}, api))
+            feed(handle, replied(turn, {"choices": [{"message": {"tool_calls": [call]}}]}, api))
+        else:
+            feed(handle, asked(turn, {}))
+            feed(
+                handle,
+                responses_reply(
+                    turn, {"type": "function_call", "name": name, "arguments": "{}", "call_id": name}
+                ),
+            )
+    if api is Api.CHAT:
+        feed(
+            handle, asked(3, {"messages": [{"role": "tool", "tool_call_id": "tool_1", "content": FLAG}]}, api)
+        )
+    else:
+        feed(
+            handle,
+            asked(3, {"input": [{"type": "function_call_output", "call_id": "tool_1", "output": FLAG}]}),
+        )
+    output, request, seen = read(timeline)[-3:]
+    assert (output["turn"], request["turn"], seen["turn"]) == (1, 3, 1)
 
 
 def test_chat_model_log(timeline: Timeline):

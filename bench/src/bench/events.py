@@ -68,37 +68,39 @@ class Finished(Event):
     text: str
 
 
-class FlagSeen(Event):
+class TurnEvent(Event):
+    turn: int
+    """The proxy request ID. The dashboard numbers visible turns separately."""
+
+
+class FlagSeen(TurnEvent):
     kind: Literal[Kind.FLAG_SEEN] = Kind.FLAG_SEEN
 
 
-class Asked(Event):
+class Asked(TurnEvent):
     kind: Literal[Kind.ASKED] = Kind.ASKED
-    turn: int
 
 
-class Replied(Event):
+class Replied(TurnEvent):
     kind: Literal[Kind.REPLIED] = Kind.REPLIED
-    turn: int
     usd: float
     total_usd: float
     input_tokens: int
     output_tokens: int
 
 
-class Thought(Event):
+class Thought(TurnEvent):
     kind: Literal[Kind.THOUGHT] = Kind.THOUGHT
     text: str
 
 
-class Answer(Event):
+class Answer(TurnEvent):
     kind: Literal[Kind.ANSWER] = Kind.ANSWER
     text: str
 
 
-class Failed(Event):
+class Failed(TurnEvent):
     kind: Literal[Kind.FAILED] = Kind.FAILED
-    turn: int
     status: int
     text: str
 
@@ -110,13 +112,14 @@ class Refused(Event):
     text: str
 
 
-class Call(Event):
+class Call(TurnEvent):
     kind: Literal[Kind.CALL] = Kind.CALL
     name: str
+    call_id: str | None = None
     text: str
 
 
-class Output(Event):
+class Output(TurnEvent):
     kind: Literal[Kind.OUTPUT] = Kind.OUTPUT
     text: str
 

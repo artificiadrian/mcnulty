@@ -99,6 +99,7 @@ class Story:
     exit_code: int | None = None
     timed_out: bool = False
     budget_spent: bool = False
+    spent: float = 0
     answer_turn: int | None = None
     """The turn in which the correct flag first appeared, in the model's reply or its code's output."""
     turns: list[Turn] = field(default_factory=list)
@@ -117,12 +118,19 @@ def read_events(path: Path):
 
 
 def tell(timeline: Iterable[TimelineEvent]):
-    """Group events into turns. A turn runs from one question to the model until the next."""
+    """Match model events by request ID. Unlabelled traffic follows the latest question."""
     story = Story()
     early: list[events.Request] = []
+    by_id: dict[int, Turn] = {}
     for event in timeline:
         time = event.time
-        turn = story.turns[-1] if story.turns else None
+        if isinstance(event, events.TurnEvent) and not isinstance(event, events.Asked):
+            turn = by_id.get(event.turn)
+            if turn and turn.ended and time > turn.ended:
+                # A concurrent reply or its output can arrive after the next question.
+                turn.ended = time
+        else:
+            turn = story.turns[-1] if story.turns else None
         match event:
             case events.Preparing():
                 story.started = time
@@ -136,15 +144,17 @@ def tell(timeline: Iterable[TimelineEvent]):
                     turn.ended = time
             case events.FlagSeen():
                 if turn:
-                    # A flag in a question came from the output of the turn before it.
-                    before = time == turn.asked and turn.number > 1
-                    story.answer_turn = turn.number - 1 if before else turn.number
+                    story.answer_turn = turn.number
             case events.Asked():
                 if turn:
                     turn.ended = time
-                story.turns.append(Turn(number=len(story.turns) + 1, asked=time, requests=early))
+                current = Turn(number=len(story.turns) + 1, asked=time, requests=early)
+                by_id[event.turn] = current
+                story.turns.append(current)
                 early = []
             case events.Replied():
+                # The proxy includes known charges even if the recorder missed a request.
+                story.spent = event.total_usd
                 if turn:
                     turn.replied, turn.usd = time, event.usd
                     turn.input_tokens, turn.output_tokens = event.input_tokens, event.output_tokens
@@ -288,7 +298,7 @@ def digest(story: Story):
         repeated=sum(turn.repeats is not None for turn in story.turns),
         longest_repeat=longest_repeat(story.turns),
         turns=len(story.turns),
-        spent=sum(turn.usd for turn in story.turns),
+        spent=story.spent,
         input_tokens=sum(turn.input_tokens for turn in story.turns),
         output_tokens=sum(turn.output_tokens for turn in story.turns),
         requests=len(codes),

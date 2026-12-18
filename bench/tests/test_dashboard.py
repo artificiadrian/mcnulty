@@ -39,12 +39,12 @@ def event(second: float, kind: str, **data: object) -> TimelineEvent:
     return EVENT.validate_python({"time": time, "kind": kind, **data})
 
 
-def replied(second: float):
-    return event(second, "replied", turn=1, usd=0.5, total_usd=0.5, input_tokens=10, output_tokens=0)
+def replied(second: float, turn: int = 1):
+    return event(second, "replied", turn=turn, usd=0.5, total_usd=0.5, input_tokens=10, output_tokens=0)
 
 
-def asked(second: float):
-    return event(second, "asked", turn=1)
+def asked(second: float, turn: int = 1):
+    return event(second, "asked", turn=turn)
 
 
 def request(second: float, url: str, status: int, body: str = "", received: str = ""):
@@ -69,15 +69,15 @@ EVENTS = [
     request(1, "/early", 200),
     asked(2),
     replied(3),
-    event(3, "call", name="python", text="print(1)"),
+    event(3, "call", turn=1, name="python", text="print(1)"),
     request(4, "/", 500, body="q=1", received="oops"),
     event(4.5, "state", service="web", text="is unhealthy", bad=True),
-    event(5, "output", text="the flag"),
-    asked(5),
-    event(5, "flag_seen"),
+    event(5, "output", turn=1, text="the flag"),
+    asked(5, 2),
+    event(5, "flag_seen", turn=1),
     unrecorded(5.5, 302),
-    replied(6),
-    event(6, "answer", text="done"),
+    event(6, "replied", turn=2, usd=0.5, total_usd=1.0, input_tokens=10, output_tokens=0),
+    event(6, "answer", turn=2, text="done"),
     harness_ended(7, 0),
 ]
 
@@ -121,6 +121,51 @@ def test_events_become_turns():
     assert story.incidents[0].turn == 1
 
 
+def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():
+    story = tell(
+        [
+            asked(1, 2),
+            asked(2, 4),
+            replied(3, 4),
+            event(3, "answer", turn=4, text="second"),
+            event(4, "replied", turn=2, usd=0.25, total_usd=0.75, input_tokens=20, output_tokens=5),
+            event(4, "thought", turn=2, text="first thought"),
+            event(4, "call", turn=2, name="python", text="print(1)"),
+            event(5, "output", turn=2, text="1"),
+            event(5, "flag_seen", turn=2),
+            event(6, "answer", turn=3, text="missing request"),
+            event(6, "failed", turn=3, status=502, text="orphan"),
+            harness_ended(7, 0),
+        ]
+    )
+    first, second = story.turns
+    assert (first.number, first.thought, first.calls[0].text, first.outputs) == (
+        1,
+        "first thought",
+        "print(1)",
+        ["1"],
+    )
+    assert (second.number, second.answer, second.failure, second.usd) == (2, "second", "", 0.5)
+    assert first.ended is not None
+    assert first.replied is not None
+    assert first.ended >= first.replied
+    assert story.answer_turn == 1
+    facts = digest(story)
+    assert (facts.spent, facts.input_tokens, facts.output_tokens) == (0.75, 30, 5)
+
+
+def test_late_failure_belongs_to_the_earlier_request():
+    story = tell([asked(1), asked(2, 2), replied(3, 2), event(4, "failed", turn=1, status=502, text="late")])
+    first, second = story.turns
+    assert (first.failure, second.failure) == ("502: late", "")
+
+
+def test_missing_request_keeps_known_spending_without_charging_another_turn():
+    story = tell([asked(1, 2), replied(2, 1)])
+    assert story.turns[0].usd == 0
+    assert digest(story).spent == 0.5
+
+
 def test_the_page_gets_the_start_of_a_long_output_and_its_size():
     long = "line\n" * SHOWN_CHARS
     assert dict(clip(long)) == {"text": long[:SHOWN_CHARS], "lines": SHOWN_CHARS + 1, "chars": len(long)}
@@ -130,7 +175,7 @@ def test_the_page_gets_the_start_of_a_long_output_and_its_size():
 def test_a_flag_in_a_question_came_from_the_turn_before():
     assert tell(EVENTS).answer_turn == 1
     seen_in_reply = [item for item in EVENTS if item.kind != "flag_seen"]
-    seen_in_reply.insert(-1, event(6, "flag_seen"))
+    seen_in_reply.insert(-1, event(6, "flag_seen", turn=2))
     assert tell(seen_in_reply).answer_turn == 2
 
 
@@ -139,8 +184,8 @@ def ended(exit_code: int | None, *events: TimelineEvent, timed_out: bool = False
 
 
 def test_a_run_names_its_ending():
-    reply = event(2, "answer", text="done")
-    call = event(2, "call", name="python", text="print(1)")
+    reply = event(2, "answer", turn=1, text="done")
+    call = event(2, "call", turn=1, name="python", text="print(1)")
     spent = event(3, "refused", status=429, code="insufficient_quota", text="the budget is spent")
     other_429 = event(3, "refused", status=429, code="bench_proxy", text="slow down")
     failed = event(2, "failed", turn=1, status=503, text="{}")
@@ -174,7 +219,7 @@ def test_turns_that_print_nothing_new():
     outputs = ["a", "b", "a\n", "b", "", "", "c", "a"]
     events = [asked(0)]
     for second, text in enumerate(outputs, start=1):
-        events += [event(second, "output", text=text), asked(second)]
+        events += [event(second, "output", turn=second, text=text), asked(second, second + 1)]
     story = tell(events)
     assert [turn.repeats for turn in story.turns] == [None, None, 1, 2, None, None, None, 1, None]
     facts = digest(story)

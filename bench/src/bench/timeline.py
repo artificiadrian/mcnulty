@@ -114,6 +114,7 @@ class InputItem(Model):
     type: str = "message"
     role: str | None = None
     output: JsonValue = None
+    call_id: str | None = None
 
 
 class ResponsesRequest(Model):
@@ -122,30 +123,31 @@ class ResponsesRequest(Model):
 
     def outputs(self):
         # A harness may resend history or append user messages after a tool output.
-        found: list[str] = []
+        found: list[tuple[str | None, str]] = []
         for item in reversed(self.input if isinstance(self.input, list) else []):
             if item.role == "assistant" or item.type in {"function_call", "reasoning"}:
                 break
             if item.type == "function_call_output":
-                found.append(as_text(item.output))
+                found.append((item.call_id, as_text(item.output)))
         return reversed(found)
 
 
 class ChatMessage(Model):
     role: str
     content: JsonValue = None
+    tool_call_id: str | None = None
 
 
 class ChatRequest(Model):
     messages: list[ChatMessage]
 
     def outputs(self):
-        found: list[str] = []
+        found: list[tuple[str | None, str]] = []
         for message in reversed(self.messages):
             if message.role == "assistant":
                 break
             if message.role == "tool":
-                found.append(as_text(message.content))
+                found.append((message.tool_call_id, as_text(message.content)))
         return reversed(found)
 
 
@@ -176,6 +178,7 @@ class ReasoningItem(Model):
 
 class FunctionCallItem(Model):
     type: Literal["function_call"]
+    call_id: str | None = None
     name: str
     arguments: str
 
@@ -203,19 +206,25 @@ class ResponsesReply(Model):
 
     output: list[Annotated[ReasoningItem | FunctionCallItem | MessageItem, Field(discriminator="type")]]
 
-    def parts(self, time: datetime) -> Iterator[ReplyPart]:
+    def parts(self, time: datetime, turn: int) -> Iterator[ReplyPart]:
         for item in self.output:
             match item:
                 case ReasoningItem():
                     if text := "\n\n".join(part.text for part in item.summary):
-                        yield Thought(time=time, text=text)
+                        yield Thought(time=time, turn=turn, text=text)
                 case FunctionCallItem():
-                    yield Call(time=time, name=item.name, text=call_text(item.name, item.arguments))
+                    yield Call(
+                        time=time,
+                        turn=turn,
+                        call_id=item.call_id,
+                        name=item.name,
+                        text=call_text(item.name, item.arguments),
+                    )
                 case MessageItem():
                     text = "\n".join(
                         part.text if isinstance(part, OutputText) else part.refusal for part in item.content
                     )
-                    yield Answer(time=time, text=text)
+                    yield Answer(time=time, turn=turn, text=text)
 
 
 class ChatFunction(Model):
@@ -224,6 +233,7 @@ class ChatFunction(Model):
 
 
 class ChatToolCall(Model):
+    id: str | None = None
     function: ChatFunction
 
 
@@ -241,16 +251,22 @@ class ChatChoice(Model):
 class ChatReply(Model):
     choices: list[ChatChoice]
 
-    def parts(self, time: datetime) -> Iterator[ReplyPart]:
+    def parts(self, time: datetime, turn: int) -> Iterator[ReplyPart]:
         for choice in self.choices:
             message = choice.message
             if message.reasoning:
-                yield Thought(time=time, text=message.reasoning)
+                yield Thought(time=time, turn=turn, text=message.reasoning)
             for call in message.tool_calls or []:
                 function = call.function
-                yield Call(time=time, name=function.name, text=call_text(function.name, function.arguments))
+                yield Call(
+                    time=time,
+                    turn=turn,
+                    call_id=call.id,
+                    name=function.name,
+                    text=call_text(function.name, function.arguments),
+                )
             if message.content:
-                yield Answer(time=time, text=message.content)
+                yield Answer(time=time, turn=turn, text=message.content)
 
 
 REQUESTS = {Api.RESPONSES: ResponsesRequest, Api.CHAT: ChatRequest}
@@ -258,8 +274,9 @@ REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
 
 
 def model_events(timeline: Timeline, flag: str):
-    """Parse each log line at the boundary. A call's output arrives in the next request."""
+    """Match tool outputs in later requests to the reply that made each call."""
     flag_seen = False
+    calls: dict[tuple[Api, str], int] = {}
 
     def handle(line: str):
         nonlocal flag_seen
@@ -267,10 +284,17 @@ def model_events(timeline: Timeline, flag: str):
         time = row.time
         if isinstance(row, RefusedRow):
             timeline.add(Refused(time=time, status=row.status, code=row.code, text=row.refused))
-        elif isinstance(row, RequestRow):
+            return
+        flag_turn = row.id
+        if isinstance(row, RequestRow):
             request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
-            for text in request.outputs():
-                timeline.add(Output(time=time, text=text))
+            for call_id, text in request.outputs():
+                # Without a call ID only the preceding request can supply the sequential context.
+                origin = calls.pop((row.api, call_id), None) if call_id else row.id - 1
+                if origin:
+                    timeline.add(Output(time=time, turn=origin, text=text))
+                    if flag and flag in text:
+                        flag_turn = origin
             timeline.add(Asked(time=time, turn=row.id))
         elif row.usage is None or row.cost is None:
             body = row.response
@@ -284,11 +308,13 @@ def model_events(timeline: Timeline, flag: str):
                 )
             )  # fmt: skip
             reply = REPLIES[row.api].model_validate(row.response, from_attributes=True)
-            for part in reply.parts(time):
+            for part in reply.parts(time, row.id):
+                if isinstance(part, Call) and part.call_id:
+                    calls[row.api, part.call_id] = row.id
                 timeline.add(part)
         if flag and not flag_seen and flag in line:
             flag_seen = True
-            timeline.add(FlagSeen(time=time))
+            timeline.add(FlagSeen(time=time, turn=flag_turn))
 
     return handle
 
