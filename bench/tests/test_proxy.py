@@ -1,4 +1,5 @@
 import json
+import socket
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout
@@ -6,7 +7,8 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import TextIOWrapper
 from pathlib import Path
-from threading import Thread
+from threading import Barrier, Event, Thread
+from typing import override
 
 import pytest
 from catalog import ProviderName
@@ -69,10 +71,14 @@ def serve(handler_class: type[BaseHTTPRequestHandler]) -> Iterator[int]:
 
 
 @contextmanager
-def proxy(cents: int, providers: tuple[ProviderName, ...] = tuple(ProviderName)) -> Iterator[int]:
+def proxy(
+    cents: int,
+    providers: tuple[ProviderName, ...] = tuple(ProviderName),
+    upstream_handler: type[BaseHTTPRequestHandler] = FakeUpstream,
+) -> Iterator[int]:
     """A proxy with a key for each of `providers`, all served by one fake upstream."""
     seen.clear()
-    with serve(FakeUpstream) as upstream:
+    with serve(upstream_handler) as upstream:
         budget = Budget(cents * 10_000_000)
         # Keep each provider's base path, as the real base URLs have.
         base = {ProviderName.OPENAI: "/v1", ProviderName.GROQ: "/openai/v1"}
@@ -300,6 +306,63 @@ def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
     assert sorted(row.id for row in replies) == list(range(1, 61))
     assert [row.spent for row in replies] == [i * RESPONSE_COST for i in range(1, 61)]
     assert spending(log) == 60 * RESPONSE_COST / 1e9
+
+
+def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixture[str]):
+    arrived, release = Event(), Event()
+    burst = Barrier(16, timeout=5)
+
+    class Delayed(FakeUpstream):
+        @override
+        def do_POST(self):
+            if not arrived.is_set():
+                arrived.set()
+                release.wait(5)
+            super().do_POST()
+
+    def send(port: int):
+        burst.wait()
+        return post(port)
+
+    with proxy(cents=1, upstream_handler=Delayed) as port, ThreadPoolExecutor(max_workers=17) as clients:
+        first = clients.submit(post, port)
+        try:
+            assert arrived.wait(5)
+            others = [clients.submit(send, port) for _ in range(burst.parties)]
+            assert [request.result() for request in others] == [(200, RESPONSE)] * burst.parties
+        finally:
+            release.set()
+        assert first.result() == (200, RESPONSE)
+    log = capsys.readouterr().out
+    rows = [ROW.validate_json(line) for line in log.splitlines()]
+    ids = list(range(1, burst.parties + 2))
+    assert [row.id for row in rows if isinstance(row, RequestRow)] == ids
+    replies = [row.id for row in rows if isinstance(row, ResponseRow)]
+    assert replies[-1] == 1
+    assert sorted(replies) == ids
+    assert spending(log) == len(ids) * RESPONSE_COST / 1e9
+
+
+@pytest.mark.parametrize("length", ["invalid", "123"])
+def test_invalid_or_short_request_is_refused(length: str, capsys: pytest.CaptureFixture[str]):
+    with proxy(cents=1) as port:
+        connection = HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            headers = {"Authorization": "Bearer run-token", "Content-Length": length}
+            connection.request("POST", "/openai/v1/responses", b'{"model":"gpt-6-luna"}', headers)
+            if length.isdecimal():
+                assert connection.sock is not None
+                connection.sock.shutdown(socket.SHUT_WR)
+            with connection.getresponse() as response:
+                assert response.status == 400
+                assert response.getheader("x-should-retry") == "false"
+                response.read()
+        finally:
+            connection.close()
+    assert seen == []
+    row = ROW.validate_json(capsys.readouterr().out)
+    assert isinstance(row, RefusedRow)
+    assert row.status == 400
 
 
 def test_upstreams_take_api_base_urls():

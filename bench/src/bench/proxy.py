@@ -253,11 +253,18 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             if target is None:
                 self.refuse(404, f"only {', '.join(ROUTES)}")
                 return
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= MAX_BODY_BYTES:
-                self.refuse(400, "missing or oversized body")
+            length = self.headers.get("Content-Length", "").strip().lstrip("0")
+            if not length.isascii() or not length.isdecimal() or len(length) > len(str(MAX_BODY_BYTES)):
+                self.refuse(400, "invalid or missing Content-Length")
+                return
+            size = int(length)
+            if size > MAX_BODY_BYTES:
+                self.refuse(400, "oversized body")
                 return
             body = self.rfile.read(size)
+            if len(body) != size:
+                self.refuse(400, "incomplete request body")
+                return
             try:
                 request = RequestBody.model_validate_json(body)
             except ValidationError:
