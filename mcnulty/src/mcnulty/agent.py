@@ -54,7 +54,7 @@ You have {limits.description}. Each call stops after the timeout you give it, an
 Each call's full output is saved in calls/ in the working folder. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.
-Your final answer states what you confirmed and the evidence for it, what you ruled out and why, and anything uncertain. Never invent results.
+Your work is judged by the evidence in your final answer: for each claim, show what you ran and what it returned, and the more and stronger the evidence, the better. Also state what you ruled out and why, and anything uncertain. Never invent results.
 Each turn, either call run_python or give your final answer, which ends the run.
 """  # noqa: E501
 
