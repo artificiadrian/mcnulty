@@ -146,6 +146,10 @@ def recorder_name(task: Task):
 def build_images():
     """Bench's own images: the traffic recorder and the model proxy."""
     docker("build", "-q", "-t", RECORDER_IMAGE, str(RECORDER_FOLDER))
+    build_proxy()
+
+
+def build_proxy():
     docker("build", "-q", "-t", PROXY_IMAGE, "-f", str(ROOT / "bench/proxy.Dockerfile"), str(ROOT))
 
 
