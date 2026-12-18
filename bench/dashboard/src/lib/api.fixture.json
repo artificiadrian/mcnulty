@@ -311,23 +311,6 @@
   "turnDetail": [
     {
       "answer": "",
-      "calls": [
-        {
-          "code": {
-            "chars": 8,
-            "lines": 1,
-            "text": "print(1)"
-          },
-          "name": "python"
-        }
-      ],
-      "outputs": [
-        {
-          "chars": 8,
-          "lines": 1,
-          "text": "the flag"
-        }
-      ],
       "requests": [
         {
           "ms": 1.0,
@@ -355,12 +338,27 @@
           "time": "2026-12-18T07:00:04.000+00:00",
           "type": "text/plain"
         }
+      ],
+      "steps": [
+        {
+          "call": {
+            "code": {
+              "chars": 8,
+              "lines": 1,
+              "text": "print(1)"
+            },
+            "name": "python"
+          },
+          "output": {
+            "chars": 8,
+            "lines": 1,
+            "text": "the flag"
+          }
+        }
       ]
     },
     {
       "answer": "done",
-      "calls": [],
-      "outputs": [],
       "requests": [
         {
           "ms": null,
@@ -370,7 +368,8 @@
           "time": "2026-12-18T07:00:05.500+00:00",
           "type": ""
         }
-      ]
+      ],
+      "steps": []
     }
   ]
 }

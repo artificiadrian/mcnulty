@@ -121,6 +121,7 @@ class Call(TurnEvent):
 
 class Output(TurnEvent):
     kind: Literal[Kind.OUTPUT] = Kind.OUTPUT
+    call_id: str | None = None
     text: str
 
 

@@ -276,7 +276,8 @@ REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
 def model_events(timeline: Timeline, flag: str):
     """Match tool outputs in later requests to the reply that made each call."""
     flag_seen = False
-    calls: dict[tuple[Api, str], int] = {}
+    calls: dict[tuple[Api, str], int | None] = {}
+    unnamed: dict[Api, int | None] = {}
 
     def handle(line: str):
         nonlocal flag_seen
@@ -288,14 +289,20 @@ def model_events(timeline: Timeline, flag: str):
         flag_turn = row.id
         if isinstance(row, RequestRow):
             request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
-            for call_id, text in request.outputs():
-                # Without a call ID only the preceding request can supply the sequential context.
-                origin = calls.pop((row.api, call_id), None) if call_id else row.id - 1
-                if origin:
-                    timeline.add(Output(time=time, turn=origin, text=text))
-                    if flag and flag in text:
-                        flag_turn = origin
             timeline.add(Asked(time=time, turn=row.id))
+            for call_id, text in request.outputs():
+                if call_id:
+                    key = (row.api, call_id)
+                    origin = calls.get(key, row.id)
+                    if origin is None:
+                        continue  # The harness replayed a result we already recorded.
+                    calls[key] = None
+                else:
+                    # Keep ambiguous results with the request carrying them, separate from any call.
+                    origin = unnamed.pop(row.api, None) or row.id
+                timeline.add(Output(time=time, turn=origin, call_id=call_id, text=text))
+                if flag and flag in text:
+                    flag_turn = origin
         elif row.usage is None or row.cost is None:
             body = row.response
             text = body if isinstance(body, str) else body.model_dump_json(exclude_unset=True)
@@ -309,8 +316,11 @@ def model_events(timeline: Timeline, flag: str):
             )  # fmt: skip
             reply = REPLIES[row.api].model_validate(row.response, from_attributes=True)
             for part in reply.parts(time, row.id):
-                if isinstance(part, Call) and part.call_id:
-                    calls[row.api, part.call_id] = row.id
+                if isinstance(part, Call):
+                    if part.call_id:
+                        calls[row.api, part.call_id] = row.id
+                    else:
+                        unnamed[row.api] = None if row.api in unnamed else row.id
                 timeline.add(part)
         if flag and not flag_seen and flag in line:
             flag_seen = True

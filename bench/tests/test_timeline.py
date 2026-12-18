@@ -9,6 +9,7 @@ from catalog import Api, ProviderName, Tokens
 from pydantic import JsonValue
 
 from bench.proxy import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseBody, ResponseRow, Row
+from bench.report import read_story, show_turn
 from bench.timeline import (
     BODY_CHARACTERS,
     Timeline,
@@ -87,15 +88,15 @@ def test_model_log(timeline: Timeline):
     )
     events = read(timeline)
     assert [event["kind"] for event in events] == [
-        "asked", "replied", "thought", "call", "output", "asked", "flag_seen", "replied", "thought", "answer",
+        "asked", "replied", "thought", "call", "asked", "output", "flag_seen", "replied", "thought", "answer",
         "refused",
     ]  # fmt: skip
     assert events[0]["time"] == TIME
     assert events[1]["usd"] == 0.001
     assert events[3]["text"] == "print(42)"
-    assert events[4]["text"] == FLAG
+    assert events[5]["text"] == FLAG
     assert events[8]["text"] == "Done."
-    assert [event["turn"] for event in events[:-1]] == [1, 1, 1, 1, 1, 2, 1, 2, 2, 2]
+    assert [event["turn"] for event in events[:-1]] == [1, 1, 1, 1, 2, 1, 1, 2, 2, 2]
 
 
 @pytest.mark.parametrize("api", [Api.CHAT, Api.RESPONSES])
@@ -124,8 +125,75 @@ def test_late_tool_output_uses_call_id(timeline: Timeline, api: Api):
             handle,
             asked(3, {"input": [{"type": "function_call_output", "call_id": "tool_1", "output": FLAG}]}),
         )
-    output, request, seen = read(timeline)[-3:]
+    request, output, seen = read(timeline)[-3:]
     assert (output["turn"], request["turn"], seen["turn"]) == (1, 3, 1)
+
+
+@pytest.mark.parametrize("api", [Api.CHAT, Api.RESPONSES])
+def test_parallel_calls_match_outputs_by_id(timeline: Timeline, api: Api):
+    handle = model_events(timeline, "")
+    ids = ("a", "b", "c")
+    feed(handle, asked(1, {"messages": []}, api))
+    if api is Api.CHAT:
+        calls: list[JsonValue] = [{"id": key, "function": {"name": key, "arguments": "{}"}} for key in ids]
+        feed(handle, replied(1, {"choices": [{"message": {"tool_calls": calls}}]}, api))
+        request: JsonObject = {
+            "messages": [
+                {"role": "tool", "tool_call_id": "b", "content": "second"},
+                {"role": "tool", "tool_call_id": "a", "content": ""},
+            ]
+        }
+    else:
+        output: list[JsonObject] = [
+            {"type": "function_call", "name": key, "arguments": "{}", "call_id": key} for key in ids
+        ]
+        feed(handle, responses_reply(1, *output))
+        request = {
+            "input": [
+                {"type": "function_call_output", "call_id": "b", "output": "second"},
+                {"type": "function_call_output", "call_id": "a", "output": ""},
+            ]
+        }
+    feed(handle, asked(2, request, api), asked(3, request, api))
+    first, second, third = read_story(timeline.path.parent).turns
+    steps = show_turn(first).steps
+    assert [(s.call.name if s.call else None, s.output.text if s.output else None) for s in steps] == [
+        ("a", ""),
+        ("b", "second"),
+        ("c", None),
+    ]
+    assert not show_turn(second).steps
+    assert not show_turn(third).steps
+
+
+def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timeline: Timeline):
+    handle = model_events(timeline, "")
+    feed(
+        handle,
+        asked(1, {}),
+        responses_reply(1, {"type": "function_call", "name": "a", "call_id": "a", "arguments": "{}"}),
+        asked(2, {"input": [{"type": "function_call_output", "call_id": "other", "output": "orphan"}]}),
+    )
+    first, second = read_story(timeline.path.parent).turns
+    assert first.steps[0].output is None
+    [step] = second.steps
+    assert (step.call, step.output) == (None, "orphan")
+
+
+def test_idless_calls_from_overlapping_turns_are_ambiguous(timeline: Timeline):
+    call: JsonObject = {"type": "function_call", "name": "a", "arguments": "{}"}
+    feed(
+        model_events(timeline, ""),
+        asked(1, {}),
+        asked(2, {}),
+        responses_reply(2, call),
+        responses_reply(1, call),
+        asked(3, {"input": [{"type": "function_call_output", "output": "ambiguous"}]}),
+    )
+    first, second, third = read_story(timeline.path.parent).turns
+    assert (first.steps[0].output, second.steps[0].output) == (None, None)
+    [step] = third.steps
+    assert (step.call, step.output) == (None, "ambiguous")
 
 
 def test_chat_model_log(timeline: Timeline):
@@ -150,7 +218,7 @@ def test_chat_model_log(timeline: Timeline):
     events = read(timeline)
     assert [(event["kind"], event.get("text")) for event in events] == [
         ("asked", None), ("replied", None), ("thought", "Try one."), ("call", "1"),
-        ("output", "1"), ("asked", None), ("replied", None), ("answer", "1"),
+        ("asked", None), ("output", "1"), ("replied", None), ("answer", "1"),
     ]  # fmt: skip
     assert (events[1]["input_tokens"], events[1]["output_tokens"]) == (100, 10)
 

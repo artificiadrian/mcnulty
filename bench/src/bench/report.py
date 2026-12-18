@@ -78,11 +78,23 @@ class TurnFacts(BaseModel):
     """The first turn with the same output. None for new or empty output."""
 
 
+class Step(BaseModel):
+    call: events.Call | None = None
+    output: str | None = None
+
+
 class Turn(TurnFacts):
     answer: str = ""
-    calls: list[events.Call] = []
-    outputs: list[str] = []
+    steps: list[Step] = []
     requests: list[events.Request] = []
+
+    def add_output(self, event: events.Output):
+        matching = [step for step in self.steps if step.call and step.call.call_id == event.call_id]
+        if len(matching) == 1 and matching[0].output is None:
+            matching[0].output = event.text
+        else:
+            # Keep ambiguous outputs separate. Their arrival order does not identify a call.
+            self.steps.append(Step(output=event.text))
 
 
 class Incident(State):
@@ -172,10 +184,10 @@ def tell(timeline: Iterable[TimelineEvent]):
                 story.budget_spent |= event.code == "insufficient_quota"
             case events.Call():
                 if turn:
-                    turn.calls.append(event)
+                    turn.steps.append(Step(call=event))
             case events.Output():
                 if turn:
-                    turn.outputs.append(event.text)
+                    turn.add_output(event)
             case events.Request():
                 (turn.requests if turn else early).append(event)
             case State():
@@ -190,7 +202,7 @@ def tell(timeline: Iterable[TimelineEvent]):
 def mark_repeats(turns: list[Turn]):
     first: dict[tuple[str, ...], int] = {}
     for turn in turns:
-        output = tuple(text.strip() for text in turn.outputs)
+        output = tuple(step.output.strip() for step in turn.steps if step.output is not None)
         if any(output) and (number := first.setdefault(output, turn.number)) != turn.number:
             turn.repeats = number
 
@@ -223,7 +235,9 @@ def ending(story: Story):
         return Ending.MODEL
     if story.exit_code:
         return Ending.HARNESS
-    return Ending.REPLY if last and last.answer and not last.calls else Ending.STOPPED
+    if last and last.answer and not any(step.call for step in last.steps):
+        return Ending.REPLY
+    return Ending.STOPPED
 
 
 # Few, because a story holds all of a run's text.
@@ -374,9 +388,9 @@ class TurnRow(Model):
 def describe_turn(turn: Turn):
     return TurnRow(
         facts=turn,
-        first_line=next((call.text.strip().split("\n")[0] for call in turn.calls), ""),
+        first_line=next((step.call.text.strip().split("\n")[0] for step in turn.steps if step.call), ""),
         answered=bool(turn.answer),
-        output_count=len(turn.outputs),
+        output_count=sum(step.output is not None for step in turn.steps),
         requests=[
             RequestMark(time=request.time, status=request.status, ms=request.ms) for request in turn.requests
         ],
@@ -431,12 +445,16 @@ class Comparison(Model):
     usage: Usage | None
 
 
+def graded_cost(run: Result | RunRow):
+    return run.usd if run.status in (Status.PASS, Status.FAIL) else None
+
+
 def task_usage(runs: Iterable[RunRow]):
     """Average known charges and turns over graded attempts with a timeline."""
     grouped: defaultdict[str, list[Average]] = defaultdict(list)
     for run in runs:
-        if run.facts.started and run.usd is not None and run.status in (Status.PASS, Status.FAIL):
-            grouped[run.task].append(Average(usd=run.usd, turns=run.facts.turns))
+        if run.facts.started and (usd := graded_cost(run)) is not None:
+            grouped[run.task].append(Average(usd=usd, turns=run.facts.turns))
     return {task: average(group) for task, group in grouped.items()}
 
 
@@ -552,11 +570,7 @@ class Library:
         comparison = None
         if before:
             baseline, results = before
-            paired = (
-                row
-                for row in results
-                if row.task in usage and row.usd is not None and row.status in (Status.PASS, Status.FAIL)
-            )
+            paired = (row for row in results if row.task in usage and graded_cost(row) is not None)
             old = self.rows(baseline, paired, live=False)
             comparison = compare(scored.differences, task_usage(old), usage)
         return BatchDetail(
@@ -640,10 +654,14 @@ class ClippedCall(Model):
     code: Clipped
 
 
+class ClippedStep(Model):
+    call: ClippedCall | None
+    output: Clipped | None
+
+
 class TurnDetail(Model):
     answer: str
-    calls: list[ClippedCall]
-    outputs: list[Clipped]
+    steps: list[ClippedStep]
     requests: list[events.Request]
 
     @field_serializer("requests")
@@ -655,7 +673,12 @@ class TurnDetail(Model):
 def show_turn(turn: Turn):
     return TurnDetail(
         answer=turn.answer,
-        calls=[ClippedCall(name=call.name, code=clip(call.text)) for call in turn.calls],
-        outputs=[clip(output) for output in turn.outputs],
+        steps=[
+            ClippedStep(
+                call=ClippedCall(name=step.call.name, code=clip(step.call.text)) if step.call else None,
+                output=clip(step.output) if step.output is not None else None,
+            )
+            for step in turn.steps
+        ],
         requests=turn.requests,
     )

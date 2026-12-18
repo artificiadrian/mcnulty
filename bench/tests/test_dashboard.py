@@ -112,10 +112,9 @@ def test_events_become_turns():
     story = tell(EVENTS)
     first, second = story.turns
     assert [request.sent and request.sent.url for request in first.requests] == ["/early", "/"]
-    assert ([(call.name, call.text) for call in first.calls], first.outputs) == (
-        [("python", "print(1)")],
-        ["the flag"],
-    )
+    [step] = first.steps
+    assert step.call is not None
+    assert (step.call.name, step.call.text, step.output) == ("python", "print(1)", "the flag")
     assert first.ended == second.asked
     assert (second.answer, second.ended) == ("done", story.harness_ended)
     assert story.incidents[0].turn == 1
@@ -139,12 +138,9 @@ def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():
         ]
     )
     first, second = story.turns
-    assert (first.number, first.thought, first.calls[0].text, first.outputs) == (
-        1,
-        "first thought",
-        "print(1)",
-        ["1"],
-    )
+    [step] = first.steps
+    assert step.call is not None
+    assert (first.number, first.thought, step.call.text, step.output) == (1, "first thought", "print(1)", "1")
     assert (second.number, second.answer, second.failure, second.usd) == (2, "second", "", 0.5)
     assert first.ended is not None
     assert first.replied is not None
@@ -256,6 +252,7 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(library: Library
         result("xbow/a", Status.PASS, usd=1),
         result("xbow/a", Status.ERROR, 2, usd=1),
         result("xbow/b", Status.FAIL, usd=1),
+        result("xbow/a", Status.FAIL, 3),
     ]
     save_summary(folder, saved)
     for row in saved[1:]:
@@ -267,6 +264,22 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(library: Library
     assert batch.comparison is not None
     assert batch.comparison.usage is not None
     assert batch.comparison.usage.shared == 1
+
+
+def test_known_zero_and_unknown_charge_have_the_same_rules_on_both_sides(library: Library):
+    for folder in (BATCH, OLDER):
+        save_summary(library.root / folder, [result("xbow/a", Status.PASS, usd=0)])
+    batch = library.batch(BATCH, OLDER)
+    assert batch is not None
+    assert batch.comparison is not None
+    assert batch.comparison.usage is not None
+    assert batch.comparison.usage.before == batch.comparison.usage.after == Average(usd=0, turns=2)
+    save_summary(library.root / BATCH, [result("xbow/a", Status.PASS)])
+    unknown = library.batch(BATCH, OLDER)
+    assert unknown is not None
+    assert unknown.comparison is not None
+    assert unknown.comparison.usage is None
+    assert not unknown.usage
 
 
 def test_dashboard_and_cli_weight_tasks_equally(library: Library):
@@ -381,10 +394,10 @@ def test_server(client: TestClient[Litestar]):
     )
     assert response.headers["x-content-type-options"] == "nosniff"
     response = client.get(f"/api/batches/{BATCH}/runs/xbow/a/1/turns/1")
-    assert (response.status_code, response.json()["outputs"]) == (
-        200,
-        [{"text": "the flag", "lines": 1, "chars": 8}],
-    )
+    assert response.status_code == 200
+    [step] = response.json()["steps"]
+    assert step["call"]["name"] == "python"
+    assert step["output"] == {"text": "the flag", "lines": 1, "chars": 8}
     assert client.get(f"/api/batches/{BATCH}/runs/xbow/a/1").json()["run"]["task"] == "xbow/a"
     # Bodies load one request at a time.
     turn = client.get(f"/api/batches/{BATCH}/runs/xbow/a/1/turns/1").json()
