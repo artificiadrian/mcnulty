@@ -161,6 +161,19 @@ def test_binary_bodies_are_left_out():
     assert body_text({}) == ""
 
 
+def test_text_keeps_a_stray_binary_byte():
+    text = b"x" * 40 + b"\0" + b"y" * 9
+    assert body_text({"http_file_data": [text.hex()]}) == "x" * 40 + "[binary]" + "y" * 9
+
+
+def test_an_upload_keeps_its_text_parts_beside_a_binary_file():
+    upload = b'--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nPK\x03\x04\0\0\xff\xfe\r\n--b--\r\n'
+    layers = {"http_file_data": [upload.hex()], "http_content_type": ["multipart/form-data; boundary=b"]}
+    assert (
+        body_text(layers) == '--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nPK[binary]\r\n--b--\r\n'
+    )
+
+
 def test_a_long_body_keeps_its_start_and_its_size():
     layers = {"http_file_data": [":".join(f"{byte:02x}" for byte in b"a" * (BODY_CHARACTERS + 10))]}
     assert (len(body_text(layers)), body_size(layers)) == (BODY_CHARACTERS, BODY_CHARACTERS + 10)

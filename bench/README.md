@@ -75,7 +75,7 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 | `web` | each HTTP request with its status, duration and the start of both bodies | a recorder container that shares only the harness's network |
 | `target` | a service stopped, started, ran out of memory or changed health | Docker's events |
 
-The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
+The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
 
 ## Dashboard
 

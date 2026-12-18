@@ -6,6 +6,7 @@ packets and Docker's own events. None of them asks the harness, so code in it ca
 
 import json
 import logging
+import re
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -38,6 +39,11 @@ from bench.suite import Model
 logger = logging.getLogger(__name__)
 
 BODY_CHARACTERS = 2000
+# Control characters other than whitespace, and bytes that are not UTF-8, which decode to U+FFFD.
+BINARY = re.compile("[^\t\n\r\x20-\x7e\x80-\ufffc\U00010000-\U0010ffff]+")
+# A body below this share of text characters is binary and left out, unless it is a multipart upload,
+# whose text parts are worth showing beside its files.
+TEXT_SHARE = 0.9
 # A scan can send far more requests than anyone reads, and bodies would make up most of the file.
 BODIES = 2000
 TRAFFIC_FIELDS = (
@@ -318,13 +324,16 @@ def body_size(layers: dict[str, list[str]]):
 
 
 def body_text(layers: dict[str, list[str]]):
-    """The start of a text body."""
+    """The start of a body, with each run of binary bytes shown as [binary]. Empty for a binary body."""
     raw = body_hex(layers)
     try:
         text = bytes.fromhex(raw[: 8 * BODY_CHARACTERS]).decode(errors="replace")
     except ValueError:
         return ""
-    return "" if "\0" in text else text[:BODY_CHARACTERS]
+    multipart = layers.get("http_content_type", [""])[0].startswith("multipart/")
+    if not multipart and len(BINARY.sub("", text)) < TEXT_SHARE * len(text):
+        return ""
+    return BINARY.sub("[binary]", text)[:BODY_CHARACTERS]
 
 
 class Packet(Model):
