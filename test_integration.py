@@ -17,7 +17,7 @@ from typing import ClassVar
 import pytest
 
 from bench import cli
-from bench.proxy import ROW, RequestRow, ResponseBody, ResponseRow
+from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
 
 KEY = "upstream-key"
 USAGE = {

@@ -8,7 +8,7 @@ from statistics import mean, stdev
 from pydantic import Field, TypeAdapter
 
 from bench.locks import BusyError, batch_lock, exclusive
-from bench.proxy import ROW, RequestRow, ResponseRow
+from bench.proxy.records import ROW, RequestRow, ResponseRow
 from bench.suite import Answer, Model, Status, Task
 
 CANCELLED_EXIT = 130

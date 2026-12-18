@@ -147,6 +147,7 @@ def test_offline_lifecycle(
         *(["stop"] if timeout else []),
         "logs",
         "cp",
+        "stop",
         "logs",
     ]
     assert commands == ["build", "build", *cleanup, *proxy, *harness, *cleanup]

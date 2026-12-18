@@ -17,10 +17,10 @@ from time import monotonic, sleep
 
 from catalog import PROVIDERS
 
-from bench import proxy
 from bench.docker import DockerError, DockerTimeout, child_environment, docker
 from bench.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.locks import BusyError, exclusive
+from bench.proxy import config as proxy
 from bench.results import CANCELLED_EXIT, Result, incomplete, spending, write_json
 from bench.suite import (
     Answer,
@@ -500,6 +500,9 @@ def run_task(
                         fetch_log(name, live, include_stderr=True).replace(live)
                     with failures.collect("copy harness output"):
                         docker("cp", f"{name}:/out/.", str(run_dir / "out"))
+                    with failures.collect("drain proxy"):
+                        grace = proxy.DRAIN_SECONDS + 2
+                        docker("stop", "--timeout", str(grace), proxy_name(task), timeout=grace + 5)
                     with failures.collect("save proxy log"):
                         usd = save_proxy_log(task, run_dir)
                     if not failures.cancelled and not failures.details:

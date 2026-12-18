@@ -18,8 +18,8 @@ from urllib.parse import urlsplit
 import pytest
 
 import catalog
-from bench import proxy
-from bench.proxy import ROW, RefusedRow, ResponseRow
+from bench.proxy import config, server
+from bench.proxy.records import ROW, RefusedRow, ResponseRow
 
 KEY = "upstream-key"
 TOKEN = "run-token"
@@ -115,15 +115,15 @@ def proxied(cents: int) -> Iterator[int]:
             environment[provider.url_variable] = (
                 f"http://127.0.0.1:{upstream_port}{base_path}"
             )
-        upstreams = proxy.upstreams(environment)
+        upstreams = config.upstreams(environment)
         with serve(
-            proxy.handler(upstreams, TOKEN, proxy.Budget(cents * 10_000_000))
+            server.handler(upstreams, TOKEN, server.Budget(cents * 10_000_000))
         ) as port:
             yield port
 
 
 def mcnulty(port: int, model_ids: list[str]) -> dict[str, object]:
-    variables = proxy.harness_variables(f"http://127.0.0.1:{port}", TOKEN)
+    variables = config.harness_variables(f"http://127.0.0.1:{port}", TOKEN)
     names = {
         name
         for provider in catalog.PROVIDERS.values()

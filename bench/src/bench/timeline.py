@@ -34,7 +34,7 @@ from bench.events import (
     Thought,
     TimelineEvent,
 )
-from bench.proxy import ROW, RefusedRow, RequestRow
+from bench.proxy.records import ROW, RefusedRow, RequestRow
 from bench.suite import Model
 
 logger = logging.getLogger(__name__)

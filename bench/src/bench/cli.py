@@ -16,8 +16,9 @@ from types import FrameType
 
 from catalog import PROVIDERS
 
-from bench import dashboard, proxy
+from bench import dashboard
 from bench.locks import BusyError, batch_lock, exclusive
+from bench.proxy.config import upstreams
 from bench.registry import CHECKOUT_SUITES, SUITES
 from bench.results import (
     CANCELLED_EXIT,
@@ -122,7 +123,7 @@ def start_by_hand(task: Task):
 def check_upstreams(parser: argparse.ArgumentParser):
     """Stops before any container starts when no provider key is set or a base URL is wrong."""
     try:
-        found = proxy.upstreams(os.environ)
+        found = upstreams(os.environ)
     except ValueError as error:
         parser.error(str(error))
     if not found:

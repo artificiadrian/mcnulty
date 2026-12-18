@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter, field_serializer
 
-from bench.proxy import RefusalCode
+from bench.proxy.records import RefusalCode
 from bench.suite import Model, Status
 
 

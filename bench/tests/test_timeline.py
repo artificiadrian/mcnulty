@@ -8,7 +8,7 @@ import pytest
 from catalog import Api, ProviderName, Tokens
 from pydantic import JsonValue
 
-from bench.proxy import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseBody, ResponseRow, Row
+from bench.proxy.records import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseBody, ResponseRow, Row
 from bench.report import digest, read_story, show_turn
 from bench.timeline import (
     BODY_CHARACTERS,
@@ -385,8 +385,10 @@ def test_preview_budget_on_arrival(timeline: Timeline, monkeypatch: pytest.Monke
     for index in ("2", "1"):
         feed(handle, packet(http_request_in=index, http_response_code="200", http_file_data="62"))
     second, first = read_story(timeline.path.parent).unassigned
-    assert second.sent and second.sent.body == second.received == ""
-    assert first.sent and first.sent.body == "a"
+    assert second.sent
+    assert second.sent.body == second.received == ""
+    assert first.sent
+    assert first.sent.body == "a"
     assert first.received == "b"
     assert digest(read_story(timeline.path.parent)).requests == 2
 

@@ -68,7 +68,7 @@ if command == "wait" and (state / "ran").exists():
 if command == "wait":
     (state / "ran").touch()
     print(0)
-if command == "stop":
+if command == "stop" and args[-1].endswith("-harness"):
     (state / "stopped").write_text("yes")
 if command == "cp" and args[0].endswith(":/out/."):
     out = Path(args[1])
