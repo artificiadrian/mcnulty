@@ -16,7 +16,7 @@ import json, os, sys, time
 from tests.responses import CALL, openai_client
 from mcnulty import cli
 from mcnulty.providers import openai as openai_provider
-from mcnulty.worker import session
+from mcnulty.interpreter.worker import session
 from contextlib import contextmanager
 
 @contextmanager

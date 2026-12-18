@@ -14,7 +14,9 @@ from pydantic import BaseModel
 
 from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, budget_used, instructions, next_action, run
-from mcnulty.kernel import OUTPUT_BYTES
+from mcnulty.interpreter.kernel import OUTPUT_BYTES
+from mcnulty.interpreter.tool import Execution, Script
+from mcnulty.interpreter.worker import SessionError, session
 from mcnulty.model import (
     Answer,
     Call,
@@ -30,7 +32,6 @@ from mcnulty.model import (
     latest,
 )
 from mcnulty.providers import groq, openai
-from mcnulty.worker import Execution, Script, SessionError, session
 from tests.responses import (
     CALL,
     CHAT_CALL,

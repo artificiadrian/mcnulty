@@ -9,22 +9,7 @@ from typing import Literal
 from catalog import Tokens
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, ValidationError, model_serializer
 
-from mcnulty.worker import Script
-
-
-@dataclass(frozen=True, slots=True)
-class Tool:
-    name: str
-    description: str
-    parameters: dict[str, object]
-    """JSON Schema of the arguments."""
-
-
-TOOL = Tool(
-    "run_python",
-    "Run Python code in the task's persistent interpreter and return its combined output.",
-    Script.model_json_schema(),
-)
+from mcnulty.interpreter.tool import TOOL, Script
 
 
 class Item(BaseModel, frozen=True, strict=True):

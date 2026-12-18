@@ -23,8 +23,8 @@ from groq.types.chat import (
 from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt, ValidationError
 
 from mcnulty import model
+from mcnulty.interpreter.tool import TOOL
 from mcnulty.model import (
-    TOOL,
     ContextFull,
     Conversation,
     Failure,

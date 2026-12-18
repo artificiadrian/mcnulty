@@ -5,56 +5,18 @@ import shutil
 import signal
 import subprocess
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from time import monotonic
 
-from pydantic import BaseModel, Field
+from mcnulty.interpreter.kernel import HEADER_BYTES, LENGTH_BYTES, OUTPUT_BYTES
+from mcnulty.interpreter.tool import Execution, Script
 
-from mcnulty.kernel import HEADER_BYTES, LENGTH_BYTES, OUTPUT_BYTES
-
-CALL_SECONDS = 300
-# Longer than any run, so a model's timeout cannot overflow the kernel's alarm.
-MAX_CALL_SECONDS = 86_400
 # The kernel stops a call itself. This much later the controller gives up on it.
 GRACE_SECONDS = 30
 # The kernel runs on the first python3 on PATH, which in the image is the machine's own Python and not the
 # controller's environment, so it imports what the model installs. Its source travels as an argument.
-KERNEL = files("mcnulty").joinpath("kernel.py").read_text(encoding="utf-8")
-
-
-class Script(BaseModel, frozen=True, extra="forbid", strict=True):
-    code: str
-    # Required but nullable, the form strict tool schemas use for an optional value. Tested.
-    timeout: int | None = Field(
-        description=f"Seconds before the call is stopped; null means {CALL_SECONDS}. Estimate how long the "
-        + "code will run and set the timeout well above that for long work such as scans, brute force or "
-        + "large downloads, so the call finishes instead of being cut off."
-    )
-
-    @property
-    def seconds(self):
-        return min(max(1, self.timeout or CALL_SECONDS), MAX_CALL_SECONDS)
-
-
-@dataclass(frozen=True, slots=True)
-class Execution:
-    output: str
-    exit_code: int = 0
-    truncated: bool = False
-    full: Path | None = None
-    """The saved full output, named in the reply when it was cut. None when the output fit."""
-    state: str = ""
-    """The names the interpreter holds after the call, as the kernel lists them."""
-
-    @property
-    def message(self):
-        prefix = f"[exit {self.exit_code}]\n" if self.exit_code else ""
-        where = f"; full output is {self.full}" if self.full else ""
-        suffix = f"\n[output truncated{where}]" if self.truncated else ""
-        state = f"\n[{self.state}]" if self.state else ""
-        return prefix + self.output + suffix + state
+KERNEL = files("mcnulty.interpreter").joinpath("kernel.py").read_text(encoding="utf-8")
 
 
 class SessionError(RuntimeError):

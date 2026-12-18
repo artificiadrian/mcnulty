@@ -8,7 +8,9 @@ from catalog import cost
 from pydantic import BaseModel, PositiveFloat, PositiveInt
 
 from mcnulty import trace
-from mcnulty.kernel import OUTPUT_BYTES
+from mcnulty.interpreter.kernel import OUTPUT_BYTES
+from mcnulty.interpreter.tool import TOOL, Execution, Script
+from mcnulty.interpreter.worker import SessionError
 from mcnulty.model import (
     Answer,
     Call,
@@ -23,7 +25,6 @@ from mcnulty.model import (
     Respond,
 )
 from mcnulty.providers import Model
-from mcnulty.worker import Execution, Script, SessionError
 
 type Worker = Callable[[Script], Execution]
 
@@ -48,7 +49,7 @@ class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
 def instructions(limits: Limits):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
-Work on the supplied task. Use run_python to explore, calculate and verify.
+Work on the supplied task. Use {TOOL.name} to explore, calculate and verify.
 Calls share one Python interpreter and its working folder for this task. Imports and variables persist, each reply lists them, and one call can run any amount of code.
 The interpreter runs on this machine with the harness's rights. Use what the machine has, and install what you need when the network allows it.
 You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started.
@@ -57,7 +58,7 @@ A finding counts only when a test you ran shows it, and an approach is ruled out
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.
 Your work is judged by the evidence in your final answer: for each claim, show what you ran and what it returned, and the more and stronger the evidence, the better. Also state what you ruled out and why, and anything uncertain. Never invent results.
-Each turn, either call run_python or give your final answer, which ends the run.
+Each turn, either call {TOOL.name} or give your final answer, which ends the run.
 """  # noqa: E501
 
 

@@ -1,18 +1,15 @@
 import io
 from pathlib import Path
-from typing import Literal
 
 import catalog
 import pytest
 from catalog import ProviderName
 from groq import Groq
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
-from mcnulty.kernel import LENGTH_BYTES, OUTPUT_BYTES
-from mcnulty.model import TOOL
 from mcnulty.providers import DEFAULT_ID, PROVIDERS, groq, openai, resolve
 from tests.responses import GROQ, MESSAGE, openai_client
 
@@ -131,22 +128,6 @@ def test_every_listed_effort_is_one_the_sdk_accepts():
 def test_limits_reject_unknown_fields():
     with pytest.raises(ValidationError, match="extra"):
         _ = Limits.model_validate({"turns": 3, "hours": 1})
-
-
-class StrictSchema(BaseModel):
-    required: list[str]
-    properties: dict[str, object]
-    additionalProperties: Literal[False]
-
-
-def test_the_tool_schema_is_strict():
-    """OpenAI's strict mode needs every property required and no others allowed."""
-    schema = StrictSchema.model_validate(TOOL.parameters)
-    assert schema.required == list(schema.properties)
-
-
-def test_output_length_fits_the_header():
-    assert OUTPUT_BYTES + 1 < 256**LENGTH_BYTES
 
 
 def test_every_default_effort_is_accepted():

@@ -4,8 +4,8 @@ import pytest
 from pydantic import BaseModel
 
 from mcnulty.agent import Limits, StopReason, run
+from mcnulty.interpreter.tool import Script
 from mcnulty.model import Output, Reasoning, Refusal
-from mcnulty.worker import Script
 from tests.responses import (
     CALL,
     CHAT_CALL,

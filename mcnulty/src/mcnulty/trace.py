@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TextIO
 
-from mcnulty.model import TOOL, Reply, Request, latest
+from mcnulty.interpreter.tool import TOOL, Execution
+from mcnulty.model import Reply, Request, latest
 from mcnulty.providers import Model
-from mcnulty.worker import Execution
 
 
 class Event(StrEnum):

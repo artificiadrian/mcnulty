@@ -21,8 +21,8 @@ from openai.types.responses.response_input_param import FunctionCallOutput as Fu
 from pydantic import NonNegativeInt
 
 from mcnulty import model
+from mcnulty.interpreter.tool import TOOL
 from mcnulty.model import (
-    TOOL,
     ContextFull,
     Failure,
     FunctionCall,

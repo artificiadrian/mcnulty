@@ -9,8 +9,8 @@ from catalog import model_ids
 from pydantic import BaseModel
 
 from mcnulty.agent import Limits, StopReason, run
+from mcnulty.interpreter.worker import session
 from mcnulty.providers import DEFAULT_ID, Model, resolve
-from mcnulty.worker import session
 
 
 class Arguments(BaseModel, frozen=True, extra="forbid"):

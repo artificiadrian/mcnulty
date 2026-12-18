@@ -7,9 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from mcnulty import worker as worker_module
-from mcnulty.kernel import OUTPUT_BYTES, STATE_CHARACTERS
-from mcnulty.worker import Script, SessionError, session
+from mcnulty.interpreter import tool
+from mcnulty.interpreter import worker as worker_module
+from mcnulty.interpreter.kernel import LENGTH_BYTES, OUTPUT_BYTES, STATE_CHARACTERS
+from mcnulty.interpreter.tool import Script
+from mcnulty.interpreter.worker import SessionError, session
+
+
+def test_output_length_fits_the_header():
+    assert OUTPUT_BYTES + 1 < 256**LENGTH_BYTES
 
 
 def test_clipping_preserves_later_writes(tmp_path: Path):
@@ -146,7 +152,7 @@ def running(pid: int):
 
 def test_timeout_stops_children_and_keeps_earlier_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A timed-out call stops processes it started. A process an earlier call left running stays."""
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     directory = tmp_path / "workspace"
     earlier = 0
     try:
@@ -176,7 +182,7 @@ time.sleep(20)
 
 def test_call_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """The kernel stops a long call itself and the session continues with its earlier names."""
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     directory = tmp_path / "workspace"
     with session(directory) as worker:
         code = """value = 6
@@ -194,7 +200,7 @@ except Exception:
 
 
 def test_call_that_ignores_the_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 1)
     code = """import time
 while True:
@@ -226,7 +232,7 @@ def test_traceback_shows_only_model_code(tmp_path: Path):
 
 
 def test_call_sets_its_own_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     with session(tmp_path / "workspace") as worker:
         longer = Script(code="import time; time.sleep(2); print('done')", timeout=5)
         assert worker(longer).output == "done\n"
