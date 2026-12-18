@@ -189,7 +189,13 @@ export function loudness(value: number, full: number) {
 }
 
 /** The chart and body URLs use the original positions even when the list shows only errors. */
-export function indexRequests(requests: Request[]) {
-  const all = [...requests.entries()];
-  return { all, errors: all.filter(([, request]) => requestKind(request.status) !== "calm") };
+export function pickRequests(requests: Request[], errorsOnly: boolean, limit: number) {
+  const shown: [number, Request][] = [];
+  let errors = 0;
+  requests.forEach((request, index) => {
+    const error = requestKind(request.status) !== "calm";
+    if (error) errors += 1;
+    if (shown.length < limit && (!errorsOnly || error)) shown.push([index, request]);
+  });
+  return { shown, errors, total: errorsOnly ? errors : requests.length };
 }

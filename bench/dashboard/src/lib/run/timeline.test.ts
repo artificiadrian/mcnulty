@@ -7,8 +7,8 @@ import {
   findProblems,
   firstTurn,
   foldRepeats,
-  indexRequests,
   loopLength,
+  pickRequests,
   requestKind,
   serverErrors,
   summarize,
@@ -234,7 +234,8 @@ test("the filter keeps each error's position and only server errors count as pro
     type: "",
     received_bytes: 0,
   }));
-  const { all, errors } = indexRequests(requests);
+  const { shown: all } = pickRequests(requests, false, 6);
+  const { shown: errors } = pickRequests(requests, true, 6);
   expect(statuses.map(requestKind)).toEqual(["calm", "refused", "refused", "calm", "failed", "failed"]);
   expect(all.map(([index]) => index)).toEqual([0, 1, 2, 3, 4, 5]);
   expect(errors.map(([index]) => index)).toEqual([1, 2, 4, 5]);
@@ -242,4 +243,24 @@ test("the filter keeps each error's position and only server errors count as pro
   const turn = makeTurn(1, { requests });
   expect(serverErrors(turn)).toBe(2);
   expect(binRequests([turn], { start: 0, end: 100 }, 1)).toEqual([{ requests: 6, failed: 2 }]);
+});
+
+test("paging keeps only visible request pairs and preserves late error positions", () => {
+  const requests = Array.from({ length: 205 }, (_, i): Request => ({
+    time: i,
+    sent: null,
+    status: i < 101 ? 200 : 503,
+    ms: null,
+    type: "",
+    received_bytes: 0,
+  }));
+  const preview = pickRequests(requests, false, 5);
+  expect(preview.shown).toHaveLength(5);
+  expect(preview.total).toBe(205);
+  expect(preview.errors).toBe(104);
+  const page = pickRequests(requests, true, 100);
+  expect(page.shown).toHaveLength(100);
+  expect(page.total - page.shown.length).toBe(4);
+  expect(page.shown[0]).toEqual([101, requests[101]]);
+  expect(pickRequests(requests, true, 200).shown.at(-1)).toEqual([204, requests[204]]);
 });

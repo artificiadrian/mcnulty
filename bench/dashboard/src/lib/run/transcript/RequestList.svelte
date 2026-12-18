@@ -2,7 +2,7 @@
   import { askRequest, paths } from "../../api/client";
   import { bytes, count, milliseconds, offset } from "../../ui/format";
   import type { Request } from "../../api/schema";
-  import { indexRequests, loudness, requestKind } from "../timeline";
+  import { loudness, pickRequests, requestKind } from "../timeline";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
 
@@ -27,7 +27,6 @@
   let full = $state(false);
   let width = $state(0);
 
-  const { all, errors } = $derived(indexRequests(requests));
   /** Requests by the first digit of their status, for the header. */
   const classes = $derived.by(() => {
     const counts: Record<string, number> = {};
@@ -75,8 +74,7 @@
     return at < 0 ? { path: url, query: "" } : { path: url.slice(0, at), query: url.slice(at) };
   }
   const cut = $derived(!full && requests.length > preview);
-  const listed = $derived(errorsOnly ? errors : all);
-  const shown = $derived(listed.slice(0, cut ? preview : limit));
+  const { shown, errors, total } = $derived(pickRequests(requests, errorsOnly, cut ? preview : limit));
   const slowest = $derived(Math.max(1, ...requests.map((request) => request.ms ?? 0)));
   const hosts = $derived(new Set(requests.map((request) => request.sent?.host ?? "")).size);
   const pitch = $derived(Math.min(10, width / requests.length));
@@ -137,7 +135,7 @@
       <span class="ml-2 text-faint">{name}</span>
       <span class={name === "5xx" ? "text-trouble" : "text-text"}>{count(times)}</span>
     {/each}
-    {#if !cut && errors.length && errors.length < requests.length}
+    {#if !cut && errors && errors < requests.length}
       <button
         type="button"
         aria-pressed={errorsOnly}
@@ -148,7 +146,7 @@
           errorsOnly ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
         ]}
       >
-        Errors only <span class={errorsOnly ? "text-accent" : "text-text"}>{count(errors.length)}</span>
+        Errors only <span class={errorsOnly ? "text-accent" : "text-text"}>{count(errors)}</span>
       </button>
     {/if}
   </header>
@@ -258,14 +256,14 @@
           Show all {count(requests.length)}
         </button>
       </li>
-    {:else if listed.length > shown.length}
+    {:else if total > shown.length}
       <li class="border-t border-line">
         <button
           type="button"
           onclick={() => (limit += portion)}
           class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
         >
-          Show {count(Math.min(portion, listed.length - shown.length))} more of {count(listed.length)}
+          Show {count(Math.min(portion, total - shown.length))} more of {count(total)}
         </button>
       </li>
     {/if}
