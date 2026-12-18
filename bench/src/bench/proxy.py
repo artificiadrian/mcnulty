@@ -12,15 +12,17 @@ logged to stdout as JSON when it arrives and when it is answered, with both bodi
 
 import hmac
 import os
+import socket
 import sys
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from http.client import HTTPConnection, HTTPException, HTTPSConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Lock
+from threading import Condition, Lock
+from time import monotonic
 from typing import Annotated, Literal, Self, override
 from urllib.parse import SplitResult, urlsplit
 
@@ -39,6 +41,9 @@ from pydantic import (
 
 PORT = 8000
 UPSTREAM_SECONDS = 600
+MAX_CLIENTS = 32
+CLIENT_SECONDS = 30
+MAX_REPLY_BYTES = 16 * 1024 * 1024
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
 
@@ -332,7 +337,17 @@ def exchange(upstream: Upstream, route: Route, terms: Pricing, body: bytes, secr
             sent = True
             connection.request("POST", base.path + route.path, body, headers)
             with connection.getresponse() as response:
-                data = response.read()
+                data = response.read(MAX_REPLY_BYTES + 1)
+                if len(data) > MAX_REPLY_BYTES:
+                    return Reply(502, error_body("oversized upstream reply", "bench_proxy"), None)
+                # With a read limit, http.client silently returns a truncated body on disconnect.
+                length = response.getheader("Content-Length")
+                if (
+                    length is not None
+                    and not response.getheader("Transfer-Encoding")
+                    and len(data) != int(length)
+                ):
+                    raise IncompleteRead(data)
                 if not 200 <= response.status < 300:
                     return rejection(response.status, data)
     except (OSError, HTTPException, ValueError) as error:
@@ -435,6 +450,63 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
     return Proxy
 
 
+# socketserver accepts a socket for TCP or a packet and socket for UDP.
+type Connection = socket.socket | tuple[bytes, socket.socket]
+
+
+class ProxyServer(ThreadingHTTPServer):
+    """Refuse excess connections before allocating a worker or reading a body."""
+
+    def __init__(self, address: tuple[str, int], proxy: type[BaseHTTPRequestHandler]):
+        super().__init__(address, proxy)
+        self.active: dict[socket.socket, float] = {}
+        self.changed = Condition()
+
+    @override
+    def verify_request(self, request: Connection, client_address: tuple[str, int]):
+        if not isinstance(request, socket.socket):
+            return False
+        with self.changed:
+            if len(self.active) < MAX_CLIENTS:
+                request.settimeout(CLIENT_SECONDS)
+                self.active[request] = monotonic() + CLIENT_SECONDS
+                return True
+        # The log may be why workers are full. An unadmitted connection must not wait on it.
+        body = error_body("proxy busy", "bench_proxy").encoded()
+        request.settimeout(0.1)
+        with suppress(OSError):
+            request.sendall(
+                b"HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n"
+                + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                + body
+            )
+            # Discard pending bytes so a reset on close does not swallow the 503.
+            request.shutdown(socket.SHUT_WR)
+            request.settimeout(0.005)
+            request.recv(65536)
+        return False
+
+    @override
+    def shutdown_request(self, request: Connection):
+        try:
+            super().shutdown_request(request)
+        finally:
+            with self.changed:
+                if isinstance(request, socket.socket):
+                    self.active.pop(request, None)
+                self.changed.notify_all()
+
+    @override
+    def service_actions(self):
+        # A trickle of bytes can evade an idle timeout. Each socket serves one request.
+        with self.changed:
+            for client, deadline in self.active.items():
+                if deadline <= monotonic():
+                    with suppress(OSError):
+                        client.shutdown(socket.SHUT_RD)
+                    self.active[client] = float("inf")
+
+
 def main():
     token, cents = os.environ["PROXY_TOKEN"], os.environ["CENTS"]
     if not token:
@@ -443,7 +515,7 @@ def main():
         sys.exit("CENTS must be a positive integer")
     budget = Budget(int(cents) * 10_000_000)
     proxy = handler(upstreams(os.environ), token, budget)
-    with ThreadingHTTPServer(("", PORT), proxy) as server:
+    with ProxyServer(("", PORT), proxy) as server:
         server.serve_forever()
 
 

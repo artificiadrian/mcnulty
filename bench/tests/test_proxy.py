@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from bench.proxy import (
     ROW,
     Budget,
+    ProxyServer,
     RefusedRow,
     RequestRow,
     ResponseRow,
@@ -60,9 +61,11 @@ class FakeUpstream(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serve(handler_class: type[BaseHTTPRequestHandler]) -> Iterator[int]:
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler_class) as server:
-        thread = Thread(target=server.serve_forever)
+def serve(
+    handler_class: type[BaseHTTPRequestHandler], server_type: type[ThreadingHTTPServer] = ThreadingHTTPServer
+) -> Iterator[int]:
+    with server_type(("127.0.0.1", 0), handler_class) as server:
+        thread = Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
         try:
             yield server.server_address[1]
@@ -87,7 +90,7 @@ def proxy(
             name: Upstream(urlsplit(f"http://127.0.0.1:{upstream}{base[name]}"), f"{name}-key")
             for name in providers
         }
-        with serve(handler(upstreams, "run-token", budget)) as port:
+        with serve(handler(upstreams, "run-token", budget), ProxyServer) as port:
             yield port
 
 
@@ -587,3 +590,28 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
         (total, "insufficient_quota") for total in totals
     ]
     assert spending(text) == 0.03003
+
+
+def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    monkeypatch.setattr("bench.proxy.MAX_CLIENTS", 1)
+    monkeypatch.setattr("bench.proxy.CLIENT_SECONDS", 0.4)
+    with proxy(cents=1) as port, socket.create_connection(("127.0.0.1", port), timeout=2) as idle:
+        idle.sendall(b"POST / HTTP/1.1\r\n")
+        status, body = post(port, retry=True)
+        assert status == 503
+        assert body["error"]["code"] == "bench_proxy"
+        idle.recv(512)
+        assert post(port)[0] == 200
+    assert len(seen) == 1
+    assert spending(capsys.readouterr().out) == RESPONSE_COST / 1e9
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_response_bound(monkeypatch: pytest.MonkeyPatch, extra: int, capsys: pytest.CaptureFixture[str]):
+    monkeypatch.setattr("bench.proxy.MAX_REPLY_BYTES", len(json.dumps(RESPONSE).encode()) - extra)
+    with proxy(cents=1) as port:
+        status, _ = post(port)
+        assert status == (502 if extra else 200)
+    _, row = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
+    assert isinstance(row, ResponseRow)
+    assert row.cost == (None if extra else RESPONSE_COST)

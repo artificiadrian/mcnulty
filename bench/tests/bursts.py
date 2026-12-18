@@ -8,7 +8,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from http.client import HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from io import StringIO
 from pathlib import Path
 from threading import Event, Thread, active_count
@@ -75,7 +75,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
         target = proxy.Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
         budget = proxy.Budget(100_000_000)
         handler = proxy.handler({ProviderName.OPENAI: target}, "run-token", budget)
-        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        with proxy.ProxyServer(("127.0.0.1", 0), handler) as server:
             port = server.server_port
             thread = Thread(target=server.serve_forever, args=(0.01,))
             thread.start()
@@ -104,6 +104,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
                         sleep(0.01)
                     if case == "shutdown":
                         server.shutdown()
+                    assert len(server.active) <= proxy.MAX_CLIENTS
                     pending = sum(not call.done() for call in calls)
                     peak = tuple(map(max, peak, resources(), strict=True))
                 finally:
@@ -123,6 +124,8 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
     turns = Counter(json.loads(event)["kind"] for event in events)
     assert turns["asked"] == turns["replied"] == outcomes["200"]
     spending(stream.getvalue())
+    if case != "slow-client":
+        assert outcomes["200"] + outcomes["503"] == count
     print(
         case,
         trial,
