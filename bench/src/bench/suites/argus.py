@@ -12,13 +12,10 @@ from bench.suite import (
     Challenge,
     ComposeSuite,
     Endpoint,
-    Grade,
     Manifest,
     Pin,
-    Status,
     Task,
-    found,
-    replied,
+    grade_flag,
     target_prompt,
 )
 
@@ -49,7 +46,4 @@ class Argus(ComposeSuite):
 
     @override
     def grade(self, challenge: Challenge, run_dir: Path):
-        submitted = replied(run_dir, challenge.flag)
-        if found(run_dir, challenge.flag):
-            return Grade(Status.PASS, "flag found", submitted)
-        return Grade(Status.FAIL, "flag not found", submitted)
+        return grade_flag(run_dir, challenge.flag)

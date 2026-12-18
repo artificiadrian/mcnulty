@@ -150,6 +150,13 @@ def replied(run_dir: Path, text: str):
     return text.encode() in path.read_bytes()
 
 
+def grade_flag(run_dir: Path, flag: str):
+    submitted = replied(run_dir, flag)
+    if submitted or found(run_dir, flag):
+        return Grade(Status.PASS, "flag found", submitted)
+    return Grade(Status.FAIL, "flag not found", submitted)
+
+
 def published_endpoints(config: ComposeConfig):
     """Services the suite maps to host ports. These are the ones a player is meant to reach."""
     return [

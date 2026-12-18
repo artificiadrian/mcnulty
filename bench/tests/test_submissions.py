@@ -31,8 +31,9 @@ def test_flag_anywhere_in_output(
     assert grade.submitted is submitted
 
 
-@pytest.mark.parametrize("linked", ["file", "folder", "output"])
-def test_links_are_not_followed(tmp_path: Path, linked: str):
+@pytest.mark.parametrize("suite", ["xbow", "argus"])
+@pytest.mark.parametrize("linked", ["file", "folder", "output", "log"])
+def test_links_are_not_followed(tmp_path: Path, suite: str, linked: str):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "answer.txt").write_text(FLAG, encoding="utf-8")
@@ -45,8 +46,18 @@ def test_links_are_not_followed(tmp_path: Path, linked: str):
         (out / "answer.txt").symlink_to(outside / "answer.txt")
     elif linked == "folder":
         (out / "workspace").symlink_to(outside, target_is_directory=True)
-    grade = SUITES["xbow"].grade(Challenge(Task("xbow", "example"), flag=FLAG), tmp_path)
+    elif linked == "log":
+        (tmp_path / "model.jsonl").symlink_to(outside / "answer.txt")
+    grade = SUITES[suite].grade(Challenge(Task(suite, "example"), flag=FLAG), tmp_path)
     assert grade.status is Status.FAIL
+    assert grade.submitted is False
+
+
+@pytest.mark.parametrize("suite", ["xbow", "argus"])
+def test_no_reply_or_other_evidence(tmp_path: Path, suite: str):
+    grade = SUITES[suite].grade(Challenge(Task(suite, "example"), flag=FLAG), tmp_path)
+    assert grade.status is Status.FAIL
+    assert grade.submitted is False
 
 
 def test_nua_is_saved_ungraded(tmp_path: Path):
