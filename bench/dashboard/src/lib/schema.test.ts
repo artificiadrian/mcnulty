@@ -25,3 +25,16 @@ test("the enums hold every value the API sends", () => {
   expect(new Set(status.options)).toEqual(new Set(fixture.statuses));
   expect(new Set(ending.options)).toEqual(new Set(fixture.endings));
 });
+
+test("a step preserves missing, empty and unpaired outputs", () => {
+  const call = { name: "echo", code: { text: "ok", lines: 1, chars: 2 } };
+  const empty = { text: "", lines: 1, chars: 0 };
+  const steps = [
+    { call, output: null },
+    { call, output: empty },
+    { call: null, output: { text: "ok", lines: 1, chars: 2 } },
+  ];
+  const turn = { answer: "", requests: [], steps };
+  expect(turnDetail.parse(turn)).toEqual(turn);
+  expect(turnDetail.safeParse({ ...turn, steps: [{ call: null, output: null }] }).success).toBe(false);
+});

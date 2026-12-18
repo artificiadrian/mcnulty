@@ -201,13 +201,15 @@ export const requestBodies = z.strictObject({ sent: z.string(), received: z.stri
 
 /** The start of a long text, with the size of all of it. */
 const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });
+const call = z.strictObject({ name: z.string(), code: clipped });
+const step = z.union([
+  z.strictObject({ call, output: clipped.nullable() }),
+  z.strictObject({ call: z.null(), output: clipped }),
+]);
 
 export const turnDetail = z.strictObject({
   answer: z.string(),
-  calls: z.array(
-    z.strictObject({ name: z.string(), code: clipped }).transform(({ name, code }) => ({ name, ...code })),
-  ),
-  outputs: z.array(clipped),
+  steps: z.array(step),
   requests: z.array(request),
 });
 export type TurnDetail = z.infer<typeof turnDetail>;

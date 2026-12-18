@@ -84,22 +84,13 @@
       .filter(Boolean)
       .map((text) => ({ title: /^\*\*(.+)\*\*$/.exec(text)?.[1], text })),
   );
-  // Outputs come in the order of their calls.
-  const steps = $derived(
-    detail
-      ? Array.from({ length: Math.max(detail.calls.length, detail.outputs.length) }, (_, index) => ({
-          call: detail?.calls[index],
-          output: detail?.outputs[index],
-        }))
-      : [],
-  );
   const pending = $derived(result === null && (firstLine !== "" || answered));
   const empty = $derived(
     detail !== null &&
       !turn.thought &&
       !detail.answer &&
       !turn.failure &&
-      !steps.length &&
+      !detail.steps.length &&
       !detail.requests.length,
   );
 </script>
@@ -148,15 +139,15 @@
     {#if pending}
       <div class="h-14 rounded-md border border-line bg-page" aria-hidden="true"></div>
     {/if}
-    {#each steps as { call, output }, index (index)}
+    {#each detail?.steps as { call, output }, index (index)}
       <section
         aria-label={call ? `Call of ${call.name}` : "Output"}
         class="overflow-clip rounded-md border border-line bg-page"
       >
         {#if call}<LongText
-            text={call.text}
-            lines={call.lines}
-            cut={cutOf(call)}
+            text={call.code.text}
+            lines={call.code.lines}
+            cut={cutOf(call.code)}
             python={/python/i.test(call.name)}
             strong
           />{/if}
