@@ -50,12 +50,12 @@ def instructions(limits: Limits):
 Work on the supplied task. Use run_python to explore, calculate and verify.
 Calls share one Python interpreter and its working folder for this task. Imports and variables persist.
 The interpreter runs on this machine with the harness's rights. Use what the machine has, and install what you need when the network allows it.
-Print only the output you need, and print it compactly, such as minified JSON without indentation, because everything a call prints returns to you as input on the next turn. Write raw command output to your own files and filter them, by reading a small part or searching them, instead of printing it raw. Before you conclude what an output means, search all of it, because a printed slice can miss the part that matters.
-You have {limits.description}. Each call stops after the timeout you give it and returns at most {OUTPUT_BYTES // 1024} KiB. Output past that is kept in calls/ in the working folder, and the reply names the file. A stopped call also stops the processes it started.
-Keep notes of what you found, what you ruled out and what is left to try, and build on them instead of repeating work. Before you drop an approach, make sure you know why it failed.
+You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started.
+Each call's full output is saved in calls/ in the working folder. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
+A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.
+Your final answer states what you confirmed and the evidence for it, what you ruled out and why, and anything uncertain. Never invent results.
 Each turn, either call run_python or give your final answer, which ends the run.
-State any uncertainty and never invent results.
 """  # noqa: E501
 
 

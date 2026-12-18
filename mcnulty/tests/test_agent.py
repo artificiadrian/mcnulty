@@ -12,6 +12,7 @@ from openai import BadRequestError, OpenAI, RateLimitError
 
 from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, budget_used, instructions, next_action, run
+from mcnulty.kernel import OUTPUT_BYTES
 from mcnulty.model import (
     Call,
     Failure,
@@ -430,10 +431,8 @@ def test_budget_names_only_the_limits_set(limits: Limits, seconds: float, usd: f
     assert budget_used(limits, 3, seconds, usd) == text
 
 
-def test_prompt_asks_for_notes_without_a_format():
-    prompt = instructions(Limits())
-    assert "Keep notes" in prompt
-    assert "notes.md" not in prompt
+def test_prompt_states_the_output_cap():
+    assert f"at most {OUTPUT_BYTES // 1024} KiB" in instructions(Limits())
 
 
 def test_prompt_lines_end_sentences():

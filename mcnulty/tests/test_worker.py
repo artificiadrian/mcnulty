@@ -8,26 +8,40 @@ from pathlib import Path
 import pytest
 
 from mcnulty import worker as worker_module
+from mcnulty.kernel import OUTPUT_BYTES
 from mcnulty.worker import Script, SessionError, session
 
 
 def test_clipping_preserves_later_writes(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
         result = worker(
-            Script(timeout=None, code="print('x' * 32767 + '€' * 500000); open('done', 'w').write('ok')")
+            Script(
+                timeout=None,
+                code=f"print('x' * {OUTPUT_BYTES - 1} + '€' * 500000); open('done', 'w').write('ok')",
+            )
         )
         assert result.truncated
         assert result.output.endswith("�")
         assert result.exit_code == 0
         assert result.full is not None
-        assert result.full.read_bytes() == ("x" * 32767 + "€" * 500000 + "\n").encode()
+        assert result.full.read_bytes() == ("x" * (OUTPUT_BYTES - 1) + "€" * 500000 + "\n").encode()
         assert f"full output is {result.full}" in result.message
-        kept = worker(Script(timeout=None, code="print('y' * 40000)"))
+        kept = worker(Script(timeout=None, code=f"print('y' * {OUTPUT_BYTES + 1})"))
         assert kept.full is not None
-        assert kept.full.read_bytes() == b"y" * 40000 + b"\n"
+        assert kept.full.read_bytes() == b"y" * (OUTPUT_BYTES + 1) + b"\n"
         assert f"full output is {kept.full}" in kept.message
         assert worker(Script(timeout=None, code="print(open('done').read())")).output == "ok\n"
     assert (tmp_path / "workspace/done").read_text(encoding="utf-8") == "ok"
+
+
+def test_every_output_is_saved(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        short = worker(Script(timeout=None, code="print('short')"))
+        silent = worker(Script(timeout=None, code="x = 1"))
+    assert (short.full, short.truncated) == (None, False)
+    assert "calls/" not in short.message + silent.message
+    assert (tmp_path / "workspace/calls/0001.out").read_bytes() == b"short\n"
+    assert (tmp_path / "workspace/calls/0002.out").read_bytes() == b""
 
 
 def test_file_survives_timeout(tmp_path: Path):

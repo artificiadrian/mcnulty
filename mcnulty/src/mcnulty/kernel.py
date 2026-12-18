@@ -20,7 +20,7 @@ from types import FrameType
 
 LENGTH_BYTES = 2
 HEADER_BYTES = 1 + LENGTH_BYTES  # Exit status followed by the output length.
-OUTPUT_BYTES = 32 * 1024
+OUTPUT_BYTES = 8 * 1024
 """Up to one byte more is sent, to show truncation, so OUTPUT_BYTES + 1 must fit in LENGTH_BYTES."""
 LINGER_SECONDS = 1
 # Linux prctl operation. Orphans of this process are reparented here instead of to init.
@@ -180,10 +180,6 @@ def capture(code: str, namespace: dict[str, object], seconds: int, transcript: P
         with lock:
             returned = True
             result = bytes(output)
-        if len(result) <= OUTPUT_BYTES:
-            transcript.unlink(missing_ok=True)
-            with suppress(OSError):
-                transcript.parent.rmdir()
     return bytes([status]) + len(result).to_bytes(LENGTH_BYTES) + result
 
 

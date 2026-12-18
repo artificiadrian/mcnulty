@@ -44,7 +44,7 @@ class Execution:
     exit_code: int = 0
     truncated: bool = False
     full: Path | None = None
-    """Where the kernel kept the bytes past the cap. None when the output fit."""
+    """The saved full output, named in the reply when it was cut. None when the output fit."""
 
     @property
     def message(self):
