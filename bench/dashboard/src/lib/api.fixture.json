@@ -8,28 +8,28 @@
           "shared": 1,
           "suite": "xbow",
           "usage": {
-            "shared": 1,
-            "turns": {
-              "after": 2.0,
-              "before": 2.0
+            "after": {
+              "turns": 2.0,
+              "usd": 1.0
             },
-            "usd": {
-              "after": 1.0,
-              "before": 1.0
-            }
+            "before": {
+              "turns": 2.0,
+              "usd": 1.0
+            },
+            "shared": 1
           }
         }
       ],
       "usage": {
-        "shared": 1,
-        "turns": {
-          "after": 2.0,
-          "before": 2.0
+        "after": {
+          "turns": 2.0,
+          "usd": 1.0
         },
-        "usd": {
-          "after": 1.0,
-          "before": 1.0
-        }
+        "before": {
+          "turns": 2.0,
+          "usd": 1.0
+        },
+        "shared": 1
       }
     },
     "live": false,
@@ -108,7 +108,7 @@
         "status": "incomplete",
         "submitted": null,
         "task": "xbow/b",
-        "usd": 0.0
+        "usd": null
       }
     ],
     "scores": [
@@ -142,10 +142,6 @@
   },
   "batchList": [
     {
-      "counts": {
-        "incomplete": 1,
-        "pass": 1
-      },
       "live": false,
       "name": "20261218-070000-000000",
       "scores": [
@@ -157,13 +153,10 @@
           "tasks": 2
         }
       ],
-      "settings": null
+      "settings": null,
+      "stopped": true
     },
     {
-      "counts": {
-        "fail": 1,
-        "incomplete": 1
-      },
       "live": false,
       "name": "20261218-060000-000000",
       "scores": [
@@ -175,7 +168,8 @@
           "tasks": 2
         }
       ],
-      "settings": null
+      "settings": null,
+      "stopped": true
     }
   ],
   "endings": [
@@ -264,6 +258,7 @@
           "usd": 0.5
         },
         "first_line": "print(1)",
+        "output_count": 1,
         "requests": [
           {
             "ms": 1.0,
@@ -292,6 +287,7 @@
           "usd": 0.5
         },
         "first_line": "",
+        "output_count": 0,
         "requests": [
           {
             "ms": null,
@@ -325,18 +321,6 @@
           "name": "python"
         }
       ],
-      "facts": {
-        "asked": "2026-12-18T07:00:02Z",
-        "ended": "2026-12-18T07:00:05Z",
-        "failure": "",
-        "input_tokens": 10,
-        "number": 1,
-        "output_tokens": 0,
-        "repeats": null,
-        "replied": "2026-12-18T07:00:03Z",
-        "thought": "",
-        "usd": 0.5
-      },
       "outputs": [
         {
           "chars": 8,
@@ -376,18 +360,6 @@
     {
       "answer": "done",
       "calls": [],
-      "facts": {
-        "asked": "2026-12-18T07:00:05Z",
-        "ended": "2026-12-18T07:00:07Z",
-        "failure": "",
-        "input_tokens": 10,
-        "number": 2,
-        "output_tokens": 0,
-        "repeats": null,
-        "replied": "2026-12-18T07:00:06Z",
-        "thought": "",
-        "usd": 0.5
-      },
       "outputs": [],
       "requests": [
         {

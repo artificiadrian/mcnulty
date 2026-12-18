@@ -61,7 +61,7 @@ class Ending(StrEnum):
 
 
 class TurnFacts(BaseModel):
-    """What the turn list and an opened turn both show. Mutable, because `tell` fills turns as events come."""
+    """What the timeline shows before a turn opens. Mutable, because `tell` fills turns as events come."""
 
     number: int
     asked: datetime
@@ -319,7 +319,7 @@ class RunRow(Model):
     status: Shown
     detail: str
     seconds: float
-    usd: float
+    usd: float | None
     image: str | None
     submitted: bool | None
     has_flag: bool
@@ -338,7 +338,7 @@ def describe_run(saved: Result, facts: Digest, *, live: bool):
         status=status,
         detail=saved.detail if status not in ("running", "waiting") else "",
         seconds=saved.seconds,
-        usd=facts.spent if saved.usd is None else saved.usd,
+        usd=facts.spent if status in ("running", "waiting") else saved.usd,
         image=saved.image,
         submitted=saved.submitted,
         has_flag=suite is not None and suite.answer is Answer.FLAG,
@@ -357,6 +357,7 @@ class TurnRow(Model):
     facts: TurnFacts
     first_line: str
     answered: bool
+    output_count: int
     requests: list[RequestMark]
 
 
@@ -365,6 +366,7 @@ def describe_turn(turn: Turn):
         facts=turn,
         first_line=next((call.text.strip().split("\n")[0] for call in turn.calls), ""),
         answered=bool(turn.answer),
+        output_count=len(turn.outputs),
         requests=[
             RequestMark(time=request.time, status=request.status, ms=request.ms) for request in turn.requests
         ],
@@ -404,15 +406,10 @@ class Average(Model):
     turns: float
 
 
-class Change(Model):
-    before: float
-    after: float
-
-
 class Usage(Model):
     shared: int
-    usd: Change
-    turns: Change
+    before: Average
+    after: Average
 
 
 class SuiteChange(Difference):
@@ -424,16 +421,13 @@ class Comparison(Model):
     usage: Usage | None
 
 
-def task_usage(runs: list[RunRow]):
-    """Only scored runs with a timeline count toward a task's mean cost and turns."""
-    grouped: defaultdict[str, list[RunRow]] = defaultdict(list)
+def task_usage(runs: Iterable[RunRow]):
+    """Average known charges and turns over graded attempts with a timeline."""
+    grouped: defaultdict[str, list[Average]] = defaultdict(list)
     for run in runs:
-        if run.facts.started and run.status in (Status.PASS, Status.FAIL):
-            grouped[run.task].append(run)
-    return {
-        task: Average(usd=mean(run.usd for run in group), turns=mean(run.facts.turns for run in group))
-        for task, group in grouped.items()
-    }
+        if run.facts.started and run.usd is not None and run.status in (Status.PASS, Status.FAIL):
+            grouped[run.task].append(Average(usd=run.usd, turns=run.facts.turns))
+    return {task: average(group) for task, group in grouped.items()}
 
 
 def average(values: list[Average]):
@@ -454,12 +448,10 @@ def compare(differences: list[Difference], old: dict[str, Average], new: dict[st
         tasks = [task for task in shared if suite is None or task.startswith(f"{suite}/")]
         if not tasks:
             return None
-        before = average([old[task] for task in tasks])
-        after = average([new[task] for task in tasks])
         return Usage(
             shared=len(tasks),
-            usd=Change(before=before.usd, after=after.usd),
-            turns=Change(before=before.turns, after=after.turns),
+            before=average([old[task] for task in tasks]),
+            after=average([new[task] for task in tasks]),
         )
 
     return Comparison(
@@ -481,7 +473,7 @@ class BatchRow(Model):
 
 
 class BatchSummary(BatchRow):
-    counts: dict[str, int]
+    stopped: bool
 
 
 class BatchDetail(BatchRow):
@@ -528,15 +520,14 @@ class Library:
         for name in names:
             if found := self.find(name):
                 folder, saved = found
-                counts: defaultdict[str, int] = defaultdict(int)
-                for result in saved:
-                    counts[result.status] += 1
+                live = is_live(folder, saved)
                 yield BatchSummary(
                     name=name,
-                    live=is_live(folder, saved),
+                    live=live,
                     settings=read_settings(folder),
                     scores=scores(saved).suites,
-                    counts=counts,
+                    stopped=not live
+                    and any(row.status in (Status.INCOMPLETE, Status.CANCELLED) for row in saved),
                 )
 
     def batch(self, name: str, against: str | None):
@@ -546,11 +537,17 @@ class Library:
         live = is_live(folder, saved)
         before = self.find(against) if against else None
         scored = scores(saved, before[1] if before else ())
-        runs = self.rows(folder, saved, live=live)
+        runs = list(self.rows(folder, saved, live=live))
         usage = task_usage(runs)
         comparison = None
         if before:
-            old = self.rows(*before, live=False)
+            baseline, results = before
+            paired = (
+                row
+                for row in results
+                if row.task in usage and row.usd is not None and row.status in (Status.PASS, Status.FAIL)
+            )
+            old = self.rows(baseline, paired, live=False)
             comparison = compare(scored.differences, task_usage(old), usage)
         return BatchDetail(
             name=name,
@@ -563,8 +560,9 @@ class Library:
             comparison=comparison,
         )
 
-    def rows(self, folder: Path, saved: tuple[Result, ...], *, live: bool):
-        return [describe_run(row, read_digest(self.run_dir(folder, row)), live=live) for row in saved]
+    def rows(self, folder: Path, saved: Iterable[Result], *, live: bool):
+        for row in saved:
+            yield describe_run(row, read_digest(self.run_dir(folder, row)), live=live)
 
     @staticmethod
     def run_dir(folder: Path, result: Result):
@@ -633,7 +631,6 @@ class ClippedCall(Model):
 
 
 class TurnDetail(Model):
-    facts: TurnFacts
     answer: str
     calls: list[ClippedCall]
     outputs: list[Clipped]
@@ -647,7 +644,6 @@ class TurnDetail(Model):
 
 def show_turn(turn: Turn):
     return TurnDetail(
-        facts=turn,
         answer=turn.answer,
         calls=[ClippedCall(name=call.name, code=clip(call.text)) for call in turn.calls],
         outputs=[clip(output) for output in turn.outputs],

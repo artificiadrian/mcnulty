@@ -13,7 +13,7 @@ from bench import cli, dashboard
 from bench.events import EVENT, Kind, TimelineEvent
 from bench.report import (
     SHOWN_CHARS,
-    Change,
+    Average,
     Ending,
     Library,
     Shown,
@@ -21,6 +21,7 @@ from bench.report import (
     SuiteChange,
     Usage,
     clip,
+    describe_run,
     digest,
     tell,
 )
@@ -81,7 +82,7 @@ EVENTS = [
 ]
 
 
-def result(task: str, status: Status, attempt: int = 1):
+def result(task: str, status: Status, attempt: int = 1, *, usd: float | None = None):
     return Result(
         task=task,
         attempt=attempt,
@@ -90,6 +91,7 @@ def result(task: str, status: Status, attempt: int = 1):
         submitted=None,
         detail="",
         seconds=7,
+        usd=usd,
         exit_code=0,
     )
 
@@ -102,7 +104,7 @@ def library(tmp_path: Path):
         # A running batch may have written only a part of the last line.
         lines = [*(item.model_dump_json() for item in EVENTS), '{"time": "2026']
         (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
-        save_summary(tmp_path / name, [result("xbow/a", status), result("xbow/b", Status.INCOMPLETE)])
+        save_summary(tmp_path / name, [result("xbow/a", status, usd=1), result("xbow/b", Status.INCOMPLETE)])
     return Library(tmp_path)
 
 
@@ -187,9 +189,39 @@ def test_batch_facts_and_comparison(library: Library):
     assert (facts.turns, facts.requests, facts.server_errors, facts.spent) == (2, 3, 1, 1)
     assert second.status == "incomplete"
     assert batch.comparison is not None
-    usage = Usage(shared=1, usd=Change(before=1, after=1), turns=Change(before=2, after=2))
+    usage = Usage(shared=1, before=Average(usd=1, turns=2), after=Average(usd=1, turns=2))
     assert batch.comparison.suites == [SuiteChange(suite="xbow", change=1, error=None, shared=1, usage=usage)]
     assert batch.comparison.usage == usage
+
+
+def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():
+    facts = digest(tell(EVENTS))
+    failed = result("xbow/a", Status.ERROR)
+    assert describe_run(failed, facts, live=False).usd is None
+    assert describe_run(failed, digest(tell([])), live=False).usd is None
+    zero = failed.model_copy(update={"usd": 0.0})
+    assert describe_run(zero, facts, live=False).usd == 0
+    running = result("xbow/a", Status.INCOMPLETE)
+    assert describe_run(running, facts, live=True).usd == facts.spent
+
+
+def test_baseline_reads_only_graded_attempts_with_current_usage(library: Library):
+    folder = library.root / OLDER
+    saved = [
+        result("xbow/a", Status.PASS, usd=1),
+        result("xbow/a", Status.ERROR, 2, usd=1),
+        result("xbow/b", Status.FAIL, usd=1),
+    ]
+    save_summary(folder, saved)
+    for row in saved[1:]:
+        run = library.run_dir(folder, row)
+        run.mkdir(parents=True)
+        (run / "events.jsonl").write_text("invalid\ninvalid\n", encoding="utf-8")
+    batch = library.batch(BATCH, OLDER)
+    assert batch is not None
+    assert batch.comparison is not None
+    assert batch.comparison.usage is not None
+    assert batch.comparison.usage.shared == 1
 
 
 def test_dashboard_and_cli_weight_tasks_equally(library: Library):
@@ -215,10 +247,11 @@ def test_dashboard_and_cli_weight_tasks_equally(library: Library):
 
 def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Library):
     results = [
-        result("xbow/a", Status.PASS), result("xbow/a", Status.FAIL, 2),
-        result("xbow/b", Status.PASS), result("xbow/c", Status.ERROR),
+        result("xbow/a", Status.PASS, usd=1), result("xbow/a", Status.FAIL, 2, usd=3),
+        result("xbow/b", Status.PASS, usd=5), result("xbow/c", Status.ERROR, usd=100),
     ]  # fmt: skip
-    for row, cost in zip(results, (1, 3, 5, 100), strict=True):
+    for row in results:
+        cost = row.usd
         run = library.root / BATCH / row.task / str(row.attempt)
         run.mkdir(parents=True, exist_ok=True)
         events = [
@@ -235,7 +268,9 @@ def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Librar
 
 def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
     for name in (BATCH, OLDER):
-        save_summary(library.root / name, [result("xbow/a", Status.PASS), result("xbow/b", Status.FAIL)])
+        save_summary(
+            library.root / name, [result("xbow/a", Status.PASS, usd=1), result("xbow/b", Status.FAIL, usd=2)]
+        )
     batch = library.batch(BATCH, OLDER)
     assert batch is not None
     assert batch.comparison is not None
@@ -262,8 +297,10 @@ def test_a_batch_names_what_it_tries(library: Library, tmp_path: Path):
 
 
 def test_unfinished_runs_of_a_live_batch(library: Library):
+    assert next(library.batches()).stopped
     with exclusive(batch_lock(Path(BATCH)), wait=True):
         batch = library.batch(BATCH, None)
+        assert not next(library.batches()).stopped
     assert batch is not None
     assert (batch.live, batch.runs[1].status) == (True, "waiting")
 
@@ -306,6 +343,7 @@ def test_server(client: TestClient[Litestar]):
     assert client.get(f"/api/batches/{BATCH}/runs/xbow/a/1").json()["run"]["task"] == "xbow/a"
     # Bodies load one request at a time.
     turn = client.get(f"/api/batches/{BATCH}/runs/xbow/a/1/turns/1").json()
+    assert "facts" not in turn
     rows = [
         ("received" in request, "body" in request["sent"], request["sent"]["url"])
         for request in turn["requests"]
