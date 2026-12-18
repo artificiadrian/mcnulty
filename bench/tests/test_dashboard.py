@@ -10,7 +10,8 @@ from litestar import Litestar
 from litestar.testing import TestClient
 
 from bench import cli, dashboard
-from bench.events import EVENT, Kind, TimelineEvent
+from bench.capture.events import EVENT, Kind, TimelineEvent
+from bench.execution.runner import Harness
 from bench.locks import batch_lock, exclusive
 from bench.report import (
     SHOWN_CHARS,
@@ -27,7 +28,6 @@ from bench.report import (
     tell,
 )
 from bench.results import Result, describe_difference, describe_scores, save_summary
-from bench.runner import Harness
 from bench.suite import Answer, Status, Task
 
 BATCH = "20261218-070000-000000"

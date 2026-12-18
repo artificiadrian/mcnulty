@@ -1,0 +1,120 @@
+import re
+from datetime import UTC, datetime
+
+from bench.capture.events import (
+    Request,
+    Sent,
+)
+from bench.capture.timeline import Timeline
+from bench.suite import Model
+
+BODY_CHARACTERS = 2000
+# Control characters other than whitespace, and bytes that are not UTF-8, which decode to U+FFFD.
+BINARY = re.compile("[^\t\n\r\x20-\x7e\x80-\ufffc\U00010000-\U0010ffff]+")
+# A body below this share of text characters is binary and left out, unless it is a multipart upload,
+# whose text parts are worth showing beside its files.
+TEXT_SHARE = 0.9
+# A scan can send far more requests than anyone reads, and bodies would make up most of the file.
+BODIES = 2000
+MAX_PENDING = 4096
+TRAFFIC_FIELDS = (
+    "frame.number", "ip.dst", "tcp.dstport", "http.request.method", "http.host", "http.request.uri",
+    "http.response.code", "http.request_in", "http.time", "http.content_type", "http.file_data",
+)  # fmt: skip
+
+
+def traffic_command(container: str, harness: str, image: str, ignored_address: str):
+    """Record the harness's HTTP traffic from a container that shares only its network.
+
+    Model calls, which go to `ignored_address`, are left out because the proxy records them.
+    """
+    fields = [part for field in TRAFFIC_FIELDS for part in ("-e", field)]
+    return [
+        "docker", "run", "--rm", "--name", container, "--network", f"container:{harness}", "--memory", "512m",
+        "--cap-drop", "ALL", "--cap-add", "NET_RAW", "--cap-add", "NET_ADMIN", image,
+        "-l", "-n", "-p", "-i", "any", "-f", f"tcp and not host {ignored_address}",
+        # Forget old connections, or a long scan would fill the recorder's memory.
+        "-M", "100000", "-Y", "http.request or http.response", "-T", "ek", *fields,
+    ]  # fmt: skip
+
+
+def body_text(raw: str, content_type: str):
+    """The start of a body, with each run of binary bytes shown as [binary]. Empty for a binary body."""
+    try:
+        text = bytes.fromhex(raw[: 8 * BODY_CHARACTERS]).decode(errors="replace")
+    except ValueError:
+        return ""
+    multipart = content_type.startswith("multipart/")
+    if not multipart and len(BINARY.sub("", text)) < TEXT_SHARE * len(text):
+        return ""
+    return BINARY.sub("[binary]", text)[:BODY_CHARACTERS]
+
+
+class Packet(Model):
+    """A line of tshark's `-T ek` output. Index lines have no layers."""
+
+    timestamp: int = 0
+    layers: dict[str, list[str]] | None = None
+
+
+def traffic_events(timeline: Timeline):
+    """Handle the recorder's packets: one event per answered request."""
+    requests: dict[str, tuple[Sent, bool]] = {}
+    dropped = False
+    count = 0
+
+    def handle(line: str):
+        nonlocal count, dropped
+        packet = Packet.model_validate_json(line)
+        layers = packet.layers
+        if layers is None:
+            return
+
+        def first(name: str):
+            return layers.get(name, [""])[0]
+
+        time = datetime.fromtimestamp(packet.timestamp / 1000, UTC)
+        # tshark sometimes separates the hex bytes with colons. Keep the full size even without a preview.
+        raw = first("http_file_data").replace(":", "")
+        size = len(raw) // 2
+        content_type = first("http_content_type")
+        if method := first("http_request_method"):
+            host = first("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
+            preview = count < BODIES
+            count += 1
+            if len(requests) >= MAX_PENDING:
+                requests.pop(next(iter(requests)))
+                if not dropped:
+                    timeline.loss("traffic pending limit reached, request details dropped")
+                    dropped = True
+            sent = Sent(
+                method=method,
+                host=host,
+                url=first("http_request_uri"),
+                body=body_text(raw, content_type) if preview else "",
+                bytes=size,
+            )
+            requests[first("frame_number")] = sent, preview
+            return
+        status = int(first("http_response_code"))
+        if status < 200:
+            return
+        pending = requests.pop(first("http_request_in"), None)
+        if pending:
+            sent, preview = pending
+        else:
+            sent = None
+            preview = count < BODIES
+            count += 1
+        body = body_text(raw, content_type) if preview else ""
+        seconds = first("http_time")
+        timeline.add(
+            Request(
+                time=time, sent=sent,
+                status=status,
+                ms=round(float(seconds) * 1000, 1) if seconds else None, type=content_type,
+                received=body, received_bytes=size,
+            )
+        )  # fmt: skip
+
+    return handle

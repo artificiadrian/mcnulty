@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from bench import runner
+from bench.execution import runner
+from bench.execution.runner import Harness
 from bench.registry import SUITES
-from bench.runner import Harness
 from bench.suite import Challenge, Endpoint, Status, Task
 
 TASK = Task("arithmetic", "product")

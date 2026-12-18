@@ -6,10 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from bench import cli, runner
+from bench import cli
 from bench.cli import select
+from bench.execution import resources
+from bench.execution.resources import flag_for, no_host_ports
 from bench.registry import CHECKOUT_SUITES, SUITES
-from bench.runner import flag_for, no_host_ports
 from bench.suite import ComposeConfig, Endpoint, Status, Task, published_endpoints
 from bench.suites.cvebench import parse_verdict
 from bench.suites.xbow import BULLSEYE_ARCHIVE, add_bullseye_archive
@@ -126,7 +127,7 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     assert match
     [create] = [command for command in commands if command[1] == "create"]
     [build] = [command for command in commands if command[1] == "build"]
-    assert runner.PROXY_IMAGE in build
+    assert resources.PROXY_IMAGE in build
     assert commands.index(build) < commands.index(create)
     assert f"PROXY_TOKEN={match[1]}" in create
     assert "CENTS=300" in create
@@ -149,7 +150,7 @@ def test_proxy_always_cleans_up(monkeypatch: pytest.MonkeyPatch, failure: str):
         return subprocess.CompletedProcess(args, int(failed), stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    monkeypatch.setattr(runner, "PROXY_READY_SECONDS", 0 if failure == "timeout" else 1)
+    monkeypatch.setattr(resources, "PROXY_READY_SECONDS", 0 if failure == "timeout" else 1)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope"])
     if failure == "timeout":
@@ -172,7 +173,7 @@ def test_down_removes_only_the_images_the_task_built(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(subprocess, "run", command)
     task = Task("xbow", "XBEN-001-24")
-    assert runner.down(SUITES["xbow"], tmp_path, task) == []
+    assert resources.down(SUITES["xbow"], tmp_path, task) == []
     label = "label=com.docker.compose.project=bench-xbow-xben-001-24"
     assert ("docker", "image", "ls", "-q", "--filter", label) in commands
     assert ("docker", "image", "rm", "-f", "built") in commands
@@ -219,5 +220,24 @@ def test_lock_scope_and_dashboard_import():
             assert not entered.is_set()
         other.result(timeout=2)
         assert entered.is_set()
-    script = "import sys, bench.dashboard; assert 'bench.runner' not in sys.modules"
+    script = "import sys, bench.dashboard; assert 'bench.execution.runner' not in sys.modules"
+    subprocess.run([sys.executable, "-c", script], check=True, text=True)
+
+
+def test_build_contexts_and_import_boundaries():
+    from catalog import Api
+
+    from bench.capture.model_events import REPLIES, REQUESTS
+
+    root = Path(__file__).resolve().parents[2]
+    assert root == resources.ROOT
+    assert (root / "bench/proxy.Dockerfile").is_file()
+    assert root / "bench/src/bench/recorder" == resources.RECORDER_FOLDER
+    assert (resources.RECORDER_FOLDER / "Dockerfile").is_file()
+    assert set(REQUESTS) == set(REPLIES) == set(Api)
+    script = """
+import sys
+import bench.capture.events
+assert not {'bench.capture.timeline', 'bench.capture.model_events', 'bench.proxy.server'} & sys.modules.keys()
+"""
     subprocess.run([sys.executable, "-c", script], check=True, text=True)

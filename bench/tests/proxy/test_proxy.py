@@ -15,11 +15,12 @@ import pytest
 from catalog import ProviderName
 from pydantic import ValidationError
 
+from bench.capture.model_events import model_events
+from bench.capture.timeline import Timeline
 from bench.proxy.config import Upstream, harness_variables, upstreams
 from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow
 from bench.proxy.server import Budget, ProxyServer, handler, main
 from bench.results import spending
-from bench.timeline import Timeline, model_events
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
          "output_tokens": 10}  # fmt: skip

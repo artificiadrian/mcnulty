@@ -17,6 +17,19 @@ from types import FrameType
 from catalog import PROVIDERS
 
 from bench import dashboard
+from bench.execution.resources import (
+    build_images,
+    build_proxy,
+    create_proxy,
+    down,
+    proxy_settings,
+    quiet,
+    read_salt,
+    start_clean,
+    start_proxy,
+    up,
+)
+from bench.execution.runner import Harness, run_task, task_prompt
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.config import upstreams
 from bench.registry import CHECKOUT_SUITES, SUITES
@@ -29,21 +42,6 @@ from bench.results import (
     load_summary,
     save_summary,
     write_json,
-)
-from bench.runner import (
-    Harness,
-    build_images,
-    build_proxy,
-    create_proxy,
-    down,
-    proxy_settings,
-    quiet,
-    read_salt,
-    run_task,
-    start_clean,
-    start_proxy,
-    task_prompt,
-    up,
 )
 from bench.suite import Answer, ComposeSuite, Status, Task
 

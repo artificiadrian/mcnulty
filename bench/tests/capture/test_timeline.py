@@ -8,17 +8,11 @@ import pytest
 from catalog import Api, ProviderName, Tokens
 from pydantic import JsonValue
 
+from bench.capture.model_events import model_events
+from bench.capture.timeline import Timeline, follow, target_events
+from bench.capture.traffic import BODY_CHARACTERS, body_text, traffic_events
 from bench.proxy.records import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseBody, ResponseRow, Row
 from bench.report import digest, read_story, show_turn
-from bench.timeline import (
-    BODY_CHARACTERS,
-    Timeline,
-    body_text,
-    follow,
-    model_events,
-    target_events,
-    traffic_events,
-)
 
 type JsonObject = dict[str, JsonValue]
 
@@ -281,7 +275,7 @@ def test_an_upload_keeps_its_text_parts_beside_a_binary_file():
 
 
 def test_body_size_survives_both_preview_limits(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bench.timeline.BODIES", 1)
+    monkeypatch.setattr("bench.capture.traffic.BODIES", 1)
     data = b"a" * (BODY_CHARACTERS + 10)
     response = packet(http_response_code="200", http_file_data=data.hex(":"))
     feed(traffic_events(timeline), response, response)
@@ -385,7 +379,7 @@ def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
 
 
 def test_preview_budget_on_arrival(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bench.timeline.BODIES", 1)
+    monkeypatch.setattr("bench.capture.traffic.BODIES", 1)
     handle = traffic_events(timeline)
     for index in ("1", "2"):
         feed(handle, packet(frame_number=index, http_request_method="POST", http_file_data="61"))
@@ -401,7 +395,7 @@ def test_preview_budget_on_arrival(timeline: Timeline, monkeypatch: pytest.Monke
 
 
 def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bench.timeline.MAX_PENDING", 2)
+    monkeypatch.setattr("bench.capture.traffic.MAX_PENDING", 2)
     handle = traffic_events(timeline)
     for index in ("1", "2", "3"):
         feed(handle, packet(frame_number=index, http_request_method="POST", http_file_data="61"))
@@ -418,7 +412,7 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
 
 @pytest.mark.parametrize("cut", [0, 1, 2, 3])
 def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: int):
-    from bench import runner
+    from bench.execution import evidence
     from bench.suite import Task
 
     lines = [
@@ -434,12 +428,12 @@ def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: 
     final.write_text(data, encoding="utf-8")
     live = data[: [0, len(lines[0]), len(lines[0]) + 5, len(data)][cut]]
     (run_dir / "model.jsonl").write_text(live, encoding="utf-8")
-    monkeypatch.setattr(runner, "fetch_log", lambda *_args, **_kwargs: final)
+    monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
     model = model_events(timeline, "")
     for line in live.splitlines(keepends=True):
         if line.endswith("\n"):
             model(line)
-    assert runner.save_proxy_log(Task("s", "a"), run_dir, model) == 0.001
+    assert evidence.save_proxy_log(Task("s", "a"), run_dir, model) == 0.001
     rows = read(timeline)
     assert [row["kind"] for row in rows] == ["asked", "replied", "loss"]
     assert "model.jsonl line 2" in str(rows[-1]["text"])
@@ -450,7 +444,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     import subprocess
     from contextlib import nullcontext
 
-    from bench import runner
+    from bench.execution import runner
     from bench.registry import SUITES
     from bench.suite import Status, Task
 
@@ -481,7 +475,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
     from threading import Event
 
-    monkeypatch.setattr("bench.timeline.FOLLOW_SECONDS", 0.1)
+    monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
     release, started = Event(), Event()
 
     def stalled(_line: str):

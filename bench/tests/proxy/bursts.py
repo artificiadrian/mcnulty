@@ -20,11 +20,12 @@ import pytest
 from catalog import ProviderName
 from test_proxy import RESPONSE, post, serve
 
+from bench.capture.model_events import model_events
+from bench.capture.timeline import Timeline
 from bench.proxy import server
 from bench.proxy.config import Upstream
 from bench.proxy.records import Row
 from bench.results import spending
-from bench.timeline import Timeline, model_events
 
 
 def resources():

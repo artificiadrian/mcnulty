@@ -1,0 +1,94 @@
+import subprocess
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from bench.capture.model_events import ModelStream
+from bench.docker import DockerError, docker
+from bench.execution.resources import harness_name, proxy_name
+from bench.proxy import config as proxy
+from bench.results import ledger
+from bench.suite import (
+    Task,
+)
+
+
+def fetch_log(name: str, live: Path, *, include_stderr: bool):
+    """Keep the live log in place until the final read succeeds."""
+    final = live.with_suffix(f".final{live.suffix}")
+    with final.open("wb") as file:
+        result = subprocess.run(
+            ["docker", "logs", name],
+            stdout=file,
+            stderr=subprocess.STDOUT if include_stderr else subprocess.PIPE,
+            text=True,
+            check=False,
+            start_new_session=True,
+        )
+    if result.returncode:
+        message = f"docker logs failed with exit code {result.returncode} for {final.name}"
+        raise DockerError(message)
+    if live.exists():
+        # Compare as text because the live reader normalizes newlines and replaces invalid UTF-8.
+        with live.open(encoding="utf-8") as before, final.open(encoding="utf-8", errors="replace") as after:
+            while chunk := before.read(65536):
+                if after.read(len(chunk)) != chunk:
+                    message = f"{final.name} does not contain the live log"
+                    raise RuntimeError(message)
+    return final
+
+
+def save_proxy_log(task: Task, run_dir: Path, model: ModelStream):
+    """Save the proxy's request log and return the run's spending in US dollars."""
+    live = run_dir / "model.jsonl"
+    final = fetch_log(proxy_name(task), live, include_stderr=False)
+    try:
+        verified = ledger(final.read_text(encoding="utf-8"))
+    except ValueError as error:
+        message = f"could not validate spending in {final.name}"
+        raise RuntimeError(message) from error
+    final.replace(live)
+    for row in verified.rows[model.lines :]:
+        model.project(row)
+    return verified.usd
+
+
+@dataclass(slots=True)
+class Failures:
+    """Collect independent failures without allowing a later one to mask cancellation."""
+
+    cancelled: bool = False
+    details: list[str] = field(default_factory=list)
+
+    @contextmanager
+    def collect(self, operation: str):
+        try:
+            yield
+        except KeyboardInterrupt:
+            self.cancelled = True
+            self.details.append(f"{operation} interrupted")
+        except Exception as error:
+            message = f"{operation}: {error}" if isinstance(error, RuntimeError) else f"{operation} failed"
+            self.details.append(message)
+
+
+def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Failures):
+    usd = None
+    name = harness_name(task)
+    live = run_dir / "harness.log"
+    with failures.collect("save harness log"):
+        fetch_log(name, live, include_stderr=True).replace(live)
+    with failures.collect("copy harness output"):
+        docker("cp", f"{name}:/out/.", str(run_dir / "out"))
+    drained = False
+    with failures.collect("drain proxy"):
+        grace = proxy.DRAIN_SECONDS + 2
+        docker("stop", "--timeout", str(grace), proxy_name(task), timeout=grace + 5)
+        drained = True
+    with failures.collect("save proxy log"):
+        charge = save_proxy_log(task, run_dir, model)
+        if drained:
+            usd = charge
+    if usd is None:
+        model.timeline.loss("model.jsonl final record unavailable")
+    return usd

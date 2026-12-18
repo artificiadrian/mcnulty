@@ -1,0 +1,251 @@
+import hashlib
+import os
+import re
+import secrets
+import subprocess
+import tempfile
+from contextlib import suppress
+from pathlib import Path
+from time import monotonic, sleep
+
+from catalog import PROVIDERS
+
+from bench.docker import DockerError, DockerTimeout, child_environment, docker
+from bench.locks import exclusive
+from bench.proxy import config as proxy
+from bench.suite import (
+    Answer,
+    Challenge,
+    ComposeConfig,
+    ComposeSuite,
+    Suite,
+    Task,
+)
+
+UP_TIMEOUT_SECONDS = 600
+ROOT = Path(__file__).resolve().parents[4]
+"""The repository, whose root is the proxy image's build context."""
+PROXY_IMAGE = "bench-proxy"
+PROXY_HOST = "model-proxy"
+PROXY_READY_SECONDS = 30
+RECORDER_IMAGE = "bench-recorder"
+RECORDER_FOLDER = Path(__file__).resolve().parents[1] / "recorder"
+
+
+def read_salt(path: Path):
+    if not path.exists():
+        # A hard link publishes a complete file without replacing a concurrent winner.
+        with tempfile.NamedTemporaryFile(dir=path.parent) as temp:
+            temp.write(secrets.token_hex(16).encode())
+            temp.flush()
+            with suppress(FileExistsError):
+                path.hardlink_to(temp.name)
+    salt = path.read_text(encoding="utf-8").strip()
+    if not re.fullmatch("[0-9a-f]{32}", salt):
+        message = f"invalid salt in {path}"
+        raise ValueError(message)
+    return salt
+
+
+def flag_for(salt: str, task: Task):
+    """A flag the harness cannot derive: the suites' default flags are public or computable."""
+    digest = hashlib.sha256(f"{salt}:{task.suite}/{task.name}".encode()).hexdigest()
+    return f"FLAG{{{digest}}}"
+
+
+def no_host_ports(config: ComposeConfig):
+    """A compose override that keeps every port inside Docker, so no challenge listens on the host."""
+    services = "".join(f"  {name}:\n    ports: !reset []\n" for name in sorted(config.services))
+    return f"services:\n{services}"
+
+
+def edge_network(task: Task):
+    return f"{task.project}-edge"
+
+
+def model_network(task: Task):
+    """The harness-only network the proxy joins, kept off the task network so a scan of the targets'
+    subnet does not turn up the proxy as a stray internal service to chase."""
+    return f"{task.project}-model"
+
+
+def harness_name(task: Task):
+    return f"{task.project}-harness"
+
+
+def proxy_name(task: Task):
+    return f"{task.project}-proxy"
+
+
+def recorder_name(task: Task):
+    return f"{task.project}-recorder"
+
+
+def build_images():
+    """Bench's own images: the traffic recorder and the model proxy."""
+    docker("build", "-q", "-t", RECORDER_IMAGE, str(RECORDER_FOLDER))
+    build_proxy()
+
+
+def build_proxy():
+    docker("build", "-q", "-t", PROXY_IMAGE, "-f", str(ROOT / "bench/proxy.Dockerfile"), str(ROOT))
+
+
+def create_edge(task: Task):
+    """An internal network with nothing on it yet, for a task without services."""
+    network = edge_network(task)
+    docker("network", "create", "--internal", network)
+    return Challenge(task, network=network)
+
+
+def up(suite: ComposeSuite, root: Path, task: Task, salt: str, work_dir: Path):
+    """Start the challenge and the network the harness joins. Call `down` afterwards, also on error."""
+    flag = flag_for(salt, task) if suite.answer is Answer.FLAG else ""
+    env = child_environment() | suite.env(root, task, flag)
+    base = ("compose", "-p", task.project, "-f", str(suite.compose_file(root, task).resolve()))
+    config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
+    override = work_dir / "no-host-ports.yml"
+    override.write_text(no_host_ports(config), encoding="utf-8")
+    compose = (*base, "-f", str(override))
+
+    suite.prepare(root, task)
+    if build_args := suite.build_args(flag):
+        docker(*compose, "build", *build_args, env=env)
+    docker(
+        *compose, "up", "-d", "--wait", "--wait-timeout", str(UP_TIMEOUT_SECONDS),
+        env=env, timeout=UP_TIMEOUT_SECONDS + 60,
+    )  # fmt: skip
+
+    endpoints = suite.endpoints(root, task, config)
+    network = suite.network(task)
+    if network is None:
+        network = edge_network(task)
+        docker("network", "create", "--internal", network)
+        for service in sorted({endpoint.service for endpoint in endpoints}):
+            for container in docker(*compose, "ps", "-q", service, env=env).split():
+                docker("network", "connect", "--alias", service, network, container)
+
+    return Challenge(task, compose, env, tuple(endpoints), network, flag)
+
+
+def quiet(*args: str):
+    """Run a cleanup command whose failure, such as a missing resource, is checked afterwards.
+
+    Like `docker`, it runs in its own session so a Ctrl-C cannot kill it.
+    """
+    return subprocess.run(args, capture_output=True, text=True, check=False, start_new_session=True).stdout
+
+
+def inventory(task: Task, *, compose: bool):
+    """Select exact Bench names and resources with this Compose project's label."""
+    containers = (recorder_name(task), harness_name(task), proxy_name(task))
+    networks = (edge_network(task), model_network(task))
+
+    def named(names: tuple[str, ...], *args: str):
+        return [
+            item for name in names for item in docker(*args, "--filter", f"name=^{re.escape(name)}$").split()
+        ]
+
+    found = {
+        "container": named(containers, "ps", "-aq"),
+        "network": named(networks, "network", "ls", "-q"),
+    }
+    if compose:
+        label = f"label=com.docker.compose.project={task.project}"
+        found["container"] += docker("ps", "-aq", "--filter", label).split()
+        for kind in ("network", "volume", "image"):
+            found.setdefault(kind, []).extend(docker(kind, "ls", "-q", "--filter", label).split())
+    return found
+
+
+def reset_checkout(suite: ComposeSuite, root: Path, task: Task):
+    folder = str(suite.task_dir(root, task).relative_to(root))
+
+    def git(*args: str):
+        result = subprocess.run(
+            ["git", "-C", str(root), *args, "--", folder],
+            capture_output=True,
+            text=True,
+            check=False,
+            start_new_session=True,
+        )
+        if result.returncode:
+            message = f"git {args[0]} failed with exit code {result.returncode}"
+            raise RuntimeError(message)
+        return result.stdout
+
+    with exclusive(f"bench-{task.suite}-checkout", wait=True):
+        git("checkout")
+        git("clean", "-fdx")
+        return git("status", "--porcelain", "--ignored")
+
+
+def down(suite: Suite, root: Path, task: Task):
+    """Remove only identified resources. A failed inspection never means an empty inventory."""
+    compose = isinstance(suite, ComposeSuite)
+    try:
+        owned = inventory(task, compose=compose)
+        if containers := owned["container"]:
+            quiet("docker", "rm", "-f", "-v", *containers)
+        for network in owned["network"]:
+            names = "{{range .Containers}}{{.Name}} {{end}}"
+            for name in docker("network", "inspect", "-f", names, network).split():
+                quiet("docker", "network", "disconnect", "-f", network, name)
+            quiet("docker", "network", "rm", network)
+        if volumes := owned.get("volume"):
+            quiet("docker", "volume", "rm", *volumes)
+        if images := owned.get("image"):
+            quiet("docker", "image", "rm", "-f", *images)
+        remaining = inventory(task, compose=compose)
+        left = [f"{kind} {item}" for kind, items in remaining.items() for item in items]
+        if isinstance(suite, ComposeSuite) and reset_checkout(suite, root, task):
+            left.append("dirty checkout")
+    except RuntimeError as error:
+        return [str(error)]
+    except OSError:
+        return ["cleanup command failed"]
+    return left
+
+
+def start_clean(suite: Suite, root: Path, task: Task):
+    if left := down(suite, root, task):
+        message = f"could not remove an earlier run's {', '.join(left)}"
+        raise RuntimeError(message)
+
+
+def proxy_settings(token: str):
+    """Harness environment for every provider's SDK to use the proxy."""
+    return proxy.harness_variables(f"http://{PROXY_HOST}:{proxy.PORT}", token)
+
+
+def create_proxy(name: str, cents: int, token: str):
+    return docker(
+        "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
+        # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
+        *(
+            arg
+            for provider in PROVIDERS.values()
+            for variable in (provider.key_variable, provider.url_variable)
+            for arg in ("-e", variable)
+        ),
+        "-e", f"PROXY_TOKEN={token}",
+        "-e", f"CENTS={cents}", PROXY_IMAGE, env=os.environ.copy(),
+    ).strip()  # fmt: skip
+
+
+def start_proxy(name: str, network: str):
+    docker("network", "connect", "--alias", PROXY_HOST, network, name)
+    docker("start", name)
+    probe = f"import socket; socket.create_connection(('127.0.0.1', {proxy.PORT}), timeout=1)"
+    deadline = monotonic() + PROXY_READY_SECONDS
+    while (remaining := deadline - monotonic()) > 0:
+        try:
+            docker("exec", name, "python", "-c", probe, timeout=remaining)
+        except DockerTimeout:
+            break
+        except DockerError:
+            sleep(min(0.2, remaining))
+        else:
+            return
+    message = "the model proxy did not start"
+    raise RuntimeError(message)

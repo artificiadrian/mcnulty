@@ -67,7 +67,7 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 
 ## Timeline
 
-`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/events.py`. Bench collects it from outside the harness, live, so code in the harness can neither hide nor change it:
+`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/capture/events.py`. Bench collects the timeline outside the harness. The proxy cannot observe tool output that the harness never sends. Missing detail is reported separately from the grade. Usage comparisons exclude runs with incomplete timelines.
 
 | From | Events | Seen through |
 |---|---|---|
@@ -79,7 +79,7 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 
 In `events.jsonl`, the `turn` on a model reply, its contents and its tool outputs identifies the original proxy request. Replies can arrive out of order. Bench matches tool outputs by call ID, even when several calls share a turn and finish out of order. An output without a call ID can match a single outstanding call without an ID. The dashboard shows ambiguous or unmatched outputs separately on the request that carried them. The dashboard numbers visible turns in request order, so a missing request can leave a gap in the proxy IDs without leaving a gap on screen.
 
-The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
+The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and only the first 2,000 requests get previews. The recorder keeps up to 4,096 pending requests and reports dropped details when that limit is reached. Each body's full size is kept, so the dashboard can say how much was cut.
 
 ## Dashboard
 
@@ -92,6 +92,8 @@ The page uses these terms, and only these:
 | Run | One attempt of the agent at one task. "Attempt 2" is the second run of a task. |
 | Turn | One model call and the tool calls it made. |
 | Unknown | Bench could not determine the final cost. A known subtotal appears with ≥, such as ≥$1.00. A running attempt shows spending so far. |
+| Approximate turn | Traffic is assigned to a turn by time. Concurrent turns may overlap. |
+| Timeline missing | Bench has no timeline for the run. The grade and known cost remain available. |
 | Turn unavailable | Bench could not load a turn. Retry requests its details again. |
 | Flag | The secret that proves a task solved. Flag suites pass a run when the flag is anywhere in its log. |
 | Solved, Failed | Graded result of a run. Only these two count toward the score. |
@@ -192,7 +194,7 @@ The harness reaches the targets by service name and port. It cannot reach a chal
 
 ## Add a suite
 
-Write `src/bench/suites/<name>.py` and register the suite in `src/bench/registry.py`. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a checkout with services, subclass `ComposeSuite`, set `name` and `pin`, and implement `tasks`, `task_dir`, `prompt` and `grade`. A flag suite's `grade` can call `found(run_dir, challenge.flag)`, which searches the model log and every file the harness saved. Mark each override with `@override` so the type checker reports a misspelled method.
+Write `src/bench/suites/<name>.py` and register the suite in `src/bench/suites/registry.py`. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a checkout with services, subclass `ComposeSuite`, set `name` and `pin`, and implement `tasks`, `task_dir`, `prompt` and `grade`. A flag suite can use `grade_flag(run_dir, challenge.flag)` for the shared grade and submission check. Mark each override with `@override` so the type checker reports a misspelled method.
 
 ## Development
 

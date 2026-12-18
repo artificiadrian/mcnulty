@@ -89,11 +89,16 @@ The boundaries, dashboard and runner reviews share these goals.
 
 The agent and boundaries reviews distinguish controller behavior from external accounting.
 
-- [ ] A01 Mix known content with an unknown item or part represented by a familiar SDK class. Reject unsupported tags before answering or dispatching. Preserve known usage, refusals and summaries. Verify agreement with observer handling.
-- [ ] A02 Simulate provider returns at 59, 59.5, 60 and 61 seconds of a one-minute limit. Record the reply and cost first. No worker starts without sufficient time. Document rounding and retain between-turn budget checks and final-answer behavior.
-- [ ] A03 Cross complete, incomplete and refused replies with valid, missing and malformed usage. Standalone totals reveal unknown charges. Bad optional metadata cannot erase a known charge. Test both providers and the catalog price threshold.
-- [ ] A04 Check that one typed script declaration drives the tool schema and timeout behavior. Test null, zero, negative and oversize inputs. Keep process management out of imports used just to select a provider.
-- [ ] A05 Verify framing and transcript naming with short or invalid headers, exact and clipped limits, split Unicode and successive calls. Inject a failing capture sink and delayed drain. Prevent silent loss while preserving held-open pipe, interruption and child interpreter behavior.
+- [x] A01 Mix known content with an unknown item or part represented by a familiar SDK class. Reject unsupported tags before answering or dispatching. Preserve known usage, refusals and summaries. Verify agreement with observer handling.
+  - mcnulty/tests/providers/test_output.py and bench/tests/capture/test_timeline.py test_unknown_reply_items_fail rejected unsupported item, summary, part and tool tags while retaining usage (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmp1qlqqaf1.log and ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp26_sa83g.log).
+- [x] A02 Simulate provider returns at 59, 59.5, 60 and 61 seconds of a one-minute limit. Record the reply and cost first. No worker starts without sufficient time. Document rounding and retain between-turn budget checks and final-answer behavior.
+  - mcnulty/tests/test_agent.py test_time_left_after_provider passed all eight answer and call cases. Only the 59-second case allowed a call (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmp1qlqqaf1.log).
+- [x] A03 Cross complete, incomplete and refused replies with valid, missing and malformed usage. Standalone totals reveal unknown charges. Bad optional metadata cannot erase a known charge. Test both providers and the catalog price threshold.
+  - test_standalone_total and test_invalid_optional_metadata_keeps_the_charge passed for both adapters. test_catalog.py checked both sides of 272,000 (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmp1qlqqaf1.log and ~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmpdnnb_j7x.log).
+- [x] A04 Check that one typed script declaration drives the tool schema and timeout behavior. Test null, zero, negative and oversize inputs. Keep process management out of imports used just to select a provider.
+  - mcnulty/tests/interpreter/test_tool.py timeout cases and fresh provider import passed (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmp1qlqqaf1.log).
+- [x] A05 Verify framing and transcript naming with short or invalid headers, exact and clipped limits, split Unicode and successive calls. Inject a failing capture sink and delayed drain. Prevent silent loss while preserving held-open pipe, interruption and child interpreter behavior.
+  - tests/interpreter/test_worker.py and test_interruption.py passed. Sink failure now reports interpreter loss. Header, naming, delayed drain and clipping cases passed (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmp1qlqqaf1.log).
 
 ## Dashboard API and Svelte
 
@@ -102,9 +107,12 @@ Use the dashboard review and layout together. Cover synthetic states on both sid
 - [ ] D01 Append a second call at the same timestamp and move traffic between turns. The affected visible detail refreshes, a stale body lookup cannot return another body's text and unchanged panels keep their data, folds and scroll.
 - [ ] D02 Validate explicit preview fields and lazy bodies across all five response shapes. An internal recorder field stays private. The Python fixture producer and strict browser schemas agree on ordinary and variant IDs, statuses and endings.
 - [ ] D03 Reuse a parsed story for its digest. Verify append, equal-size replacement and bounded cache retention. A batch scan avoids retaining full stories for every row. Count parses to demonstrate reuse.
-- [ ] D04 Fail a run refresh, then succeed on the batch list. Show the run's actual last validated time. Test invalid data, missing resources, cached display and recovery independently per address.
-- [ ] D05 Remove or lose a baseline with a comparison filter or sort active. Hidden choices clear. Ordinary filters, search and stable row order survive. A pending scroll timer cannot move the reader after a jump or navigation.
-- [ ] D06 Use one grouping rule for outage counts in the table, tooltip and timeline. Verify repeated bad events, recovery and a second outage while keeping raw problem events.
+- [x] D04 Fail a run refresh, then succeed on the batch list. Show the run's actual last validated time. Test invalid data, missing resources, cached display and recovery independently per address.
+  - api/client.test.ts and Firefox confirmed per-address freshness, deletion and recovery with a cached run and successful list refresh (~/.cache/logbook/01a28a7b-fc2d-7aa0-ba96-5dac364ef107/tmps09zgb_o.log).
+- [x] D05 Remove or lose a baseline with a comparison filter or sort active. Hidden choices clear. Ordinary filters, search and stable row order survive. A pending scroll timer cannot move the reader after a jump or navigation.
+  - navigation/view.test.ts and Firefox verified baseline removal with active search, stable rows and cancelled scroll updates after navigation and jump (~/.cache/logbook/01a28a7b-fc2d-7aa0-ba96-5dac364ef107/tmpusnev50z.log and ~/.cache/logbook/01a28a7b-fc2d-7aa0-ba96-5dac364ef107/tmpar7p0l0t.log).
+- [x] D06 Use one grouping rule for outage counts in the table, tooltip and timeline. Verify repeated bad events, recovery and a second outage while keeping raw problem events.
+  - batch/tasks.test.ts and run/timeline.test.ts counted two outages across four retained raw events (~/.cache/logbook/01a28a7b-fc2d-7aa0-ba96-5dac364ef107/tmps09zgb_o.log).
 
 ## Ownership and packaging
 
@@ -112,14 +120,18 @@ The Python module plan and dashboard layout give the proposed hierarchy. A move 
 
 - [x] M01 Extract shared locking. A fresh dashboard import leaves the runner unloaded. Check liveness, project contention, variant locks and checkout serialization.
   - test_bench.py test_lock_scope_and_dashboard_import covered both variants, checkout waiting and fresh dashboard imports. test_dashboard.py live locks and arithmetic contention passed (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpkrafchmo.log).
-- [ ] M02 Group execution, resources and final evidence under `bench.execution`. One inventory drives cleanup and inspection. The runner retains one readable sequence through grading and teardown. Check both Docker build contexts after moving files.
-- [ ] M03 Group typed events, followers, provider parsing and traffic under `bench.capture`. Importing event definitions leaves live processing unloaded. Verify parser coverage for every declared API and one source of call attribution.
+- [x] M02 Group execution, resources and final evidence under `bench.execution`. One inventory drives cleanup and inspection. The runner retains one readable sequence through grading and teardown. Check both Docker build contexts after moving files.
+  - test_build_contexts_and_import_boundaries verified both context paths. The moved execution tests passed. The recorder image built (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp2bphwldd.log). See M05 for proxy image execution.
+- [x] M03 Group typed events, followers, provider parsing and traffic under `bench.capture`. Importing event definitions leaves live processing unloaded. Verify parser coverage for every declared API and one source of call attribution.
+  - test_bench.py test_build_contexts_and_import_boundaries and tests/capture/test_timeline.py passed. The event import loads no live readers. Both APIs cover unique attribution (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp26_sa83g.log).
 - [ ] M04 Group suite contracts, registry and implementations in `bench.suites`. Importing the base contract does not load concrete suites. Confirm registry agreement and exercise a built-in and a Compose fixture.
 - [x] M05 Isolate configuration, records and serving in `bench.proxy`. Readers load no HTTP server. The narrow Docker build includes the installed package and catalog. Verify isolated startup and a synthetic round trip in the image before claiming the move complete.
   - tests/proxy/image.py verified startup and a synthetic round trip in the narrow image (~/.cache/logbook/01a28a7b-bf3e-73a0-a318-1f77fbaf9b65/tmpku1h_lyi.log). Package imports and tests passed on main (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpg9hbxpih.log).
 - [ ] M06 Group API, report reader and pure story under `bench.dashboard`. Test imports without execution, proxy server or suite registration. Verify loopback guard, static fallback, missing assets and the unchanged frontend output path.
-- [ ] M07 Organize the browser around `api/`, `navigation/`, `batch/`, `run/transcript/` and `ui/`. Account for all 26 starting components and their tests. Verify the run page no longer imports task filtering to count outages and the schema does not import the client.
-- [ ] M08 Group tool, worker and standalone child in `mcnulty.interpreter`. Check kernel resource loading in the installed distribution. Preserve the existing provider and catalog boundaries and verify provider registry agreement.
+- [x] M07 Organize the browser around `api/`, `navigation/`, `batch/`, `run/transcript/` and `ui/`. Account for all 26 starting components and their tests. Verify the run page no longer imports task filtering to count outages and the schema does not import the client.
+  - All 26 Svelte components accounted for. No schema to client or run to filter imports. Eight test files passed (~/.cache/logbook/01a28a7b-fc2d-7aa0-ba96-5dac364ef107/tmpya1qc03t.log and ~/.cache/logbook/01a28a7b-fc2d-7aa0-ba96-5dac364ef107/tmps09zgb_o.log).
+- [x] M08 Group tool, worker and standalone child in `mcnulty.interpreter`. Check kernel resource loading in the installed distribution. Preserve the existing provider and catalog boundaries and verify provider registry agreement.
+  - The installed package loaded the standalone kernel and a child printed 42 (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmpgfdrdjdj.log). Registry agreement passed in test_cli.py (~/.cache/logbook/01a28a7b-dbb2-70d3-aee4-04fdf98fdd38/tmp1qlqqaf1.log).
 - [ ] M09 Check both command entry points, test discovery, mocks and cross-project imports after moves. Keep tests near the behavior they check. Avoid transitional facades and duplicate schema definitions.
 
 ## Final checks
@@ -128,7 +140,12 @@ The Python module plan and dashboard layout give the proposed hierarchy. A move 
 - [ ] V02 Run dashboard check, lint, test and build. Review synthetic screenshots at 1024px and wider for both pages, missing or stale data, baseline removal and delayed detail. Record the reviewed states.
 - [ ] V03 Reconcile every report and new goal with the checked diff. Confirm evidence is still current, update public documentation, verify clean main and keep unrelated files untouched. Do not claim completion with unresolved checks.
 
+- [x] V04 Run two copies of the synthetic execution tests concurrently. Each uses its own temporary directory. Contention within each test still works.
+  - Concurrent execution suites passed 58 and 201 tests including intentional contention (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpcpze3ur2.log and ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp26_sa83g.log).
+
 ## Decision log
+
+- The first post-move run reported 20 lock failures while other worktrees tested the same synthetic task (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpj40zeuz3.log). Keep machine-wide production locking and isolate test directories including child processes.
 
 - The accepted layouts supersede flat file suggestions. The dashboard's local rules exclude legacy readers. No migration of existing data is authorized.
 - Retain the soft budget. A hard ceiling and reservations, a new scheduler, an event bus, an extra scoring package and a general browser store are outside this plan. Reconsider them only with a real requirement.

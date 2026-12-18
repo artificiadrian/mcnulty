@@ -1,0 +1,156 @@
+"""One timeline per run, `events.jsonl`, of everything Bench sees from outside the harness.
+
+Each source below turns one program's output into events: the model proxy's log, the traffic recorder's
+packets and Docker's own events. None of them asks the harness, so code in it cannot hide or change them.
+"""
+
+import logging
+import subprocess
+from collections.abc import Callable
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock, Thread
+
+from pydantic import Field
+
+from bench.capture.events import (
+    Loss,
+    State,
+    TimelineEvent,
+)
+from bench.docker import child_environment
+from bench.suite import Model
+
+logger = logging.getLogger(__name__)
+
+
+class Timeline:
+    def __init__(self, path: Path):
+        self.path = path
+        self.lock = Lock()
+        self.coverage: list[str] = []
+
+    def add(self, event: TimelineEvent):
+        line = event.model_dump_json()
+        try:
+            with self.lock, self.path.open("a", encoding="utf-8") as file:
+                print(line, file=file)
+        except OSError:
+            if not self.coverage:
+                self.coverage.append("events.jsonl append failed")
+
+    def loss(self, text: str):
+        logger.warning("%s", text)
+        self.add(Loss(text=text))
+
+
+FOLLOW_SECONDS = 1
+
+
+@contextmanager
+def follow(command: list[str], handle: Callable[[str], None], timeline: Timeline, copy: Path | None = None):
+    """Observation must never hold up grading or cleanup."""
+    source = copy.name if copy else command[1]
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=child_environment(),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError:
+        timeline.loss(f"{source} follower could not start")
+        yield
+        return
+
+    def read():
+        output = process.stdout
+        assert output is not None  # noqa: S101 - PIPE always sets it
+        with output:
+            for number, line in enumerate(output, 1):
+                if copy:
+                    try:
+                        with copy.open("a", encoding="utf-8") as file:
+                            file.write(line)
+                    except OSError:
+                        timeline.loss(f"{source} line {number} copy failed")
+                # A cut in a live stream can leave a partial record for final reconciliation.
+                if line.endswith("\n"):
+                    try:
+                        handle(line)
+                    except Exception:
+                        timeline.loss(f"{source} line {number} unreadable")
+
+    thread = Thread(target=read, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=FOLLOW_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=FOLLOW_SECONDS)
+                timeline.loss(f"{source} follower did not stop")
+        elif process.returncode or copy is None:
+            timeline.loss(f"{source} follower exited early")
+        thread.join(FOLLOW_SECONDS)
+        if thread.is_alive():
+            timeline.loss(f"{source} reader stalled")
+
+
+TARGET_ACTIONS = {
+    "die": ("stopped with exit code {code}", True),
+    "oom": ("ran out of memory", True),
+    "health_status: unhealthy": ("is unhealthy", True),
+    "start": ("started", False),
+    "health_status: healthy": ("is healthy", False),
+}
+"""Docker event actions of a task's services: what each says about the service, and whether it is an
+incident. A filter on `health_status` gets both health actions."""
+
+
+def target_command(project: str, since: datetime):
+    filters = dict.fromkeys(action.partition(":")[0] for action in TARGET_ACTIONS)
+    return [
+        "docker", "events", "--since", str(since.timestamp()), "--format", "{{json .}}",
+        "--filter", f"label=com.docker.compose.project={project}",
+        *(part for name in filters for part in ("--filter", f"event={name}")),
+    ]  # fmt: skip
+
+
+class Actor(Model):
+    attributes: dict[str, str] = Field(alias="Attributes")
+
+
+class DockerEvent(Model):
+    action: str = Field(alias="Action")
+    actor: Actor = Field(alias="Actor")
+    time_nano: int = Field(alias="timeNano")
+
+
+def target_events(timeline: Timeline, incidents: list[str]):
+    """Handle Docker's events for the task's services, which are all up when the harness starts."""
+
+    def handle(line: str):
+        row = DockerEvent.model_validate_json(line)
+        attributes = row.actor.attributes
+        service = attributes["com.docker.compose.service"]
+        if (action := TARGET_ACTIONS.get(row.action)) is None:
+            return
+        text, bad = action
+        state = text.format(code=attributes.get("exitCode"))
+        if bad:
+            incidents.append(f"{service} {state}")
+        timeline.add(
+            State(time=datetime.fromtimestamp(row.time_nano / 1e9, UTC), service=service, text=state, bad=bad)
+        )
+
+    return handle

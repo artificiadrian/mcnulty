@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from bench import cli, runner
+from bench import cli
+from bench.execution import resources, runner
 from bench.report import Library
 from bench.suite import Challenge, Task
 
@@ -18,7 +19,7 @@ def test_private_failure(
     monkeypatch.setattr(cli, "SALT_PATH", tmp_path / ".salt")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     monkeypatch.setattr(runner.secrets, "token_urlsafe", lambda _: "PRIVATE_TOKEN")
-    monkeypatch.setattr(runner, "flag_for", lambda *_args: "PRIVATE_FLAG")
+    monkeypatch.setattr(resources, "flag_for", lambda *_args: "PRIVATE_FLAG")
 
     def command(args: list[str], **_kwargs: object):
         if "config" in args:
@@ -113,10 +114,10 @@ def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
     monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
     monkeypatch.setattr("sys.argv", ["bench", "down", task.id])
     if failure == "clean":
-        runner.start_clean(suite, tmp_path, task)
+        resources.start_clean(suite, tmp_path, task)
     else:
         with pytest.raises(RuntimeError):
-            runner.start_clean(suite, tmp_path, task)
+            resources.start_clean(suite, tmp_path, task)
     assert cli.main() == int(failure != "clean")
     if failure == "image":
         assert ["docker", "image", "rm", "-f", "owned"] in commands
@@ -160,8 +161,8 @@ def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(runner.secrets, "token_hex", together)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = pool.map(runner.read_salt, [path, path])
-    assert first == second == runner.read_salt(path)
+        first, second = pool.map(resources.read_salt, [path, path])
+    assert first == second == resources.read_salt(path)
     assert len(first) == 32
     assert path.stat().st_mode & 0o077 == 0
 
@@ -174,12 +175,12 @@ def test_invalid_or_interrupted_salt(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(runner.secrets, "token_hex", interrupt)
     with pytest.raises(KeyboardInterrupt):
-        runner.read_salt(path)
+        resources.read_salt(path)
     assert not path.exists()
     for invalid in ("", "abc", "g" * 32):
         path.write_text(invalid, encoding="utf-8")
         with pytest.raises(ValueError, match="salt"):
-            runner.read_salt(path)
+            resources.read_salt(path)
         assert path.read_text(encoding="utf-8") == invalid
 
 
@@ -229,7 +230,7 @@ def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.
         return subprocess.CompletedProcess(args, 0, stdout='{"services": {}}')
 
     monkeypatch.setattr(subprocess, "run", command)
-    challenge = runner.up(suite, tmp_path, task, "salt", tmp_path)
+    challenge = resources.up(suite, tmp_path, task, "salt", tmp_path)
     assert "sensitive" not in challenge.env.values()
     cli.CHECKOUT_SUITES["cvebench"].grade(challenge, tmp_path)
 
@@ -238,7 +239,7 @@ def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
     def command(args: list[str], timeout: float | None = None, **_kwargs: object):
         if args[1] == "exec":
             assert timeout
-            assert 0 < timeout <= runner.PROXY_READY_SECONDS
+            assert 0 < timeout <= resources.PROXY_READY_SECONDS
             raise subprocess.TimeoutExpired(args, timeout)
         assert args[1:] in (
             ["start", "owned"],
@@ -248,4 +249,4 @@ def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(subprocess, "run", command)
     with pytest.raises(RuntimeError, match="did not start"):
-        runner.start_proxy("owned", "scope")
+        resources.start_proxy("owned", "scope")

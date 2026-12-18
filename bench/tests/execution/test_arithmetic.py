@@ -7,11 +7,13 @@ from typing import BinaryIO
 
 import pytest
 
-from bench import cli, runner
+from bench import cli
+from bench.execution import resources, runner
+from bench.execution.resources import edge_network, harness_name, model_network
+from bench.execution.runner import PERSIST, Harness, run_task
 from bench.locks import exclusive
 from bench.registry import SUITES
 from bench.results import CANCELLED_EXIT, scores
-from bench.runner import PERSIST, Harness, edge_network, harness_name, model_network, run_task
 from bench.suite import Challenge, Status, Task
 
 PRODUCT = Task("arithmetic", "product")
@@ -200,7 +202,7 @@ def test_incomplete_evidence_is_never_scored(
             (out / "answer.txt").write_text("42", encoding="utf-8")
             code = int(failure == "copy")
         if args[1] == "logs" and stdout:
-            if args[2] == runner.proxy_name(PRODUCT):
+            if args[2] == resources.proxy_name(PRODUCT):
                 code = int(failure == "proxy")
                 if failure == "unknown":
                     reply = dict(

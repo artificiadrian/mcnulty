@@ -16,8 +16,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_serializer
 
-from bench import events
-from bench.events import EVENT, Kind, State, TimelineEvent
+from bench.capture import events
+from bench.capture.events import EVENT, Kind, State, TimelineEvent
 from bench.results import (
     CANCELLED_EXIT,
     Batch,
