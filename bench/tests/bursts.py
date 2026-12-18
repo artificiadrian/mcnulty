@@ -1,0 +1,137 @@
+"""Synthetic load probe. Run explicitly with pytest -qs tests/bursts.py on a POSIX host."""
+
+import json
+import os
+import socket
+import subprocess
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from http.client import HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import StringIO
+from pathlib import Path
+from threading import Event, Thread, active_count
+from time import monotonic, sleep
+from typing import override
+
+import pytest
+from catalog import ProviderName
+from test_proxy import RESPONSE, post, serve
+
+from bench import proxy
+from bench.results import spending
+from bench.timeline import Timeline, model_events
+
+
+def resources():
+    rss = subprocess.run(
+        ["ps", "-o", "rss=", "-p", str(os.getpid())], check=True, text=True, capture_output=True
+    ).stdout
+    return active_count(), len(os.listdir("/dev/fd")), int(rss)
+
+
+@pytest.mark.parametrize("trial", [1, 2])
+@pytest.mark.parametrize("case", ["normal", "delay", "slow-client", "large", "blocked-log", "shutdown"])
+def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial: int):
+    release = Event()
+    waiting = Event()
+    waits: list[float] = []
+    writes: list[float] = []
+    count = 4 if case == "large" else 40
+    body = json.dumps(RESPONSE | {"pad": "a" * (1024**2 if case == "large" else 0)}).encode()
+
+    class Provider(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            start = monotonic()
+            waiting.set()
+            if case in {"delay", "shutdown"}:
+                release.wait(5)
+            waits.append(monotonic() - start)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, format: str, *args: object):
+            return
+
+    log = proxy.log
+
+    def write(row: proxy.Row):
+        start = monotonic()
+        if case == "blocked-log":
+            waiting.set()
+            release.wait(5)
+        log(row)
+        writes.append(monotonic() - start)
+
+    monkeypatch.setattr(proxy, "log", write)
+    peak = before = resources()
+    stream = StringIO()
+    with serve(Provider) as upstream, redirect_stdout(stream):
+        target = proxy.Upstream(f"http://127.0.0.1:{upstream}/v1", "test-key")
+        budget = proxy.Budget(100_000_000)
+        handler = proxy.handler({ProviderName.OPENAI: target}, "run-token", budget)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            port = server.server_port
+            thread = Thread(target=server.serve_forever, args=(0.01,))
+            thread.start()
+
+            def request():
+                try:
+                    if case == "slow-client":
+                        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+                            client.sendall(b"POST / HTTP/1.1\r\n")
+                            waiting.set()
+                            release.wait(5)
+                            client.shutdown(socket.SHUT_WR)
+                            return "rejected" if b"503" in client.recv(256) else "closed"
+                    return str(post(port, retry=True)[0])
+                except TimeoutError:
+                    return "timeout"
+                except OSError, HTTPException:
+                    return "closed"
+
+            with ThreadPoolExecutor(max_workers=count) as clients:
+                calls = [clients.submit(request) for _ in range(count)]
+                try:
+                    assert waiting.wait(5)
+                    for _ in range(10):
+                        peak = tuple(map(max, peak, resources(), strict=True))
+                        sleep(0.01)
+                    if case == "shutdown":
+                        server.shutdown()
+                    pending = sum(not call.done() for call in calls)
+                    peak = tuple(map(max, peak, resources(), strict=True))
+                finally:
+                    release.set()
+                    for call in calls:
+                        call.result()
+                    server.shutdown()
+                    thread.join()
+                outcomes = Counter(call.result() for call in calls)
+    after = resources()
+    rows = stream.getvalue().splitlines()
+    timeline = Timeline(tmp_path / "events.jsonl")
+    project = model_events(timeline, "")
+    for row in rows:
+        project(row)
+    events = timeline.path.read_text(encoding="utf-8").splitlines() if rows else []
+    turns = Counter(json.loads(event)["kind"] for event in events)
+    assert turns["asked"] == turns["replied"] == outcomes["200"]
+    spending(stream.getvalue())
+    print(
+        case,
+        trial,
+        count,
+        dict(outcomes),
+        pending,
+        turns["asked"],
+        round(max(waits, default=0) * 1000),
+        round(max(writes, default=0) * 1000),
+        before,
+        peak,
+        after,
+    )
