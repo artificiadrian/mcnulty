@@ -77,7 +77,7 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
         "response",
         "finish",
     ]
-    assert '"effort": "medium"' in trace
+    assert f'"effort": "{MODEL.effort}"' in trace
     assert '"output": "42\\n"' in trace
     assert '"tokens": 220' in trace
     assert "fixture" not in trace
@@ -239,7 +239,7 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     with session(tmp_path / "workspace") as execute:
         assert run(respond, GROQ, "calculate", tmp_path, Limits(), execute) == "refusal"
     first, second = seen
-    assert (second.model, second.effort, second.max_output_tokens) == (GROQ.name, "medium", 65_536)
+    assert (second.model, second.effort, second.max_output_tokens) == (GROQ.name, GROQ.effort, 65_536)
     task = Message(content="calculate")
     assert first.conversation == (task,)
     output = FunctionCallOutput(call_id="call_test", output="42\n")

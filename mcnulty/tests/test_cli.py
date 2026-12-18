@@ -13,8 +13,12 @@ from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.kernel import LENGTH_BYTES, OUTPUT_BYTES
 from mcnulty.model import TOOL
-from mcnulty.providers import PROVIDERS, Model, groq, openai
+from mcnulty.providers import DEFAULT_ID, PROVIDERS, Model, default_effort, groq, openai
 from tests.responses import GROQ, MESSAGE, openai_client
+
+
+def test_default_effort_is_the_default_models_own():
+    assert Model().effort == default_effort(DEFAULT_ID)
 
 
 def test_defaults_and_overrides():

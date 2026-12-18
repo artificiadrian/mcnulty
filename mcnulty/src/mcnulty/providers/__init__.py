@@ -27,8 +27,8 @@ def default_effort(model_id: str):
 class Model(BaseModel, frozen=True, strict=True):
     id: str = DEFAULT_ID
     """Split at the first slash. The model part may contain slashes."""
-    effort: str = "medium"
-    """The default model's default effort."""
+    effort: str = "high"
+    """The default model's default effort. Tested."""
 
     @model_validator(mode="after")
     def check(self):

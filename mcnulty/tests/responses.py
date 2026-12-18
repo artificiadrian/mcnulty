@@ -58,7 +58,7 @@ def openai_client(*turns: dict[str, object], sent: list[OpenAIRequest] | None = 
         assert body.model == MODEL.name
         assert body.tools == (openai.TOOL_PARAM,)
         assert not body.parallel_tool_calls
-        assert body.reasoning == {"effort": "medium", "summary": "auto"}
+        assert body.reasoning == {"effort": MODEL.effort, "summary": "auto"}
         assert body.max_output_tokens == MODEL.terms.max_output_tokens
         reply = dict(id="resp_test", model=MODEL.name, status="completed", object="response", usage=USAGE)
         return httpx2.Response(200, json=reply | next(replies))
@@ -118,7 +118,7 @@ def chat_client_for(
         assert body.model == GROQ.name
         assert body.tools == (groq.TOOL_PARAM,)
         assert not body.parallel_tool_calls
-        assert body.reasoning_effort == "medium"
+        assert body.reasoning_effort == GROQ.effort
         assert body.max_completion_tokens == GROQ.terms.max_output_tokens
         reply = dict(
             id="chatcmpl_test", object="chat.completion", created=0, model=GROQ.name, usage=CHAT_USAGE,

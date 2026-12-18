@@ -48,7 +48,7 @@ def instructions(limits: Limits):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
 Work on the supplied task. Use run_python to explore, calculate and verify.
-Calls share one Python interpreter and its working folder for this task. Imports and variables persist.
+Calls share one Python interpreter and its working folder for this task. Imports and variables persist, and one call can run any amount of code.
 The interpreter runs on this machine with the harness's rights. Use what the machine has, and install what you need when the network allows it.
 You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started.
 Each call's full output is saved in calls/ in the working folder. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.

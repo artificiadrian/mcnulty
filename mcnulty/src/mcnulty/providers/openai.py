@@ -181,7 +181,8 @@ def connect() -> Generator[Respond]:
 
 PROVIDER = Provider(
     models={
-        "gpt-6-luna": Terms(128_000, ("none", "minimal", "low", "medium", "high", "xhigh", "max"), "medium")
+        # High effort: at medium it reasoned little before each call and guessed instead of testing.
+        "gpt-6-luna": Terms(128_000, ("none", "minimal", "low", "medium", "high", "xhigh", "max"), "high")
     },
     connect=connect,
 )

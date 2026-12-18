@@ -42,7 +42,7 @@ def parse_args(argv: list[str]):
         help=f"one of {', '.join(model_ids())} (default {DEFAULT_MODEL.id})",
     )
     _ = parser.add_argument(
-        "--effort", default="", help="reasoning effort (default the model's own, such as medium for Luna)"
+        "--effort", default="", help="reasoning effort (default the model's own: high for both models)"
     )
     _ = parser.add_argument("--turns", type=int, help=f"model turns (default {DEFAULTS.turns})")
     _ = parser.add_argument("--minutes", type=int, help="stop between turns after this time (default none)")
