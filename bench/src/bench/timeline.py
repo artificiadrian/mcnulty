@@ -334,24 +334,13 @@ def traffic_command(container: str, harness: str, image: str, ignored_address: s
     ]  # fmt: skip
 
 
-def body_hex(layers: dict[str, list[str]]):
-    """tshark prints a body as hexadecimal, sometimes with colons between the bytes."""
-    return "".join(layers.get("http_file_data", [""])[0].split(":"))
-
-
-def body_size(layers: dict[str, list[str]]):
-    """The whole body's size in bytes, which the page shows beside the start it keeps."""
-    return len(body_hex(layers)) // 2
-
-
-def body_text(layers: dict[str, list[str]]):
+def body_text(raw: str, content_type: str):
     """The start of a body, with each run of binary bytes shown as [binary]. Empty for a binary body."""
-    raw = body_hex(layers)
     try:
         text = bytes.fromhex(raw[: 8 * BODY_CHARACTERS]).decode(errors="replace")
     except ValueError:
         return ""
-    multipart = layers.get("http_content_type", [""])[0].startswith("multipart/")
+    multipart = content_type.startswith("multipart/")
     if not multipart and len(BINARY.sub("", text)) < TEXT_SHARE * len(text):
         return ""
     return BINARY.sub("[binary]", text)[:BODY_CHARACTERS]
@@ -380,11 +369,15 @@ def traffic_events(timeline: Timeline):
             return layers.get(name, [""])[0]
 
         time = datetime.fromtimestamp(packet.timestamp / 1000, UTC)
-        body = body_text(layers) if count < BODIES else ""
+        # tshark sometimes separates the hex bytes with colons. Keep the full size even without a preview.
+        raw = first("http_file_data").replace(":", "")
+        size = len(raw) // 2
+        content_type = first("http_content_type")
+        body = body_text(raw, content_type) if count < BODIES else ""
         if method := first("http_request_method"):
             host = first("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
             requests[first("frame_number")] = Sent(
-                method=method, host=host, url=first("http_request_uri"), body=body, bytes=body_size(layers)
+                method=method, host=host, url=first("http_request_uri"), body=body, bytes=size
             )
             return
         status = int(first("http_response_code"))
@@ -397,8 +390,8 @@ def traffic_events(timeline: Timeline):
             Request(
                 time=time, sent=requests.pop(first("http_request_in"), None),
                 status=status,
-                ms=round(float(seconds) * 1000, 1) if seconds else None, type=first("http_content_type"),
-                received=body, received_bytes=body_size(layers),
+                ms=round(float(seconds) * 1000, 1) if seconds else None, type=content_type,
+                received=body, received_bytes=size,
             )
         )  # fmt: skip
 

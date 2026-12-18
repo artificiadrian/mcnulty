@@ -12,7 +12,6 @@ from bench.proxy import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseB
 from bench.timeline import (
     BODY_CHARACTERS,
     Timeline,
-    body_size,
     body_text,
     follow,
     model_events,
@@ -198,26 +197,29 @@ def test_traffic_pairs_requests_with_answers(timeline: Timeline):
 
 
 def test_binary_bodies_are_left_out():
-    assert body_text({"http_file_data": [b"\x89PNG\0\0".hex()]}) == ""
-    assert body_text({}) == ""
+    assert body_text(b"\x89PNG\0\0".hex(), "image/png") == ""
+    assert body_text("", "") == ""
 
 
 def test_text_keeps_a_stray_binary_byte():
     text = b"x" * 40 + b"\0" + b"y" * 9
-    assert body_text({"http_file_data": [text.hex()]}) == "x" * 40 + "[binary]" + "y" * 9
+    assert body_text(text.hex(), "text/plain") == "x" * 40 + "[binary]" + "y" * 9
 
 
 def test_an_upload_keeps_its_text_parts_beside_a_binary_file():
     upload = b'--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nPK\x03\x04\0\0\xff\xfe\r\n--b--\r\n'
-    layers = {"http_file_data": [upload.hex()], "http_content_type": ["multipart/form-data; boundary=b"]}
-    assert (
-        body_text(layers) == '--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nPK[binary]\r\n--b--\r\n'
-    )
+    text = body_text(upload.hex(), "multipart/form-data; boundary=b")
+    assert text == '--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nPK[binary]\r\n--b--\r\n'
 
 
-def test_a_long_body_keeps_its_start_and_its_size():
-    layers = {"http_file_data": [":".join(f"{byte:02x}" for byte in b"a" * (BODY_CHARACTERS + 10))]}
-    assert (len(body_text(layers)), body_size(layers)) == (BODY_CHARACTERS, BODY_CHARACTERS + 10)
+def test_body_size_survives_both_preview_limits(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("bench.timeline.BODIES", 1)
+    data = b"a" * (BODY_CHARACTERS + 10)
+    response = packet(http_response_code="200", http_file_data=data.hex(":"))
+    feed(traffic_events(timeline), response, response)
+    first, second = read(timeline)
+    assert (first["received"], first["received_bytes"]) == ("a" * BODY_CHARACTERS, len(data))
+    assert (second["received"], second["received_bytes"]) == ("", len(data))
 
 
 def docker_event(action: str, **attributes: str):
