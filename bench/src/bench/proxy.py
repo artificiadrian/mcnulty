@@ -20,7 +20,6 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from itertools import count
 from threading import Lock
 from typing import Annotated, Literal, Self, override
 from urllib.parse import SplitResult, urlsplit
@@ -221,6 +220,46 @@ class Budget:
     spent: int = 0
     unpriced: bool = False
     lock: Lock = field(default_factory=Lock)
+    requests: int = 0
+
+    def refuse(
+        self, path: str, model: JsonValue, status: int, message: str, code: RefusalCode = "bench_proxy"
+    ):
+        with self.lock:
+            row = RefusedRow(
+                time=datetime.now(UTC), event=LogEvent.REFUSED, path=path, model=model,
+                status=status, code=code, refused=message, spent=self.spent,
+            )  # fmt: skip
+            log(row)
+            return row
+
+    def admit(self, path: str, target: Route, model: str, request: RequestBody):
+        with self.lock:
+            if not self.unpriced and self.spent < self.limit:
+                self.requests += 1
+                row = RequestRow(
+                    time=datetime.now(UTC), event=LogEvent.REQUEST, id=self.requests, path=path,
+                    provider=target.provider, api=target.api, model=model, request=request,
+                )  # fmt: skip
+                log(row)
+                return row
+        if self.unpriced:
+            return self.refuse(path, model, 502, "the cost of an earlier reply is unknown")
+        return self.refuse(path, model, 429, "the run's budget is spent", "insufficient_quota")
+
+    def settle(self, request: RequestRow, reply: Reply):
+        with self.lock:
+            if reply.charge is None:
+                self.unpriced = True
+            else:
+                self.spent += reply.charge
+            log(
+                ResponseRow(
+                    time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
+                    provider=request.provider, api=request.api, model=request.model, status=reply.status,
+                    usage=reply.usage, cost=reply.charge, spent=self.spent, response=reply.body,
+                )
+            )  # fmt: skip
 
 
 class ProviderError(BaseModel, frozen=True, strict=True):
@@ -311,7 +350,6 @@ def exchange(upstream: Upstream, route: Route, terms: Pricing, body: bytes, secr
 
 def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):
     authorization = f"Bearer {token}".encode()
-    ids = count(1)
     secrets = (token, *(upstream.key for upstream in upstreams.values()))
 
     class Proxy(BaseHTTPRequestHandler):
@@ -325,22 +363,11 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             self.end_headers()
             _ = self.wfile.write(body)
 
-        def refuse(
-            self,
-            status: int,
-            message: str,
-            model: JsonValue = None,
-            code: RefusalCode = "bench_proxy",
-        ):
-            with budget.lock:
-                log(
-                    RefusedRow(
-                        time=datetime.now(UTC), event=LogEvent.REFUSED, path=self.path, model=model,
-                        status=status, code=code, refused=message, spent=budget.spent,
-                    )
-                )  # fmt: skip
-            body = error_body(message, code)
-            self.reply(status, body.encoded(), retry=False)
+        def denied(self, row: RefusedRow):
+            self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
+
+        def refuse(self, status: int, message: str, model: JsonValue = None):
+            self.denied(budget.refuse(self.path, model, status, message))
 
         @override
         def version_string(self):
@@ -393,45 +420,12 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             if request.stream:
                 self.refuse(400, "streaming is not supported", model)
                 return
-            # Admit and number each request in log order. No client or provider I/O holds the lock.
-            with budget.lock:
-                admitted = None
-                unpriced = budget.unpriced
-                if not unpriced and budget.spent < budget.limit:
-                    admitted = RequestRow(
-                        time=datetime.now(UTC), event=LogEvent.REQUEST, id=next(ids), path=self.path,
-                        provider=target.provider, api=target.api, model=model, request=request,
-                    )  # fmt: skip
-                    log(admitted)
-            if admitted is not None:
-                self.forward(admitted, target, terms, upstream, body)
-            elif unpriced:
-                self.refuse(502, "the cost of an earlier reply is unknown", model)
-            else:
-                # OpenAI's code for spent credit. Harnesses treat it as a cost limit.
-                self.refuse(429, "the run's budget is spent", model, "insufficient_quota")
-
-        def forward(
-            self,
-            request: RequestRow,
-            target: Route,
-            terms: Pricing,
-            upstream: Upstream,
-            body: bytes,
-        ):
+            admitted = budget.admit(self.path, target, model, request)
+            if isinstance(admitted, RefusedRow):
+                self.denied(admitted)
+                return
             reply = exchange(upstream, target, terms, body, secrets)
-            with budget.lock:
-                if reply.charge is None:
-                    budget.unpriced = True
-                else:
-                    budget.spent += reply.charge
-                log(
-                    ResponseRow(
-                        time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
-                        provider=request.provider, api=request.api, model=request.model, status=reply.status,
-                        usage=reply.usage, cost=reply.charge, spent=budget.spent, response=reply.body,
-                    )
-                )  # fmt: skip
+            budget.settle(admitted, reply)
             self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
 
         @override

@@ -551,3 +551,39 @@ def test_reflected_keys_never_leave_the_proxy(
         assert "reduce the length" in body["error"]["message"]
     else:
         assert body["error"]["code"] == ("bench_proxy" if code == "plain" else code)
+
+
+def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[str]):
+    arrived = [Event() for _ in range(3)]
+    release = [Event() for _ in range(3)]
+
+    class Expensive(FakeUpstream):
+        @override
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            index = request["index"]
+            arrived[index].set()
+            release[index].wait(5)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"usage":{"input_tokens":100,"output_tokens":20000}}')
+
+    with proxy(cents=1, upstream_handler=Expensive) as port, ThreadPoolExecutor(max_workers=3) as clients:
+        calls = []
+        for i in range(3):
+            calls.append(clients.submit(post, port, index=i))
+            assert arrived[i].wait(5)
+        for i in reversed(range(3)):
+            release[i].set()
+            assert calls[i].result()[0] == 200
+            assert post(port)[0] == 429
+    text = capsys.readouterr().out
+    rows = [ROW.validate_json(line) for line in text.splitlines()]
+    assert [row.id for row in rows if isinstance(row, RequestRow)] == [1, 2, 3]
+    assert [row.id for row in rows if isinstance(row, ResponseRow)] == [3, 2, 1]
+    totals = [10_010_000, 20_020_000, 30_030_000]
+    assert [row.spent for row in rows if isinstance(row, ResponseRow)] == totals
+    assert [(row.spent, row.code) for row in rows if isinstance(row, RefusedRow)] == [
+        (total, "insufficient_quota") for total in totals
+    ]
+    assert spending(text) == 0.03003
