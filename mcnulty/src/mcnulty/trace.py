@@ -46,7 +46,7 @@ def request(stream: TextIO, turn: int, sent: Request, model: Model):
         turn,
         Event.REQUEST,
         input=sent.inputs,
-        previous_response_id=sent.previous,
+        previous_response_id=sent.previous if model.terms.openai else None,
         max_output_tokens=model.terms.max_output_tokens,
     )
 

@@ -21,9 +21,9 @@ from urllib.parse import urlsplit
 PORT = 8000
 PATHS = frozenset({"/v1/responses", "/v1/responses/input_tokens"})
 # Billionths of a dollar per token: input, cached input, cache write and output (reasoning included).
-PRICES = {"gpt-6-luna": (100, 10, 125, 500)}
+PRICES = {"gpt-6-luna": (100, 10, 125, 500), "openai/gpt-oss-120b": (150, 75, 150, 600)}
 # Above this many input tokens a request costs twice the input rates and one and a half times the output.
-LONG_CONTEXT = 272_000
+LONG_CONTEXT = {"gpt-6-luna": 272_000}
 UPSTREAM_SECONDS = 600
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
@@ -36,7 +36,7 @@ def cost(model: str, usage: Mapping[str, object]):
     inputs, outputs = int(usage["input_tokens"]), int(usage["output_tokens"])  # pyright: ignore[reportArgumentType]
     cached, written = int(details.get("cached_tokens", 0)), int(details.get("cache_write_tokens", 0))
     input_cost = input_rate * (inputs - cached - written) + cached_rate * cached + write_rate * written
-    if inputs > LONG_CONTEXT:
+    if model in LONG_CONTEXT and inputs > LONG_CONTEXT[model]:
         return 2 * input_cost + outputs * output_rate * 3 // 2
     return input_cost + outputs * output_rate
 

@@ -146,7 +146,7 @@ def run(client: OpenAI, model: Model, task: str, out: Path, limits: Limits, work
                 seconds = monotonic() - before
                 trace.result(stream, turn, action.call_id, result, seconds)
                 progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd)
-                request = follow_up(action, result.message)
+                request = follow_up(action, result.message, request, reply)
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:

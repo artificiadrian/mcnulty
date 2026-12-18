@@ -33,22 +33,25 @@ class Request(BaseModel, frozen=True):
     reasoning: dict[str, str]
     max_output_tokens: int
     previous_response_id: str | None = None
+    service_tier: str | None = None
     input: str | tuple[dict[str, str], ...]
 
 
-def client_for(*turns: dict[str, object]):
+def client_for(*turns: dict[str, object], model: Model = MODEL, sent: list[Request] | None = None):
     replies = iter(turns)
 
     def respond(request: httpx2.Request):
         assert request.url.path.endswith("/responses")
         body = Request.model_validate_json(request.content)
+        if sent is not None:
+            sent.append(body)
         assert body.instructions.startswith("Work on the supplied task.")
-        assert body.model == MODEL.name
+        assert body.model == model.name
         assert body.tools == (TOOL,)
         assert not body.parallel_tool_calls
         assert body.reasoning == {"effort": "medium", "summary": "auto"}
-        assert body.max_output_tokens == MODEL.terms.max_output_tokens
-        reply = dict(id="resp_test", model=MODEL.name, status="completed", object="response", usage=USAGE)
+        assert body.max_output_tokens == model.terms.max_output_tokens
+        reply = dict(id="resp_test", model=model.name, status="completed", object="response", usage=USAGE)
         return httpx2.Response(200, json=reply | next(replies))
 
     http = httpx2.Client(transport=httpx2.MockTransport(respond))

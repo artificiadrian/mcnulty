@@ -131,3 +131,8 @@ def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
 def test_long_context_rates():
     usage = USAGE | {"input_tokens": 272_001}
     assert cost("gpt-6-luna", usage) == (271_971 * 100 + 1450) * 2 + 10 * 750
+
+
+def test_groq_rates_without_cache_counts():
+    usage = {"input_tokens": 300_000, "output_tokens": 10}
+    assert cost("openai/gpt-oss-120b", usage) == 300_000 * 150 + 10 * 600

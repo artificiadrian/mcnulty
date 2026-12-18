@@ -7,9 +7,9 @@ from openai import BadRequestError, OpenAI, RateLimitError
 
 from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, instructions, next_action, run
-from mcnulty.model import Failure
+from mcnulty.model import Failure, Model
 from mcnulty.worker import Execution, Script, SessionError, session
-from tests.responses import CALL, INVALID_USAGE, MESSAGE, MODEL, client_for
+from tests.responses import CALL, INVALID_USAGE, MESSAGE, MODEL, USAGE, Request, client_for
 
 
 def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -44,6 +44,47 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert '"output": "42\\n"' in trace
     assert '"tokens": 220' in trace
     assert "fixture" not in trace
+
+
+def test_groq_resends_the_conversation(tmp_path: Path):
+    """Groq keeps no conversation and takes no service tier, and reports no cache counts."""
+    model = Model(name="openai/gpt-oss-120b")
+    sent: list[Request] = []
+    usage = {key: value for key, value in USAGE.items() if key != "input_tokens_details"}
+    turns: tuple[dict[str, object], ...] = (
+        {"output": [CALL], "usage": usage},
+        {"output": [MESSAGE], "usage": usage},
+    )
+    with client_for(*turns, model=model, sent=sent) as client, session(tmp_path / "workspace") as execute:
+        assert run(client, model, "calculate", tmp_path, Limits(), execute) == "completed"
+    first, second = sent
+    assert first.input == ({"role": "user", "content": "calculate"},)
+    assert second.input == (
+        {"role": "user", "content": "calculate"},
+        CALL,
+        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+    )
+    assert second.previous_response_id is None
+    assert first.service_tier is None
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    assert all(event.get("previous_response_id") is None for event in events)
+    # Two turns of 100 input and 10 output tokens, all uncached, at Groq's rates.
+    assert events[-1]["usd"] == pytest.approx(2 * (100 * 0.15 + 10 * 0.60) / 1e6)
+
+
+def test_openai_keeps_the_conversation(tmp_path: Path):
+    sent: list[Request] = []
+    with (
+        client_for({"output": [CALL]}, {"output": [MESSAGE]}, sent=sent) as client,
+        session(tmp_path / "workspace") as execute,
+    ):
+        assert run(client, MODEL, "calculate", tmp_path, Limits(), execute) == "completed"
+    first, second = sent
+    assert first.input == "calculate"
+    assert first.service_tier == "default"
+    assert second.previous_response_id == "resp_test"
+    assert second.input == ({"type": "function_call_output", "call_id": "call_test", "output": "42\n"},)
 
 
 def unexpected_call(_script: Script):

@@ -1,11 +1,17 @@
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import cast
 
-from openai import OpenAI, RateLimitError
+from openai import OpenAI, RateLimitError, omit
+from openai.types.responses.easy_input_message_param import EasyInputMessageParam
 from openai.types.responses.function_tool_param import FunctionToolParam
 from openai.types.responses.response import Response
 from openai.types.responses.response_function_tool_call import ResponseFunctionToolCall
-from openai.types.responses.response_input_param import FunctionCallOutput, ResponseInputParam
+from openai.types.responses.response_input_param import (
+    FunctionCallOutput,
+    ResponseInputItemParam,
+    ResponseInputParam,
+)
 from openai.types.shared import ReasoningEffort
 from pydantic import BaseModel, NonNegativeInt, ValidationError, field_validator, model_validator
 
@@ -14,17 +20,24 @@ from mcnulty.worker import Script
 
 @dataclass(frozen=True, slots=True)
 class Terms:
-    """What OpenAI publishes about a model."""
+    """What the provider publishes about a model."""
 
     max_output_tokens: int
     """The most one response may use. Reasoning counts toward it, and can use tens of thousands of tokens."""
     prices: tuple[float, float, float, float]
     """Standard US dollars per million tokens: input, cached input, cache write and output."""
-    long_context: int
+    long_context: int | None
     """Above this many input tokens a response costs twice the input rates and 1.5 times the output."""
+    openai: bool
+    """Whether OpenAI serves the model. Its API keeps the conversation and takes a service tier. Groq's
+    keeps nothing, so each request sends the whole conversation."""
 
 
-MODELS = {"gpt-6-luna": Terms(128_000, (0.10, 0.01, 0.125, 0.50), 272_000)}
+MODELS = {
+    "gpt-6-luna": Terms(128_000, (0.10, 0.01, 0.125, 0.50), 272_000, openai=True),
+    # Groq reports no cache writes, so the write rate is the input rate.
+    "openai/gpt-oss-120b": Terms(65_536, (0.15, 0.075, 0.15, 0.60), None, openai=False),
+}
 
 
 class Model(BaseModel, frozen=True, strict=True):
@@ -64,6 +77,8 @@ class Call:
 class Request:
     inputs: str | tuple[FunctionCallOutput]
     previous: str | None = None
+    history: tuple[ResponseInputItemParam, ...] = ()
+    """The conversation before `inputs`, which an API that keeps none needs again."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +109,7 @@ class Usage(BaseModel, frozen=True, strict=True):
         fresh = self.input_tokens - self.cached_tokens - self.cache_write_tokens
         inputs = fresh * input_rate + self.cached_tokens * cached_rate + self.cache_write_tokens * write_rate
         outputs = self.output_tokens * output_rate
-        if self.input_tokens > terms.long_context:
+        if terms.long_context is not None and self.input_tokens > terms.long_context:
             return (2 * inputs + 1.5 * outputs) / 1e6
         return (inputs + outputs) / 1e6
 
@@ -114,12 +129,14 @@ def parse_usage(response: Response):
     usage = response.usage
     if usage is None:
         return None
+    # A provider without a cache, or without cache writes, leaves out their counts.
+    details = getattr(usage, "input_tokens_details", None)
     try:
         return Usage(
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
-            cached_tokens=usage.input_tokens_details.cached_tokens,
-            cache_write_tokens=usage.input_tokens_details.cache_write_tokens,
+            cached_tokens=getattr(details, "cached_tokens", 0),
+            cache_write_tokens=getattr(details, "cache_write_tokens", 0),
         )
     except AttributeError, ValidationError:
         return None
@@ -158,12 +175,21 @@ class Reply:
     result: Call | Answer | Failure
 
 
-def follow_up(call: Call, output: str):
+def items(inputs: str | tuple[FunctionCallOutput]) -> tuple[ResponseInputItemParam, ...]:
+    if isinstance(inputs, str):
+        return (EasyInputMessageParam(role="user", content=inputs),)
+    return inputs
+
+
+def follow_up(call: Call, output: str, sent: Request, reply: Reply):
     item = FunctionCallOutput(type="function_call_output", call_id=call.call_id, output=output)
-    return Request((item,), call.response_id)
+    # The API takes its output items back as input, but the SDK types the two apart.
+    said = tuple(cast(ResponseInputItemParam, cast(object, part)) for part in reply.output)
+    return Request((item,), call.response_id, (*sent.history, *items(sent.inputs), *said))
 
 
 def respond(client: OpenAI, model: Model, instructions: str, request: Request):
+    openai = model.terms.openai
     inputs: ResponseInputParam | str = (
         request.inputs if isinstance(request.inputs, str) else [*request.inputs]
     )
@@ -172,12 +198,12 @@ def respond(client: OpenAI, model: Model, instructions: str, request: Request):
             model=model.name,
             instructions=instructions,
             tools=[TOOL],
-            input=inputs,
-            previous_response_id=request.previous,
+            input=inputs if openai else [*request.history, *items(request.inputs)],
+            previous_response_id=request.previous if openai else omit,
             parallel_tool_calls=False,
             reasoning={"effort": model.effort, "summary": "auto"},
             max_output_tokens=model.terms.max_output_tokens,
-            service_tier="default",
+            service_tier="default" if openai else omit,
         )
     except RateLimitError as error:
         if error.code == "insufficient_quota":
@@ -188,7 +214,8 @@ def respond(client: OpenAI, model: Model, instructions: str, request: Request):
         id=response.id,
         model=response.model,
         status=response.status,
-        output=tuple(item.model_dump(mode="json") for item in response.output),
+        # Without empty fields, so the items can go back to the API as input.
+        output=tuple(item.model_dump(mode="json", exclude_none=True) for item in response.output),
         raw_usage=response.usage.model_dump(mode="json") if response.usage else None,
         usage=usage,
         result=parse_reply(response) if usage else Failure.ERROR,

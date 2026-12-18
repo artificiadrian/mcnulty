@@ -57,7 +57,7 @@ The machine holds what the model needs and nothing else. Three things outside it
 
 ## Options and output
 
-The command takes the task, `--prompt` (the task file when no task is given, default `/task/prompt.md`), `--out` (default `/out`), `--model` (default `gpt-6-luna`), `--effort` (default `medium`), `--turns` (default 200), and the optional `--minutes` and `--usd`, which are off by default. The OpenAI client reads `OPENAI_API_KEY` and `OPENAI_BASE_URL` from the environment.
+The command takes the task, `--prompt` (the task file when no task is given, default `/task/prompt.md`), `--out` (default `/out`), `--model` (`gpt-6-luna` from OpenAI, the default, or `openai/gpt-oss-120b` from Groq), `--effort` (default `medium`), `--turns` (default 200), and the optional `--minutes` and `--usd`, which are off by default. The OpenAI client reads `OPENAI_API_KEY` and `OPENAI_BASE_URL` from the environment. For Groq, set `OPENAI_BASE_URL=https://api.groq.com/openai/v1` and a Groq key. Groq's API keeps no conversation, so each request resends it from the task on; the trace still records only each request's new input.
 
 The controller writes events to trace.jsonl and the final reply to answer.txt in the output folder. It never replaces an existing answer.txt. When it runs as root, it hands the folder's files to the folder's owner at the end, so a folder mounted from a Linux host stays readable. Treat the trace as private: it includes the task, tool arguments, output and reasoning summaries. Model code can change files on the machine, so when the record matters, the proxy's log is the copy to trust.
 
