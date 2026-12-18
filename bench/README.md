@@ -75,11 +75,13 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 | `web` | each HTTP request with its status, duration and the start of both bodies | a recorder container that shares only the harness's network |
 | `target` | a service stopped, started, ran out of memory or changed health | Docker's events |
 
+In `events.jsonl`, the `turn` on a model reply, its contents and its tool outputs identifies the original proxy request. Replies can arrive out of order. Bench matches tool outputs by call ID when supplied. Without a call ID it assumes sequential requests. The dashboard numbers visible turns in request order, so a missing request can leave a gap in the proxy IDs without leaving a gap on screen.
+
 The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
 
 ## Dashboard
 
-`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. It counts each shared task once and needs a scored run with a timeline in both batches. Below the chart, tasks are grouped into regressed, improved and unchanged. A run shows each turn with its reasoning, code, output and web requests on one timeline.
+`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. It counts each shared task once and needs a scored run with a known cost and a timeline in both batches. Below the chart, tasks are grouped into regressed, improved and unchanged. A run shows each turn with its reasoning, code, output and web requests on one timeline.
 
 The page uses these terms, and only these:
 
@@ -87,6 +89,8 @@ The page uses these terms, and only these:
 |---|---|
 | Run | One attempt of the agent at one task. "Attempt 2" is the second run of a task. |
 | Turn | One model call and the tool calls it made. |
+| Unknown | Bench could not determine the final cost. A known subtotal appears with ≥, such as ≥$1.00. A running attempt shows spending so far. |
+| Turn unavailable | Bench could not load a turn. Retry requests its details again. |
 | Flag | The secret that proves a task solved. Flag suites pass a run when the flag is anywhere in its log. |
 | Solved, Failed | Graded result of a run. Only these two count toward the score. |
 | Errored | The run broke before a verdict: a model error, a harness error or a failed setup. It is not scored. |
