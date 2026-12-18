@@ -18,6 +18,62 @@ def test_output_length_fits_the_header():
     assert OUTPUT_BYTES + 1 < 256**LENGTH_BYTES
 
 
+def test_slow_reader_does_not_drop_buffered_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    child = """
+import os, time
+from mcnulty.interpreter import kernel
+kernel.LINGER_SECONDS = 0.02
+read = os.read
+def delayed(*args):
+    chunk = read(*args)
+    time.sleep(0.15)
+    return chunk
+os.read = delayed
+kernel.main()
+"""
+    monkeypatch.setattr(worker_module, "KERNEL", child)
+    with session(tmp_path) as worker:
+        result = worker(Script(code="print('ready')", timeout=2))
+    assert result.output == "ready\n"
+    assert (tmp_path / "calls/0001.out").read_bytes() == b"ready\n"
+
+
+def test_failed_capture_never_reports_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    child = """
+import io
+from pathlib import Path
+from mcnulty.interpreter import kernel
+class Broken(io.BytesIO):
+    def write(self, data):
+        raise OSError("transcript write failed")
+Path.open = lambda *args: Broken()
+kernel.main()
+"""
+    monkeypatch.setattr(worker_module, "KERNEL", child)
+    with session(tmp_path) as worker, pytest.raises(SessionError, match="interpreter"):
+        _ = worker(Script(code="print('ready')", timeout=2))
+
+
+@pytest.mark.parametrize("data", [b"\x00\x01", b"\x00\xff\xff\x00\x00"])
+def test_broken_reply_header_stops_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes):
+    child = f"import sys; sys.stdin.buffer.readline(); sys.stdout.buffer.write({data!r})"
+    monkeypatch.setattr(worker_module, "KERNEL", child)
+    with session(tmp_path) as worker, pytest.raises(SessionError, match="interpreter"):
+        _ = worker(Script(code="pass", timeout=2))
+
+
+def test_transcript_paths_and_exact_limit(tmp_path: Path):
+    with session(tmp_path) as worker:
+        for extra in range(3):
+            length = OUTPUT_BYTES + extra
+            result = worker(Script(code=f"print('z' * {length}, end='')", timeout=2))
+            transcript = tmp_path / "calls" / f"{extra + 1:04d}.out"
+            assert transcript.read_bytes() == b"z" * length
+            assert result.output == "z" * OUTPUT_BYTES
+            assert result.truncated == bool(extra)
+            assert result.full == (transcript.resolve() if extra else None)
+
+
 def test_clipping_preserves_later_writes(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
         result = worker(

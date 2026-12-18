@@ -7,11 +7,14 @@ Every call's full output is kept in a file under the starting directory.
 
 import base64
 import ctypes
+import fcntl
 import os
+import select
 import shutil
 import signal
 import subprocess
 import sys
+import termios
 import traceback
 from collections.abc import Sized
 from contextlib import suppress
@@ -183,25 +186,52 @@ def describe(namespace: dict[str, object]):
     return "; ".join(parts).encode()
 
 
+def queued_bytes(reader: int):
+    buffer = bytes(ctypes.sizeof(ctypes.c_int))
+    return int.from_bytes(fcntl.ioctl(reader, termios.FIONREAD, buffer), sys.byteorder)
+
+
 def capture(code: str, namespace: dict[str, object], seconds: int, transcript: Path):
     reader, writer = os.pipe()
     output = bytearray()
     lock = Lock()
     returned = False
+    closed = False
+    failures: list[Exception] = []
     transcript.parent.mkdir(parents=True, exist_ok=True)
 
+    def save(chunk: bytes):
+        if failures:
+            return
+        try:
+            if sink.write(chunk) != len(chunk):
+                failures.append(OSError("Short transcript write"))
+        except Exception as error:
+            # Keep draining so the writer can finish even when the disk is full.
+            failures.append(error)
+        room = OUTPUT_BYTES + 1 - len(output)
+        if room > 0:
+            output.extend(chunk[:room])
+
     def drain():
-        # Keep draining after the reply cap and after the call, so no writer blocks on a full pipe.
-        # Only bytes from before the call returns are kept; the rest is discarded.
-        while chunk := os.read(reader, 65536):
+        nonlocal closed
+        try:
+            while True:
+                # Wait outside the lock. A background child can keep the pipe open indefinitely.
+                _ = select.select([reader], [], [])
+                with lock:
+                    chunk = os.read(reader, 65536)
+                    if not chunk:
+                        return
+                    if not returned:
+                        save(chunk)
+        except Exception as error:
             with lock:
-                if returned:
-                    continue
-                _ = sink.write(chunk)
-                room = OUTPUT_BYTES + 1 - len(output)
-                if room > 0:
-                    output.extend(chunk[:room])
-        os.close(reader)
+                failures.append(error)
+        finally:
+            with lock:
+                closed = True
+                os.close(reader)
 
     def stop(_signum: int, _frame: FrameType | None):
         message = (
@@ -229,6 +259,18 @@ def capture(code: str, namespace: dict[str, object], seconds: int, transcript: P
             thread.join(LINGER_SECONDS)
             with lock:
                 returned = True
+                if not closed:
+                    # Take the bytes already queued. Later writes belong to a background process.
+                    remaining = queued_bytes(reader)
+                    while remaining:
+                        chunk = os.read(reader, remaining)
+                        if not chunk:
+                            message = "Incomplete interpreter transcript"
+                            raise OSError(message)
+                        save(chunk)
+                        remaining -= len(chunk)
+                if failures:
+                    raise failures[0]
                 result = bytes(output)
     state = describe(namespace)
     lengths = len(result).to_bytes(LENGTH_BYTES) + len(state).to_bytes(LENGTH_BYTES)
