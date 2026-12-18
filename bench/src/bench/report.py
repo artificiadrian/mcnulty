@@ -88,9 +88,10 @@ class Turn(TurnFacts):
     requests: list[events.Request] = []
 
     def add_output(self, event: events.Output):
-        matching = [step for step in self.steps if step.call and step.call.call_id == event.call_id]
-        if len(matching) == 1 and matching[0].output is None:
-            matching[0].output = event.text
+        calls = [step for step in self.steps if step.call]
+        index = event.call_index
+        if index is not None and 0 <= index < len(calls) and calls[index].output is None:
+            calls[index].output = event.text
         else:
             # Keep ambiguous outputs separate. Their arrival order does not identify a call.
             self.steps.append(Step(output=event.text))
@@ -114,6 +115,8 @@ class Story:
     answer_turn: int | None = None
     """The turn in which the correct flag first appeared, in the model's reply or its code's output."""
     turns: list[Turn] = field(default_factory=list)
+    coverage: list[str] = field(default_factory=list)
+    unassigned: list[events.Request] = field(default_factory=list)
     incidents: list[Incident] = field(default_factory=list)
     """Every change of a target service, good or bad."""
 
@@ -143,6 +146,8 @@ def tell(timeline: Iterable[TimelineEvent]):
         else:
             turn = story.turns[-1] if story.turns else None
         match event:
+            case events.Loss():
+                story.coverage.append(event.text)
             case events.Preparing():
                 story.started = time
             case events.ServicesReady() | events.Finished():
@@ -194,6 +199,7 @@ def tell(timeline: Iterable[TimelineEvent]):
                 story.incidents.append(
                     Incident(time=time, service=event.service, text=event.text, bad=event.bad, turn=number)
                 )
+    story.unassigned = early
     mark_repeats(story.turns)
     return story
 
@@ -304,6 +310,7 @@ class Digest(Model):
 
 def digest(story: Story):
     codes = [code for turn in story.turns for code in statuses(turn)]
+    codes.extend(request.status for request in story.unassigned)
     return Digest(
         started=story.started,
         ending=ending(story),

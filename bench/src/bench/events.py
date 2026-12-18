@@ -28,6 +28,7 @@ class Kind(StrEnum):
     OUTPUT = "output"
     REQUEST = "request"
     STATE = "state"
+    LOSS = "loss"
 
 
 def now():
@@ -40,6 +41,11 @@ class Event(Model):
     @field_serializer("time")
     def milliseconds(self, time: datetime):
         return time.astimezone(UTC).isoformat(timespec="milliseconds")
+
+
+class Loss(Event):
+    kind: Literal[Kind.LOSS] = Kind.LOSS
+    text: str
 
 
 class Preparing(Event):
@@ -121,6 +127,8 @@ class Call(TurnEvent):
 
 class Output(TurnEvent):
     kind: Literal[Kind.OUTPUT] = Kind.OUTPUT
+    call_index: int | None = None
+    """Zero-based call within the originating turn, absent for unmatched observations."""
     call_id: str | None = None
     text: str
 
@@ -159,6 +167,7 @@ class State(Event):
 
 type TimelineEvent = Annotated[
     Preparing
+    | Loss
     | ServicesReady
     | HarnessStarted
     | HarnessEnded

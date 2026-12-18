@@ -24,6 +24,7 @@ from bench.events import (
     Call,
     Failed,
     FlagSeen,
+    Loss,
     Output,
     Refused,
     Replied,
@@ -46,6 +47,7 @@ BINARY = re.compile("[^\t\n\r\x20-\x7e\x80-\ufffc\U00010000-\U0010ffff]+")
 TEXT_SHARE = 0.9
 # A scan can send far more requests than anyone reads, and bodies would make up most of the file.
 BODIES = 2000
+MAX_PENDING = 4096
 TRAFFIC_FIELDS = (
     "frame.number", "ip.dst", "tcp.dstport", "http.request.method", "http.host", "http.request.uri",
     "http.response.code", "http.request_in", "http.time", "http.content_type", "http.file_data",
@@ -56,11 +58,20 @@ class Timeline:
     def __init__(self, path: Path):
         self.path = path
         self.lock = Lock()
+        self.coverage: list[str] = []
 
     def add(self, event: TimelineEvent):
         line = event.model_dump_json()
-        with self.lock, self.path.open("a", encoding="utf-8") as file:
-            print(line, file=file)
+        try:
+            with self.lock, self.path.open("a", encoding="utf-8") as file:
+                print(line, file=file)
+        except OSError:
+            if not self.coverage:
+                self.coverage.append("events.jsonl append failed")
+
+    def loss(self, text: str):
+        logger.warning("%s", text)
+        self.add(Loss(text=text))
 
 
 @contextmanager
@@ -167,6 +178,7 @@ def call_text(name: str, arguments: str):
 
 
 class SummaryText(Model):
+    type: Literal["summary_text"]
     text: str
 
 
@@ -233,6 +245,7 @@ class ChatFunction(Model):
 
 
 class ChatToolCall(Model):
+    type: Literal["function"] = "function"
     id: str | None = None
     function: ChatFunction
 
@@ -265,7 +278,7 @@ class ChatReply(Model):
                     name=function.name,
                     text=call_text(function.name, function.arguments),
                 )
-            if message.content:
+            if message.content is not None:
                 yield Answer(time=time, turn=turn, text=message.content)
 
 
@@ -276,8 +289,8 @@ REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
 def model_events(timeline: Timeline, flag: str):
     """Match tool outputs in later requests to the reply that made each call."""
     flag_seen = False
-    calls: dict[tuple[Api, str], int | None] = {}
-    unnamed: dict[Api, int | None] = {}
+    calls: dict[tuple[Api, str | None], tuple[int, int] | None] = {}
+    seen: set[tuple[Api, str, str]] = set()
 
     def handle(line: str):
         nonlocal flag_seen
@@ -288,19 +301,23 @@ def model_events(timeline: Timeline, flag: str):
             return
         flag_turn = row.id
         if isinstance(row, RequestRow):
-            request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
             timeline.add(Asked(time=time, turn=row.id))
-            for call_id, text in request.outputs():
+            request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
+            outputs = list(request.outputs())
+            anonymous = sum(not key for key, _ in outputs)
+            for call_id, text in outputs:
+                key = (row.api, call_id or None)
                 if call_id:
-                    key = (row.api, call_id)
-                    origin = calls.get(key, row.id)
-                    if origin is None:
-                        continue  # The harness replayed a result we already recorded.
+                    observation = (row.api, call_id, text)
+                    if observation in seen:
+                        continue
+                    seen.add(observation)
+                    match = calls.get(key)
                     calls[key] = None
                 else:
-                    # Keep ambiguous results with the request carrying them, separate from any call.
-                    origin = unnamed.pop(row.api, None) or row.id
-                timeline.add(Output(time=time, turn=origin, call_id=call_id, text=text))
+                    match = calls.pop(key, None) if anonymous == 1 else None
+                origin, index = match if match else (row.id, None)
+                timeline.add(Output(time=time, turn=origin, call_id=call_id, call_index=index, text=text))
                 if flag and flag in text:
                     flag_turn = origin
         elif row.usage is None or row.cost is None:
@@ -315,12 +332,12 @@ def model_events(timeline: Timeline, flag: str):
                 )
             )  # fmt: skip
             reply = REPLIES[row.api].model_validate(row.response, from_attributes=True)
+            index = 0
             for part in reply.parts(time, row.id):
                 if isinstance(part, Call):
-                    if part.call_id:
-                        calls[row.api, part.call_id] = row.id
-                    else:
-                        unnamed[row.api] = None if row.api in unnamed else row.id
+                    key = (row.api, part.call_id or None)
+                    calls[key] = None if key in calls else (row.id, index)
+                    index += 1
                 timeline.add(part)
         if flag and not flag_seen and flag in line:
             flag_seen = True
@@ -365,11 +382,12 @@ class Packet(Model):
 
 def traffic_events(timeline: Timeline):
     """Handle the recorder's packets: one event per answered request."""
-    requests: dict[str, Sent] = {}
+    requests: dict[str, tuple[Sent, bool]] = {}
+    dropped = False
     count = 0
 
     def handle(line: str):
-        nonlocal count
+        nonlocal count, dropped
         packet = Packet.model_validate_json(line)
         layers = packet.layers
         if layers is None:
@@ -383,22 +401,39 @@ def traffic_events(timeline: Timeline):
         raw = first("http_file_data").replace(":", "")
         size = len(raw) // 2
         content_type = first("http_content_type")
-        body = body_text(raw, content_type) if count < BODIES else ""
         if method := first("http_request_method"):
             host = first("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
-            requests[first("frame_number")] = Sent(
-                method=method, host=host, url=first("http_request_uri"), body=body, bytes=size
+            preview = count < BODIES
+            count += 1
+            if len(requests) >= MAX_PENDING:
+                requests.pop(next(iter(requests)))
+                if not dropped:
+                    timeline.loss("traffic pending limit reached, request details dropped")
+                    dropped = True
+            sent = Sent(
+                method=method,
+                host=host,
+                url=first("http_request_uri"),
+                body=body_text(raw, content_type) if preview else "",
+                bytes=size,
             )
+            requests[first("frame_number")] = sent, preview
             return
         status = int(first("http_response_code"))
-        # An interim answer such as 100 Continue comes before tshark has read the request and links to none.
         if status < 200:
             return
-        count += 1
+        pending = requests.pop(first("http_request_in"), None)
+        if pending:
+            sent, preview = pending
+        else:
+            sent = None
+            preview = count < BODIES
+            count += 1
+        body = body_text(raw, content_type) if preview else ""
         seconds = first("http_time")
         timeline.add(
             Request(
-                time=time, sent=requests.pop(first("http_request_in"), None),
+                time=time, sent=sent,
                 status=status,
                 ms=round(float(seconds) * 1000, 1) if seconds else None, type=content_type,
                 received=body, received_bytes=size,

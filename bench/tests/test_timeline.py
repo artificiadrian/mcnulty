@@ -9,7 +9,7 @@ from catalog import Api, ProviderName, Tokens
 from pydantic import JsonValue
 
 from bench.proxy import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseBody, ResponseRow, Row
-from bench.report import read_story, show_turn
+from bench.report import digest, read_story, show_turn
 from bench.timeline import (
     BODY_CHARACTERS,
     Timeline,
@@ -331,3 +331,77 @@ def test_unknown_reply_items_fail(timeline: Timeline):
         feed(handle, responses_reply(1, {"type": "web_search_call"}))
     with pytest.raises(ValueError, match="'audio'"):
         feed(handle, responses_reply(2, {"type": "message", "content": [{"type": "audio"}]}))
+
+
+@pytest.mark.parametrize("api", list(Api))
+def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
+    handle = model_events(timeline, FLAG)
+
+    def call(turn: int, name: str):
+        feed(handle, asked(turn, {"messages": []}, api))
+        if api is Api.CHAT:
+            item = {"id": name, "function": {"name": name, "arguments": "{}"}}
+            feed(handle, replied(turn, {"choices": [{"message": {"tool_calls": [item]}}]}, api))
+        else:
+            feed(
+                handle,
+                responses_reply(
+                    turn, {"type": "function_call", "name": name, "call_id": name, "arguments": "{}"}
+                ),
+            )
+
+    def output(turn: int, name: str, text: str):
+        data: JsonObject = {
+            "input": [{"type": "function_call_output", "call_id": name, "output": text}],
+            "messages": [{"role": "tool", "tool_call_id": name, "content": text}],
+        }
+        feed(handle, asked(turn, data, api))
+
+    call(1, "same")
+    call(2, "same")
+    output(3, "same", FLAG)
+    call(4, "unique")
+    output(5, "unique", "one")
+    output(6, "unique", "one")
+    output(7, "unique", "two")
+    story = read_story(timeline.path.parent)
+    assert story.answer_turn == 3
+    assert [turn.steps[0].output if turn.steps else None for turn in story.turns] == [
+        None,
+        None,
+        FLAG,
+        "one",
+        None,
+        None,
+        "two",
+    ]
+
+
+def test_preview_budget_on_arrival(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("bench.timeline.BODIES", 1)
+    handle = traffic_events(timeline)
+    for index in ("1", "2"):
+        feed(handle, packet(frame_number=index, http_request_method="POST", http_file_data="61"))
+    for index in ("2", "1"):
+        feed(handle, packet(http_request_in=index, http_response_code="200", http_file_data="62"))
+    second, first = read_story(timeline.path.parent).unassigned
+    assert second.sent and second.sent.body == second.received == ""
+    assert first.sent and first.sent.body == "a"
+    assert first.received == "b"
+    assert digest(read_story(timeline.path.parent)).requests == 2
+
+
+def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("bench.timeline.MAX_PENDING", 2)
+    handle = traffic_events(timeline)
+    for index in ("1", "2", "3"):
+        feed(handle, packet(frame_number=index, http_request_method="POST", http_file_data="61"))
+    for status in ("100", "500"):
+        feed(handle, packet(http_request_in="1", http_response_code=status, http_file_data="62"))
+    feed(handle, packet(http_request_in="3", http_response_code="200"))
+    story = read_story(timeline.path.parent)
+    assert "dropped" in story.coverage[0]
+    assert story.unassigned[0].sent is None
+    assert story.unassigned[0].received_bytes == 1
+    assert story.unassigned[1].sent
+    assert digest(story).server_errors == 1

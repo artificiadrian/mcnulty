@@ -33,6 +33,7 @@ class Result(Model):
     """Model spending through the proxy at standard prices. None when the total is unknown."""
     image: str | None = None
     """The harness image's ID, which names the exact build. None when the run never got that far."""
+    coverage: tuple[str, ...] = ()
     timed_out: bool = False
     """Bench's timeout stopped the harness. `exit_code` is then None."""
 
