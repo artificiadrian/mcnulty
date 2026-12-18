@@ -153,6 +153,12 @@ def send(client: OpenAI, request: Request):
         result = Failure.ERROR
     else:
         result = decide(output)
+    match response:
+        case object(service_tier=str() | None):
+            tier = response.service_tier
+        case _:
+            tier = None
+            result = Failure.ERROR
     return Reply(
         id=response.id,
         model=response.model,
@@ -160,7 +166,7 @@ def send(client: OpenAI, request: Request):
         usage=usage,
         result=result,
         status=response.status,
-        service_tier=response.service_tier,
+        service_tier=tier,
         unknown_output=unknown,
     )
 

@@ -175,16 +175,23 @@ def send(client: Groq, request: Request):
     output, unknown = outputs(completion)
     choices = completion.choices
     finish = choices[0].finish_reason if len(choices) == 1 else None
+    result = Failure.ERROR if unknown else outcome(finish, usage, output)
+    match completion:
+        case object(system_fingerprint=(str() | None) as fingerprint, x_groq=object(id=str()) | None):
+            request_id = completion.x_groq.id if completion.x_groq else None
+        case _:
+            fingerprint = request_id = None
+            result = Failure.ERROR
     return Reply(
         id=completion.id,
         model=completion.model,
         output=output,
         usage=usage,
-        result=Failure.ERROR if unknown else outcome(finish, usage, output),
+        result=result,
         unknown_output=unknown,
         finish_reason=finish,
-        system_fingerprint=completion.system_fingerprint,
-        x_groq_id=completion.x_groq.id if completion.x_groq else None,
+        system_fingerprint=fingerprint,
+        x_groq_id=request_id,
     )
 
 

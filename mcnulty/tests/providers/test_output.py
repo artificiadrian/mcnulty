@@ -127,3 +127,25 @@ def test_standalone_total(
         assert "cost unknown" in capsys.readouterr().err
     else:
         assert reply.usd == final.usd == (0.000021 if groq else 0.00001345)
+
+
+@pytest.mark.parametrize(
+    ("groq", "metadata"),
+    [
+        (False, {"service_tier": 3}),
+        (True, {"system_fingerprint": ["invalid"]}),
+        (True, {"x_groq": {"id": 17}}),
+    ],
+)
+def test_invalid_optional_metadata_keeps_the_charge(tmp_path: Path, groq: bool, metadata: dict[str, object]):
+    if groq:
+        client = chat_client_for(chat(CHAT_MESSAGE) | metadata)
+        provider, usd = GROQ, 0.000021
+    else:
+        client = client_for({"output": [MESSAGE]} | metadata)
+        provider, usd = MODEL, 0.00001345
+    with client as respond:
+        assert run(respond, provider, "test", tmp_path, Limits(), unexpected) is StopReason.ERROR
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    _, _, reply, final = map(Event.model_validate_json, lines)
+    assert reply.usd == final.usd == usd
