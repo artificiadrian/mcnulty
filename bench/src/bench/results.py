@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, stdev
 
+from catalog import Api, ProviderName
 from pydantic import Field, TypeAdapter
 
 from bench.locks import BusyError, batch_lock, exclusive
-from bench.proxy.records import ROW, RequestRow, ResponseRow, Row
+from bench.proxy.records import ROW, ModelRow, RequestRow, ResponseRow, Row
 from bench.suites.base import Answer, Model, Status, Task
 
 CANCELLED_EXIT = 130
@@ -64,11 +65,19 @@ class Ledger:
     usd: float
 
 
+type ModelKey = tuple[ProviderName, Api, str, str]
+
+
+def model_key(row: ModelRow) -> ModelKey:
+    """Match replies without holding each pending request's entire conversation."""
+    return row.provider, row.api, row.path, row.model
+
+
 def ledger(lines: Iterable[str], *, projected: int | None = None):
     """Validate all charges and keep only rows needed for replay after validation."""
     total = 0
     expected = 1
-    pending: dict[int, RequestRow] = {}
+    pending: dict[int, ModelKey] = {}
     suffix: list[Row] = []
     for number, line in enumerate(lines, start=1):
         row = ROW.validate_json(line)
@@ -78,17 +87,11 @@ def ledger(lines: Iterable[str], *, projected: int | None = None):
             if row.id != expected:
                 message = f"expected model request {expected}, got {row.id}"
                 raise ValueError(message)
-            pending[row.id] = row
+            pending[row.id] = model_key(row)
             expected += 1
             continue
         if isinstance(row, ResponseRow):
-            request = pending.pop(row.id, None)
-            if request is None or (
-                request.provider != row.provider
-                or request.api != row.api
-                or request.path != row.path
-                or request.model != row.model
-            ):
+            if pending.pop(row.id, None) != model_key(row):
                 message = f"unmatched model response {row.id}"
                 raise ValueError(message)
             if row.cost is None:

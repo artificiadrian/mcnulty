@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from bench import cli
+from bench.proxy.records import ROW
 from bench.results import (
     Result,
     describe_difference,
@@ -87,11 +88,28 @@ def test_proxy_accounting_requires_complete_matching_pairs():
         ("unmatched model response", [reply]),
         ("expected model request", [request, request, reply]),
         ("unmatched model response", [request, reply, reply]),
+        ("unmatched model response", [request, json.dumps(dict(response, provider="groq"))]),
+        ("unmatched model response", [request, json.dumps(dict(response, api="chat"))]),
+        ("unmatched model response", [request, json.dumps(dict(response, path="/other"))]),
         ("unmatched model response", [request, json.dumps(dict(response, model="other"))]),
         ("spending disagrees", [request, json.dumps(dict(response, spent=1))]),
     ):
         with pytest.raises(ValueError, match=reason):
             ledger(rows)
+
+
+def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
+    fields = dict(path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    request = dict(fields, event="request", request={"model": "m"})
+    usage = dict(inputs=1, cached=0, written=0, outputs=1)
+    reply = dict(fields, event="response", response={}, status=200, usage=usage, cost=7)
+    requests = [json.dumps(dict(request, id=i)) for i in (1, 2)]
+    with pytest.raises(ValueError, match="missing response for model request 1"):
+        ledger(requests)
+    replies = [json.dumps(dict(reply, id=2, spent=7)), json.dumps(dict(reply, id=1, spent=14))]
+    verified = ledger([*requests, *replies], projected=2)
+    assert verified.usd == 14e-9
+    assert verified.suffix == [ROW.validate_json(line) for line in replies]
 
 
 def test_unicode_in_proxy_records():
