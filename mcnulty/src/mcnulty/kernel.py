@@ -193,16 +193,14 @@ def capture(code: str, namespace: dict[str, object], seconds: int, transcript: P
     def drain():
         # Keep draining after the reply cap and after the call, so no writer blocks on a full pipe.
         # Only bytes from before the call returns are kept; the rest is discarded.
-        with transcript.open("wb") as sink:
-            while chunk := os.read(reader, 65536):
-                with lock:
-                    keep = not returned
-                    if keep:
-                        room = OUTPUT_BYTES + 1 - len(output)
-                        if room > 0:
-                            output.extend(chunk[:room])
-                if keep:
-                    _ = sink.write(chunk)
+        while chunk := os.read(reader, 65536):
+            with lock:
+                if returned:
+                    continue
+                _ = sink.write(chunk)
+                room = OUTPUT_BYTES + 1 - len(output)
+                if room > 0:
+                    output.extend(chunk[:room])
         os.close(reader)
 
     def stop(_signum: int, _frame: FrameType | None):
@@ -212,25 +210,26 @@ def capture(code: str, namespace: dict[str, object], seconds: int, transcript: P
         )
         raise CallTimeout(message)
 
-    thread = Thread(target=drain, daemon=True)
-    thread.start()
-    # Redirect the descriptors so child processes and native writes are captured too.
-    _ = os.dup2(writer, 1)
-    _ = os.dup2(writer, 2)
-    os.close(writer)
-    _ = signal.signal(signal.SIGALRM, stop)
-    _ = signal.alarm(seconds)
-    try:
-        status = execute(code, namespace)
-    finally:
-        _ = signal.alarm(0)
-        _ = os.dup2(0, 1)
-        _ = os.dup2(0, 2)
-        # A process left running, such as a browser, holds the pipe open, so the end never comes.
-        thread.join(LINGER_SECONDS)
-        with lock:
-            returned = True
-            result = bytes(output)
+    # Close and flush the transcript before replying, even when a child keeps the pipe open.
+    with transcript.open("wb") as sink:
+        thread = Thread(target=drain, daemon=True)
+        thread.start()
+        # Redirect the descriptors so child processes and native writes are captured too.
+        _ = os.dup2(writer, 1)
+        _ = os.dup2(writer, 2)
+        os.close(writer)
+        _ = signal.signal(signal.SIGALRM, stop)
+        _ = signal.alarm(seconds)
+        try:
+            status = execute(code, namespace)
+        finally:
+            _ = signal.alarm(0)
+            _ = os.dup2(0, 1)
+            _ = os.dup2(0, 2)
+            thread.join(LINGER_SECONDS)
+            with lock:
+                returned = True
+                result = bytes(output)
     state = describe(namespace)
     lengths = len(result).to_bytes(LENGTH_BYTES) + len(state).to_bytes(LENGTH_BYTES)
     return bytes([status]) + lengths + result + state

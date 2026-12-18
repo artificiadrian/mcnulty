@@ -44,6 +44,16 @@ def test_every_output_is_saved(tmp_path: Path):
     assert (tmp_path / "workspace/calls/0002.out").read_bytes() == b""
 
 
+def test_saved_output_is_ready_while_the_pipe_is_open(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        code = "import os; held = os.dup(1); print('ready')"
+        result = worker(Script(timeout=None, code=code))
+        saved = tmp_path / "workspace/calls/0001.out"
+        assert result.output == "ready\n"
+        assert saved.read_bytes() == b"ready\n"
+    assert saved.read_bytes() == b"ready\n"
+
+
 def test_each_reply_lists_the_names_the_interpreter_holds(tmp_path: Path):
     code = "import json\npages = [1, 2]\ndef parse(): pass\nclass Form: pass\nlimit = 3\n_hidden = 1"
     with session(tmp_path / "workspace") as worker:
