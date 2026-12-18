@@ -1,0 +1,112 @@
+# Architecture implementation checklist
+
+Make a change to one behavior local to its owner. Keep saved results trustworthy when work overlaps, fails or stops. This is the active spec for main, based on the 2026-12-18 architecture audit of `267954b`. The two layout reports settle differences between individual reviews. This file owns progress. The reports explain the original findings.
+
+## How to resume and revise
+
+Read the open items and the decision log first. Start with the first unblocked failure. Prove a defect with a synthetic case, correct it and check it before moving the affected code. Review moves separately from behavior changes. Use `git grep -E '^- \[ \]' architecture.md` to see remaining work.
+
+Each letter groups related checks. Numbers give each goal a stable reference. The boxes describe observable results. A single test can cover several goals if it proves each result.
+
+- Check a box only after verifying every clause. Add an indented evidence line under it with the test path and case or exact command, observed result and saved log reference. For a visual check include the reviewed synthetic state. Commit the evidence with the checked change. Git records the commit.
+- Leave a blocked or partly verified goal open. Add a short note with the failure and the smallest check still needed. Reopen it if later work invalidates the proof. A successful reproduction of the old defect alone cannot close a goal.
+- A better design may replace the proposed layout. Keep the intended outcome, update the check before continuing and record the reason and evidence below. For a split or replacement retain the original ID and name the successors. Close the original only when its successors pass. Never erase a failed case.
+- Give newly discovered in-scope goals the next unused number in their group, with a trigger and an observable result. Log unrelated ideas separately. Keep changes to user-facing policy, scope and destructive operations subject to the user's decisions.
+- Before closing the spec, review every open item, successor and decision against the diff. Record the last checks before retiring the active spec under the repository's spec rule. Git retains the completed record.
+
+## Constraints
+
+Stay on main. Keep the shell-tool work separate. Respect the source restrictions in AGENTS.md. Use made-up data, mocked providers and isolated test services. Exclude real tasks, runs, container logs, paid calls, migrations, deployment and pushes. Parse external data at its boundary. Use typed Python records for known fields and one authoritative representation for each fact. Keep the public CLI, scoring rules and documented soft spending limit. Preserve desktop scope. Dashboard changes use one current contract without legacy readers.
+
+## Safety and execution
+
+These checks come from the proxy, runner and dependency reviews.
+
+- [ ] R01 Fail proxy and harness creation, a flagged build and a command timeout with distinct markers in arguments, output and nested errors. Logs, events, results, summary and API omit all markers and identify the failed operation.
+- [ ] R02 Simulate reflected credentials in provider JSON, plain errors and priced replies. Neither the client nor saved data gets a credential. Preserve usable error codes, retry decisions, known charges and agreement between delivered and gradable material.
+- [ ] R03 Send an interrupt during wait, transfer and cleanup. Even after a failed stop, repeated signal or failed final read, attempt two never starts, cancellation survives and the CLI returns 130. Harness exit 130 still cancels. A timeout still permits grading saved work.
+- [ ] R04 Simulate failed Docker and Git inspections, surviving resources, task-built images and clean inventories. Unknown or dirty state blocks startup. Manual cleanup reports failure. Final cleanup preserves the original verdict and diagnostics and leaves unrelated resources alone.
+- [ ] R05 Overlap two manual proxies on one network. The second cannot remove the first and neither finalizer can remove a replacement. Distinct networks remain independent. A failed manual startup rolls back only resources it owns.
+- [ ] R06 Interleave two initializations of the shared salt and interrupt one write. Readers receive one complete value or an explicit failure. Existing invalid content is never silently replaced.
+- [ ] R07 Inspect synthetic launch environments for proxy, harness, Compose and grader. Only the proxy gets real provider credentials. Verify the intended network attachments, manual handoff and readiness checks. Document default bridge exposure, standalone key inheritance and optional runtime isolation accurately.
+- [ ] R08 Simulate a blocked readiness command, stalled follower and unexpected producer exit. Shutdown is bounded, loss is reported and an optional observer failure cannot prevent final result publication.
+
+## Proxy accounting and bursts
+
+The proxy review distinguishes real accounting behavior from possible capacity problems. No production failure threshold was established.
+
+- [ ] P01 Reject missing hosts, invalid ports and unsupported override components before admission. Test trusted local HTTP separately from remote cleartext. Preserve supported provider base paths and declared routes.
+- [ ] P02 Exercise failures before sending, after sending but before headers, during a successful body and with unusable usage. Record one outcome per admission. Document and test the policy for uncertain billing and retries. Unknown charges must never appear as verified zero.
+- [ ] P03 Reverse completion order across a budget crossing. IDs and cumulative integer charges replay exactly. In-flight work may cross the threshold. New calls stop after settled exhaustion or an unknown charge. Refusals remain distinguishable.
+- [ ] P04 Establish a reproducible synthetic burst baseline with normal and delayed providers, slow clients, large replies, a blocked log and shutdown in flight. Record load, outcomes, pending work, wait times, peak and post-burst threads, memory and open descriptors. Distinguish observed limits from untested risks.
+- [ ] P05 Repeat the same cases with bounded admission, client reads and response sizes. Show bounded resource use and recovery after repeated bursts. Overload differs from quota failure. A slow provider does not serialize unrelated requests. Validate final accounting and timeline coverage.
+- [ ] P06 Stop admission and allow a bounded drain before final capture. A late reply settles once. A permanently missing reply keeps spending unknown and preserves diagnostic evidence. Test that shutdown cannot admit fresh work.
+
+## Capture and final evidence
+
+The events and runner reviews cover distinct guarantees for the ledger, display and grade.
+
+- [ ] E01 Exercise empty, matching, extended, split and mismatched final logs. Recover a verified unprojected suffix exactly once. A missing pair, parser failure or failed append cannot produce a misleading complete timeline. Preserve validated cost independently.
+- [ ] E02 Fail multiple transfers together. Attempt independent collections, retain usable files and secondary diagnostics, and preserve cancellation. Missing required evidence cannot quietly become a scored miss.
+- [ ] E03 Feed malformed requests, mixed valid and unknown reply parts and a failed copy. Keep known identity and usage, mark missing detail and report source and position without validation input. Unreliable turns stay out of comparisons while trustworthy grades remain visible.
+- [ ] E04 Exercise both APIs with overlapping IDs, reversed replies, duplicate IDs, exact replays, conflicting outputs, multiple anonymous calls and flags. Match only unique origins. Preserve ambiguous observations on the carrying request without a second guess during display.
+- [ ] E05 Keep multiple answers, thoughts, empty final parts and alternatives distinct and ordered. Preserve model stream order for totals despite tied or reversed clocks. Label time-based traffic attribution as approximate.
+- [ ] E06 Burst requests before replies, then reverse completion, include interim responses and leave some unanswered. Enforce the preview allowance at arrival, bound pending entries, expose drops and retain sizes and run-level traffic totals without a question.
+- [ ] E07 Distinguish an unfinished live fragment from a malformed complete or closed record at any position. A damaged timeline cannot hide a valid sibling or invent zero usage. Document that a proxy cannot observe outputs never sent to it.
+
+## Batches, suites and scoring
+
+The boundaries, dashboard and runner reviews share these goals.
+
+- [ ] B01 Select inclusions and exclusions from one discovery snapshot. Test changed discovery, overlap, order, empty and ambiguous selection, duplicate suite names and argument forwarding after the CLI separator.
+- [ ] B02 Interrupt publication after a completed attempt and before the summary update. For a stopped batch both readers recover the same verified outcome, preserve plan order and reject mismatched or unsafe paths. Live waiting rows and missing files stay incomplete. The dashboard never writes repairs.
+- [ ] B03 Change or remove a suite in a test. Planned, failed-start and completed rows retain the originally declared answer kind without consulting today's registry. Document the changed stopped-batch behavior.
+- [ ] B04 Keep one eligibility rule for scoring and a separate explicit population for comparable usage. Verify task weighting, missing costs, incomplete coverage and skipped baseline reads in the CLI and dashboard.
+- [ ] B05 Check shared flag grading for both opting-in suites, missing replies and skipped links. Keep suite-specific live grading local. Validate external suite metadata with typed fixtures, including malformed input.
+
+## Agent and catalog
+
+The agent and boundaries reviews distinguish controller behavior from external accounting.
+
+- [ ] A01 Mix known content with an unknown item or part represented by a familiar SDK class. Reject unsupported tags before answering or dispatching. Preserve known usage, refusals and summaries. Verify agreement with observer handling.
+- [ ] A02 Simulate provider returns at 59, 59.5, 60 and 61 seconds of a one-minute limit. Record the reply and cost first. No worker starts without sufficient time. Document rounding and retain between-turn budget checks and final-answer behavior.
+- [ ] A03 Cross complete, incomplete and refused replies with valid, missing and malformed usage. Standalone totals reveal unknown charges. Bad optional metadata cannot erase a known charge. Test both providers and the catalog price threshold.
+- [ ] A04 Check that one typed script declaration drives the tool schema and timeout behavior. Test null, zero, negative and oversize inputs. Keep process management out of imports used just to select a provider.
+- [ ] A05 Verify framing and transcript naming with short or invalid headers, exact and clipped limits, split Unicode and successive calls. Inject a failing capture sink and delayed drain. Prevent silent loss while preserving held-open pipe, interruption and child interpreter behavior.
+
+## Dashboard API and Svelte
+
+Use the dashboard review and layout together. Cover synthetic states on both sides of the API.
+
+- [ ] D01 Append a second call at the same timestamp and move traffic between turns. The affected visible detail refreshes, a stale body lookup cannot return another body's text and unchanged panels keep their data, folds and scroll.
+- [ ] D02 Validate explicit preview fields and lazy bodies across all five response shapes. An internal recorder field stays private. The Python fixture producer and strict browser schemas agree on ordinary and variant IDs, statuses and endings.
+- [ ] D03 Reuse a parsed story for its digest. Verify append, equal-size replacement and bounded cache retention. A batch scan avoids retaining full stories for every row. Count parses to demonstrate reuse.
+- [ ] D04 Fail a run refresh, then succeed on the batch list. Show the run's actual last validated time. Test invalid data, missing resources, cached display and recovery independently per address.
+- [ ] D05 Remove or lose a baseline with a comparison filter or sort active. Hidden choices clear. Ordinary filters, search and stable row order survive. A pending scroll timer cannot move the reader after a jump or navigation.
+- [ ] D06 Use one grouping rule for outage counts in the table, tooltip and timeline. Verify repeated bad events, recovery and a second outage while keeping raw problem events.
+
+## Ownership and packaging
+
+The Python module plan and dashboard layout give the proposed hierarchy. A move is complete only when the dependency or behavior it improves can be checked.
+
+- [ ] M01 Extract shared locking. A fresh dashboard import leaves the runner unloaded. Check liveness, project contention, variant locks and checkout serialization.
+- [ ] M02 Group execution, resources and final evidence under `bench.execution`. One inventory drives cleanup and inspection. The runner retains one readable sequence through grading and teardown. Check both Docker build contexts after moving files.
+- [ ] M03 Group typed events, followers, provider parsing and traffic under `bench.capture`. Importing event definitions leaves live processing unloaded. Verify parser coverage for every declared API and one source of call attribution.
+- [ ] M04 Group suite contracts, registry and implementations in `bench.suites`. Importing the base contract does not load concrete suites. Confirm registry agreement and exercise a built-in and a Compose fixture.
+- [ ] M05 Isolate configuration, records and serving in `bench.proxy`. Readers load no HTTP server. The narrow Docker build includes the installed package and catalog. Verify isolated startup and a synthetic round trip in the image before claiming the move complete.
+- [ ] M06 Group API, report reader and pure story under `bench.dashboard`. Test imports without execution, proxy server or suite registration. Verify loopback guard, static fallback, missing assets and the unchanged frontend output path.
+- [ ] M07 Organize the browser around `api/`, `navigation/`, `batch/`, `run/transcript/` and `ui/`. Account for all 26 starting components and their tests. Verify the run page no longer imports task filtering to count outages and the schema does not import the client.
+- [ ] M08 Group tool, worker and standalone child in `mcnulty.interpreter`. Check kernel resource loading in the installed distribution. Preserve the existing provider and catalog boundaries and verify provider registry agreement.
+- [ ] M09 Check both command entry points, test discovery, mocks and cross-project imports after moves. Keep tests near the behavior they check. Avoid transitional facades and duplicate schema definitions.
+
+## Final checks
+
+- [ ] V01 Run the offline Python suites, type checks, lint, formatting and synthetic cross-project contract checks through logbook. Read the saved logs and reconcile failures. Record which image or integration checks actually ran.
+- [ ] V02 Run dashboard check, lint, test and build. Review synthetic screenshots at 1024px and wider for both pages, missing or stale data, baseline removal and delayed detail. Record the reviewed states.
+- [ ] V03 Reconcile every report and new goal with the checked diff. Confirm evidence is still current, update public documentation, verify clean main and keep unrelated files untouched. Do not claim completion with unresolved checks.
+
+## Decision log
+
+- The accepted layouts supersede flat file suggestions. The dashboard's local rules exclude legacy readers. No migration of existing data is authorized.
+- Retain the soft budget. A hard ceiling and reservations, a new scheduler, an event bus, an extra scoring package and a general browser store are outside this plan. Reconsider them only with a real requirement.
+- Keep conditional findings visible. If a probe refutes a suspected failure, record the evidence and the invariant that still needs protection. Build image pinning, a separate host launcher, price options beyond the catalog and protocol changes require evidence of need before adding mechanisms.
