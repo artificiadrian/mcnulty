@@ -86,8 +86,7 @@ import os
 Path('factors.txt').write_text('6\\n7\\n')
 print(os.getcwd())"""
         assert (
-            worker(Script(timeout=None, code=first)).output
-            == f"{(tmp_path / 'first/workspace').resolve()}\n"
+            worker(Script(timeout=None, code=first)).output == f"{(tmp_path / 'first/workspace').resolve()}\n"
         )
         second = """a, b = map(int, Path('factors.txt').read_text().split())
 print(a * b)"""
