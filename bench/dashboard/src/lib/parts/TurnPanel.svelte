@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHttpError } from "@sveltejs/kit";
   import { askTurn } from "../api";
   import { clock, compact, duration, money } from "../format";
   import type { Turn, TurnDetail } from "../schema";
@@ -32,8 +33,9 @@
   } = $props();
 
   let near = $state(false);
-  let detail = $state.raw<TurnDetail | null>(null);
-  let missing = $state(false);
+  let result = $state.raw<TurnDetail | string | null>(null);
+  const detail = $derived(typeof result === "string" ? null : result);
+  let retry = $state(0);
 
   function watch(element: HTMLElement) {
     const observer = new IntersectionObserver(
@@ -48,17 +50,19 @@
     return () => observer.disconnect();
   }
 
-  // The newest turn of a live run grows until it ends.
+  // An earlier turn can receive a reply or tool output after the next turn starts.
+  const { replied, ended, first_line: firstLine, answered, output_count: outputs } = $derived(turn);
+  const requestCount = $derived(turn.requests.length);
   $effect(() => {
     if (!near) return;
-    void [address, turn.replied, turn.ended, turn.requests.length];
+    void [retry, replied, ended, firstLine, answered, outputs, requestCount];
     let gone = false;
     askTurn(fetch, address).then(
       (data) => {
-        if (!gone) detail = data;
+        if (!gone) result = data;
       },
-      () => {
-        if (!gone) missing = true;
+      (error: unknown) => {
+        if (!gone && !detail) result = isHttpError(error, 404) ? "Turn not found" : "Turn unavailable";
       },
     );
     return () => {
@@ -89,7 +93,7 @@
         }))
       : [],
   );
-  const pending = $derived(!detail && !missing && (turn.first_line !== "" || turn.answered));
+  const pending = $derived(result === null && (firstLine !== "" || answered));
   const empty = $derived(
     detail !== null &&
       !turn.thought &&
@@ -175,10 +179,13 @@
     {/each}
     {#if detail?.answer}<TextBlock label="Final reply" text={detail.answer} strong />{/if}
     {#if detail?.requests.length}<RequestList requests={detail.requests} start={turn.asked} {address} />{/if}
-    {#if open && turn.replied === null}
+    {#if typeof result === "string"}
+      <p class="text-dim">
+        {result}
+        <button type="button" class="ml-2 text-text underline" onclick={() => retry++}>Retry</button>
+      </p>
+    {:else if open && replied === null && !turn.failure}
       <p class="text-dim">Waiting for the model, {duration(seconds(spans.model))}</p>
-    {:else if missing}
-      <p class="text-dim">Turn not found</p>
     {:else if empty}
       <p class="text-dim">Nothing recorded</p>
     {/if}

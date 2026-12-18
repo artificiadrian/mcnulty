@@ -36,8 +36,8 @@ export function ticks({ start, end }: Span, parts: number) {
 
 /** When the model answered and when the code ended. An open turn lasts until `now`. */
 export function turnSpans(turn: Pick<Turn, "asked" | "replied" | "ended">, now: number) {
-  const end = turn.ended ?? Math.max(now, turn.replied ?? turn.asked);
-  const replied = turn.replied ?? end;
+  const replied = Math.max(turn.asked, turn.replied ?? turn.ended ?? now);
+  const end = Math.max(replied, turn.ended ?? now);
   return { model: { start: turn.asked, end: replied }, code: { start: replied, end } };
 }
 

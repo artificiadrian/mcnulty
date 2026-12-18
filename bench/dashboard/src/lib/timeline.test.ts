@@ -32,6 +32,7 @@ function makeTurn(number: number, facts: Partial<Turn> = {}): Turn {
     thought: "",
     failure: "",
     first_line: "",
+    output_count: 0,
     answered: false,
     repeats: null,
     requests: [],
@@ -93,6 +94,12 @@ test("an open turn lasts until now", () => {
   const open = turnSpans(makeTurn(1, { replied: null, ended: null }), 13_000);
   expect(open.model).toEqual({ start: 10_000, end: 13_000 });
   expect(open.code).toEqual({ start: 13_000, end: 13_000 });
+});
+
+test("a reply after the next request cannot leave a negative span", () => {
+  const turn = makeTurn(1, { replied: 25_000, ended: 20_000 });
+  expect(turnSpans(turn, 50_000).code).toEqual({ start: 25_000, end: 25_000 });
+  expect(turnSeconds(turn, 50_000)).toBe(15);
 });
 
 test("turnAt finds the turn at a moment, and the first one before any turn", () => {
