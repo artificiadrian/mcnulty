@@ -1,6 +1,6 @@
 import { cause, splitTask } from "../ui/format";
 import type { BatchDetail, Ending, Run, Status, TaskScore } from "../api/schema";
-import { endings } from "../ui/status";
+import { endings, errored, failed, lost, statuses, statusOrder } from "../ui/status";
 import { loopLength, outages } from "../run/timeline";
 
 export interface Task extends TaskScore {
@@ -19,8 +19,6 @@ export interface Task extends TaskScore {
   outages: number;
 }
 
-const ended = new Set<Status>(["pass", "fail", "error", "ungraded"]);
-
 function mean(values: (number | null)[]) {
   if (!values.length || !values.every((value) => value !== null)) return null;
   return values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -28,20 +26,22 @@ function mean(values: (number | null)[]) {
 
 /** How a run that failed or had an error ended, or that a solved run kept the flag to itself. */
 export function endingOf(run: Run) {
-  if (run.status === "fail" || run.status === "error")
-    return run.ending ? endings[run.ending].word : cause(run.detail);
+  if (lost(run)) return run.ending ? endings[run.ending].word : cause(run.detail);
   return unsubmitted(run) ? "Not submitted" : null;
 }
 
 function describe(id: string, runs: Run[], score: TaskScore): Task {
-  const done = runs.filter((run) => ended.has(run.status));
-  const lost = done.filter((run) => run.status === "fail" || run.status === "error");
+  const done = runs.filter((run) => run.status === "pass" || run.status === "ungraded" || lost(run));
+  const losses = done.filter(lost);
   return {
     id,
     ...splitTask(id),
     runs,
     ...score,
-    repeated: Math.max(0, ...lost.map((run) => (run.turns ? loopLength(run.longest_repeat) / run.turns : 0))),
+    repeated: Math.max(
+      0,
+      ...losses.map((run) => (run.turns ? loopLength(run.longest_repeat) / run.turns : 0)),
+    ),
     turns: mean(done.filter((run) => run.started !== null).map((run) => run.turns)),
     seconds: mean(done.map((run) => run.seconds)),
     usd: done.length ? mean(done.map((run) => run.usd)) : undefined,
@@ -58,10 +58,6 @@ export function groupTasks({ runs, tasks }: Pick<BatchDetail, "runs" | "tasks">)
   });
 }
 
-function failed(run: Run) {
-  return run.status === "fail";
-}
-
 function unsubmitted(run: Run) {
   return run.status === "pass" && run.submitted === false;
 }
@@ -70,7 +66,7 @@ function endedBy(ending: Ending) {
   return {
     label: endings[ending].word,
     hint: endings[ending].hint,
-    picks: (run: Run) => (failed(run) || run.status === "error") && run.ending === ending,
+    picks: (run: Run) => lost(run) && run.ending === ending,
   };
 }
 
@@ -94,7 +90,7 @@ export function mainRun({ runs }: Task, filter: Filter) {
   return (
     ("picks" in test ? runs.find(test.picks) : undefined) ??
     runs.find(failed) ??
-    runs.find((run) => run.status === "error") ??
+    runs.find(errored) ??
     runs[0]
   );
 }
@@ -102,7 +98,7 @@ export function mainRun({ runs }: Task, filter: Filter) {
 export const filters = {
   all: { label: "All", hint: "", keeps: () => true },
   failed: {
-    label: "Failed",
+    label: statuses.fail.word,
     hint: "≥ 1 run failed",
     picks: failed,
   },
@@ -128,9 +124,9 @@ export const filters = {
     picks: (run) => outages(run) > 0,
   },
   error: {
-    label: "Errored",
+    label: statuses.error.word,
     hint: "≥ 1 run could not be graded",
-    picks: (run) => run.status === "error",
+    picks: errored,
   },
   better: {
     label: "Improved",
@@ -152,7 +148,7 @@ type Key = number | string | null;
 /** Failed tasks first, then mixed ones, then errors, then solved ones. Tasks without a result come last. */
 function trouble(task: Task) {
   if (task.rate !== null && task.rate < 1) return 2 - task.rate;
-  if (task.runs.some((run) => run.status === "error")) return 0.5;
+  if (task.runs.some(errored)) return 0.5;
   return task.rate === null ? null : 0;
 }
 
@@ -232,37 +228,13 @@ export function countTasks(tasks: Task[]) {
   ) as Record<Filter, number>;
 }
 
-function countRuns(runs: { status: Status }[]) {
-  const counts: Record<Status, number> = {
-    pass: 0,
-    fail: 0,
-    error: 0,
-    ungraded: 0,
-    cancelled: 0,
-    incomplete: 0,
-    running: 0,
-    waiting: 0,
-  };
-  for (const run of runs) counts[run.status] += 1;
-  return counts;
-}
-
 /** Non-empty parts of the run strip, in the same order as its legend. */
 export function runSegments(runs: Run[]) {
-  const counts = countRuns(runs);
-  const order = [
-    "pass",
-    "fail",
-    "error",
-    "ungraded",
-    "cancelled",
-    "running",
-    "waiting",
-    "incomplete",
-  ] as const;
+  const counts = new Map<Status, number>();
+  for (const { status } of runs) counts.set(status, (counts.get(status) ?? 0) + 1);
   let start = 0;
-  return order.flatMap((status) => {
-    const size = counts[status];
+  return statusOrder.flatMap((status) => {
+    const size = counts.get(status) ?? 0;
     const segment = { status, start, size };
     start += size;
     return size ? [segment] : [];

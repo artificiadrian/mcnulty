@@ -154,10 +154,27 @@ describe("arrange", () => {
   });
 
   test("filters", () => {
+    expect(arrange(tasks, { ...start, filter: "failed" })).toEqual(["s/failed", "s/mixed"]);
+    expect(arrange(tasks, { ...start, filter: "error" })).toEqual(["s/error"]);
     expect(arrange(tasks, { ...start, filter: "time" })).toEqual(["s/failed"]);
     expect(arrange(tasks, { ...start, filter: "unsubmitted" })).toEqual(["s/solved"]);
     expect(arrange(tasks, { ...start, filter: "better" })).toEqual(["s/solved"]);
   });
+});
+
+test("an errored run contributes to its ending and repeated output", () => {
+  const run = makeRun("s/error", 1, "error", {
+    ending: "model",
+    turns: 10,
+    longest_repeat: { first: 2, last: 6 },
+  });
+  const tasks = groupTasks({
+    runs: [run],
+    tasks: { "s/error": { rate: null, before: null, change: null } },
+  });
+  expect(endingOf(run)).toBe("Model error");
+  expect(tasks[0]?.repeated).toBe(0.5);
+  expect(arrange(tasks, { ...start, filter: "model" })).toEqual(["s/error"]);
 });
 
 test("a row opens the run its filter asks for, else the first that failed", () => {
@@ -247,6 +264,21 @@ test("the strip counts attempts across suites and omits empty statuses", () => {
     { status: "running", start: 7, size: 1 },
     { status: "waiting", start: 8, size: 1 },
   ]);
+});
+
+test("the strip keeps the legend order even when every status occurs", () => {
+  const order: Status[] = [
+    "pass",
+    "fail",
+    "error",
+    "ungraded",
+    "cancelled",
+    "running",
+    "waiting",
+    "incomplete",
+  ];
+  const segments = runSegments(order.map((status, i) => makeRun("s/task", i + 1, status)).reverse());
+  expect(segments.map(({ status }) => status)).toEqual(order);
 });
 
 test("repeated bad events count once until their service recovers", () => {

@@ -157,6 +157,9 @@ describe("loops", () => {
       answer_turn: null,
     } as const;
     expect(firstTurn(run)).toBe(9);
+    expect(firstTurn({ ...run, status: "error" })).toBe(9);
+    expect(firstTurn({ ...run, status: "ungraded" })).toBe(30);
+    expect(firstTurn({ ...run, status: "cancelled" })).toBe(30);
     expect(firstTurn({ ...run, status: "pass" })).toBe(30);
     expect(firstTurn({ ...run, status: "pass", answer_turn: 12 })).toBe(12);
     expect(firstTurn({ ...run, status: "running" })).toBe(30);

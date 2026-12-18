@@ -1,4 +1,5 @@
 import type { Incident, Request, Run, RunDetail, Stretch, Turn } from "../api/schema";
+import { lost } from "../ui/status";
 
 export interface Span {
   start: number;
@@ -133,8 +134,7 @@ export function loopLength(stretch: Stretch | null) {
 /** The turn to open first: where a solved run first saw the flag, the one before an unsolved run's loop, else the newest. */
 export function firstTurn(run: Pick<Run, "status" | "longest_repeat" | "turns" | "answer_turn">) {
   if (run.status === "pass" && run.answer_turn) return run.answer_turn;
-  const ended = run.status === "fail" || run.status === "error";
-  const loop = ended && loopLength(run.longest_repeat) ? run.longest_repeat : null;
+  const loop = lost(run) && loopLength(run.longest_repeat) ? run.longest_repeat : null;
   return loop ? Math.max(1, loop.first - 1) : run.turns;
 }
 
