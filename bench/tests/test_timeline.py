@@ -4,8 +4,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from catalog import Api, ProviderName
 
-from bench.proxy import Api, JsonObject, LogEvent, ProviderName, RefusedRow, RequestRow, ResponseRow, Row
+from bench.proxy import JsonObject, LogEvent, RefusedRow, RequestRow, ResponseRow, Row
 from bench.timeline import (
     BODY_CHARACTERS,
     Timeline,

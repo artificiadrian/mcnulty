@@ -5,6 +5,7 @@ McNulty is a security agent that ships as a Docker image. You give it one task, 
 This repository holds two projects:
 
 - [`mcnulty/`](mcnulty/README.md) is the agent: a small controller, one tool and the image it runs in.
+- [`catalog/`](catalog/README.md) holds the providers, models, prices and usage counting that both use, so each is declared once.
 - [`bench/`](bench/README.md) runs agent images like McNulty on public web CTF suites (XBOW, Argus, CVE-Bench and Nua-Bench), grades each run and shows the results in a live dashboard.
 
 ## How McNulty works
@@ -26,7 +27,7 @@ Bench applies all three for every benchmark run. `bench proxy` gives you the sam
 You need Docker, `uv` and an OpenAI API key. Live runs cost money.
 
 ```sh
-docker build -t mcnulty:local mcnulty
+docker build -t mcnulty:local -f mcnulty/Dockerfile .
 mkdir -p runs/first
 docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.internal:host-gateway \
   -v "$PWD/runs/first:/out" mcnulty:local \
@@ -48,9 +49,9 @@ Bench gives the agent no internet, only the task's own network and a model proxy
 
 ## Checks
 
-Each project has its own tests, which use simulated model responses. Two tests check both projects together without paying for inference: `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, and `test_contract.py` runs McNulty's clients for every model through Bench's proxy without Docker, so both sides agree on addresses, APIs, usage and cost.
+Each project has its own tests, which use simulated model responses. Two tests check both projects together without paying for inference: `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, and `test_contract.py` runs McNulty's clients for every model through Bench's proxy without Docker, so both sides agree on addresses, APIs and the replies they count.
 
 ```sh
-docker build -t mcnulty:local mcnulty
+docker build -t mcnulty:local -f mcnulty/Dockerfile .
 uv run --project bench pytest test_integration.py test_contract.py
 ```

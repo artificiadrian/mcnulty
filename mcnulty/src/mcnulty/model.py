@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, NonNegativeInt, ValidationError, model_validator
+from catalog import Pricing, Tokens, cost
+from pydantic import BaseModel, NonNegativeInt, ValidationError
 
 from mcnulty.worker import Script
 
@@ -91,43 +92,32 @@ class Failure(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Terms:
+    """McNulty's own facts about a model. Prices are in `catalog`."""
+
     max_output_tokens: int
     """Per reply, reasoning included."""
-    prices: tuple[float, float, float, float]
-    """USD per million tokens: input, cached input, cache write, output."""
     efforts: tuple[str, ...]
     """Accepted reasoning efforts."""
     default_effort: str
     """One of `efforts`, used when none is given."""
-    long_context: int | None = None
-    """Input tokens above which input costs 2x and output 1.5x."""
 
 
 class Usage(BaseModel, frozen=True, strict=True):
+    """Built from `catalog.count_tokens`, which checks the counts."""
+
     input_tokens: NonNegativeInt
     cached_tokens: NonNegativeInt
     cache_write_tokens: NonNegativeInt
     output_tokens: NonNegativeInt
     """Includes reasoning tokens."""
 
-    @model_validator(mode="after")
-    def check_cache(self):
-        if self.cached_tokens + self.cache_write_tokens > self.input_tokens:
-            raise ValueError("cache_tokens")
-        return self
-
     @property
     def tokens(self):
         return self.input_tokens + self.output_tokens
 
-    def usd(self, terms: Terms):
-        input_rate, cached_rate, write_rate, output_rate = terms.prices
-        fresh = self.input_tokens - self.cached_tokens - self.cache_write_tokens
-        inputs = fresh * input_rate + self.cached_tokens * cached_rate + self.cache_write_tokens * write_rate
-        outputs = self.output_tokens * output_rate
-        if terms.long_context is not None and self.input_tokens > terms.long_context:
-            return (2 * inputs + 1.5 * outputs) / 1e6
-        return (inputs + outputs) / 1e6
+    def usd(self, pricing: Pricing):
+        counted = Tokens(self.input_tokens, self.cached_tokens, self.cache_write_tokens, self.output_tokens)
+        return cost(pricing, counted) / 1e9
 
 
 class Reply(BaseModel, frozen=True):
@@ -197,7 +187,6 @@ type Respond = Callable[[Request], Reply]
 
 @dataclass(frozen=True, slots=True)
 class Provider:
-    key_variable: str
     models: Mapping[str, Terms]
     """Keyed by the provider's model name."""
     connect: Callable[[], AbstractContextManager[Respond]]

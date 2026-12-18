@@ -25,11 +25,14 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
+# Built from the repository root for the shared catalog, which sits beside McNulty as in the repository.
+COPY catalog/pyproject.toml catalog/uv.lock catalog/README.md /opt/catalog/
+COPY catalog/src /opt/catalog/src
 # The controller has its own environment off PATH, so packages the agent installs cannot break it.
 WORKDIR /opt/mcnulty
-COPY pyproject.toml uv.lock README.md ./
+COPY mcnulty/pyproject.toml mcnulty/uv.lock mcnulty/README.md ./
 RUN uv sync --locked --no-dev --no-install-project
-COPY src src
+COPY mcnulty/src src
 RUN uv sync --locked --no-dev --no-editable \
     && ln -s /opt/mcnulty/.venv/bin/mcnulty /usr/local/bin/mcnulty \
     && install -d /out

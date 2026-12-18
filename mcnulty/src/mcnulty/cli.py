@@ -5,10 +5,11 @@ import sys
 from pathlib import Path
 from types import FrameType
 
+from catalog import model_ids
 from pydantic import BaseModel, ValidationError
 
 from mcnulty.agent import Limits, StopReason, run
-from mcnulty.providers import Model, default_effort, model_ids
+from mcnulty.providers import Model, default_effort
 from mcnulty.worker import session
 
 
@@ -95,11 +96,10 @@ def give_to_owner(folder: Path):
 
 def connect(model: Model):
     """Opens the provider's SDK client. Bench points each provider's base URL variable at its proxy."""
-    provider = model.provider
-    if not os.environ.get(provider.key_variable):
-        message = f"{provider.key_variable} is not set"
+    if not os.environ.get(model.key_variable):
+        message = f"{model.key_variable} is not set"
         raise SystemExit(message)
-    return provider.connect()
+    return model.provider.connect()
 
 
 def main():

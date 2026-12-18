@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+import catalog
 from bench import proxy
 from bench.proxy import LogEvent
 from bench.timeline import ROW
@@ -42,7 +43,7 @@ for model_id in json.loads(sys.argv[1]):
         results[model_id] = "quota"
         continue
     answered = isinstance(reply.result, Answer)
-    results[model_id] = {"answered": answered, "usd": reply.usage.usd(model.terms) if reply.usage else None}
+    results[model_id] = {"answered": answered, "usd": reply.usage.usd(model.pricing) if reply.usage else None}
 print(json.dumps(results))
 """
 
@@ -107,7 +108,7 @@ def proxied(cents: int) -> Iterator[int]:
     Upstream.seen.clear()
     with serve(Upstream) as upstream_port:
         environment: dict[str, str] = {}
-        for provider in proxy.PROVIDERS.values():
+        for provider in catalog.PROVIDERS.values():
             environment[provider.key_variable] = KEY
             base_path = urlsplit(provider.base_url).path
             environment[provider.url_variable] = (
@@ -124,7 +125,7 @@ def mcnulty(port: int, model_ids: list[str]) -> dict[str, object]:
     variables = proxy.harness_variables(f"http://127.0.0.1:{port}", TOKEN)
     names = {
         name
-        for provider in proxy.PROVIDERS.values()
+        for provider in catalog.PROVIDERS.values()
         for name in (provider.key_variable, provider.url_variable)
     }
     environment = {
@@ -152,46 +153,9 @@ def mcnulty(port: int, model_ids: list[str]) -> dict[str, object]:
 def model_ids():
     return [
         f"{name}/{model}"
-        for name, provider in proxy.PROVIDERS.items()
+        for name, provider in catalog.PROVIDERS.items()
         for model in provider.models
     ]
-
-
-def mcnulty_model_ids():
-    script = "import json; from mcnulty.providers import model_ids; print(json.dumps(model_ids()))"
-    output = subprocess.run(
-        ["uv", "run", "--project", "mcnulty", "python", "-c", script],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return json.loads(output)
-
-
-def test_both_sides_know_the_same_models():
-    assert sorted(mcnulty_model_ids()) == sorted(model_ids())
-
-
-def test_both_sides_charge_the_same_prices():
-    """McNulty states USD per million tokens, the proxy billionths of a USD per token."""
-    script = (
-        "import json; from mcnulty.providers import Model, model_ids; "
-        "print(json.dumps({i: [Model(id=i).terms.prices, Model(id=i).terms.long_context] for i in model_ids()}))"
-    )
-    output = subprocess.run(
-        ["uv", "run", "--project", "mcnulty", "python", "-c", script], capture_output=True, text=True, check=True
-    ).stdout
-    mcnulty_terms: dict[str, tuple[list[float], int | None]] = json.loads(output)
-    converted = {
-        model: ([round(price * 1000) for price in prices], long_context)
-        for model, (prices, long_context) in mcnulty_terms.items()
-    }
-    proxy_terms = {
-        f"{name}/{model}": (list(terms.prices), terms.long_context)
-        for name, provider in proxy.PROVIDERS.items()
-        for model, terms in provider.models.items()
-    }
-    assert converted == proxy_terms
 
 
 @pytest.mark.parametrize("inputs", [1000, 300_000], ids=["short", "long-context"])
@@ -214,7 +178,7 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     } == charged
     expected = {
         (urlsplit(provider.base_url).path + path, f"Bearer {KEY}")
-        for provider in proxy.PROVIDERS.values()
+        for provider in catalog.PROVIDERS.values()
         for path in provider.paths
     }
     assert set(Upstream.seen) == expected

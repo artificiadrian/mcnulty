@@ -1,6 +1,6 @@
 """Run Bench with the McNulty image and the model proxy against a fake OpenAI API on this machine.
 
-Build the image first: `docker build -t mcnulty:local mcnulty`. Run from this folder with
+Build the image first: `docker build -t mcnulty:local -f mcnulty/Dockerfile .`. Run from this folder with
 `uv run --project bench pytest test_integration.py`.
 """
 

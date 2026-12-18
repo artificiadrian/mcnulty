@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.15"
 dependencies = [
+    "catalog",
     "litestar>=2.25.0",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
@@ -68,3 +69,6 @@ exclude = ["checkouts", "runs", ".venv"]
 testpaths = ["tests"]
 strict = true
 filterwarnings = ["error"]
+
+[tool.uv.sources]
+catalog = { path = "../catalog", editable = true }

@@ -2,7 +2,9 @@ import io
 from pathlib import Path
 from typing import Literal
 
+import catalog
 import pytest
+from catalog import ProviderName
 from groq import Groq
 from pydantic import BaseModel, ValidationError
 
@@ -10,8 +12,8 @@ from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.kernel import LENGTH_BYTES, OUTPUT_BYTES
-from mcnulty.model import TOOL, Terms
-from mcnulty.providers import PROVIDERS, Model, ProviderName, groq, openai
+from mcnulty.model import TOOL
+from mcnulty.providers import PROVIDERS, Model, groq, openai
 from tests.responses import GROQ, MESSAGE, openai_client
 
 
@@ -77,25 +79,11 @@ def test_missing_key_stops_before_the_run(monkeypatch: pytest.MonkeyPatch):
         _ = connect(GROQ)
 
 
-def test_prices():
-    """Bench's proxy keeps its own copy of these prices, and the two must agree."""
-    prices = {
-        f"{name}/{model}": terms
-        for name, provider in PROVIDERS.items()
-        for model, terms in provider.models.items()
-    }
-    assert prices == {
-        "openai/gpt-6-luna": Terms(
-            128_000,
-            (0.10, 0.01, 0.125, 0.50),
-            ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
-            "medium",
-            long_context=272_000,
-        ),
-        "groq/openai/gpt-oss-120b": Terms(
-            65_536, (0.15, 0.075, 0.15, 0.60), ("low", "medium", "high"), "high"
-        ),
-    }
+def test_mcnulty_has_terms_for_exactly_the_catalogs_models():
+    """Prices live in `catalog`; McNulty adds only output limits and efforts."""
+    ours = [f"{name}/{model}" for name, provider in PROVIDERS.items() for model in provider.models]
+    assert sorted(ours) == sorted(catalog.model_ids())
+    assert sorted(PROVIDERS) == sorted(catalog.PROVIDERS)
 
 
 def test_groq_base_url_is_the_api_base_url(monkeypatch: pytest.MonkeyPatch):

@@ -1,0 +1,42 @@
+import pytest
+
+from catalog import PROVIDERS, Api, ProviderName, cost, count_tokens
+
+USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
+         "output_tokens": 10}  # fmt: skip
+
+
+def test_cache_counts_are_priced_apart():
+    luna = PROVIDERS[ProviderName.OPENAI].models["gpt-6-luna"]
+    assert cost(luna, count_tokens(Api.RESPONSES, USAGE)) == 70 * 100 + 20 * 10 + 10 * 125 + 10 * 500
+
+
+def test_long_context_rates():
+    usage = USAGE | {"input_tokens": 272_001}
+    luna = PROVIDERS[ProviderName.OPENAI].models["gpt-6-luna"]
+    assert cost(luna, count_tokens(Api.RESPONSES, usage)) == (271_971 * 100 + 1450) * 2 + 10 * 750
+
+
+def test_chat_usage_without_cache_counts():
+    """Groq leaves out cache counts, or sends them empty, and has no long-context rates."""
+    usage = {"prompt_tokens": 300_000, "prompt_tokens_details": None, "completion_tokens": 10}
+    gpt_oss = PROVIDERS[ProviderName.GROQ].models["openai/gpt-oss-120b"]
+    assert cost(gpt_oss, count_tokens(Api.CHAT, usage)) == 300_000 * 150 + 10 * 600
+    null = usage | {"prompt_tokens_details": {"cached_tokens": None}}
+    assert count_tokens(Api.CHAT, null) == count_tokens(Api.CHAT, usage)
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": 10.5, "completion_tokens": 1},
+        {"prompt_tokens": "10", "completion_tokens": 1},
+        {"prompt_tokens": True, "completion_tokens": 1},
+        {"prompt_tokens": -1, "completion_tokens": 1},
+        {"prompt_tokens": 10, "completion_tokens": 1, "prompt_tokens_details": {"cached_tokens": 11}},
+        {"completion_tokens": 1},
+    ],
+)
+def test_token_counts_must_be_counts(usage: dict[str, object]):
+    with pytest.raises(ValueError):  # noqa: PT011 - pydantic's message varies by field.
+        _ = count_tokens(Api.CHAT, usage)

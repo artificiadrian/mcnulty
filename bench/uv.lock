@@ -40,6 +40,7 @@ name = "bench"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "catalog" },
     { name = "litestar" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -56,6 +57,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "catalog", editable = "../catalog" },
     { name = "litestar", specifier = ">=2.25.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },
@@ -68,6 +70,24 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.7" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261206" },
+]
+
+[[package]]
+name = "catalog"
+version = "0.1.0"
+source = { editable = "../catalog" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pydantic", specifier = ">=2.14.4" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "basedpyright", specifier = ">=1.40.2" },
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "ruff", specifier = ">=0.17.8" },
 ]
 
 [[package]]

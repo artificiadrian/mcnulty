@@ -145,7 +145,7 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     continue
                 if reply.usage:
                     tokens += reply.usage.tokens
-                    usd += reply.usage.usd(model.terms)
+                    usd += reply.usage.usd(model.pricing)
                 trace.response(stream, turn, reply, tokens, usd)
                 action = next_action(reply.result, turn, limits)
                 if isinstance(action, StopReason):

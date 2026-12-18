@@ -1,0 +1,8 @@
+# The context is the repository root, which also holds keys and runs. Send only what the image copies.
+*
+!catalog/pyproject.toml
+!catalog/uv.lock
+!catalog/README.md
+!catalog/src/
+!bench/src/bench/proxy.py
+**/__pycache__/

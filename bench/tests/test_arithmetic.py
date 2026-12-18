@@ -132,7 +132,7 @@ def test_offline_lifecycle(
         "network ls",
         "network ls",
     ]
-    proxy = ["network create", "image", "network create", "create", "cp", "network connect", "start", "exec"]
+    proxy = ["network create", "image", "network create", "create", "network connect", "start", "exec"]
     harness = [
         "create",
         "network connect",
@@ -145,7 +145,7 @@ def test_offline_lifecycle(
         "cp",
         "logs",
     ]
-    assert commands == ["build", *cleanup, *proxy, *harness, *cleanup]
+    assert commands == ["build", "build", *cleanup, *proxy, *harness, *cleanup]
 
 
 def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

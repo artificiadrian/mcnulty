@@ -9,7 +9,7 @@ Treat the machine as compromised from the start: the target is adversarial and m
 Build the image from this directory. Live calls cost money.
 
 ```sh
-docker build -t mcnulty:local .
+docker build -t mcnulty:local -f Dockerfile ..
 ```
 
 Run one task against an app on your machine. The task is the first argument, or `-` to read it from stdin. Results land in the mounted folder:

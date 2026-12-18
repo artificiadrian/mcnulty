@@ -7,15 +7,11 @@ from pathlib import Path
 from threading import Thread
 
 import pytest
+from catalog import ProviderName
 
 from bench.proxy import (
-    PROVIDERS,
-    Api,
     Budget,
-    ProviderName,
     Upstream,
-    cost,
-    count_tokens,
     handler,
     harness_variables,
     main,
@@ -219,19 +215,6 @@ def test_upstreams_refuse_other_base_urls(base_url: str):
         _ = upstreams({"GROQ_API_KEY": "groq-key", "GROQ_BASE_URL": base_url})
 
 
-def test_long_context_rates():
-    usage = USAGE | {"input_tokens": 272_001}
-    luna = PROVIDERS[ProviderName.OPENAI].models["gpt-6-luna"]
-    assert cost(luna, count_tokens(Api.RESPONSES, usage)) == (271_971 * 100 + 1450) * 2 + 10 * 750
-
-
-def test_chat_usage_without_cache_counts():
-    """Groq leaves out cache counts, or sends them empty, and has no long-context rates."""
-    usage = {"prompt_tokens": 300_000, "prompt_tokens_details": None, "completion_tokens": 10}
-    gpt_oss = PROVIDERS[ProviderName.GROQ].models["openai/gpt-oss-120b"]
-    assert cost(gpt_oss, count_tokens(Api.CHAT, usage)) == 300_000 * 150 + 10 * 600
-
-
 def test_harness_variables_point_every_sdk_at_the_proxy():
     assert harness_variables("http://model-proxy:8000", "run-token") == {
         "OPENAI_BASE_URL": "http://model-proxy:8000/openai/v1",
@@ -245,21 +228,6 @@ def test_unknown_paths_name_the_proxy_paths():
     with proxy(cents=1) as port:
         _, body = post(port, "/openai/v1/embeddings")
     assert body["error"]["message"] == "only /openai/v1/responses, /groq/openai/v1/chat/completions"
-
-
-@pytest.mark.parametrize(
-    "usage",
-    [
-        {"prompt_tokens": 10.5, "completion_tokens": 1},
-        {"prompt_tokens": "10", "completion_tokens": 1},
-        {"prompt_tokens": True, "completion_tokens": 1},
-        {"prompt_tokens": -1, "completion_tokens": 1},
-        {"prompt_tokens": 10, "completion_tokens": 1, "prompt_tokens_details": {"cached_tokens": 11}},
-    ],
-)
-def test_token_counts_must_be_counts(usage: dict[str, object]):
-    with pytest.raises(ValueError, match=r"not a token count|cached and"):
-        _ = count_tokens(Api.CHAT, usage)
 
 
 @pytest.mark.parametrize(

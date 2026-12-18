@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.15"
 dependencies = [
+    "catalog",
     "groq>=1.7.0",
     "httpx2>=2.18.1",
     "openai>=3.68.0",
@@ -52,6 +53,9 @@ reportMatchNotExhaustive = "error"
 [tool.pytest]
 strict = true
 filterwarnings = ["error"]
+
+[tool.uv.sources]
+catalog = { path = "../catalog", editable = true }
 
 [dependency-groups]
 dev = [

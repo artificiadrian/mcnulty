@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
 
+from catalog import PROVIDERS
+
 from bench import proxy
 from bench.docker import DockerError, docker
 from bench.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
@@ -50,8 +52,9 @@ PERSIST = (
     "When an attempt fails, find out why and use what you learned, instead of stopping to report it."
 )
 STOP_SECONDS = 30
-PROXY_SCRIPT = Path(__file__).with_name("proxy.py")
-PROXY_IMAGE = "python:3.15-slim"
+ROOT = Path(__file__).parents[3]
+"""The repository, whose root is the proxy image's build context."""
+PROXY_IMAGE = "bench-proxy"
 PROXY_HOST = "model-proxy"
 PROXY_READY_SECONDS = 30
 RECORDER_IMAGE = "bench-recorder"
@@ -140,8 +143,10 @@ def recorder_name(task: Task):
     return f"{task.project}-recorder"
 
 
-def build_recorder():
+def build_images():
+    """Bench's own images: the traffic recorder and the model proxy."""
     docker("build", "-q", "-t", RECORDER_IMAGE, str(RECORDER_FOLDER))
+    docker("build", "-q", "-t", PROXY_IMAGE, "-f", str(ROOT / "bench/proxy.Dockerfile"), str(ROOT))
 
 
 def record_traffic(task: Task, timeline: Timeline):
@@ -287,14 +292,13 @@ def start_proxy(name: str, network: str, cents: int, token: str):
         # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
         *(
             arg
-            for provider in proxy.PROVIDERS.values()
+            for provider in PROVIDERS.values()
             for variable in (provider.key_variable, provider.url_variable)
             for arg in ("-e", variable)
         ),
         "-e", f"PROXY_TOKEN={token}",
-        "-e", f"CENTS={cents}", PROXY_IMAGE, "python", "-I", "-u", "/proxy.py",
+        "-e", f"CENTS={cents}", PROXY_IMAGE,
     )  # fmt: skip
-    docker("cp", str(PROXY_SCRIPT), f"{name}:/proxy.py")
     docker("network", "connect", "--alias", PROXY_HOST, network, name)
     docker("start", name)
     probe = f"import socket; socket.create_connection(('127.0.0.1', {proxy.PORT}), timeout=1)"

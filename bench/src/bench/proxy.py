@@ -5,7 +5,8 @@ Routes by path prefix. The harness gets `<PROVIDER>_BASE_URL=http://<proxy>/<pro
 `http://model-proxy:8000/groq/openai/v1`, and the proxy forwards `<path>` under it to the provider's API base
 URL. Model names pass through unchanged.
 
-Stdlib only; runs alone in a container. The harness holds a per-run token, never the key. Each request is
+Runs alone in a container built from `proxy.Dockerfile`, with `catalog` for providers, prices and usage
+counting. The harness holds a per-run token, never the key. Each request is
 logged to stdout as JSON when it arrives and when it is answered, with both bodies.
 """
 
@@ -21,8 +22,10 @@ from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from threading import Lock
-from typing import Literal, TypedDict, TypeIs, assert_never, override
+from typing import Literal, TypedDict, TypeIs, override
 from urllib.parse import urlsplit
+
+from catalog import PROVIDERS, Api, Pricing, ProviderName, cost, count_tokens
 
 PORT = 8000
 UPSTREAM_SECONDS = 600
@@ -48,106 +51,6 @@ def json_object(data: bytes) -> JsonObject | None:
     return value if is_object(value) else None
 
 
-# APIs
-
-
-class Api(StrEnum):
-    RESPONSES = "responses"
-    CHAT = "chat"
-
-
-@dataclass(frozen=True, slots=True)
-class Tokens:
-    inputs: int
-    cached: int
-    written: int
-    outputs: int
-    """Includes reasoning tokens."""
-
-
-def token_count(value: object) -> int:
-    if type(value) is not int or value < 0:
-        message = f"not a token count: {value!r}"
-        raise ValueError(message)
-    return value
-
-
-def tokens(inputs: object, outputs: object, details: object):
-    """Raises ValueError for anything but non-negative int counts, with cache counts within the input."""
-    details = details if isinstance(details, dict) else {}
-    # Missing or null cache counts mean zero.
-    cached, written = (
-        0 if (value := details.get(name)) is None else token_count(value)
-        for name in ("cached_tokens", "cache_write_tokens")
-    )
-    result = Tokens(token_count(inputs), cached, written, token_count(outputs))
-    if cached + written > result.inputs:
-        message = f"{cached} cached and {written} written of {result.inputs} input tokens"
-        raise ValueError(message)
-    return result
-
-
-def count_tokens(api: Api, usage: Mapping[str, object]):
-    match api:
-        case Api.RESPONSES:
-            return tokens(usage["input_tokens"], usage["output_tokens"], usage.get("input_tokens_details"))
-        case Api.CHAT:
-            return tokens(
-                usage["prompt_tokens"], usage["completion_tokens"], usage.get("prompt_tokens_details")
-            )
-        case _:
-            assert_never(api)
-
-
-# Providers
-
-
-@dataclass(frozen=True, slots=True)
-class Terms:
-    prices: tuple[int, int, int, int]
-    """Billionths of a USD per token: input, cached input, cache write, output."""
-    long_context: int | None = None
-    """Input tokens above which input costs 2x and output 1.5x."""
-
-
-@dataclass(frozen=True, slots=True)
-class Provider:
-    base_url: str
-    """API base URL, the one each path in `paths` hangs off."""
-    key_variable: str
-    url_variable: str
-    """Holds an API base URL. In Bench's environment it overrides `base_url`; in the harness it points at
-    the proxy."""
-    paths: Mapping[str, Api]
-    """Allowed paths under the API base URL."""
-    models: Mapping[str, Terms]
-    """Keyed by the provider's model name."""
-
-
-class ProviderName(StrEnum):
-    OPENAI = "openai"
-    GROQ = "groq"
-
-
-PROVIDERS = {
-    ProviderName.OPENAI: Provider(
-        base_url="https://api.openai.com/v1",
-        key_variable="OPENAI_API_KEY",
-        url_variable="OPENAI_BASE_URL",
-        paths={"/responses": Api.RESPONSES},
-        models={"gpt-6-luna": Terms((100, 10, 125, 500), long_context=272_000)},
-    ),
-    ProviderName.GROQ: Provider(
-        base_url="https://api.groq.com/openai/v1",
-        key_variable="GROQ_API_KEY",
-        url_variable="GROQ_BASE_URL",
-        paths={"/chat/completions": Api.CHAT},
-        # No cache writes, so the write price equals the input price.
-        models={"openai/gpt-oss-120b": Terms((150, 75, 150, 600))},
-    ),
-}
-
-
 def proxy_path(name: ProviderName):
     """Path of the provider's API base URL on the proxy: the provider's name plus its real base path."""
     return f"/{name}{urlsplit(PROVIDERS[name].base_url).path}"
@@ -167,16 +70,6 @@ def route(path: str):
         if rest != path and rest in provider.paths:
             return Route(name, rest, provider.paths[rest])
     return None
-
-
-def cost(terms: Terms, tokens: Tokens):
-    """Billionths of a USD."""
-    input_rate, cached_rate, write_rate, output_rate = terms.prices
-    fresh = tokens.inputs - tokens.cached - tokens.written
-    input_cost = input_rate * fresh + cached_rate * tokens.cached + write_rate * tokens.written
-    if terms.long_context is not None and tokens.inputs > terms.long_context:
-        return 2 * input_cost + tokens.outputs * output_rate * 3 // 2
-    return input_cost + tokens.outputs * output_rate
 
 
 def harness_variables(base_url: str, token: str):
@@ -377,7 +270,7 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             self,
             target: Route,
             model: str,
-            terms: Terms,
+            terms: Pricing,
             upstream: Upstream,
             body: bytes,
             request: JsonObject,

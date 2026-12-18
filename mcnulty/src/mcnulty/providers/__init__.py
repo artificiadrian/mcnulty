@@ -1,17 +1,11 @@
 """Provider registry and model ids of the form `<provider>/<model>`."""
 
-from enum import StrEnum
-
+import catalog
+from catalog import ProviderName, model_ids
 from pydantic import BaseModel, model_validator
 
 from mcnulty.model import Provider
 from mcnulty.providers import groq, openai
-
-
-class ProviderName(StrEnum):
-    OPENAI = "openai"
-    GROQ = "groq"
-
 
 PROVIDERS: dict[ProviderName, Provider] = {
     ProviderName.OPENAI: openai.PROVIDER,
@@ -28,10 +22,6 @@ def default_effort(model_id: str):
     if provider not in ProviderName or name not in PROVIDERS[ProviderName(provider)].models:
         return None
     return PROVIDERS[ProviderName(provider)].models[name].default_effort
-
-
-def model_ids():
-    return [f"{name}/{model}" for name, provider in PROVIDERS.items() for model in provider.models]
 
 
 class Model(BaseModel, frozen=True, strict=True):
@@ -51,8 +41,20 @@ class Model(BaseModel, frozen=True, strict=True):
         return self
 
     @property
+    def provider_name(self):
+        return ProviderName(self.id.partition("/")[0])
+
+    @property
     def provider(self):
-        return PROVIDERS[ProviderName(self.id.partition("/")[0])]
+        return PROVIDERS[self.provider_name]
+
+    @property
+    def key_variable(self):
+        return catalog.PROVIDERS[self.provider_name].key_variable
+
+    @property
+    def pricing(self):
+        return catalog.PROVIDERS[self.provider_name].models[self.name]
 
     @property
     def name(self):

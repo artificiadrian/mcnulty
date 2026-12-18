@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Literal, TypeIs, get_args
 
+from catalog import Api, count_tokens
 from groq import BadRequestError, Groq, RateLimitError
 from groq.types.chat import (
     ChatCompletion,
@@ -114,23 +115,22 @@ def usage_of(completion: ChatCompletion):
     if completion.usage is None:
         return None
     usage = completion.usage
-    prompt = usage.prompt_tokens_details
     completion_details = usage.completion_tokens_details
     try:
+        # Missing or null cache counts mean zero. Groq does not report cache writes.
+        counted = count_tokens(Api.CHAT, usage.model_dump())
         return Usage(
-            input_tokens=usage.prompt_tokens,
-            # Missing or null cache counts mean zero, as in Bench's proxy. The SDK does not validate them.
-            cached_tokens=(prompt.cached_tokens or 0) if prompt else 0,
-            # Groq does not report cache writes.
-            cache_write_tokens=0,
-            output_tokens=usage.completion_tokens,
+            input_tokens=counted.inputs,
+            cached_tokens=counted.cached,
+            cache_write_tokens=counted.written,
+            output_tokens=counted.outputs,
             reasoning_tokens=completion_details.reasoning_tokens if completion_details else None,
             queue_time=usage.queue_time,
             prompt_time=usage.prompt_time,
             completion_time=usage.completion_time,
             total_time=usage.total_time,
         )
-    except ValidationError:
+    except ValueError:
         return None
 
 
@@ -221,11 +221,7 @@ def connect() -> Generator[Respond]:
 
 
 PROVIDER = Provider(
-    key_variable="GROQ_API_KEY",
-    # Max output tokens is 65,536. No cache writes, so the write price equals the input price.
-    # High effort: at medium it planned too little to follow up on what it found.
-    models={
-        "openai/gpt-oss-120b": Terms(65_536, (0.15, 0.075, 0.15, 0.60), ("low", "medium", "high"), "high")
-    },
+    # Max output tokens is 65,536. High effort: at medium it planned too little to follow up on what it found.
+    models={"openai/gpt-oss-120b": Terms(65_536, ("low", "medium", "high"), "high")},
     connect=connect,
 )

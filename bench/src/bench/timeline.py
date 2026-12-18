@@ -14,6 +14,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from typing import Annotated, Literal
 
+from catalog import Api, count_tokens
 from pydantic import Field, TypeAdapter
 
 from bench.events import (
@@ -31,7 +32,7 @@ from bench.events import (
     Thought,
     TimelineEvent,
 )
-from bench.proxy import Api, Json, JsonObject, LogEvent, Row, count_tokens
+from bench.proxy import Json, JsonObject, LogEvent, Row
 from bench.suite import Model
 
 logger = logging.getLogger(__name__)

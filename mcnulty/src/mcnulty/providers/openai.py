@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Literal, TypeIs, get_args
 
+from catalog import Api, count_tokens
 from openai import BadRequestError, OpenAI, RateLimitError
 from openai.types.responses import (
     EasyInputMessageParam,
@@ -19,7 +20,7 @@ from openai.types.responses import (
     ResponseReasoningItem,
 )
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
-from pydantic import NonNegativeInt, ValidationError
+from pydantic import NonNegativeInt
 
 from mcnulty import model
 from mcnulty.model import (
@@ -109,14 +110,15 @@ def usage_of(response: Response):
         return None
     usage = response.usage
     try:
+        counted = count_tokens(Api.RESPONSES, usage.model_dump())
         return Usage(
-            input_tokens=usage.input_tokens,
-            cached_tokens=usage.input_tokens_details.cached_tokens,
-            cache_write_tokens=usage.input_tokens_details.cache_write_tokens,
-            output_tokens=usage.output_tokens,
+            input_tokens=counted.inputs,
+            cached_tokens=counted.cached,
+            cache_write_tokens=counted.written,
+            output_tokens=counted.outputs,
             reasoning_tokens=usage.output_tokens_details.reasoning_tokens,
         )
-    except ValidationError:
+    except ValueError:
         return None
 
 
@@ -178,15 +180,8 @@ def connect() -> Generator[Respond]:
 
 
 PROVIDER = Provider(
-    key_variable="OPENAI_API_KEY",
     models={
-        "gpt-6-luna": Terms(
-            128_000,
-            (0.10, 0.01, 0.125, 0.50),
-            ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
-            "medium",
-            long_context=272_000,
-        )
+        "gpt-6-luna": Terms(128_000, ("none", "minimal", "low", "medium", "high", "xhigh", "max"), "medium")
     },
     connect=connect,
 )

@@ -138,7 +138,7 @@ The proxy accepts only the run's token, `POST /openai/v1/responses` and `/groq/o
 `--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export `OPENAI_API_KEY`, `GROQ_API_KEY` or both. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
 
 ```sh
-docker build -t mcnulty:local ../mcnulty
+docker build -t mcnulty:local -f ../mcnulty/Dockerfile ..
 uv run bench run argus/APEX-001-25 --image mcnulty:local --timeout 1800 --cents 300
 ```
 

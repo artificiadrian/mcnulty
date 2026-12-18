@@ -13,6 +13,8 @@ from itertools import product
 from pathlib import Path
 from types import FrameType
 
+from catalog import PROVIDERS
+
 from bench import dashboard, proxy
 from bench.docker import DockerError
 from bench.registry import CHECKOUT_SUITES, SUITES
@@ -30,7 +32,7 @@ from bench.results import (
 from bench.runner import (
     BusyError,
     Harness,
-    build_recorder,
+    build_images,
     down,
     exclusive,
     proxy_settings,
@@ -48,7 +50,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECKOUTS = ROOT / "checkouts"
 RUNS = ROOT / "runs"
 SALT_PATH = ROOT / ".salt"
-KEY_VARIABLES = tuple(provider.key_variable for provider in proxy.PROVIDERS.values())
+KEY_VARIABLES = tuple(provider.key_variable for provider in PROVIDERS.values())
 
 
 def fetch(name: str):
@@ -301,7 +303,7 @@ def main():
         check_upstreams(run_parser)
         harness = Harness(args.image, image_args, args.cents, args.runtime)
         tasks = selected(args.patterns, args.exclude)
-        build_recorder()
+        build_images()
         cancel = cancellation_handler()
         previous = {sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM)}
         try:
