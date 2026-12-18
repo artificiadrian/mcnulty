@@ -69,12 +69,11 @@ class Route:
     api: Api
 
 
-def route(path: str):
-    for name, provider in PROVIDERS.items():
-        rest = path.removeprefix(proxy_path(name))
-        if rest != path and rest in provider.paths:
-            return Route(name, rest, provider.paths[rest])
-    return None
+ROUTES = {
+    proxy_path(name) + path: Route(name, path, api)
+    for name, provider in PROVIDERS.items()
+    for path, api in provider.paths.items()
+}
 
 
 def harness_variables(base_url: str, token: str):
@@ -250,12 +249,9 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             if not hmac.compare_digest(given, authorization):
                 self.refuse(401, "invalid token")
                 return
-            target = route(self.path)
+            target = ROUTES.get(self.path)
             if target is None:
-                paths = [
-                    proxy_path(name) + path for name, provider in PROVIDERS.items() for path in provider.paths
-                ]
-                self.refuse(404, f"only {', '.join(paths)}")
+                self.refuse(404, f"only {', '.join(ROUTES)}")
                 return
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= MAX_BODY_BYTES:
@@ -282,18 +278,16 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 return
             # Admit and number each request in log order. No client or provider I/O holds the lock.
             with budget.lock:
-                number = None
+                admitted = None
                 unpriced = budget.unpriced
                 if not unpriced and budget.spent < budget.limit:
-                    number = next(ids)
-                    log(
-                        RequestRow(
-                            time=datetime.now(UTC), event=LogEvent.REQUEST, id=number, path=self.path,
-                            provider=target.provider, api=target.api, model=model, request=request,
-                        )
+                    admitted = RequestRow(
+                        time=datetime.now(UTC), event=LogEvent.REQUEST, id=next(ids), path=self.path,
+                        provider=target.provider, api=target.api, model=model, request=request,
                     )  # fmt: skip
-            if number is not None:
-                self.forward(number, target, model, terms, upstream, body)
+                    log(admitted)
+            if admitted is not None:
+                self.forward(admitted, target.path, terms, upstream, body)
             elif unpriced:
                 self.refuse(502, "the cost of an earlier reply is unknown", model)
             else:
@@ -302,9 +296,8 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
 
         def forward(
             self,
-            number: int,
-            target: Route,
-            model: str,
+            request: RequestRow,
+            path: str,
             terms: Pricing,
             upstream: Upstream,
             body: bytes,
@@ -317,7 +310,7 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             charge: int | None = 0
             reply: ResponseBody | str
             try:
-                connection.request("POST", base.path.rstrip("/") + target.path, body, headers)
+                connection.request("POST", base.path.rstrip("/") + path, body, headers)
                 response = connection.getresponse()
                 status = response.status
                 if status == 200:
@@ -337,11 +330,11 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 if status == 200:
                     raw_usage = reply.usage if isinstance(reply, ResponseBody) else None
                     try:
-                        usage = count_tokens(target.api, raw_usage)
+                        usage = count_tokens(request.api, raw_usage)
                         charge = cost(terms, usage)
                     except ValueError:
                         # Grading searches the log, so record only what the harness received.
-                        message = f"the {target.api} reply has no usage the proxy can count"
+                        message = f"the {request.api} reply has no usage the proxy can count"
                         status, content_type = 502, "application/json"
                         reply = error_body(message, "bench_proxy")
                         data = reply.encoded()
@@ -354,8 +347,8 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                     budget.spent += charge
                 log(
                     ResponseRow(
-                        time=datetime.now(UTC), event=LogEvent.RESPONSE, id=number, path=self.path,
-                        provider=target.provider, api=target.api, model=model, status=status,
+                        time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
+                        provider=request.provider, api=request.api, model=request.model, status=status,
                         usage=usage, cost=charge, spent=budget.spent, response=reply,
                     )
                 )  # fmt: skip

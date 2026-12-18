@@ -154,6 +154,7 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
         ({"auth": "guess"}, 401),
         ({"path": "/openai/v1/embeddings"}, 404),
         ({"path": "/openai/v1/responses/input_tokens"}, 404),
+        ({"path": "/openai/v1/responses?stream=true"}, 404),
         ({"path": "/openai/v1/chat/completions"}, 404),
         ({"path": "/v1/responses"}, 404),
         ({"path": "/openai/responses"}, 404),
@@ -209,6 +210,12 @@ def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
     assert reply == (200, CHAT_RESPONSE)
     assert seen == [("/openai/v1/chat/completions", "Bearer groq-key", "openai/gpt-oss-120b")]
     log = capsys.readouterr().out
+    request, response = [ROW.validate_json(line) for line in log.splitlines()]
+    assert isinstance(request, RequestRow)
+    assert isinstance(response, ResponseRow)
+    assert (response.id, response.path, response.provider, response.api, response.model) == (
+        request.id, request.path, request.provider, request.api, request.model,
+    )  # fmt: skip
     assert spending(log) == CHAT_COST / 1e9
 
 
