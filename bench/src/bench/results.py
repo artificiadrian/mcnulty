@@ -2,7 +2,6 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from io import StringIO
 from pathlib import Path
 from statistics import mean, stdev
 
@@ -57,10 +56,6 @@ def incomplete(task: Task, attempt: int, answer: Answer):
         task=task.id, answer=answer, attempt=attempt, status=Status.INCOMPLETE, grade=None, submitted=None,
         detail="no final result yet", seconds=0, exit_code=None,
     )  # fmt: skip
-
-
-def spending(log: str):
-    return ledger(StringIO(log)).usd
 
 
 @dataclass(frozen=True, slots=True)

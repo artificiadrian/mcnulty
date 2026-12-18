@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import TextIOWrapper
+from io import StringIO, TextIOWrapper
 from pathlib import Path
 from threading import Barrier, Event, Thread
 from typing import override
@@ -21,7 +21,7 @@ from bench.proxy import server as proxy_server
 from bench.proxy.config import Upstream, harness_variables, upstreams
 from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow, Row
 from bench.proxy.server import Budget, ProxyServer, handler, main
-from bench.results import spending
+from bench.results import ledger
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
          "output_tokens": 10}  # fmt: skip
@@ -114,7 +114,7 @@ def test_log_boundary_rejects_bad_rows_and_keeps_provider_fields(capsys: pytest.
     with proxy(cents=1) as port:
         assert post(port, metadata=metadata) == (200, RESPONSE)
     log = capsys.readouterr().out
-    assert spending(log) == RESPONSE_COST / 1e9
+    assert ledger(StringIO(log)).usd == RESPONSE_COST / 1e9
     first, second = log.splitlines()
     request, response = ROW.validate_json(first), ROW.validate_json(second)
     assert isinstance(request, RequestRow)
@@ -138,13 +138,13 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
         assert post(port) == (200, RESPONSE)
     assert seen == [("/v1/responses", "Bearer openai-key", "gpt-6-luna")]
-    log = capsys.readouterr().out
-    request, response = [ROW.validate_json(line) for line in log.splitlines()]
+    log = ledger(StringIO(capsys.readouterr().out), projected=0)
+    request, response = log.suffix
     assert isinstance(request, RequestRow)
     assert isinstance(response, ResponseRow)
     assert request.id == response.id == 1
     assert response.cost == RESPONSE_COST
-    assert spending(log) == RESPONSE_COST / 1e9
+    assert log.usd == RESPONSE_COST / 1e9
     # The log holds both bodies, so it records the run outside the harness.
     assert (request.provider, request.api, request.model) == ("openai", "responses", "gpt-6-luna")
     assert request.request.model_dump(exclude_unset=True) == {"model": "gpt-6-luna"}
@@ -201,9 +201,9 @@ def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
         replies = [post(port) for _ in range(745)]
     assert [status for status, _ in replies] == [200] * 744 + [429]
     assert replies[-1][1]["error"]["code"] == "insufficient_quota"
-    log = capsys.readouterr().out
-    assert spending(log) == 744 * RESPONSE_COST / 1e9
-    last = ROW.validate_json(log.splitlines()[-1])
+    log = ledger(StringIO(capsys.readouterr().out), projected=0)
+    assert log.usd == 744 * RESPONSE_COST / 1e9
+    last = log.suffix[-1]
     assert isinstance(last, RefusedRow)
     assert last.status == 429
 
@@ -213,14 +213,14 @@ def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
         reply = post(port, "/groq/openai/v1/chat/completions", model="openai/gpt-oss-120b")
     assert reply == (200, CHAT_RESPONSE)
     assert seen == [("/openai/v1/chat/completions", "Bearer groq-key", "openai/gpt-oss-120b")]
-    log = capsys.readouterr().out
-    request, response = [ROW.validate_json(line) for line in log.splitlines()]
+    log = ledger(StringIO(capsys.readouterr().out), projected=0)
+    request, response = log.suffix
     assert isinstance(request, RequestRow)
     assert isinstance(response, ResponseRow)
     assert (response.id, response.path, response.provider, response.api, response.model) == (
         request.id, request.path, request.provider, request.api, request.model,
     )  # fmt: skip
-    assert spending(log) == CHAT_COST / 1e9
+    assert log.usd == CHAT_COST / 1e9
 
 
 def test_a_provider_without_a_key_is_refused():
@@ -251,7 +251,7 @@ def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
         assert post(port)[0] == 502
     assert len(seen) == 1
     with pytest.raises(ValueError, match="unknown cost"):
-        spending(capsys.readouterr().out)
+        ledger(StringIO(capsys.readouterr().out))
 
 
 def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureFixture[str]):
@@ -267,7 +267,7 @@ def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureF
     assert failure.cost is None
     assert len(seen) == 1
     with pytest.raises(ValueError, match="unknown cost"):
-        spending(log)
+        ledger(StringIO(log))
 
 
 def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixture[str]):
@@ -299,14 +299,15 @@ def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
         ]
         statuses = [request.result()[0] for request in requests]
     assert statuses == [401, 200, 200, 200] * 20
-    log = path.read_text(encoding="utf-8")
-    rows = [ROW.validate_json(line) for line in log.splitlines()]
+    with path.open(encoding="utf-8") as lines:
+        log = ledger(lines, projected=0)
+    rows = log.suffix
     assert len(rows) == 140
     assert [row.id for row in rows if isinstance(row, RequestRow)] == list(range(1, 61))
     replies = [row for row in rows if isinstance(row, ResponseRow)]
     assert sorted(row.id for row in replies) == list(range(1, 61))
     assert [row.spent for row in replies] == [i * RESPONSE_COST for i in range(1, 61)]
-    assert spending(log) == 60 * RESPONSE_COST / 1e9
+    assert log.usd == 60 * RESPONSE_COST / 1e9
 
 
 def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixture[str]):
@@ -334,14 +335,14 @@ def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixt
         finally:
             release.set()
         assert first.result() == (200, RESPONSE)
-    log = capsys.readouterr().out
-    rows = [ROW.validate_json(line) for line in log.splitlines()]
+    log = ledger(StringIO(capsys.readouterr().out), projected=0)
+    rows = log.suffix
     ids = list(range(1, burst.parties + 2))
     assert [row.id for row in rows if isinstance(row, RequestRow)] == ids
     replies = [row.id for row in rows if isinstance(row, ResponseRow)]
     assert replies[-1] == 1
     assert sorted(replies) == ids
-    assert spending(log) == len(ids) * RESPONSE_COST / 1e9
+    assert log.usd == len(ids) * RESPONSE_COST / 1e9
 
 
 @pytest.mark.parametrize("length", ["invalid", "123"])
@@ -572,8 +573,8 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
             release[i].set()
             assert calls[i].result()[0] == 200
             assert post(port)[0] == 429
-    text = capsys.readouterr().out
-    rows = [ROW.validate_json(line) for line in text.splitlines()]
+    log = ledger(StringIO(capsys.readouterr().out), projected=0)
+    rows = log.suffix
     assert [row.id for row in rows if isinstance(row, RequestRow)] == [1, 2, 3]
     assert [row.id for row in rows if isinstance(row, ResponseRow)] == [3, 2, 1]
     totals = [10_010_000, 20_020_000, 30_030_000]
@@ -581,7 +582,7 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
     assert [(row.spent, row.code) for row in rows if isinstance(row, RefusedRow)] == [
         (total, "insufficient_quota") for total in totals
     ]
-    assert spending(text) == 0.03003
+    assert log.usd == 0.03003
 
 
 def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
@@ -595,7 +596,7 @@ def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: p
         idle.recv(512)
         assert post(port)[0] == 200
     assert len(seen) == 1
-    assert spending(capsys.readouterr().out) == RESPONSE_COST / 1e9
+    assert ledger(StringIO(capsys.readouterr().out)).usd == RESPONSE_COST / 1e9
 
 
 @pytest.mark.parametrize("extra", [0, 1])
@@ -645,7 +646,7 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
                     assert not server.drain(0.01)
                     partial = capsys.readouterr().out
                     with pytest.raises(ValueError, match="missing response"):
-                        spending(partial)
+                        ledger(StringIO(partial))
             finally:
                 release.set()
                 server.shutdown()
@@ -653,7 +654,7 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
             assert call.result() == (200, RESPONSE)
             assert server.drain(2)
     if reply_in_time:
-        assert spending(capsys.readouterr().out) == RESPONSE_COST / 1e9
+        assert ledger(StringIO(capsys.readouterr().out)).usd == RESPONSE_COST / 1e9
 
 
 def test_stalled_log_allows_settlement_but_limits_admission(
@@ -694,7 +695,7 @@ def test_stalled_log_allows_settlement_but_limits_admission(
                 release.set()
             assert [call.result() for call in calls] == [(200, RESPONSE)] * 2
             assert post(port) == (200, RESPONSE)
-    assert spending(capsys.readouterr().out) == 3 * RESPONSE_COST / 1e9
+    assert ledger(StringIO(capsys.readouterr().out)).usd == 3 * RESPONSE_COST / 1e9
 
 
 @pytest.mark.parametrize("fail_on", [RequestRow, ResponseRow])
@@ -718,6 +719,6 @@ def test_broken_log_stops_forwarding(
     text = capsys.readouterr().out
     if fail_on is ResponseRow:
         with pytest.raises(ValueError, match="missing response"):
-            spending(text)
+            ledger(StringIO(text))
     else:
         assert not text
