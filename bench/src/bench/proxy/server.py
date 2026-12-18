@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException, HTTPSConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from threading import Condition
 from time import monotonic
 from typing import override
@@ -217,9 +218,13 @@ def exchange(upstream: Upstream, route: Route, terms: Pricing, body: bytes, secr
             sent = True
             connection.request("POST", base.path + route.path, body, headers)
             with connection.getresponse() as response:
-                data = response.read(MAX_REPLY_BYTES + 1)
-                if len(data) > MAX_REPLY_BYTES:
-                    return Reply(502, error_body("oversized upstream reply", "bench_proxy"), None)
+                # Without Content-Length, a single large read can allocate the entire reply limit.
+                buffer = BytesIO()
+                while chunk := response.read(min(65536, MAX_REPLY_BYTES + 1 - buffer.tell())):
+                    buffer.write(chunk)
+                    if buffer.tell() > MAX_REPLY_BYTES:
+                        return Reply(502, error_body("oversized upstream reply", "bench_proxy"), None)
+                data = buffer.getvalue()
                 # With a read limit, http.client silently returns a truncated body on disconnect.
                 length = response.getheader("Content-Length")
                 if (

@@ -89,6 +89,8 @@ def test_large_replies(send_length: bool):
                 assert reader.poll(10)
                 live, peak, retained, counts = reader.recv()
                 print(batch, live, peak, retained, counts)
+                # Allow space for parsing and serialization without reserving the reply limit per client.
+                assert peak < 8 * CLIENTS * PADDING
                 sizes.append(retained)
             # After warmup, even one whole additional response would exceed this allowance.
             assert max(sizes) - sizes[0] < PADDING
