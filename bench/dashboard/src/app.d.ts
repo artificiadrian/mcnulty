@@ -3,6 +3,7 @@ import type { BatchDetail, BatchSummary, RunDetail, TurnDetail } from "./lib/sch
 declare global {
   namespace App {
     interface PageData {
+      address?: string;
       batches: BatchSummary[];
       batch?: BatchDetail;
       run?: RunDetail;

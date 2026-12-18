@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-  import { paths } from "#lib/api.ts";
+  import { askBatch } from "#lib/api.ts";
   import { Clock } from "#lib/clock.svelte.ts";
   import { batchTime } from "#lib/format.ts";
   import { here, setView } from "#lib/here.svelte.ts";
@@ -30,8 +30,8 @@
   const live = $derived(batch.live);
   const clock = new Clock(() => live);
   poll(
-    () => paths.batch(name),
-    () => (live ? 1000 : 15_000),
+    () => data.address,
+    () => (live ? 1000 : askBatch.stale(data.address) ? 2000 : 15_000),
   );
 
   const tasks = $derived(groupTasks(batch));

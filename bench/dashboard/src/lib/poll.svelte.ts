@@ -1,6 +1,5 @@
 import { invalidate } from "$app/navigation";
 import { untrack } from "svelte";
-import { connection } from "./connection.svelte";
 
 /** Load the data from `address` again and again, `pause` milliseconds after each answer. */
 export function poll(address: () => string, pause: () => number) {
@@ -14,10 +13,10 @@ export function poll(address: () => string, pause: () => number) {
     function plan() {
       timer = setTimeout(
         () =>
-          void invalidate((url) => url.pathname === asked).finally(() => {
+          void invalidate(asked).finally(() => {
             if (!stopped) plan();
           }),
-        untrack(() => (connection.lost ? 2000 : pause())),
+        untrack(pause),
       );
     }
 

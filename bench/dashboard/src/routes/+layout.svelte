@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { paths } from "#lib/api.ts";
+  import { paths, askRun, askBatch, askBatches } from "#lib/api.ts";
   import "../app.css";
   import favicon from "#lib/assets/favicon.svg";
-  import { connection } from "#lib/connection.svelte.ts";
   import { timeOfDay } from "#lib/format.ts";
   import BatchNav from "#lib/parts/BatchNav.svelte";
   import RunNav from "#lib/parts/RunNav.svelte";
@@ -21,9 +20,15 @@
     return batch && task && attempt ? { batch, task, attempt } : null;
   });
 
+  const stale = $derived.by(() => {
+    const address = page.data.address;
+    if (!address) return askBatches.stale(paths.batches);
+    return run ? askRun.stale(address) : askBatch.stale(address);
+  });
+
   poll(
     () => paths.batches,
-    () => 10_000,
+    () => (askBatches.stale(paths.batches) ? 2000 : 10_000),
   );
 </script>
 
@@ -53,9 +58,9 @@
         </div>
       {/if}
     </div>
-    {#if connection.lost && connection.answered}
+    {#if stale}
       <p role="alert" class="border-t border-line bg-trouble/10 px-6 py-2 text-xs text-trouble">
-        Bench server not reachable. Showing data from {timeOfDay(connection.answered)}.
+        {stale.message}. Showing data from {timeOfDay(stale.answered)}.
       </p>
     {/if}
     {#if navigating.to}

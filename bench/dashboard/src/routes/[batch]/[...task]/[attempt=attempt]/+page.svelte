@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { paths } from "#lib/api.ts";
+  import { askRun } from "#lib/api.ts";
   import { Clock } from "#lib/clock.svelte.ts";
   import { cause, compact, count, duration, money, splitTask } from "#lib/format.ts";
   import { here, setView } from "#lib/here.svelte.ts";
@@ -16,6 +16,7 @@
   import { endings, statuses } from "#lib/status.ts";
   import { firstTurn, loopLength, outages } from "#lib/timeline.ts";
   import type { Show } from "#lib/view.ts";
+  import { beforeNavigate } from "$app/navigation";
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { PageProps } from "./$types";
@@ -26,15 +27,15 @@
   const live = $derived(run.status === "running");
   const clock = new Clock(() => live);
   poll(
-    () => paths.run(params),
-    () => (live || run.status === "waiting" ? 1000 : 15_000),
+    () => data.address,
+    () => (live || run.status === "waiting" ? 1000 : askRun.stale(data.address) ? 2000 : 15_000),
   );
 
   const turns = $derived(run.timeline);
   const start = $derived(run.started ?? turns[0]?.asked ?? 0);
   /** A run that runs or waits to run follows its newest turn until the reader scrolls away. */
   const following = $derived(live || run.status === "waiting" ? here.view.turn === null : null);
-  const key = $derived(paths.run(params));
+  const key = $derived(data.address);
   /** The first turns of the folded stretches that the reader opened, shared by the list and the transcript. */
   const folds = $derived.by(() => {
     void key;
@@ -63,6 +64,7 @@
   const elapsed = $derived(live ? Math.max(0, clock.now - start) / 1000 : run.seconds);
 
   function jump(number: number) {
+    clearTimeout(timer);
     current = number;
     void transcript?.jump(number);
     void setView({ turn: number });
@@ -70,13 +72,16 @@
 
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  beforeNavigate(() => clearTimeout(timer));
+
   /** The address follows the reader, a moment after the scrolling stops. */
   function scrolled(top: number, end: boolean) {
+    clearTimeout(timer);
     current = top;
     if (following && end) return;
-    clearTimeout(timer);
+    const run = key;
     timer = setTimeout(() => {
-      if (here.view.turn !== top) void setView({ turn: top });
+      if (run === key && here.view.turn !== top) void setView({ turn: top });
     }, 300);
   }
 </script>
@@ -84,7 +89,7 @@
 <svelte:head><title>{name.name}, attempt {run.attempt}, McNulty Bench</title></svelte:head>
 
 <!-- Another run starts with fresh lists, at their own scroll positions. -->
-{#key paths.run(params)}
+{#key data.address}
   <section
     aria-label="Result"
     class="flex shrink-0 flex-wrap items-center justify-between gap-x-10 border-b border-line px-6"
