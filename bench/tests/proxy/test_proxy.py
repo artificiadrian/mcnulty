@@ -114,7 +114,7 @@ def test_log_boundary_rejects_bad_rows_and_keeps_provider_fields(capsys: pytest.
     with proxy(cents=1) as port:
         assert post(port, metadata=metadata) == (200, RESPONSE)
     log = capsys.readouterr().out
-    assert ledger(StringIO(log)).usd == RESPONSE_COST / 1e9
+    assert ledger(StringIO(log), projected=0).usd == RESPONSE_COST / 1e9
     first, second = log.splitlines()
     request, response = ROW.validate_json(first), ROW.validate_json(second)
     assert isinstance(request, RequestRow)
@@ -251,7 +251,7 @@ def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
         assert post(port)[0] == 502
     assert len(seen) == 1
     with pytest.raises(ValueError, match="unknown cost"):
-        ledger(StringIO(capsys.readouterr().out))
+        ledger(StringIO(capsys.readouterr().out), projected=0)
 
 
 def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureFixture[str]):
@@ -267,7 +267,7 @@ def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureF
     assert failure.cost is None
     assert len(seen) == 1
     with pytest.raises(ValueError, match="unknown cost"):
-        ledger(StringIO(log))
+        ledger(StringIO(log), projected=0)
 
 
 def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixture[str]):
@@ -596,7 +596,7 @@ def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: p
         idle.recv(512)
         assert post(port)[0] == 200
     assert len(seen) == 1
-    assert ledger(StringIO(capsys.readouterr().out)).usd == RESPONSE_COST / 1e9
+    assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == RESPONSE_COST / 1e9
 
 
 @pytest.mark.parametrize("extra", [0, 1])
@@ -646,7 +646,7 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
                     assert not server.drain(0.01)
                     partial = capsys.readouterr().out
                     with pytest.raises(ValueError, match="missing response"):
-                        ledger(StringIO(partial))
+                        ledger(StringIO(partial), projected=0)
             finally:
                 release.set()
                 server.shutdown()
@@ -654,7 +654,7 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
             assert call.result() == (200, RESPONSE)
             assert server.drain(2)
     if reply_in_time:
-        assert ledger(StringIO(capsys.readouterr().out)).usd == RESPONSE_COST / 1e9
+        assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == RESPONSE_COST / 1e9
 
 
 def test_stalled_log_allows_settlement_but_limits_admission(
@@ -695,7 +695,7 @@ def test_stalled_log_allows_settlement_but_limits_admission(
                 release.set()
             assert [call.result() for call in calls] == [(200, RESPONSE)] * 2
             assert post(port) == (200, RESPONSE)
-    assert ledger(StringIO(capsys.readouterr().out)).usd == 3 * RESPONSE_COST / 1e9
+    assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == 3 * RESPONSE_COST / 1e9
 
 
 @pytest.mark.parametrize("fail_on", [RequestRow, ResponseRow])
@@ -719,6 +719,6 @@ def test_broken_log_stops_forwarding(
     text = capsys.readouterr().out
     if fail_on is ResponseRow:
         with pytest.raises(ValueError, match="missing response"):
-            ledger(StringIO(text))
+            ledger(StringIO(text), projected=0)
     else:
         assert not text

@@ -73,7 +73,7 @@ def model_key(row: ModelRow) -> ModelKey:
     return row.provider, row.api, row.path, row.model
 
 
-def ledger(lines: Iterable[str], *, projected: int | None = None):
+def ledger(lines: Iterable[str], *, projected: int):
     """Validate all charges and keep only rows needed for replay after validation."""
     total = 0
     expected = 1
@@ -81,7 +81,7 @@ def ledger(lines: Iterable[str], *, projected: int | None = None):
     suffix: list[Row] = []
     for number, line in enumerate(lines, start=1):
         row = ROW.validate_json(line)
-        if projected is not None and number > projected:
+        if number > projected:
             suffix.append(row)
         if isinstance(row, RequestRow):
             if row.id != expected:

@@ -81,8 +81,8 @@ def test_proxy_accounting_requires_complete_matching_pairs():
     request = json.dumps(dict(fields, event="request", request={"model": "m"}))
     response = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
     reply = json.dumps(response)
-    assert ledger([]).usd == 0
-    assert ledger([request, reply]).usd == 0
+    assert ledger([], projected=0).usd == 0
+    assert ledger([request, reply], projected=0).usd == 0
     for reason, rows in (
         ("missing response", [request]),
         ("unmatched model response", [reply]),
@@ -95,7 +95,7 @@ def test_proxy_accounting_requires_complete_matching_pairs():
         ("spending disagrees", [request, json.dumps(dict(response, spent=1))]),
     ):
         with pytest.raises(ValueError, match=reason):
-            ledger(rows)
+            ledger(rows, projected=0)
 
 
 def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
@@ -105,7 +105,7 @@ def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
     reply = dict(fields, event="response", response={}, status=200, usage=usage, cost=7)
     requests = [json.dumps(dict(request, id=i)) for i in (1, 2)]
     with pytest.raises(ValueError, match="missing response for model request 1"):
-        ledger(requests)
+        ledger(requests, projected=0)
     replies = [json.dumps(dict(reply, id=2, spent=7)), json.dumps(dict(reply, id=1, spent=14))]
     verified = ledger([*requests, *replies], projected=2)
     assert verified.usd == 14e-9
@@ -120,7 +120,7 @@ def test_unicode_in_proxy_records():
         fields, event="response", response={"text": "c\u2029d"}, status=200, usage=usage, cost=7, spent=7
     )
     log = "\n".join(json.dumps(row, ensure_ascii=False) for row in (request, reply))
-    assert ledger(StringIO(log)).usd == 7e-9
+    assert ledger(StringIO(log), projected=0).usd == 7e-9
     verified = ledger(StringIO(log), projected=1)
     assert verified.usd == 7e-9
     assert [row.event for row in verified.suffix] == ["response"]
