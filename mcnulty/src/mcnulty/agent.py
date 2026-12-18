@@ -167,10 +167,13 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     progress(turn, "answered", tokens, usd())
                     break
                 script = action.script
-                if deadline:
-                    left = max(1, int(deadline - monotonic()))
-                    script = script.model_copy(update={"timeout": min(script.seconds, left)})
                 before = monotonic()
+                if deadline:
+                    left = int(deadline - before)
+                    if left < 1:
+                        reason = StopReason.TIME_LIMIT
+                        break
+                    script = script.model_copy(update={"timeout": min(script.seconds, left)})
                 try:
                     result = worker(script)
                 except KeyboardInterrupt:

@@ -10,6 +10,7 @@ import pytest
 from catalog import Tokens, cost
 from groq import BadRequestError as GroqBadRequestError
 from openai import BadRequestError, OpenAI, RateLimitError
+from pydantic import BaseModel
 
 from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, budget_used, instructions, next_action, run
@@ -344,6 +345,42 @@ def test_time_limit_cuts_calls_and_stops(tmp_path: Path, monkeypatch: pytest.Mon
         assert run(respond, MODEL, "test", tmp_path, Limits(minutes=1), slow) == "time_limit"
     # The model asked for the default 300 seconds; only the 60 left were granted.
     assert timeouts == [60]
+
+
+class TimedEvent(BaseModel, frozen=True):
+    event: str
+    usd: float
+
+
+@pytest.mark.parametrize("elapsed", [59, 59.5, 60, 61])
+@pytest.mark.parametrize("answer", [True, False])
+def test_time_left_after_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, elapsed: float, answer: bool
+):
+    now = 0.0
+    monkeypatch.setattr(agent, "monotonic", lambda: now)
+    calls: list[int] = []
+
+    def execute(script: Script):
+        nonlocal now
+        calls.append(script.seconds)
+        now += script.seconds
+        return Execution("ok")
+
+    with client_for({"output": [MESSAGE if answer else CALL]}) as respond:
+
+        def delayed(request: Request):
+            nonlocal now
+            now = elapsed
+            return respond(request)
+
+        reason = run(delayed, MODEL, "test", tmp_path, Limits(minutes=1), execute)
+
+    assert reason is (StopReason.COMPLETED if answer else StopReason.TIME_LIMIT)
+    assert calls == ([1] if elapsed == 59 and not answer else [])
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    assert TimedEvent.model_validate_json(lines[2]) == TimedEvent(event="response", usd=0.00001345)
+    assert TimedEvent.model_validate_json(lines[-1]) == TimedEvent(event="finish", usd=0.00001345)
 
 
 @contextmanager
