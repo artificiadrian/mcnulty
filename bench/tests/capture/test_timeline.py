@@ -11,8 +11,9 @@ from pydantic import JsonValue
 from bench.capture.model_events import model_events
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, body_text, traffic_events
+from bench.dashboard.report import read_story
+from bench.dashboard.story import digest, show_turn
 from bench.proxy.records import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseBody, ResponseRow, Row
-from bench.report import digest, read_story, show_turn
 
 type JsonObject = dict[str, JsonValue]
 
@@ -413,7 +414,7 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
 @pytest.mark.parametrize("cut", [0, 1, 2, 3])
 def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: int):
     from bench.execution import evidence
-    from bench.suite import Task
+    from bench.suites.base import Task
 
     lines = [
         asked(1, {}).model_dump_json() + "\n",
@@ -445,8 +446,8 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     from contextlib import nullcontext
 
     from bench.execution import runner
-    from bench.registry import SUITES
-    from bench.suite import Status, Task
+    from bench.suites.base import Status, Task
+    from bench.suites.registry import SUITES
 
     def command(args: list[str], **_kwargs: object):
         if args[1] == "cp" and args[2].endswith(":/out/."):

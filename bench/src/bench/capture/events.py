@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field, TypeAdapter, field_serializer
 
 from bench.proxy.records import RefusalCode
-from bench.suite import Model, Status
+from bench.suites.base import Model, Status
 
 
 class Kind(StrEnum):

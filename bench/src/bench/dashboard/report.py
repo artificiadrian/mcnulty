@@ -13,8 +13,8 @@ from typing import Literal
 from pydantic import TypeAdapter, ValidationError
 
 from bench.capture import events
-from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, digest, tell
 from bench.capture.events import EVENT, TimelineEvent
+from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, digest, tell
 from bench.results import (
     Batch,
     Difference,
@@ -26,7 +26,7 @@ from bench.results import (
     scores,
     snapshot,
 )
-from bench.suite import Answer, Model, Status
+from bench.suites.base import Answer, Model, Status
 
 # The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
 type Shown = Status | Literal["running", "waiting"]

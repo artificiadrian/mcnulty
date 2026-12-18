@@ -12,7 +12,7 @@ from bench.results import (
     save_summary,
     spending,
 )
-from bench.suite import Answer, Status
+from bench.suites.base import Answer, Status
 
 
 def results(task: str, *statuses: Status):
@@ -94,7 +94,7 @@ def test_proxy_accounting_requires_complete_matching_pairs():
 
 
 def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):
-    from bench.suite import Task
+    from bench.suites.base import Task
 
     tasks = [Task("s", "b"), Task("s", "a"), Task("s", "c")]
     discoveries = iter([tasks, []])
@@ -103,7 +103,7 @@ def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from bench.report import Library
+    from bench.dashboard.report import Library
     from bench.results import write_json
 
     folder = tmp_path / "20261218-121212-000000"

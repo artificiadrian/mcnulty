@@ -12,8 +12,8 @@ from litestar import Litestar
 from litestar.testing import TestClient
 
 from bench import cli
-from bench.execution.runner import Harness
 from bench.capture import events
+from bench.capture.events import EVENT, Kind, TimelineEvent
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
 from bench.dashboard.report import Average, Library, Shown, SuiteChange, Usage, describe_run
@@ -27,10 +27,10 @@ from bench.dashboard.story import (
     show_turn,
     tell,
 )
-from bench.capture.events import EVENT, Kind, TimelineEvent
+from bench.execution.runner import Harness
 from bench.locks import batch_lock, exclusive
 from bench.results import Result, describe_difference, describe_scores, save_summary
-from bench.suite import Answer, Status, Task
+from bench.suites.base import Answer, Status, Task
 
 BATCH = "20261218-070000-000000"
 OLDER = "20261218-060000-000000"
@@ -414,11 +414,11 @@ import sys
 from bench.dashboard import api
 assert "bench.execution.runner" not in sys.modules
 assert "bench.proxy.server" not in sys.modules
-assert "bench.registry" not in sys.modules
+assert "bench.suites.registry" not in sys.modules
 assert "bench.suites.xbow" not in sys.modules
 """
     subprocess.run([sys.executable, "-c", script], check=True, text=True)
-    assert Path(__file__).parents[1] / "src/bench/page" == dashboard.PAGE
+    assert Path(__file__).parents[2] / "src/bench/page" == dashboard.PAGE
 
 
 def test_server(client: TestClient[Litestar]):
@@ -662,7 +662,7 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
     assert len(library.timelines.stories) == 8
 
 
-FIXTURE = Path(__file__).parents[1] / "dashboard/src/lib/api/api.fixture.json"
+FIXTURE = Path(__file__).parents[2] / "dashboard/src/lib/api/api.fixture.json"
 
 
 def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):

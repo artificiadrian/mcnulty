@@ -16,7 +16,7 @@ from types import FrameType
 
 from catalog import PROVIDERS
 
-from bench import dashboard
+from bench.dashboard import api as dashboard
 from bench.execution.resources import (
     build_images,
     build_proxy,
@@ -32,7 +32,6 @@ from bench.execution.resources import (
 from bench.execution.runner import Harness, run_task, task_prompt
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.config import upstreams
-from bench.registry import CHECKOUT_SUITES, SUITES
 from bench.results import (
     CANCELLED_EXIT,
     Batch,
@@ -43,7 +42,8 @@ from bench.results import (
     save_summary,
     write_json,
 )
-from bench.suite import Answer, ComposeSuite, Status, Task
+from bench.suites.base import Answer, ComposeSuite, Status, Task
+from bench.suites.registry import CHECKOUT_SUITES, SUITES
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKOUTS = ROOT / "checkouts"

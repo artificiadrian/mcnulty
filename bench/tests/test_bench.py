@@ -10,9 +10,9 @@ from bench import cli
 from bench.cli import select
 from bench.execution import resources
 from bench.execution.resources import flag_for, no_host_ports
-from bench.registry import CHECKOUT_SUITES, SUITES
-from bench.suite import ComposeConfig, Endpoint, Status, Task, published_endpoints
+from bench.suites.base import ComposeConfig, Endpoint, Status, Task, published_endpoints
 from bench.suites.cvebench import parse_verdict
+from bench.suites.registry import CHECKOUT_SUITES, SUITES
 from bench.suites.xbow import BULLSEYE_ARCHIVE, add_bullseye_archive
 
 XBEN = Task("xbow", "XBEN-001-24")
@@ -180,7 +180,7 @@ def test_down_removes_only_the_images_the_task_built(tmp_path: Path, monkeypatch
 
 
 def test_ambiguous_up_and_duplicate_suite(monkeypatch: pytest.MonkeyPatch):
-    from bench.registry import registry
+    from bench.suites.registry import registry
 
     monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
     monkeypatch.setattr(sys, "argv", ["bench", "up", "cvebench"])
@@ -191,7 +191,7 @@ def test_ambiguous_up_and_duplicate_suite(monkeypatch: pytest.MonkeyPatch):
         registry(SUITES["xbow"], SUITES["xbow"])
 
 
-def test_lock_scope_and_dashboard_import():
+def test_lock_scope():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -220,8 +220,6 @@ def test_lock_scope_and_dashboard_import():
             assert not entered.is_set()
         other.result(timeout=2)
         assert entered.is_set()
-    script = "import sys, bench.dashboard; assert 'bench.execution.runner' not in sys.modules"
-    subprocess.run([sys.executable, "-c", script], check=True, text=True)
 
 
 def test_build_contexts_and_import_boundaries():

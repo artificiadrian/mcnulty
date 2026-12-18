@@ -13,7 +13,7 @@ from catalog import PROVIDERS
 from bench.docker import DockerError, DockerTimeout, child_environment, docker
 from bench.locks import exclusive
 from bench.proxy import config as proxy
-from bench.suite import (
+from bench.suites.base import (
     Answer,
     Challenge,
     ComposeConfig,

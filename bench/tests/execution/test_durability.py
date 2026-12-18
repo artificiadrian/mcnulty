@@ -11,8 +11,8 @@ import pytest
 
 from bench.execution import runner
 from bench.execution.runner import Harness
-from bench.registry import SUITES
-from bench.suite import Challenge, Endpoint, Status, Task
+from bench.suites.base import Challenge, Endpoint, Status, Task
+from bench.suites.registry import SUITES
 
 TASK = Task("arithmetic", "product")
 CHALLENGE = Challenge(TASK, ("compose",), endpoints=(Endpoint("fixture", 80),), network="edge")

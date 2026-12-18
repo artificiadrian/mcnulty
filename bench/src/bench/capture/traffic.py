@@ -6,7 +6,7 @@ from bench.capture.events import (
     Sent,
 )
 from bench.capture.timeline import Timeline
-from bench.suite import Model
+from bench.suites.base import Model
 
 BODY_CHARACTERS = 2000
 # Control characters other than whitespace, and bytes that are not UTF-8, which decode to U+FFFD.

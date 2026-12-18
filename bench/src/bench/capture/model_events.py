@@ -20,7 +20,7 @@ from bench.capture.events import (
 )
 from bench.capture.timeline import Timeline
 from bench.proxy.records import ROW, RefusedRow, RequestRow, Row
-from bench.suite import Model
+from bench.suites.base import Model
 
 # The parts of provider bodies the timeline reads. Other fields are ignored.
 

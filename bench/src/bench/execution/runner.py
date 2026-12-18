@@ -31,7 +31,7 @@ from bench.execution.resources import (
 )
 from bench.locks import BusyError, exclusive
 from bench.results import CANCELLED_EXIT, Result, incomplete, write_json
-from bench.suite import (
+from bench.suites.base import (
     Challenge,
     ComposeSuite,
     Endpoint,

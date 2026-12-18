@@ -20,7 +20,7 @@ from bench.capture.events import (
     TimelineEvent,
 )
 from bench.docker import child_environment
-from bench.suite import Model
+from bench.suites.base import Model
 
 logger = logging.getLogger(__name__)
 

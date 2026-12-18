@@ -9,7 +9,7 @@ from pydantic import Field, TypeAdapter
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, RequestRow, ResponseRow, Row
-from bench.suite import Answer, Model, Status, Task
+from bench.suites.base import Answer, Model, Status, Task
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""

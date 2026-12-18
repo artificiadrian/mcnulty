@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 
 from bench import cli
+from bench.dashboard.report import Library
 from bench.execution import resources, runner
-from bench.report import Library
-from bench.suite import Challenge, Task
+from bench.suites.base import Challenge, Task
 
 
 @pytest.mark.parametrize("stage", ["proxy", "harness", "build", "timeout"])

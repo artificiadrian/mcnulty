@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from bench.capture import events
 from bench.capture.events import Kind, State, TimelineEvent
 from bench.results import CANCELLED_EXIT
-from bench.suite import Model
+from bench.suites.base import Model
 
 STRIP_COLUMNS = 40
 # Harness output can run to megabytes; the page gets only this much of each call and output.

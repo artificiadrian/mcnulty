@@ -12,9 +12,9 @@ from bench.execution import resources, runner
 from bench.execution.resources import edge_network, harness_name, model_network
 from bench.execution.runner import PERSIST, Harness, run_task
 from bench.locks import exclusive
-from bench.registry import SUITES
 from bench.results import CANCELLED_EXIT, scores
-from bench.suite import Challenge, Status, Task
+from bench.suites.base import Challenge, Status, Task
+from bench.suites.registry import SUITES
 
 PRODUCT = Task("arithmetic", "product")
 SUITE = SUITES[PRODUCT.suite]

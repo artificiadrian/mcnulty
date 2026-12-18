@@ -8,7 +8,7 @@ from bench.docker import DockerError, docker
 from bench.execution.resources import harness_name, proxy_name
 from bench.proxy import config as proxy
 from bench.results import ledger
-from bench.suite import (
+from bench.suites.base import (
     Task,
 )
 
