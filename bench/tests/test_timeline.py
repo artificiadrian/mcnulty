@@ -60,7 +60,7 @@ def test_model_log(timeline: Timeline):
         asked(1, "the task"),
         replied(1, thought, call),
         # A harness may send the whole conversation, and only the last call's output is new.
-        asked(2, [earlier, call, result]),
+        asked(2, [earlier, call, result, {"role": "user", "content": "Used 1 of 200 turns."}]),
         replied(2, second_thought, answer),
         {
             "event": "refused",

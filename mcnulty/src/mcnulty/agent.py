@@ -53,8 +53,14 @@ Print only the output you need, and print it compactly, such as minified JSON wi
 because everything a call prints returns to you as input on the next turn.
 You have {limits.description}. Each call stops after the timeout you give it and returns at most
 {OUTPUT_BYTES // 1024} KiB of output.
-Keep what you learn across turns in your persistent variables, and build on it instead of repeating
-work you have already done.
+Keep notes.md in the working folder: what you found, what you ruled out and why, and what to try
+next. Read it before you choose a step and update it as you learn, so you build on earlier work
+instead of repeating it.
+Before you drop an idea, check from the response itself, such as its status, headers and body, why it
+failed. When several values are plausible, try them all in one call and print only what tells them
+apart.
+Keep working while you have budget left. Give your final answer when the task is done or no approach
+is left.
 Each turn, either call run_python or give your final answer, which ends the run.
 State any uncertainty and never invent results.
 """
@@ -82,6 +88,16 @@ def next_action(result: Call | Answer | Failure, turn: int, limits: Limits):
     if isinstance(result, Call) and turn >= limits.turns:
         return StopReason.TURN_LIMIT
     return result
+
+
+def budget_used(limits: Limits, turn: int, seconds: float, usd: float):
+    """Only the limits McNulty sets. A caller's own limits are unknown here."""
+    used = [f"{turn} of {limits.turns} turns"]
+    if limits.minutes:
+        used.append(f"{seconds / 60:.0f} of {limits.minutes} minutes")
+    if limits.usd:
+        used.append(f"${usd:.2f} of ${limits.usd:.2f}")
+    return "Used " + (", ".join(used[:-1]) + " and " + used[-1] if len(used) > 1 else used[0]) + "."
 
 
 def progress(turn: int, what: str, tokens: int, usd: float):
@@ -159,7 +175,8 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                 trace.result(stream, turn, action.call_id, result, seconds)
                 progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd)
                 output = FunctionCallOutput(call_id=action.call_id, output=result.message)
-                conversation = (*conversation, reply, output)
+                used = Message(content=budget_used(limits, turn, monotonic() - start, usd))
+                conversation = (*conversation, reply, output, used)
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:

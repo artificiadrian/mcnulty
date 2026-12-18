@@ -103,29 +103,37 @@ def follow(command: list[str], handle: Callable[[str], None], copy: Path | None 
             thread.join()
 
 
-def trailing_outputs(items: list[dict[str, Any]], output: Callable[[dict[str, Any]], object | None]):
-    """Tool outputs at the end of a request. Stops at the first other item, because harnesses may resend
-    the whole conversation."""
+def new_outputs(
+    items: list[dict[str, Any]],
+    output: Callable[[dict[str, Any]], object | None],
+    from_model: Callable[[dict[str, Any]], bool],
+):
+    """Tool outputs since the model's last item. Harnesses may resend the whole conversation and may add
+    their own messages after the outputs."""
     found: list[str] = []
     for item in reversed(items):
-        if (text := output(item)) is None:
+        if from_model(item):
             break
-        found.append(text if isinstance(text, str) else json.dumps(text))
+        if (text := output(item)) is not None:
+            found.append(text if isinstance(text, str) else json.dumps(text))
     return reversed(found)
 
 
 def responses_outputs(request: dict[str, Any]):
     items = request.get("input")
     # Input may also be a single string. Messages may omit "type".
-    return trailing_outputs(
+    return new_outputs(
         items if isinstance(items, list) else [],
         lambda item: item["output"] if item.get("type") == "function_call_output" else None,
+        lambda item: item.get("role") == "assistant" or item.get("type") in {"function_call", "reasoning"},
     )
 
 
 def chat_outputs(request: dict[str, Any]):
-    return trailing_outputs(
-        request["messages"], lambda message: message["content"] if message["role"] == "tool" else None
+    return new_outputs(
+        request["messages"],
+        lambda message: message["content"] if message["role"] == "tool" else None,
+        lambda message: message["role"] == "assistant",
     )
 
 

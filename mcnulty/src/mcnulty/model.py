@@ -97,6 +97,8 @@ class Terms:
     """USD per million tokens: input, cached input, cache write, output."""
     efforts: tuple[str, ...]
     """Accepted reasoning efforts."""
+    default_effort: str
+    """One of `efforts`, used when none is given."""
     long_context: int | None = None
     """Input tokens above which input costs 2x and output 1.5x."""
 

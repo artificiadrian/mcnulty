@@ -23,7 +23,7 @@ def test_defaults_and_overrides():
     assert defaults.limits == Limits()
     assert defaults.model == Model()
     assert parse_args(["--effort", "high"]).model == Model(effort="high")
-    assert parse_args(["--model", GROQ.id]).model == GROQ
+    assert parse_args(["--model", GROQ.id]).model == Model(id=GROQ.id, effort="high")
     assert parse_args(["--turns", "4"]).limits == Limits(turns=4)
     assert parse_args(["--minutes", "30", "--usd", "2.5"]).limits == Limits(minutes=30, usd=2.5)
     assert parse_args(["--prompt", "task", "--out", "out"]).out == Path("out")
@@ -89,9 +89,12 @@ def test_prices():
             128_000,
             (0.10, 0.01, 0.125, 0.50),
             ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+            "medium",
             long_context=272_000,
         ),
-        "groq/openai/gpt-oss-120b": Terms(65_536, (0.15, 0.075, 0.15, 0.60), ("low", "medium", "high")),
+        "groq/openai/gpt-oss-120b": Terms(
+            65_536, (0.15, 0.075, 0.15, 0.60), ("low", "medium", "high"), "high"
+        ),
     }
 
 
@@ -145,3 +148,10 @@ def test_the_tool_schema_is_strict():
 
 def test_output_length_fits_the_header():
     assert OUTPUT_BYTES + 1 < 256**LENGTH_BYTES
+
+
+def test_every_default_effort_is_accepted():
+    for provider in PROVIDERS.values():
+        for terms in provider.models.values():
+            assert terms.default_effort in terms.efforts
+    assert Model().effort == Model().terms.default_effort

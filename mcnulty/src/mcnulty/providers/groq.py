@@ -221,6 +221,9 @@ def connect() -> Generator[Respond]:
 PROVIDER = Provider(
     key_variable="GROQ_API_KEY",
     # Max output tokens is 65,536. No cache writes, so the write price equals the input price.
-    models={"openai/gpt-oss-120b": Terms(65_536, (0.15, 0.075, 0.15, 0.60), ("low", "medium", "high"))},
+    # High effort: at medium it planned too little to follow up on what it found.
+    models={
+        "openai/gpt-oss-120b": Terms(65_536, (0.15, 0.075, 0.15, 0.60), ("low", "medium", "high"), "high")
+    },
     connect=connect,
 )

@@ -8,7 +8,7 @@ from types import FrameType
 from pydantic import BaseModel, ValidationError
 
 from mcnulty.agent import Limits, StopReason, run
-from mcnulty.providers import Model, model_ids
+from mcnulty.providers import Model, default_effort, model_ids
 from mcnulty.worker import session
 
 
@@ -41,19 +41,20 @@ def parse_args(argv: list[str]):
         help=f"one of {', '.join(model_ids())} (default {DEFAULT_MODEL.id})",
     )
     _ = parser.add_argument(
-        "--effort", default=DEFAULT_MODEL.effort, help=f"reasoning effort (default {DEFAULT_MODEL.effort})"
+        "--effort", default="", help="reasoning effort (default the model's own, such as medium for Luna)"
     )
     _ = parser.add_argument("--turns", type=int, help=f"model turns (default {DEFAULTS.turns})")
     _ = parser.add_argument("--minutes", type=int, help="stop between turns after this time (default none)")
     _ = parser.add_argument("--usd", type=float, help="stop between turns at this spending (default none)")
     fields: dict[str, object] = vars(parser.parse_args(argv))
+    model_id = str(fields.pop("model"))
     try:
         return Arguments.model_validate(
             {
                 "task": fields.pop("task", None),
                 "prompt": fields.pop("prompt"),
                 "out": fields.pop("out"),
-                "model": {"id": fields.pop("model"), "effort": fields.pop("effort")},
+                "model": {"id": model_id, "effort": fields.pop("effort") or default_effort(model_id)},
                 "limits": fields,
             }
         )

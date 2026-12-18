@@ -10,7 +10,7 @@ import pytest
 from openai import BadRequestError, OpenAI, RateLimitError
 
 from mcnulty import agent
-from mcnulty.agent import Limits, StopReason, instructions, next_action, run
+from mcnulty.agent import Limits, StopReason, budget_used, instructions, next_action, run
 from mcnulty.model import (
     Call,
     Failure,
@@ -61,7 +61,10 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert events[0]["instructions"] == instructions(Limits(turns=2))
     assert "You have 2 turns." in trace
     assert events[1]["input"] == [{"type": "message", "role": "user", "content": "calculate"}]
-    assert events[4]["input"] == [{"type": "function_call_output", "call_id": "call_test", "output": "42\n"}]
+    assert events[4]["input"] == [
+        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+        {"type": "message", "role": "user", "content": "Used 1 of 2 turns."},
+    ]
     assert events[-1]["tokens"] == 220
     assert [event["event"] for event in events] == [
         "start",
@@ -91,12 +94,16 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     task = {"role": "user", "content": "calculate"}
     output = {"role": "tool", "tool_call_id": "call_test", "content": "42\n"}
     assert first.messages == (system, task)
-    assert second.messages == (system, task, CHAT_CALL, output)
+    used = {"role": "user", "content": "Used 1 of 200 turns."}
+    assert second.messages == (system, task, CHAT_CALL, output, used)
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
     assert events[0]["model"] == "groq/openai/gpt-oss-120b"
     # The trace keeps only what is new each turn, and the reply as items like any provider's.
-    assert events[4]["input"] == [{"type": "function_call_output", "call_id": "call_test", "output": "42\n"}]
+    assert events[4]["input"] == [
+        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+        {"type": "message", "role": "user", "content": "Used 1 of 200 turns."},
+    ]
     assert events[2]["output"] == [
         {"type": "reasoning", "text": "Multiply."},
         {
@@ -175,7 +182,10 @@ def test_openai_keeps_the_conversation(tmp_path: Path):
     assert first.input == ({"type": "message", "role": "user", "content": "calculate"},)
     assert first.service_tier == "default"
     assert second.previous_response_id == "resp_test"
-    assert second.input == ({"type": "function_call_output", "call_id": "call_test", "output": "42\n"},)
+    assert second.input == (
+        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+        {"type": "message", "role": "user", "content": "Used 1 of 200 turns."},
+    )
 
 
 def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
@@ -197,7 +207,8 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     assert (second.model, second.effort, second.max_output_tokens) == (GROQ.name, "medium", 65_536)
     task = Message(content="calculate")
     assert first.conversation == (task,)
-    assert second.conversation == (task, called, FunctionCallOutput(call_id="call_test", output="42\n"))
+    output = FunctionCallOutput(call_id="call_test", output="42\n")
+    assert second.conversation == (task, called, output, Message(content="Used 1 of 200 turns."))
 
 
 def unexpected_call(_script: Script):
@@ -366,3 +377,24 @@ def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopRea
 @pytest.mark.parametrize("failure", list(Failure))
 def test_every_model_failure_stops_the_run(failure: Failure):
     assert next_action(failure, 1, Limits()) is StopReason(failure.value)
+
+
+@pytest.mark.parametrize(
+    ("limits", "seconds", "usd", "text"),
+    [
+        (Limits(), 30, 0.5, "Used 3 of 200 turns."),
+        (
+            Limits(turns=10, minutes=20, usd=5),
+            300,
+            0.314,
+            "Used 3 of 10 turns, 5 of 20 minutes and $0.31 of $5.00.",
+        ),
+        (Limits(usd=2), 0, 1, "Used 3 of 200 turns and $1.00 of $2.00."),
+    ],
+)
+def test_budget_names_only_the_limits_set(limits: Limits, seconds: float, usd: float, text: str):
+    assert budget_used(limits, 3, seconds, usd) == text
+
+
+def test_prompt_asks_for_notes():
+    assert "notes.md" in instructions(Limits())

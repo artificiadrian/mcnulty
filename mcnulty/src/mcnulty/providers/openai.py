@@ -184,6 +184,7 @@ PROVIDER = Provider(
             128_000,
             (0.10, 0.01, 0.125, 0.50),
             ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+            "medium",
             long_context=272_000,
         )
     },
