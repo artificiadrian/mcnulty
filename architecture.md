@@ -74,7 +74,6 @@ The events and runner reviews cover distinct guarantees for the ledger, display 
   - test_timeline.py preview_budget_on_arrival failed before the change. It and pending_limit_reports_drops passed with interim responses, unmatched traffic and full sizes (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmphqi6xmya.log).
 - [x] E07 Distinguish an unfinished live fragment from a malformed complete or closed record at any position. A damaged timeline cannot hide a valid sibling or invent zero usage. Document that a proxy cannot observe outputs never sent to it.
   - test_live_fragment_only_while_writing and test_damage_preserves_siblings passed for closed, live and malformed rows (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpp4n0yb06.log). bench/README.md describes what the proxy can see.
-
 - [x] E08 Read final proxy records one physical line at a time. A Unicode separator in a string must preserve the charge. Validate every pair but retain only the missing suffix for replay.
   - bench/tests/test_results.py test_unicode_in_proxy_records failed with a truncated string (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp1952p3x6.log). Both separators, the charge, and a one-row replay suffix passed with the four test_final_suffix cases (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpp3r9u1__.log). Final capture now streams the file and releases settled rows already observed.
 
@@ -154,10 +153,20 @@ The Python module plan and dashboard layout give the proposed hierarchy. A move 
   - Logs in ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/ in order of lint, formatting, basedpyright and pytest. Bench passed 278 (tmpbuz_5r6c.log, tmpgeqnnrub.log, tmp9sjwnum4.log, tmptcwwp54i.log), McNulty 149 (tmp213hxlss.log, tmpgho45t_o.log, tmp_0c0ck94.log, tmphsax7vom.log) and catalog 14 (tmpc0_fe0b8.log, tmp68xxon6z.log, tmpjbz4zd_m.log, tmpj24_t3cz.log). M09 covers the three synthetic contract cases. The recorder image built (tmp2bphwldd.log), tests/proxy/image.py passed in Docker with an isolated fake provider (tmpdy9mxpmq.log), and all 12 tests/proxy/bursts.py trials passed on main (tmpvf0jx9nf.log). The full agent runtime and test_integration.py require excluded container output or real runs and were omitted.
 - [x] V02 Run dashboard check, lint, test and build. Review synthetic screenshots at 1024px and wider for both pages, missing or stale data, baseline removal and delayed detail. Record the reviewed states.
   - Dashboard check, lint, 79 tests and build passed. Reviewed Firefox synthetic comparison, removal, delayed details, stale and missing pages, moved traffic and damaged runs at 1024 and 1440. Logs in ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/ include tmpj76zphvp.log, tmp_td9zp8i.log, tmpadjucd6l.log, tmppp2ydgq7.log.
-- [ ] V03 Reconcile every report and new goal with the checked diff. Confirm evidence is still current, update public documentation, verify clean main and keep unrelated files untouched. Do not claim completion with unresolved checks.
-
+- [x] V03 Reconcile every report and new goal with the checked diff. Confirm evidence is still current, update public documentation, verify clean main and keep unrelated files untouched. Do not claim completion with unresolved checks.
+  - Reviewed the changes from af7ade2 through 6c97afa and all 51 goals. The root, Bench and McNulty READMEs describe isolation, timing, recovery, capture and billing limits. git diff --check af7ade2 passed (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpsw8yil0o.log). git status --short --branch showed a clean main at 6c97afa. The shell-tool branch was left separate.
 - [x] V04 Run two copies of the synthetic execution tests concurrently. Each uses its own temporary directory. Contention within each test still works.
   - Concurrent execution suites passed 58 and 201 tests including intentional contention (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpcpze3ur2.log and ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp26_sa83g.log).
+
+## How the reports map to the checks
+
+The original audit README and scope define the baseline. Its module plan, dashboard layout and dependency review govern M01 through M09. The five implementation reports add focused checks to the independent reviews.
+
+- Proxy and runner findings are covered by R01 through R08, P01 through P06, E01, E02, M01, M02 and M05. Main integrates the isolated image, shutdown and final accounting. Threads and file descriptors recovered after every burst. Resident memory in the combined test process stayed higher after large replies. These trials cannot establish the cause of a production stall or rule out long-term retention.
+- Events and boundaries findings are covered by E01 through E08, B01 through B05 and M03. The suites implementation adds the registry and grading checks in M04 and B05. V04 covers the test isolation failure found during integration.
+- The agent review and implementation are covered by A01 through A05 and M08. Transcript sink failures surface as interpreter loss. The parent cannot identify a disk failure separately.
+- The dashboard review and the API and browser implementations are covered by E07, B04, D01 through D06, M06, M07 and V02. Both sides use one current contract. No old results were migrated.
+- Main owns caller imports and public documentation. Temporary imports used for separate verification were omitted. M09 and V01 check the combined tree.
 
 ## Decision log
 
