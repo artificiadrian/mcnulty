@@ -50,7 +50,7 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 - `events.jsonl`: the run's timeline, see below.
 - `model.jsonl` records each forwarded request and its response on separate lines with the same `id`. A recorded refusal takes one line. The proxy can return HTTP 503 without a record when all workers are busy or the log is unavailable. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
 
-Bench keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl` or `harness.final.log`. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.
+Bench allows two minutes per Docker file copy or final log read. It keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl` or `harness.final.log`. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.
 
 ## Scores
 
@@ -175,7 +175,7 @@ One manual proxy may own a network at a time. It prints each provider's URL and 
 
 ## Cleanup and parallel runs
 
-Docker names and checkouts are derived from the task, so a lock in the system's temporary folder lets only one run of each task proceed on a machine at a time; another run of the same task is recorded as `error`. Runs of different tasks may share a suite's checkout, and their Git resets take turns. Bench also deletes the images it built for a task. A repeat rebuilds them from Docker's build cache, which Docker limits itself. Pulled images stay. `bench run` stops at once when neither `OPENAI_API_KEY` nor `GROQ_API_KEY` is set. Before a run, Bench removes the task's resources and refuses to start if any remain. After the run it checks again and notes anything left in the detail.
+Docker names and checkouts are derived from the task, so a lock in the system's temporary folder lets only one run of each task proceed on a machine at a time; another run of the same task is recorded as `error`. Runs of different tasks may share a suite's checkout, and their Git resets take turns. Bench also deletes the images it built for a task. A repeat rebuilds them from Docker's build cache, which Docker limits itself. Pulled images stay. `bench run` stops at once when neither `OPENAI_API_KEY` nor `GROQ_API_KEY` is set. Before a run, Bench removes the task's resources and refuses to start if any remain. After the run it checks again and notes anything left in the detail. Each cleanup command has 30 seconds. A timeout blocks a new start and leaves an existing grade intact.
 
 ## Image contract
 
