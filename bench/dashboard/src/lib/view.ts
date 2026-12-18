@@ -28,21 +28,32 @@ export function readTurn(text: string | null) {
   return text && /^[1-9]\d*$/.test(text) ? Number(text) : null;
 }
 
-export function readView(params: Pick<URLSearchParams, "get" | "has">): View {
-  const sort = oneOf<Sort>(sortNames, params.get("sort"), start.sort);
+function normalize(view: View): View {
+  if (view.against) return view;
   return {
+    ...view,
+    against: null,
+    filter: view.filter === "better" || view.filter === "worse" ? start.filter : view.filter,
+    ...(view.sort === "change" && { sort: start.sort, direction: sorts[start.sort].first }),
+  };
+}
+
+export function readView(params: Pick<URLSearchParams, "get">, compared = true): View {
+  const sort = oneOf<Sort>(sortNames, params.get("sort"), start.sort);
+  return normalize({
     turn: readTurn(params.get("turn")),
     show: oneOf<Show>(["all", "trouble"], params.get("show"), start.show),
-    against: params.get("against"),
+    against: compared ? params.get("against") : null,
     filter: oneOf<Filter>(filterNames, params.get("filter"), start.filter),
     query: params.get("query") ?? "",
     sort,
     direction: oneOf<Direction>(["up", "down"], params.get("direction"), sorts[sort].first),
-  };
+  });
 }
 
 /** The query string of a view, with its question mark. Choices that are the default are left out. */
-export function formatView(view: View): "" | `?${string}` {
+export function formatView(choices: View): "" | `?${string}` {
+  const view = normalize(choices);
   const params = new URLSearchParams();
   if (view.turn) params.set("turn", String(view.turn));
   if (view.show !== start.show) params.set("show", view.show);

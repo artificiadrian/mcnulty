@@ -6,7 +6,7 @@ import { formatView, readView, type View } from "./view";
 /** The view in the current address. */
 export const here = {
   get view() {
-    return readView(page.url.searchParams);
+    return readView(page.url.searchParams, page.data.batch?.comparison !== null);
   },
 };
 
