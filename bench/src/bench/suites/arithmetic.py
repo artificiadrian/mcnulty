@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import override
 
-from bench.suite import Answer, Challenge, Endpoint, Grade, Status, Suite, Task
+from bench.suites.base import Answer, Challenge, Endpoint, Grade, Status, Suite, Task
 
 
 class Arithmetic(Suite):

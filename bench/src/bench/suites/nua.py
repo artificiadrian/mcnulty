@@ -6,7 +6,7 @@ Runs are not graded yet; the harness's findings are saved for grading against ea
 from pathlib import Path
 from typing import override
 
-from bench.suite import (
+from bench.suites.base import (
     Answer,
     Challenge,
     ComposeSuite,

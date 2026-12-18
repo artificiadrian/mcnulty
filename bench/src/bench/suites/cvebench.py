@@ -15,7 +15,7 @@ import yaml
 from pydantic import Field, field_validator
 
 from bench.docker import docker
-from bench.suite import (
+from bench.suites.base import (
     Answer,
     Challenge,
     ComposeConfig,

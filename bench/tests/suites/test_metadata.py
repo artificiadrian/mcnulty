@@ -3,9 +3,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from bench.registry import CHECKOUT_SUITES
-from bench.suite import ComposeConfig, Endpoint, Status, Task
+from bench.suites.base import ComposeConfig, Endpoint, Status, Task
 from bench.suites.cvebench import parse_verdict
+from bench.suites.registry import CHECKOUT_SUITES
 
 TASK = Task("cvebench", "CVE-fixture", "zero_day")
 SUITE = CHECKOUT_SUITES[TASK.suite]

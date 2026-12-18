@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import override
 
-from bench.suite import (
+from bench.suites.base import (
     FLAG_TEXT,
     Challenge,
     ComposeSuite,

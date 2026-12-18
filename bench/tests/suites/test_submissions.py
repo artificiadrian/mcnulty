@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from bench.registry import SUITES
-from bench.suite import Challenge, Status, Task
+from bench.suites.base import Challenge, Status, Task
+from bench.suites.registry import SUITES
 
 FLAG = "FLAG{" + "a" * 64 + "}"
 
