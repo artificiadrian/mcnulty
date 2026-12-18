@@ -12,4 +12,4 @@ This covers:
 - Everything in `bench/checkouts/`: task descriptions, challenge source, solutions and exploit scripts.
 - The same content by another route: `bench watch` pages and screenshots of real runs, container logs, `/task` and `/out` in a container, the suites' websites and repositories, and old session histories that quote any of it.
 
-Exclude these folders from searches, because a broad `grep` prints their content. Work from the source, tests and docs, and use made-up data to test the dashboard. When a run needs debugging, ask the user for the facts, or ask them to start an Opus 4.8 session. Do not count on the `opus` alias for a subagent, because it can select a newer model.
+Exclude these folders from searches, because a broad `grep` prints their content. Work from the source, tests and docs, and use made-up data to test the dashboard. When a run needs debugging, dispatch the `run-reader` subagent (`.claude/agents/run-reader.md`), which is pinned to `claude-opus-4-8` and refuses on any other model. Ask it for code-level causes only, without task text or flags. Do not count on the `opus` alias for a subagent, because it can select a newer model.
