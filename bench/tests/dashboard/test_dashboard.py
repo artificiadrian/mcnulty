@@ -29,7 +29,7 @@ from bench.dashboard.story import (
 )
 from bench.execution.runner import Harness
 from bench.locks import batch_lock, exclusive
-from bench.results import Result, describe_difference, describe_scores, save_summary
+from bench.results import Result, attempt_folder, describe_difference, describe_scores, save_summary
 from bench.suites.base import Answer, Status, Task
 
 BATCH = "20261218-070000-000000"
@@ -262,7 +262,7 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(
     save_summary(folder, saved)
     skipped: set[Path] = set()
     for row in saved[1:]:
-        run = library.run_dir(folder, row)
+        run = attempt_folder(folder, row)
         run.mkdir(parents=True)
         (run / "events.jsonl").write_text("invalid\ninvalid\n", encoding="utf-8")
         skipped.add(run)
@@ -650,7 +650,7 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
     assert paths == [source.parent] * 3
     rows = [result(f"xbow/a{i}", Status.PASS) for i in range(12)]
     for row in rows:
-        path = library.run_dir(folder, row)
+        path = attempt_folder(folder, row)
         path.mkdir(parents=True)
         (path / "events.jsonl").write_bytes(source.read_bytes())
     save_summary(folder, rows)
@@ -660,6 +660,21 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
     for row in rows:
         assert library.run(BATCH, row.task, 1)
     assert len(library.timelines.stories) == 8
+    reads = len(paths)
+    assert library.batch(BATCH, None)
+    assert len(paths) == reads
+    assert library.run(BATCH, rows[0].task, 1)
+    assert len(paths) == reads + 1
+
+
+def test_summary_refresh_invalidates_a_cached_story(library: Library):
+    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    assert library.find_turn(BATCH, "xbow/a", 1, 2)
+    path.write_text(asked(1).model_dump_json(), encoding="utf-8")
+    batch = library.batch(BATCH, None)
+    assert batch
+    assert batch.runs[0].facts.turns == 1
+    assert library.find_turn(BATCH, "xbow/a", 1, 2) is None
 
 
 FIXTURE = Path(__file__).parents[2] / "dashboard/src/lib/api/api.fixture.json"

@@ -120,6 +120,7 @@ SUMMARY: TypeAdapter[tuple[Result, ...]] = TypeAdapter(tuple[Result, ...])
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
+    folder: Path
     rows: tuple[Result, ...]
     live: bool
 
@@ -150,12 +151,12 @@ def recover(folder: Path, row: Result):
 def snapshot(folder: Path):
     rows = SUMMARY.validate_json((folder / "summary.json").read_bytes())
     if all(row.status != Status.INCOMPLETE for row in rows):
-        return Snapshot(rows, live=False)
+        return Snapshot(folder, rows, live=False)
     try:
         with exclusive(batch_lock(folder), wait=False):
-            return Snapshot(tuple(recover(folder, row) for row in rows), live=False)
+            return Snapshot(folder, tuple(recover(folder, row) for row in rows), live=False)
     except BusyError:
-        return Snapshot(rows, live=True)
+        return Snapshot(folder, rows, live=True)
 
 
 def load_summary(run_dir: Path):

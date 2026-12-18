@@ -4,6 +4,7 @@ import logging
 import re
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from statistics import mean
@@ -20,6 +21,7 @@ from bench.results import (
     Difference,
     Result,
     Score,
+    Snapshot,
     TaskScore,
     attempt_folder,
     scored,
@@ -31,6 +33,8 @@ from bench.suites.base import Answer, Model, Status
 # The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
 type Shown = Status | Literal["running", "waiting"]
 BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
+
+SETTINGS = TypeAdapter(Batch)
 
 logger = logging.getLogger(__name__)
 
@@ -68,47 +72,59 @@ def identity(path: Path, *, live: bool) -> Source:
     return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, live
 
 
+@dataclass(frozen=True, slots=True)
+class Summary:
+    source: Source
+    facts: Digest
+
+
+@dataclass(frozen=True, slots=True)
+class Timeline:
+    facts: Digest
+    story: Story | None
+
+
 class Timelines:
     """Retain a single version per file. A batch scan never displaces a full story."""
 
     def __init__(self):
         self.lock = Lock()
-        self.summaries: OrderedDict[Path, tuple[Source, Digest]] = OrderedDict()
+        self.summaries: OrderedDict[Path, Summary] = OrderedDict()
         self.stories: OrderedDict[Path, Story] = OrderedDict()
 
-    def read(self, folder: Path, row: Result, *, live: bool, detail: bool):
-        live = live and row.status == Status.INCOMPLETE
+    def read(self, batch: Snapshot, row: Result, *, detail: bool):
+        live = batch.live and row.status == Status.INCOMPLETE
         try:
-            run_dir = attempt_folder(folder, row)
+            run_dir = attempt_folder(batch.folder, row)
             path = run_dir / "events.jsonl"
             stamp = identity(path, live=live)
             with self.lock:
                 saved = self.summaries.get(path)
-                if saved and saved[0] == stamp:
+                if saved and saved.source == stamp:
                     self.summaries.move_to_end(path)
                     if path in self.stories:
                         self.stories.move_to_end(path)
-                        return saved[1], self.stories[path]
+                        return Timeline(saved.facts, self.stories[path])
                     if not detail:
-                        return saved[1], None
+                        return Timeline(saved.facts, None)
             story = read_story(run_dir, live=live)
         except FileNotFoundError:
             story = Story(coverage=[] if live else ["Timeline missing"])
-            return digest(story), story
+            return Timeline(digest(story), story)
         except ValueError, OSError:
             story = Story(coverage=["Timeline unreadable"])
-            return digest(story), story
-        facts = digest(story)
+            return Timeline(digest(story), story)
+        timeline = Timeline(digest(story), story)
         with self.lock:
             try:
                 if identity(path, live=live) != stamp:
-                    return facts, story
+                    return timeline
             except OSError:
-                return facts, story
+                return timeline
             saved = self.summaries.get(path)
-            if not saved or saved[0] != stamp:
+            if not saved or saved.source != stamp:
                 self.stories.pop(path, None)
-                self.summaries[path] = stamp, facts
+                self.summaries[path] = Summary(stamp, timeline.facts)
                 self.summaries.move_to_end(path)
                 if len(self.summaries) > 4096:
                     removed, _ = self.summaries.popitem(last=False)
@@ -117,7 +133,7 @@ class Timelines:
                 self.stories[path] = story
                 if len(self.stories) > 8:
                     self.stories.popitem(last=False)
-        return facts, story
+        return timeline
 
 
 class RunRow(Model):
@@ -167,7 +183,7 @@ def read_summary(folder: Path):
 def read_settings(folder: Path):
     try:
         path = folder / "batch.json"
-        return None if path.is_symlink() else TypeAdapter(Batch).validate_json(path.read_bytes())
+        return None if path.is_symlink() else SETTINGS.validate_json(path.read_bytes())
     except OSError, ValidationError:
         return None
 
@@ -272,8 +288,15 @@ class RunDetail(Model):
     attempts: list[Attempt]
 
 
+@dataclass(frozen=True, slots=True)
+class SavedRun:
+    batch: Snapshot
+    row: RunRow
+    story: Story
+
+
 class Library:
-    """The batches in one folder. Names from a request are only ever looked up, never joined to a path."""
+    """Only dated batch folders and the attempts listed in their summaries are accessible."""
 
     def __init__(self, root: Path):
         self.root = root
@@ -283,41 +306,40 @@ class Library:
         folder = self.root / name
         if not BATCH_NAME.fullmatch(name) or folder.is_symlink() or (folder / "summary.json").is_symlink():
             return None
-        saved = read_summary(folder)
-        return None if saved is None else (folder, saved.rows, saved.live)
+        return read_summary(folder)
 
     def batches(self):
         names = sorted((path.name for path in self.root.glob("*")), reverse=True)
         for name in names:
-            if found := self.find(name):
-                folder, saved, live = found
+            if batch := self.find(name):
                 yield BatchSummary(
                     name=name,
-                    live=live,
-                    settings=read_settings(folder),
-                    scores=scores(saved).suites,
-                    stopped=not live
-                    and any(row.status in (Status.INCOMPLETE, Status.CANCELLED) for row in saved),
+                    live=batch.live,
+                    settings=read_settings(batch.folder),
+                    scores=scores(batch.rows).suites,
+                    stopped=not batch.live
+                    and any(row.status in (Status.INCOMPLETE, Status.CANCELLED) for row in batch.rows),
                 )
 
     def batch(self, name: str, against: str | None):
-        if not (found := self.find(name)):
+        if not (batch := self.find(name)):
             return None
-        folder, saved, live = found
         before = self.find(against) if against else None
-        scored = scores(saved, before[1] if before else ())
-        runs = list(self.rows(folder, saved, live=live))
+        scored = scores(batch.rows, before.rows if before else ())
+        runs = [self.row(batch, row) for row in batch.rows]
         usage = task_usage(runs)
         comparison = None
         if before:
-            baseline, results, _ = before
-            paired = (row for row in results if row.task in usage and graded_cost(row) is not None)
-            old = self.rows(baseline, paired, live=False)
+            old = (
+                self.row(before, row)
+                for row in before.rows
+                if row.task in usage and graded_cost(row) is not None
+            )
             comparison = compare(scored.differences, task_usage(old), usage)
         return BatchDetail(
             name=name,
-            live=live,
-            settings=read_settings(folder),
+            live=batch.live,
+            settings=read_settings(batch.folder),
             scores=scored.suites,
             tasks=scored.tasks,
             usage=suite_usage(usage),
@@ -325,44 +347,40 @@ class Library:
             comparison=comparison,
         )
 
-    def rows(self, folder: Path, saved: Iterable[Result], *, live: bool):
-        for row in saved:
-            facts, _ = self.timelines.read(folder, row, live=live, detail=False)
-            yield describe_run(row, facts, live=live)
-
-    @staticmethod
-    def run_dir(folder: Path, result: Result):
-        return attempt_folder(folder, result)
+    def row(self, batch: Snapshot, row: Result):
+        timeline = self.timelines.read(batch, row, detail=False)
+        return describe_run(row, timeline.facts, live=batch.live)
 
     def attempt(self, name: str, task: str, attempt: int):
-        if not (found := self.find(name)):
+        if not (batch := self.find(name)):
             return None
-        folder, saved, live = found
-        for result in saved:
+        for result in batch.rows:
             if (result.task, result.attempt) == (task, attempt):
-                facts, story = self.timelines.read(folder, result, live=live, detail=True)
-                if story is None:
+                timeline = self.timelines.read(batch, result, detail=True)
+                if timeline.story is None:
                     return None
-                return saved, describe_run(result, facts, live=live), story
+                return SavedRun(batch, describe_run(result, timeline.facts, live=batch.live), timeline.story)
         return None
 
     def run(self, name: str, task: str, attempt: int):
         if not (found := self.attempt(name, task, attempt)):
             return None
-        saved, row, story = found
+        story = found.story
         return RunDetail(
-            run=row,
+            run=found.row,
             harness_started=story.harness_started,
             harness_ended=story.harness_ended,
             exit_code=story.exit_code,
             timeline=[describe_turn(turn) for turn in story.turns],
             attempts=[
-                Attempt(attempt=other.attempt, status=other.status) for other in saved if other.task == task
+                Attempt(attempt=other.attempt, status=other.status)
+                for other in found.batch.rows
+                if other.task == task
             ],
         )
 
     def find_turn(self, name: str, task: str, attempt: int, number: int):
         if not (found := self.attempt(name, task, attempt)):
             return None
-        turns = found[2].turns
+        turns = found.story.turns
         return turns[number - 1] if 0 < number <= len(turns) else None
