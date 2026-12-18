@@ -10,6 +10,9 @@ from pydantic import TypeAdapter
 
 from bench.suite import Model, Status, Task
 
+CANCELLED_EXIT = 130
+"""The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
+
 
 @dataclass(frozen=True, slots=True)
 class Result:
@@ -27,6 +30,8 @@ class Result:
     """Model spending through the proxy at standard prices. None when the proxy never started."""
     image: str | None = None
     """The harness image's ID, which names the exact build. None when the run never got that far."""
+    timed_out: bool = False
+    """Bench's timeout stopped the harness. `exit_code` is then None."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,14 +84,14 @@ class Run(Protocol):
     @property
     def task(self) -> str: ...
     @property
-    def status(self) -> str: ...
+    def status(self) -> Status: ...
 
 
 class SavedRun(Model):
     """The part of a saved result that a score needs."""
 
     task: str
-    status: str
+    status: Status
 
 
 def load_summary(run_dir: Path):

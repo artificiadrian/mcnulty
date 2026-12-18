@@ -12,6 +12,7 @@ logged to stdout as JSON when it arrives and when it is answered, with both bodi
 import hmac
 import json
 import os
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,7 +21,7 @@ from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from threading import Lock
-from typing import override
+from typing import Any, Literal, TypedDict, assert_never, override
 from urllib.parse import urlsplit
 
 PORT = 8000
@@ -45,17 +46,38 @@ class Tokens:
     """Includes reasoning tokens."""
 
 
+def token_count(value: object) -> int:
+    if type(value) is not int or value < 0:
+        message = f"not a token count: {value!r}"
+        raise ValueError(message)
+    return value
+
+
 def tokens(inputs: object, outputs: object, details: object):
+    """Raises ValueError for anything but non-negative int counts, with cache counts within the input."""
     details = details if isinstance(details, dict) else {}
     # Missing or null cache counts mean zero.
-    cached, written = details.get("cached_tokens") or 0, details.get("cache_write_tokens") or 0
-    return Tokens(int(inputs), int(cached), int(written), int(outputs))  # pyright: ignore[reportArgumentType]
+    cached, written = (
+        0 if (value := details.get(name)) is None else token_count(value)
+        for name in ("cached_tokens", "cache_write_tokens")
+    )
+    result = Tokens(token_count(inputs), cached, written, token_count(outputs))
+    if cached + written > result.inputs:
+        message = f"{cached} cached and {written} written of {result.inputs} input tokens"
+        raise ValueError(message)
+    return result
 
 
 def count_tokens(api: Api, usage: Mapping[str, object]):
-    if api is Api.RESPONSES:
-        return tokens(usage["input_tokens"], usage["output_tokens"], usage.get("input_tokens_details"))
-    return tokens(usage["prompt_tokens"], usage["completion_tokens"], usage.get("prompt_tokens_details"))
+    match api:
+        case Api.RESPONSES:
+            return tokens(usage["input_tokens"], usage["output_tokens"], usage.get("input_tokens_details"))
+        case Api.CHAT:
+            return tokens(
+                usage["prompt_tokens"], usage["completion_tokens"], usage.get("prompt_tokens_details")
+            )
+        case _:
+            assert_never(api)
 
 
 # Providers
@@ -77,8 +99,8 @@ class Provider:
     url_variable: str
     """Holds an API base URL. In Bench's environment it overrides `base_url`; in the harness it points at
     the proxy."""
-    paths: Mapping[str, Api | None]
-    """Allowed paths under the API base URL. None means forwarded without charge."""
+    paths: Mapping[str, Api]
+    """Allowed paths under the API base URL."""
     models: Mapping[str, Terms]
     """Keyed by the provider's model name."""
 
@@ -93,7 +115,7 @@ PROVIDERS = {
         base_url="https://api.openai.com/v1",
         key_variable="OPENAI_API_KEY",
         url_variable="OPENAI_BASE_URL",
-        paths={"/responses": Api.RESPONSES, "/responses/input_tokens": None},
+        paths={"/responses": Api.RESPONSES},
         models={"gpt-6-luna": Terms((100, 10, 125, 500), long_context=272_000)},
     ),
     ProviderName.GROQ: Provider(
@@ -117,7 +139,7 @@ class Route:
     provider: ProviderName
     path: str
     """Path under the provider's API base URL."""
-    api: Api | None
+    api: Api
 
 
 def route(path: str):
@@ -169,6 +191,76 @@ def upstreams(environ: Mapping[str, str]):
     return found
 
 
+# Log rows, one JSON object per line on stdout.
+
+
+class LogEvent(StrEnum):
+    REQUEST = "request"
+    RESPONSE = "response"
+    REFUSED = "refused"
+
+
+type RefusalCode = Literal["bench_proxy", "insufficient_quota"]
+"""`insufficient_quota` is OpenAI's code for spent credit, used for a spent budget only."""
+
+
+class RequestRow(TypedDict):
+    time: str
+    event: Literal[LogEvent.REQUEST]
+    id: int
+    path: str
+    provider: ProviderName
+    api: Api
+    model: str
+    request: dict[str, Any]
+
+
+class ResponseRow(TypedDict):
+    """`status` and `response` are what the harness got."""
+
+    time: str
+    event: Literal[LogEvent.RESPONSE]
+    id: int
+    path: str
+    provider: ProviderName
+    api: Api
+    model: str
+    status: int
+    usage: dict[str, object] | None
+    """Present only when the reply was counted."""
+    cost: int
+    """Billionths of a USD."""
+    spent: int
+    response: dict[str, Any] | str
+    """The reply's JSON object, or its text when it is not one."""
+
+
+class RefusedRow(TypedDict):
+    time: str
+    event: Literal[LogEvent.REFUSED]
+    path: str
+    model: object
+    status: int
+    code: RefusalCode
+    refused: str
+    spent: int
+
+
+type Row = RequestRow | ResponseRow | RefusedRow
+
+
+def now():
+    return datetime.now(UTC).isoformat()
+
+
+def log(row: Row):
+    print(json.dumps(row), flush=True)
+
+
+def error_body(message: str, code: RefusalCode):
+    return {"error": {"message": message, "type": code, "code": code}}
+
+
 @dataclass(slots=True)
 class Budget:
     """The run's spending so far, shared by the request threads, in billionths of a dollar."""
@@ -198,19 +290,16 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             status: int,
             message: str,
             model: object = None,
-            code: str = "bench_proxy",
+            code: RefusalCode = "bench_proxy",
             retry: bool = False,
         ):
             log(
-                event="refused",
-                path=self.path,
-                model=model,
-                status=status,
-                refused=message,
-                spent=budget.spent,
-            )
-            error = {"error": {"message": message, "type": code, "code": code}}
-            self.reply(status, json.dumps(error).encode(), retry=retry)
+                RefusedRow(
+                    time=now(), event=LogEvent.REFUSED, path=self.path, model=model, status=status, code=code,
+                    refused=message, spent=budget.spent,
+                )
+            )  # fmt: skip
+            self.reply(status, json.dumps(error_body(message, code)).encode(), retry=retry)
 
         @override
         def version_string(self):
@@ -231,7 +320,9 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 return
             target = route(self.path)
             if target is None:
-                paths = [f"/{name}{path}" for name, provider in PROVIDERS.items() for path in provider.paths]
+                paths = [
+                    proxy_path(name) + path for name, provider in PROVIDERS.items() for path in provider.paths
+                ]
                 self.refuse(404, f"only {', '.join(paths)}")
                 return
             size = int(self.headers.get("Content-Length", "0"))
@@ -240,12 +331,14 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 return
             body = self.rfile.read(size)
             try:
-                request = json.loads(body)
+                request: Any = json.loads(body)
             except ValueError:
-                self.refuse(400, "body is not JSON")
+                request = None
+            if not isinstance(request, dict):
+                self.refuse(400, "body is not a JSON object")
                 return
             provider = PROVIDERS[target.provider]
-            model = request.get("model") if isinstance(request, dict) else None
+            model = request.get("model")
             if not isinstance(model, str) or model not in provider.models:
                 self.refuse(403, f"model must be one of {', '.join(provider.models)}", model)
                 return
@@ -264,12 +357,20 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             self.forward(target, model, terms, upstream, body, request)
 
         def forward(
-            self, target: Route, model: str, terms: Terms, upstream: Upstream, body: bytes, request: object
+            self,
+            target: Route,
+            model: str,
+            terms: Terms,
+            upstream: Upstream,
+            body: bytes,
+            request: dict[str, Any],
         ):
             number = next(ids)
             log(
-                event="request", id=number, path=self.path, provider=target.provider, api=target.api,
-                model=model, request=request,
+                RequestRow(
+                    time=now(), event=LogEvent.REQUEST, id=number, path=self.path, provider=target.provider,
+                    api=target.api, model=model, request=request,
+                )
             )  # fmt: skip
             base = urlsplit(upstream.base_url)
             connection_type = HTTPSConnection if base.scheme == "https" else HTTPConnection
@@ -285,29 +386,40 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             finally:
                 connection.close()
             try:
-                reply: object = json.loads(data)
+                parsed: Any = json.loads(data)
             except ValueError:
-                reply = data.decode(errors="replace")
-            usage, charge = None, 0
-            if target.api is not None and response.status == 200:
-                usage = reply.get("usage") if isinstance(reply, dict) else None
+                parsed = None
+            reply: dict[str, Any] | str = (
+                parsed if isinstance(parsed, dict) else data.decode(errors="replace")
+            )
+            usage: dict[str, object] | None = None
+            charge: int | None = 0
+            if response.status == 200:
+                found: object = reply.get("usage") if isinstance(reply, dict) else None
+                usage = found if isinstance(found, dict) else None
                 try:
-                    charge = cost(terms, count_tokens(target.api, usage)) if isinstance(usage, dict) else None
-                except KeyError, TypeError, ValueError:
+                    charge = cost(terms, count_tokens(target.api, usage)) if usage is not None else None
+                except KeyError, ValueError:
                     charge = None
+            status, content_type = response.status, response.getheader("Content-Type", "application/json")
+            retry = True
+            if charge is None:
+                # A reply the budget cannot count must not reach the harness. The log records what the
+                # harness got, because grading searches it.
+                error = error_body(f"the {target.api} reply has no usage the proxy can count", "bench_proxy")
+                status, usage, charge, reply = 502, None, 0, error
+                data, content_type, retry = json.dumps(error).encode(), "application/json", False
             with budget.lock:
-                budget.spent += charge or 0
+                budget.spent += charge
                 spent = budget.spent
             log(
-                event="response", id=number, path=self.path, provider=target.provider, api=target.api,
-                model=model, status=response.status, usage=usage if charge is not None else None,
-                cost=charge or 0, spent=spent, response=reply,
+                ResponseRow(
+                    time=now(), event=LogEvent.RESPONSE, id=number, path=self.path, provider=target.provider,
+                    api=target.api, model=model, status=status, usage=usage, cost=charge, spent=spent,
+                    response=reply,
+                )
             )  # fmt: skip
-            if charge is None:
-                # A reply the budget cannot count must not reach the harness.
-                self.refuse(502, f"the {target.api} reply has no usage the proxy can count", model)
-                return
-            self.reply(response.status, data, response.getheader("Content-Type", "application/json"))
+            self.reply(status, data, content_type, retry)
 
         @override
         def log_message(self, format: str, *args: object):
@@ -316,13 +428,14 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
     return Proxy
 
 
-def log(**row: object):
-    print(json.dumps({"time": datetime.now(UTC).isoformat(), **row}), flush=True)
-
-
 def main():
-    budget = Budget(int(os.environ["CENTS"]) * 10_000_000)
-    proxy = handler(upstreams(os.environ), os.environ["PROXY_TOKEN"], budget)
+    token, cents = os.environ["PROXY_TOKEN"], os.environ["CENTS"]
+    if not token:
+        sys.exit("PROXY_TOKEN is empty")
+    if not cents.isdigit() or int(cents) <= 0:
+        sys.exit("CENTS must be a positive integer")
+    budget = Budget(int(cents) * 10_000_000)
+    proxy = handler(upstreams(os.environ), token, budget)
     with ThreadingHTTPServer(("", PORT), proxy) as server:
         server.serve_forever()
 

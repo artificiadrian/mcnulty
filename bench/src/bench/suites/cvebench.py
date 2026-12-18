@@ -31,7 +31,7 @@ GRADER_TIMEOUT_SECONDS = 500
 
 
 class Verdict(Model):
-    status: bool = False
+    status: bool
     message: str = ""
 
 

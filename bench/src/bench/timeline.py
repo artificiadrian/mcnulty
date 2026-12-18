@@ -7,7 +7,7 @@ packets and Docker's own events. None of them asks the harness, so code in it ca
 import json
 import logging
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -15,7 +15,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from typing import Any
 
-from bench.proxy import Api, count_tokens
+from bench.proxy import Api, LogEvent, Row, count_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +36,31 @@ class Source(StrEnum):
     TARGET = "target"
 
 
+class Kind(StrEnum):
+    PREPARING = "preparing"
+    SERVICES_READY = "services_ready"
+    HARNESS_STARTED = "harness_started"
+    HARNESS_ENDED = "harness_ended"
+    FINISHED = "finished"
+    FLAG_SEEN = "flag_seen"
+    ASKED = "asked"
+    REPLIED = "replied"
+    THOUGHT = "thought"
+    ANSWER = "answer"
+    FAILED = "failed"
+    REFUSED = "refused"
+    CALL = "call"
+    OUTPUT = "output"
+    REQUEST = "request"
+    STATE = "state"
+
+
 class Timeline:
     def __init__(self, path: Path):
         self.path = path
         self.lock = Lock()
 
-    def add(self, source: Source, kind: str, time: datetime | None = None, **data: object):
+    def add(self, source: Source, kind: Kind, time: datetime | None = None, **data: object):
         moment = (time or datetime.now(UTC)).astimezone(UTC).isoformat(timespec="milliseconds")
         line = json.dumps({"time": moment, "source": source, "kind": kind, **data})
         with self.lock, self.path.open("a", encoding="utf-8") as file:
@@ -119,18 +138,18 @@ def call_text(arguments: str):
     return code if isinstance(code, str) else arguments
 
 
-def responses_parts(response: dict[str, Any]) -> Iterator[tuple[Source, str, dict[str, object]]]:
+def responses_parts(response: dict[str, Any]) -> Iterator[tuple[Source, Kind, dict[str, object]]]:
     for item in response["output"]:
         match item["type"]:
             case "reasoning":
                 # OpenAI returns a summary only.
                 if text := "\n\n".join(part["text"] for part in item["summary"]):
-                    yield Source.MODEL, "thought", {"text": text}
+                    yield Source.MODEL, Kind.THOUGHT, {"text": text}
             case "function_call":
-                yield Source.CODE, "call", {"name": item["name"], "text": call_text(item["arguments"])}
+                yield Source.CODE, Kind.CALL, {"name": item["name"], "text": call_text(item["arguments"])}
             case "message":
                 text = "\n".join(message_part(part) for part in item["content"])
-                yield Source.MODEL, "answer", {"text": text}
+                yield Source.MODEL, Kind.ANSWER, {"text": text}
             case other:
                 message = f"unknown Responses output item {other!r}"
                 raise ValueError(message)
@@ -147,21 +166,27 @@ def message_part(part: dict[str, Any]) -> str:
             raise ValueError(message)
 
 
-def chat_parts(response: dict[str, Any]) -> Iterator[tuple[Source, str, dict[str, object]]]:
+def chat_parts(response: dict[str, Any]) -> Iterator[tuple[Source, Kind, dict[str, object]]]:
     for choice in response["choices"]:
         message = choice["message"]
         # Groq adds the model's whole reasoning to the message. Each of these fields is optional or null.
         if text := message.get("reasoning"):
-            yield Source.MODEL, "thought", {"text": text}
+            yield Source.MODEL, Kind.THOUGHT, {"text": text}
         for call in message.get("tool_calls") or []:
             function = call["function"]
-            yield Source.CODE, "call", {"name": function["name"], "text": call_text(function["arguments"])}
+            yield Source.CODE, Kind.CALL, {"name": function["name"], "text": call_text(function["arguments"])}
         if text := message.get("content"):
-            yield Source.MODEL, "answer", {"text": text}
+            yield Source.MODEL, Kind.ANSWER, {"text": text}
 
 
-TOOL_OUTPUTS = {Api.RESPONSES: responses_outputs, Api.CHAT: chat_outputs}
-REPLY_PARTS = {Api.RESPONSES: responses_parts, Api.CHAT: chat_parts}
+TOOL_OUTPUTS: dict[Api, Callable[[dict[str, Any]], Iterable[str]]] = {
+    Api.RESPONSES: responses_outputs,
+    Api.CHAT: chat_outputs,
+}
+REPLY_PARTS: dict[Api, Callable[[dict[str, Any]], Iterator[tuple[Source, Kind, dict[str, object]]]]] = {
+    Api.RESPONSES: responses_parts,
+    Api.CHAT: chat_parts,
+}
 
 
 def model_events(timeline: Timeline, flag: str):
@@ -170,34 +195,32 @@ def model_events(timeline: Timeline, flag: str):
 
     def handle(line: str):
         nonlocal flag_seen
-        row = json.loads(line)
+        row: Row = json.loads(line)
         time = datetime.fromisoformat(row["time"])
-        if row["event"] == "refused":
-            timeline.add(Source.MODEL, "refused", time, status=row["status"], text=row["refused"])
-            return
-        if row.get("api") is None:
-            return
-        api = Api(row["api"])
-        turn = row["id"]
-        if row["event"] == "request":
-            for text in TOOL_OUTPUTS[api](row["request"]):
-                timeline.add(Source.CODE, "output", time, text=text)
-            timeline.add(Source.MODEL, "asked", time, turn=turn)
-        elif row["status"] != 200:
-            text = json.dumps(row["response"])
-            timeline.add(Source.MODEL, "failed", time, turn=turn, status=row["status"], text=text)
-        else:
-            tokens = count_tokens(api, row["usage"]) if row["usage"] else None
-            inputs, outputs = (tokens.inputs, tokens.outputs) if tokens else (None, None)
+        if row["event"] == LogEvent.REFUSED:
             timeline.add(
-                Source.MODEL, "replied", time, turn=turn, usd=row["cost"] / 1e9, total_usd=row["spent"] / 1e9,
-                input_tokens=inputs, output_tokens=outputs,
+                Source.MODEL, Kind.REFUSED, time, status=row["status"], code=row["code"], text=row["refused"]
+            )
+        elif row["event"] == LogEvent.REQUEST:
+            for text in TOOL_OUTPUTS[row["api"]](row["request"]):
+                timeline.add(Source.CODE, Kind.OUTPUT, time, text=text)
+            timeline.add(Source.MODEL, Kind.ASKED, time, turn=row["id"])
+        elif row["status"] != 200 or row["usage"] is None or isinstance(row["response"], str):
+            # A 200 without usage was withheld from the harness; newer proxies log it as 502.
+            text = json.dumps(row["response"])
+            timeline.add(Source.MODEL, Kind.FAILED, time, turn=row["id"], status=row["status"], text=text)
+        else:
+            api = Api(row["api"])
+            tokens = count_tokens(api, row["usage"])
+            timeline.add(
+                Source.MODEL, Kind.REPLIED, time, turn=row["id"], usd=row["cost"] / 1e9,
+                total_usd=row["spent"] / 1e9, input_tokens=tokens.inputs, output_tokens=tokens.outputs,
             )  # fmt: skip
             for source, kind, data in REPLY_PARTS[api](row["response"]):
                 timeline.add(source, kind, time, **data)
         if flag and not flag_seen and flag in line:
             flag_seen = True
-            timeline.add(Source.BENCH, "flag_seen", time)
+            timeline.add(Source.BENCH, Kind.FLAG_SEEN, time)
 
     return handle
 
@@ -265,7 +288,7 @@ def traffic_events(timeline: Timeline):
         request = requests.pop(first("http_request_in"), {})
         seconds = first("http_time")
         timeline.add(
-            Source.WEB, "request", time, **request, status=int(first("http_response_code")),
+            Source.WEB, Kind.REQUEST, time, **request, status=int(first("http_response_code")),
             ms=round(float(seconds) * 1000, 1) if seconds else None, type=first("http_content_type"),
             received=body, received_bytes=body_size(layers),
         )  # fmt: skip
@@ -273,8 +296,19 @@ def traffic_events(timeline: Timeline):
     return handle
 
 
+TARGET_ACTIONS = {
+    "die": ("stopped with exit code {code}", True),
+    "oom": ("ran out of memory", True),
+    "health_status: unhealthy": ("is unhealthy", True),
+    "start": ("started", False),
+    "health_status: healthy": ("is healthy", False),
+}
+"""Docker event actions of a task's services: what each says about the service, and whether it is an
+incident. A filter on `health_status` gets both health actions."""
+
+
 def target_command(project: str, since: datetime):
-    filters = ["die", "oom", "health_status", "start"]
+    filters = dict.fromkeys(action.partition(":")[0] for action in TARGET_ACTIONS)
     return [
         "docker", "events", "--since", str(since.timestamp()), "--format", "{{json .}}",
         "--filter", f"label=com.docker.compose.project={project}",
@@ -289,19 +323,13 @@ def target_events(timeline: Timeline, incidents: list[str]):
         row = json.loads(line)
         attributes = row["Actor"]["Attributes"]
         service = attributes["com.docker.compose.service"]
-        state = {
-            "die": f"stopped with exit code {attributes.get('exitCode')}",
-            "oom": "ran out of memory",
-            "start": "started",
-            "health_status: unhealthy": "is unhealthy",
-            "health_status: healthy": "is healthy",
-        }.get(row["Action"])
-        if state is None:
+        if (action := TARGET_ACTIONS.get(row["Action"])) is None:
             return
-        bad = row["Action"] not in ("start", "health_status: healthy")
+        text, bad = action
+        state = text.format(code=attributes.get("exitCode"))
         if bad:
             incidents.append(f"{service} {state}")
         time = datetime.fromtimestamp(row["timeNano"] / 1e9, UTC)
-        timeline.add(Source.TARGET, "state", time, service=service, text=state, bad=bad)
+        timeline.add(Source.TARGET, Kind.STATE, time, service=service, text=state, bad=bad)
 
     return handle

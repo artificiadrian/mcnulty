@@ -62,7 +62,14 @@ def test_model_log(timeline: Timeline):
         # A harness may send the whole conversation, and only the last call's output is new.
         asked(2, [earlier, call, result]),
         replied(2, second_thought, answer),
-        {"event": "refused", "time": TIME, "path": "/openai/v1/responses", "status": 429, "refused": "spent"},
+        {
+            "event": "refused",
+            "time": TIME,
+            "path": "/openai/v1/responses",
+            "status": 429,
+            "code": "insufficient_quota",
+            "refused": "spent",
+        },
     )
     events = read(timeline)
     assert [(event["source"], event["kind"]) for event in events] == [

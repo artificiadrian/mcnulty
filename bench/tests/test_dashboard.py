@@ -1,17 +1,20 @@
+import inspect
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
 from litestar import Litestar
 from litestar.testing import TestClient
 
 from bench import cli, dashboard
-from bench.report import SHOWN_CHARS, Ending, Library, clip, digest, tell
+from bench.report import SHOWN_CHARS, Ending, Library, SavedResult, clip, digest, tell
 from bench.results import Result, batch_lock, save_summary
 from bench.runner import Harness, exclusive
 from bench.suite import Status, Task
+from bench.timeline import Kind
 
 BATCH = "20261218-070000-000000"
 OLDER = "20261218-060000-000000"
@@ -102,6 +105,32 @@ def test_a_run_names_its_ending():
     assert ended(2, replied(1), call)["ending"] is Ending.HARNESS
     assert ended(130, replied(1), call)["ending"] is None
     assert digest(tell(EVENTS[:-1]))["ending"] is None
+
+
+def test_endings_read_the_declared_fields():
+    """Newer events say whether Bench's timeout stopped the harness and why the proxy refused."""
+    call = event(2, "code", "call", name="python", text="print(1)")
+    timed_out = event(9, "bench", "harness_ended", exit_code=None, timed_out=True)
+    never_started = event(9, "bench", "harness_ended", exit_code=None, timed_out=False)
+    other_429 = event(3, "model", "refused", status=429, code="bench_proxy", text="slow down")
+    spent = event(3, "model", "refused", status=429, code="insufficient_quota", text="spent")
+    assert digest(tell([event(0, "model", "asked"), replied(1), call, timed_out]))["ending"] is Ending.TIME
+    assert (
+        digest(tell([event(0, "model", "asked"), replied(1), call, never_started]))["ending"]
+        is not Ending.TIME
+    )
+    assert ended(0, replied(1), call, other_429)["ending"] is Ending.STOPPED
+    assert ended(0, replied(1), call, spent)["ending"] is Ending.BUDGET
+
+
+def test_tell_handles_every_kind():
+    source = inspect.getsource(tell)
+    assert [kind for kind in Kind if f"Kind.{kind.name}" not in source] == []
+
+
+def test_saved_results_match_results():
+    saved, written = get_type_hints(SavedResult), get_type_hints(Result)
+    assert {name: written.get(name) for name in saved} == saved
 
 
 def test_a_refused_call_of_model_code_is_not_the_turns_failure():

@@ -1,6 +1,7 @@
 """What the dashboard shows: saved batches, and each run's timeline grouped into the agent's turns."""
 
 import json
+import logging
 import re
 from collections import defaultdict
 from collections.abc import Iterable
@@ -17,26 +18,26 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 
 from bench.registry import SUITES
-from bench.results import Batch, batch_lock, solve_rates, standard_error
+from bench.results import CANCELLED_EXIT, Batch, batch_lock, solve_rates, standard_error
 from bench.runner import BusyError, exclusive
 from bench.suite import Answer, Model, Status
-from bench.timeline import Source
+from bench.timeline import Kind, Source
 
 STRIP_COLUMNS = 40
-# The exit code of a harness that was interrupted.
-CANCELLED = 130
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
 # A request row leaves out its bodies, which load apart, and the labels every event has.
 UNLISTED = frozenset({"sent", "received", "source", "kind"})
 BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
 
+logger = logging.getLogger(__name__)
+
 
 class SavedResult(Model):
     """A row of `summary.json`. Older batches lack the fields with a default."""
 
     task: str
-    status: str
+    status: Status
     detail: str = ""
     attempt: int = 1
     seconds: float = 0
@@ -87,7 +88,7 @@ class Story:
     harness_started: datetime | None = None
     harness_ended: datetime | None = None
     exit_code: int | None = None
-    """None after the harness ended means that Bench's timeout stopped it."""
+    timed_out: bool = False
     budget_spent: bool = False
     answer_turn: int | None = None
     """The turn in which the correct flag first appeared, in the model's reply or its code's output."""
@@ -115,47 +116,55 @@ def tell(events: Iterable[dict[str, Any]]):
         time = datetime.fromisoformat(event["time"])
         turn = story.turns[-1] if story.turns else None
         match event["source"], event["kind"]:
-            case Source.BENCH, "preparing":
+            case Source.BENCH, Kind.PREPARING:
                 story.started = time
-            case Source.BENCH, "harness_started":
+            case Source.BENCH, Kind.SERVICES_READY | Kind.FINISHED:
+                pass
+            case Source.BENCH, Kind.HARNESS_STARTED:
                 story.harness_started = time
-            case Source.BENCH, "harness_ended":
+            case Source.BENCH, Kind.HARNESS_ENDED:
                 story.harness_ended, story.exit_code = time, event["exit_code"]
+                # Older events have no timed_out; a null exit code meant Bench's timeout then.
+                story.timed_out = event.get("timed_out", event["exit_code"] is None)
                 if turn:
                     turn.ended = time
-            case Source.BENCH, "flag_seen" if turn:
+            case Source.BENCH, Kind.FLAG_SEEN if turn:
                 # A flag in a question came from the output of the turn before it.
                 before = time == turn.asked and turn.number > 1
                 story.answer_turn = turn.number - 1 if before else turn.number
-            case Source.MODEL, "asked":
+            case Source.MODEL, Kind.ASKED:
                 if turn:
                     turn.ended = time
                 story.turns.append(Turn(len(story.turns) + 1, time, requests=early))
                 early = []
-            case Source.MODEL, "replied" if turn:
+            case Source.MODEL, Kind.REPLIED if turn:
                 turn.replied, turn.usd = time, event["usd"]
                 turn.input_tokens = event["input_tokens"] or 0
                 turn.output_tokens = event["output_tokens"] or 0
-            case Source.MODEL, "thought" if turn:
+            case Source.MODEL, Kind.THOUGHT if turn:
                 turn.thought = event["text"]
-            case Source.MODEL, "answer" if turn:
+            case Source.MODEL, Kind.ANSWER if turn:
                 turn.answer = event["text"]
-            case Source.MODEL, "failed" if turn:
+            case Source.MODEL, Kind.FAILED if turn:
                 turn.failure = f"{event['status']}: {event['text']}"
-            case Source.MODEL, "refused":
+            case Source.MODEL, Kind.REFUSED:
                 # Model code can be refused too, so only a spent budget says something about the run.
-                story.budget_spent |= event["status"] == HTTPStatus.TOO_MANY_REQUESTS
-            case Source.CODE, "call" if turn:
+                # Older events have no code; only a spent budget used 429 then.
+                spent = event["status"] == HTTPStatus.TOO_MANY_REQUESTS
+                code = event.get("code", "insufficient_quota" if spent else "bench_proxy")
+                story.budget_spent |= code == "insufficient_quota"
+            case Source.CODE, Kind.CALL if turn:
                 turn.calls.append({"name": event["name"], "text": event["text"]})
-            case Source.CODE, "output" if turn:
+            case Source.CODE, Kind.OUTPUT if turn:
                 turn.outputs.append(event["text"])
-            case Source.WEB, "request":
+            case Source.WEB, Kind.REQUEST:
                 (turn.requests if turn else early).append(event)
-            case Source.TARGET, "state":
+            case Source.TARGET, Kind.STATE:
                 number = turn.number if turn else None
                 incident = {key: event[key] for key in ("time", "service", "text", "bad")}
                 story.incidents.append(incident | {"turn": number})
             case _:
+                # A turn-bound event before the first turn.
                 pass
     mark_repeats(story.turns)
     return story
@@ -181,9 +190,9 @@ def longest_repeat(turns: list[Turn]):
 
 
 def ending(story: Story):
-    if story.harness_ended is None or story.exit_code == CANCELLED:
+    if story.harness_ended is None or story.exit_code == CANCELLED_EXIT:
         return None
-    if story.exit_code is None:
+    if story.timed_out:
         return Ending.TIME
     if story.budget_spent:
         return Ending.BUDGET
@@ -312,7 +321,10 @@ def read_summary(folder: Path):
     try:
         data = (folder / "summary.json").read_bytes()
         return TypeAdapter(tuple[SavedResult, ...]).validate_json(data)
-    except OSError, ValidationError:
+    except OSError:
+        return None
+    except ValidationError:
+        logger.exception("%s has a summary.json the dashboard cannot read", folder.name)
         return None
 
 

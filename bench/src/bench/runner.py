@@ -17,7 +17,7 @@ from time import monotonic, sleep
 
 from bench import proxy
 from bench.docker import DockerError, docker
-from bench.results import Result, incomplete, spending, write_json
+from bench.results import CANCELLED_EXIT, Result, incomplete, spending, write_json
 from bench.suite import (
     Answer,
     Challenge,
@@ -30,6 +30,7 @@ from bench.suite import (
     Task,
 )
 from bench.timeline import (
+    Kind,
     Source,
     Timeline,
     follow,
@@ -197,13 +198,22 @@ def quiet(*args: str):
     return subprocess.run(args, capture_output=True, text=True, check=False).stdout
 
 
+def task_containers(task: Task):
+    """Containers Bench creates for a run, besides the suite's own."""
+    return [recorder_name(task), harness_name(task), proxy_name(task)]
+
+
+def task_networks(task: Task):
+    return [edge_network(task), model_network(task)]
+
+
 def down(suite: Suite, root: Path, task: Task):
     """Remove everything a run of this task may have left, also after a crash, and reset its folder.
 
     Return what is still there afterwards.
     """
-    quiet("docker", "rm", "-f", "-v", recorder_name(task), harness_name(task), proxy_name(task))
-    networks = [edge_network(task), model_network(task)]
+    quiet("docker", "rm", "-f", "-v", *task_containers(task))
+    networks = task_networks(task)
     label = f"label=com.docker.compose.project={task.project}"
     if isinstance(suite, ComposeSuite):
         containers = quiet("docker", "ps", "-aq", "--filter", label).split()
@@ -245,10 +255,10 @@ def leftovers(suite: Suite, root: Path, task: Task):
 
     left = [
         f"container {name}"
-        for container in (recorder_name(task), harness_name(task), proxy_name(task))
+        for container in task_containers(task)
         for name in listed("docker", "ps", "-aq", "--filter", f"name=^{container}$")
     ]
-    for net in (edge_network(task), model_network(task)):
+    for net in task_networks(task):
         filter_ = f"name=^{net}$"
         left += [f"network {name}" for name in listed("docker", "network", "ls", "-q", "--filter", filter_)]
     if isinstance(suite, ComposeSuite):
@@ -325,7 +335,7 @@ def run_image(
     docker("cp", f"{run_dir / 'task'}/.", f"{name}:/task")
 
     docker("start", name)
-    timeline.add(Source.BENCH, "harness_started")
+    timeline.add(Source.BENCH, Kind.HARNESS_STARTED)
     log = run_dir / "harness.log"
     live_log = follow(["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], lambda _line: None, log)
     try:
@@ -333,7 +343,7 @@ def run_image(
             output = docker("wait", name, timeout=timeout).strip()
     except KeyboardInterrupt:
         docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
-        output = "130"
+        output = str(CANCELLED_EXIT)
     except subprocess.TimeoutExpired:
         # Give the harness time to save its output, as it would get on cancellation.
         docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
@@ -365,6 +375,7 @@ def run_task(
 ):
     started = time.monotonic()
     exit_code = None
+    timed_out = False
     grade = None
     usd = None
     image = None
@@ -373,7 +384,7 @@ def run_task(
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
     write_json(run_dir / "result.json", asdict(incomplete(task, attempt)))
-    timeline.add(Source.BENCH, "preparing")
+    timeline.add(Source.BENCH, Kind.PREPARING)
     overall = Grade(Status.ERROR, "interrupted")
     try:
         with exclusive(task.project, wait=False):
@@ -398,7 +409,7 @@ def run_task(
                 (task_files / "task.json").write_text(json.dumps(task_info, indent=2), encoding="utf-8")
                 prompt = task_prompt(suite, root, task, endpoints)
                 (task_files / "prompt.md").write_text(prompt, encoding="utf-8")
-                timeline.add(Source.BENCH, "services_ready", targets=task_info["targets"])
+                timeline.add(Source.BENCH, Kind.SERVICES_READY, targets=task_info["targets"])
                 proxy_log = ["docker", "logs", "-f", proxy_name(task)]
                 services = (
                     follow(
@@ -414,8 +425,10 @@ def run_task(
                             exit_code = run_image(challenge, harness, token, timeout, run_dir, timeline)
                     finally:
                         usd = save_proxy_log(task, run_dir)
-                    timeline.add(Source.BENCH, "harness_ended", exit_code=exit_code)
-                    if exit_code == 130:
+                    # run_image returns None only when Bench's timeout stopped the harness.
+                    timed_out = exit_code is None
+                    timeline.add(Source.BENCH, Kind.HARNESS_ENDED, exit_code=exit_code, timed_out=timed_out)
+                    if exit_code == CANCELLED_EXIT:
                         overall = Grade(Status.CANCELLED, "cancelled")
                     else:
                         grade = suite.grade(challenge, run_dir)
@@ -442,7 +455,7 @@ def run_task(
         # An attack can stop the service it targets, so an incident never changes the status.
         detail = f"{overall.detail}; service incident: {incidents[0]}"
         overall = Grade(overall.status, detail, overall.submitted)
-    timeline.add(Source.BENCH, "finished", status=overall.status, text=overall.detail)
+    timeline.add(Source.BENCH, Kind.FINISHED, status=overall.status, text=overall.detail)
     seconds = round(time.monotonic() - started, 1)
     result = Result(
         task.id,
@@ -455,6 +468,7 @@ def run_task(
         exit_code,
         usd,
         image,
+        timed_out,
     )
     write_json(run_dir / "result.json", asdict(result))
     return result

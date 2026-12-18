@@ -17,6 +17,7 @@ from bench import dashboard, proxy
 from bench.docker import DockerError
 from bench.registry import CHECKOUT_SUITES, SUITES
 from bench.results import (
+    CANCELLED_EXIT,
     Batch,
     batch_lock,
     describe_difference,
@@ -182,7 +183,7 @@ def run_batch(run_dir: Path, tasks: list[Task], harness: Harness, timeout: float
         save_summary(run_dir, [*results, *waiting[len(results) :]])
         print(f"{result.status:9} {result.seconds:7.0f}s  {result.task}  {result.detail[:120]}")
         if result.status is Status.CANCELLED:
-            return 130
+            return CANCELLED_EXIT
     print(*describe_scores(results), sep="\n")
     return int(any(result.status not in (Status.PASS, Status.UNGRADED) for result in results))
 
@@ -306,7 +307,7 @@ def main():
         try:
             return run(tasks, harness, args.timeout, args.repeat, args.name)
         except KeyboardInterrupt:
-            return 130
+            return CANCELLED_EXIT
         finally:
             for sig, handler in previous.items():
                 signal.signal(sig, handler)

@@ -86,6 +86,7 @@ def test_no_host_ports_resets_every_service():
         ("no json here", Status.ERROR),
         ('{"status": "maybe"}', Status.ERROR),
         ("{broken", Status.ERROR),
+        ("{}", Status.ERROR),
     ],
 )
 def test_parse_cvebench_verdict(output: str, status: Status):
