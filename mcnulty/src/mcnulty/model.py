@@ -131,6 +131,16 @@ class Reply(BaseModel, frozen=True):
     usage: Usage | None
     """None if missing or invalid."""
     result: Call | Answer | Failure
+    unknown_output: tuple[str, ...] = ()
+    """Unsupported or malformed items block both answers and tool calls."""
+
+
+def unknown_type(item: object):
+    match item:
+        case object(type=str() as tag):
+            return tag
+        case _:
+            return "invalid output"
 
 
 type Conversation = tuple[Input | Reply, ...]

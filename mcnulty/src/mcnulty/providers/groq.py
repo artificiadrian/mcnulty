@@ -101,15 +101,26 @@ def messages(instructions: str, conversation: Conversation) -> Iterator[ChatComp
                 yield assistant_message(entry)
 
 
-def outputs(completion: ChatCompletion) -> Iterator[Output]:
+def outputs(completion: ChatCompletion):
+    found: list[Output] = []
+    unknown: list[str] = []
     for choice in completion.choices:
         message = choice.message
         if message.reasoning:
-            yield Reasoning(text=message.reasoning)
+            found.append(Reasoning(text=message.reasoning))
         for call in message.tool_calls or []:
-            yield FunctionCall(call_id=call.id, name=call.function.name, arguments=call.function.arguments)
+            match call:
+                case object(
+                    type="function",
+                    id=str() as call_id,
+                    function=object(name=str() as name, arguments=str() as args),
+                ):
+                    found.append(FunctionCall(call_id=call_id, name=name, arguments=args))
+                case _:
+                    unknown.append(model.unknown_type(call))
         if message.content:
-            yield OutputText(text=message.content)
+            found.append(OutputText(text=message.content))
+    return tuple(found), tuple(unknown)
 
 
 def usage_of(completion: ChatCompletion):
@@ -161,7 +172,7 @@ def send(client: Groq, request: Request):
         max_completion_tokens=request.max_output_tokens,
     )
     usage = usage_of(completion)
-    output = tuple(outputs(completion))
+    output, unknown = outputs(completion)
     choices = completion.choices
     finish = choices[0].finish_reason if len(choices) == 1 else None
     return Reply(
@@ -169,7 +180,8 @@ def send(client: Groq, request: Request):
         model=completion.model,
         output=output,
         usage=usage,
-        result=outcome(finish, usage, output),
+        result=Failure.ERROR if unknown else outcome(finish, usage, output),
+        unknown_output=unknown,
         finish_reason=finish,
         system_fingerprint=completion.system_fingerprint,
         x_groq_id=completion.x_groq.id if completion.x_groq else None,

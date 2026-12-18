@@ -15,8 +15,6 @@ from openai.types.responses import (
     ResponseFunctionToolCall,
     ResponseInputItemParam,
     ResponseOutputMessage,
-    ResponseOutputRefusal,
-    ResponseOutputText,
     ResponseReasoningItem,
 )
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
@@ -67,8 +65,6 @@ class Usage(model.Usage, frozen=True):
 class Reply(model.Reply, frozen=True):
     status: str | None
     service_tier: str | None
-    unknown_output: tuple[str, ...] = ()
-    """Types of output items McNulty does not read. Any makes the turn an error."""
 
 
 def item_param(item: Input) -> ResponseInputItemParam:
@@ -87,21 +83,32 @@ def outputs(response: Response):
     unknown: list[str] = []
     for item in response.output:
         match item:
-            case ResponseReasoningItem():
+            case ResponseReasoningItem(type="reasoning", summary=list()):
                 # Raw reasoning stays private; only the summary is returned.
-                if text := "\n\n".join(part.text for part in item.summary):
+                summary: list[str] = []
+                for entry in item.summary:
+                    match entry:
+                        case object(type="summary_text", text=str() as text):
+                            summary.append(text)
+                        case _:
+                            unknown.append(model.unknown_type(entry))
+                if text := "\n\n".join(summary):
                     found.append(Reasoning(text=text))
-            case ResponseFunctionToolCall():
-                found.append(FunctionCall(call_id=item.call_id, name=item.name, arguments=item.arguments))
-            case ResponseOutputMessage():
+            case ResponseFunctionToolCall(
+                type="function_call", call_id=str() as call_id, name=str() as name, arguments=str() as args
+            ):
+                found.append(FunctionCall(call_id=call_id, name=name, arguments=args))
+            case ResponseOutputMessage(type="message", content=list()):
                 for part in item.content:
                     match part:
-                        case ResponseOutputText():
-                            found.append(OutputText(text=part.text))
-                        case ResponseOutputRefusal():
-                            found.append(Refusal(text=part.refusal))
+                        case object(type="output_text", text=str() as text):
+                            found.append(OutputText(text=text))
+                        case object(type="refusal", refusal=str() as text):
+                            found.append(Refusal(text=text))
+                        case _:
+                            unknown.append(model.unknown_type(part))
             case _:
-                unknown.append(item.type)
+                unknown.append(model.unknown_type(item))
     return tuple(found), tuple(unknown)
 
 
