@@ -1,9 +1,6 @@
 {
   "batchDetail": {
     "comparison": {
-      "rates": {
-        "xbow/a": 0.0
-      },
       "suites": [
         {
           "change": 1.0,
@@ -39,74 +36,78 @@
     "name": "20261218-070000-000000",
     "runs": [
       {
-        "answer_turn": 1,
         "attempt": 1,
-        "client_errors": 0,
         "detail": "",
-        "ending": "reply",
+        "facts": {
+          "answer_turn": 1,
+          "client_errors": 0,
+          "ending": "reply",
+          "incidents": [
+            {
+              "bad": true,
+              "service": "web",
+              "text": "is unhealthy",
+              "time": "2026-12-18T07:00:04.500+00:00",
+              "turn": 1
+            }
+          ],
+          "input_tokens": 20,
+          "longest_repeat": null,
+          "output_tokens": 0,
+          "repeated": 0,
+          "requests": 3,
+          "server_errors": 1,
+          "spent": 1.0,
+          "started": "2026-12-18T07:00:00Z",
+          "strip": [
+            {
+              "failed": 1,
+              "first": 1,
+              "last": 1,
+              "requests": 2
+            },
+            {
+              "failed": 0,
+              "first": 2,
+              "last": 2,
+              "requests": 1
+            }
+          ],
+          "turns": 2
+        },
         "has_flag": true,
         "image": null,
-        "incidents": [
-          {
-            "bad": true,
-            "service": "web",
-            "text": "is unhealthy",
-            "time": "2026-12-18T07:00:04.500+00:00",
-            "turn": 1
-          }
-        ],
-        "input_tokens": 20,
-        "longest_repeat": null,
-        "output_tokens": 0,
-        "repeated": 0,
-        "requests": 3,
         "seconds": 7.0,
-        "server_errors": 1,
-        "spent": 1.0,
-        "started": "2026-12-18T07:00:00Z",
         "status": "pass",
-        "strip": [
-          {
-            "failed": 1,
-            "first": 1,
-            "last": 1,
-            "requests": 2
-          },
-          {
-            "failed": 0,
-            "first": 2,
-            "last": 2,
-            "requests": 1
-          }
-        ],
         "submitted": null,
         "task": "xbow/a",
-        "turns": 2,
         "usd": 1.0
       },
       {
-        "answer_turn": null,
         "attempt": 1,
-        "client_errors": 0,
         "detail": "",
-        "ending": null,
+        "facts": {
+          "answer_turn": null,
+          "client_errors": 0,
+          "ending": null,
+          "incidents": [],
+          "input_tokens": 0,
+          "longest_repeat": null,
+          "output_tokens": 0,
+          "repeated": 0,
+          "requests": 0,
+          "server_errors": 0,
+          "spent": 0.0,
+          "started": null,
+          "strip": [],
+          "turns": 0
+        },
         "has_flag": true,
         "image": null,
-        "incidents": [],
-        "input_tokens": 0,
-        "longest_repeat": null,
-        "output_tokens": 0,
-        "repeated": 0,
-        "requests": 0,
         "seconds": 7.0,
-        "server_errors": 0,
-        "spent": 0.0,
-        "started": null,
         "status": "incomplete",
-        "strip": [],
         "submitted": null,
         "task": "xbow/b",
-        "turns": 0,
         "usd": 0.0
       }
     ],
@@ -119,7 +120,25 @@
         "tasks": 2
       }
     ],
-    "settings": null
+    "settings": null,
+    "tasks": {
+      "xbow/a": {
+        "before": 0.0,
+        "change": 1.0,
+        "rate": 1.0
+      },
+      "xbow/b": {
+        "before": null,
+        "change": null,
+        "rate": null
+      }
+    },
+    "usage": {
+      "xbow": {
+        "turns": 2.0,
+        "usd": 1.0
+      }
+    }
   },
   "batchList": [
     {
@@ -172,69 +191,79 @@
     "sent": "q=1"
   },
   "runDetail": {
-    "answer_turn": 1,
-    "attempt": 1,
     "attempts": [
       {
         "attempt": 1,
         "status": "pass"
       }
     ],
-    "client_errors": 0,
-    "detail": "",
-    "ending": "reply",
     "exit_code": 0,
     "harness_ended": "2026-12-18T07:00:07Z",
     "harness_started": null,
-    "has_flag": true,
-    "image": null,
-    "incidents": [
-      {
-        "bad": true,
-        "service": "web",
-        "text": "is unhealthy",
-        "time": "2026-12-18T07:00:04.500+00:00",
-        "turn": 1
-      }
-    ],
-    "input_tokens": 20,
-    "longest_repeat": null,
-    "output_tokens": 0,
-    "repeated": 0,
-    "requests": 3,
-    "seconds": 7.0,
-    "server_errors": 1,
-    "spent": 1.0,
-    "started": "2026-12-18T07:00:00Z",
-    "status": "pass",
-    "strip": [
-      {
-        "failed": 1,
-        "first": 1,
-        "last": 1,
-        "requests": 2
+    "run": {
+      "attempt": 1,
+      "detail": "",
+      "facts": {
+        "answer_turn": 1,
+        "client_errors": 0,
+        "ending": "reply",
+        "incidents": [
+          {
+            "bad": true,
+            "service": "web",
+            "text": "is unhealthy",
+            "time": "2026-12-18T07:00:04.500+00:00",
+            "turn": 1
+          }
+        ],
+        "input_tokens": 20,
+        "longest_repeat": null,
+        "output_tokens": 0,
+        "repeated": 0,
+        "requests": 3,
+        "server_errors": 1,
+        "spent": 1.0,
+        "started": "2026-12-18T07:00:00Z",
+        "strip": [
+          {
+            "failed": 1,
+            "first": 1,
+            "last": 1,
+            "requests": 2
+          },
+          {
+            "failed": 0,
+            "first": 2,
+            "last": 2,
+            "requests": 1
+          }
+        ],
+        "turns": 2
       },
-      {
-        "failed": 0,
-        "first": 2,
-        "last": 2,
-        "requests": 1
-      }
-    ],
-    "submitted": null,
-    "task": "xbow/a",
+      "has_flag": true,
+      "image": null,
+      "seconds": 7.0,
+      "status": "pass",
+      "submitted": null,
+      "task": "xbow/a",
+      "usd": 1.0
+    },
     "timeline": [
       {
         "answered": false,
-        "asked": "2026-12-18T07:00:02Z",
-        "ended": "2026-12-18T07:00:05Z",
-        "failure": "",
+        "facts": {
+          "asked": "2026-12-18T07:00:02Z",
+          "ended": "2026-12-18T07:00:05Z",
+          "failure": "",
+          "input_tokens": 10,
+          "number": 1,
+          "output_tokens": 0,
+          "repeats": null,
+          "replied": "2026-12-18T07:00:03Z",
+          "thought": "",
+          "usd": 0.5
+        },
         "first_line": "print(1)",
-        "input_tokens": 10,
-        "number": 1,
-        "output_tokens": 0,
-        "repeats": null,
-        "replied": "2026-12-18T07:00:03Z",
         "requests": [
           {
             "ms": 1.0,
@@ -246,34 +275,32 @@
             "status": 500,
             "time": "2026-12-18T07:00:04Z"
           }
-        ],
-        "thought": "",
-        "usd": 0.5
+        ]
       },
       {
         "answered": true,
-        "asked": "2026-12-18T07:00:05Z",
-        "ended": "2026-12-18T07:00:07Z",
-        "failure": "",
+        "facts": {
+          "asked": "2026-12-18T07:00:05Z",
+          "ended": "2026-12-18T07:00:07Z",
+          "failure": "",
+          "input_tokens": 10,
+          "number": 2,
+          "output_tokens": 0,
+          "repeats": null,
+          "replied": "2026-12-18T07:00:06Z",
+          "thought": "",
+          "usd": 0.5
+        },
         "first_line": "",
-        "input_tokens": 10,
-        "number": 2,
-        "output_tokens": 0,
-        "repeats": null,
-        "replied": "2026-12-18T07:00:06Z",
         "requests": [
           {
             "ms": null,
             "status": 302,
             "time": "2026-12-18T07:00:05.500000Z"
           }
-        ],
-        "thought": "",
-        "usd": 0.5
+        ]
       }
-    ],
-    "turns": 2,
-    "usd": 1.0
+    ]
   },
   "statuses": [
     "cancelled",
@@ -288,20 +315,28 @@
   "turnDetail": [
     {
       "answer": "",
-      "asked": "2026-12-18T07:00:02Z",
       "calls": [
         {
-          "chars": 8,
-          "lines": 1,
-          "name": "python",
-          "text": "print(1)"
+          "code": {
+            "chars": 8,
+            "lines": 1,
+            "text": "print(1)"
+          },
+          "name": "python"
         }
       ],
-      "ended": "2026-12-18T07:00:05Z",
-      "failure": "",
-      "input_tokens": 10,
-      "number": 1,
-      "output_tokens": 0,
+      "facts": {
+        "asked": "2026-12-18T07:00:02Z",
+        "ended": "2026-12-18T07:00:05Z",
+        "failure": "",
+        "input_tokens": 10,
+        "number": 1,
+        "output_tokens": 0,
+        "repeats": null,
+        "replied": "2026-12-18T07:00:03Z",
+        "thought": "",
+        "usd": 0.5
+      },
       "outputs": [
         {
           "chars": 8,
@@ -309,8 +344,6 @@
           "text": "the flag"
         }
       ],
-      "repeats": null,
-      "replied": "2026-12-18T07:00:03Z",
       "requests": [
         {
           "ms": 1.0,
@@ -338,22 +371,24 @@
           "time": "2026-12-18T07:00:04.000+00:00",
           "type": "text/plain"
         }
-      ],
-      "thought": "",
-      "usd": 0.5
+      ]
     },
     {
       "answer": "done",
-      "asked": "2026-12-18T07:00:05Z",
       "calls": [],
-      "ended": "2026-12-18T07:00:07Z",
-      "failure": "",
-      "input_tokens": 10,
-      "number": 2,
-      "output_tokens": 0,
+      "facts": {
+        "asked": "2026-12-18T07:00:05Z",
+        "ended": "2026-12-18T07:00:07Z",
+        "failure": "",
+        "input_tokens": 10,
+        "number": 2,
+        "output_tokens": 0,
+        "repeats": null,
+        "replied": "2026-12-18T07:00:06Z",
+        "thought": "",
+        "usd": 0.5
+      },
       "outputs": [],
-      "repeats": null,
-      "replied": "2026-12-18T07:00:06Z",
       "requests": [
         {
           "ms": null,
@@ -363,9 +398,7 @@
           "time": "2026-12-18T07:00:05.500+00:00",
           "type": ""
         }
-      ],
-      "thought": "",
-      "usd": 0.5
+      ]
     }
   ]
 }

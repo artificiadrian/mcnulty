@@ -4,7 +4,7 @@ import contextlib
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -19,7 +19,17 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_seria
 from bench import events
 from bench.events import EVENT, Kind, State, TimelineEvent
 from bench.registry import SUITES
-from bench.results import CANCELLED_EXIT, Batch, Result, batch_lock, load_summary, solve_rates, standard_error
+from bench.results import (
+    CANCELLED_EXIT,
+    Batch,
+    Difference,
+    Result,
+    Score,
+    TaskScore,
+    batch_lock,
+    load_summary,
+    scores,
+)
 from bench.runner import BusyError, exclusive
 from bench.suite import Answer, Model, Status
 
@@ -66,9 +76,6 @@ class TurnFacts(BaseModel):
     """Why the model gave no reply."""
     repeats: int | None = None
     """The first turn with the same output. None for new or empty output."""
-
-    def facts(self):
-        return {name: getattr(self, name) for name in TurnFacts.model_fields}
 
 
 class Turn(TurnFacts):
@@ -305,7 +312,8 @@ def read_digest(run_dir: Path):
         return digest(Story())
 
 
-class RunRow(Digest):
+class RunRow(Model):
+    facts: Digest
     task: str
     attempt: int
     status: Shown
@@ -317,15 +325,14 @@ class RunRow(Digest):
     has_flag: bool
 
 
-def describe_run(saved: Result, run_dir: Path, *, live: bool):
-    facts = read_digest(run_dir)
+def describe_run(saved: Result, facts: Digest, *, live: bool):
     status: Shown = saved.status
     if status == Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
         status = "running" if facts.started else "waiting"
     suite = SUITES.get(saved.task.split("/")[0])
     return RunRow(
-        **dict(facts),
+        facts=facts,
         task=saved.task,
         attempt=saved.attempt,
         status=status,
@@ -344,9 +351,10 @@ class RequestMark(Model):
     ms: float | None
 
 
-class TurnRow(TurnFacts):
+class TurnRow(Model):
     """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
 
+    facts: TurnFacts
     first_line: str
     answered: bool
     requests: list[RequestMark]
@@ -354,7 +362,7 @@ class TurnRow(TurnFacts):
 
 def describe_turn(turn: Turn):
     return TurnRow(
-        **turn.facts(),
+        facts=turn,
         first_line=next((call.text.strip().split("\n")[0] for call in turn.calls), ""),
         answered=bool(turn.answer),
         requests=[
@@ -391,27 +399,9 @@ def is_live(folder: Path, saved: Iterable[Result]):
         return True
 
 
-class Score(Model):
-    suite: str
-    solved: float | None
-    """A share from 0 to 1."""
-    error: float | None
-    """The standard error over tasks."""
-    tasks: int
-    scored: int
-
-
-def scores(saved: tuple[Result, ...]):
-    rates = solve_rates(saved)
-    for suite in dict.fromkeys(result.task.split("/")[0] for result in saved):
-        values = list(rates.get(suite, {}).values())
-        yield Score(
-            suite=suite,
-            solved=mean(values) if values else None,
-            error=standard_error(values),
-            tasks=len({result.task for result in saved if result.task.startswith(f"{suite}/")}),
-            scored=len(values),
-        )
+class Average(Model):
+    usd: float
+    turns: float
 
 
 class Change(Model):
@@ -425,68 +415,62 @@ class Usage(Model):
     turns: Change
 
 
-class SuiteChange(Model):
-    suite: str
-    change: float
-    error: float | None
-    shared: int
+class SuiteChange(Difference):
     usage: Usage | None
 
 
 class Comparison(Model):
     suites: list[SuiteChange]
-    rates: dict[str, float]
     usage: Usage | None
 
 
-def compare(
-    before: tuple[Result, ...],
-    after: tuple[Result, ...],
-    old_runs: list[RunRow],
-    new_runs: list[RunRow],
-):
-    old, new = solve_rates(before), solve_rates(after)
-    suites: list[SuiteChange] = []
-    for suite in sorted(old.keys() & new.keys()):
-        changes = [new[suite][task] - rate for task, rate in old[suite].items() if task in new[suite]]
-        if changes:
-            suites.append(
-                SuiteChange(
-                    suite=suite, change=mean(changes), error=standard_error(changes), shared=len(changes),
-                    usage=usage(old_runs, new_runs, suite),
-                )
-            )  # fmt: skip
+def task_usage(runs: list[RunRow]):
+    """Only scored runs with a timeline count toward a task's mean cost and turns."""
+    grouped: defaultdict[str, list[RunRow]] = defaultdict(list)
+    for run in runs:
+        if run.facts.started and run.status in (Status.PASS, Status.FAIL):
+            grouped[run.task].append(run)
+    return {
+        task: Average(usd=mean(run.usd for run in group), turns=mean(run.facts.turns for run in group))
+        for task, group in grouped.items()
+    }
+
+
+def average(values: list[Average]):
+    return Average(usd=mean(item.usd for item in values), turns=mean(item.turns for item in values))
+
+
+def suite_usage(tasks: dict[str, Average]):
+    grouped: defaultdict[str, list[Average]] = defaultdict(list)
+    for task, value in tasks.items():
+        grouped[task.partition("/")[0]].append(value)
+    return {suite: average(group) for suite, group in grouped.items()}
+
+
+def compare(differences: list[Difference], old: dict[str, Average], new: dict[str, Average]):
+    shared = old.keys() & new.keys()
+
+    def usage(suite: str | None = None):
+        tasks = [task for task in shared if suite is None or task.startswith(f"{suite}/")]
+        if not tasks:
+            return None
+        before = average([old[task] for task in tasks])
+        after = average([new[task] for task in tasks])
+        return Usage(
+            shared=len(tasks),
+            usd=Change(before=before.usd, after=after.usd),
+            turns=Change(before=before.turns, after=after.turns),
+        )
+
     return Comparison(
-        suites=suites,
-        rates={task: rate for tasks in old.values() for task, rate in tasks.items()},
-        usage=usage(old_runs, new_runs),
+        suites=[
+            SuiteChange(
+                suite=row.suite, change=row.change, error=row.error, shared=row.shared, usage=usage(row.suite)
+            )
+            for row in differences
+        ],
+        usage=usage(),
     )
-
-
-def usage(before: list[RunRow], after: list[RunRow], suite: str | None = None):
-    """Mean cost and turns of a run in both batches, over the tasks both scored, each task counted once.
-
-    `suite` limits the tasks to one suite.
-    """
-    batches: list[dict[str, list[RunRow]]] = []
-    for runs in (before, after):
-        tasks: defaultdict[str, list[RunRow]] = defaultdict(list)
-        for run in runs:
-            if run.started and run.status in (Status.PASS, Status.FAIL):
-                tasks[run.task].append(run)
-        batches.append(tasks)
-    old, new = batches
-    shared = {task for task in old.keys() & new.keys() if suite is None or task.startswith(f"{suite}/")}
-    if not shared:
-        return None
-
-    def per_task(tasks: dict[str, list[RunRow]], value: Callable[[RunRow], float]):
-        return mean(mean(value(run) for run in tasks[task]) for task in shared)
-
-    def change(value: Callable[[RunRow], float]):
-        return Change(before=per_task(old, value), after=per_task(new, value))
-
-    return Usage(shared=len(shared), usd=change(lambda run: run.usd), turns=change(lambda run: run.turns))
 
 
 class BatchRow(Model):
@@ -501,6 +485,8 @@ class BatchSummary(BatchRow):
 
 
 class BatchDetail(BatchRow):
+    tasks: dict[str, TaskScore]
+    usage: dict[str, Average]
     runs: list[RunRow]
     comparison: Comparison | None
 
@@ -510,7 +496,8 @@ class Attempt(Model):
     status: Status
 
 
-class RunDetail(RunRow):
+class RunDetail(Model):
+    run: RunRow
     harness_started: datetime | None
     harness_ended: datetime | None
     exit_code: int | None
@@ -548,7 +535,7 @@ class Library:
                     name=name,
                     live=is_live(folder, saved),
                     settings=read_settings(folder),
-                    scores=list(scores(saved)),
+                    scores=scores(saved).suites,
                     counts=counts,
                 )
 
@@ -558,19 +545,26 @@ class Library:
         folder, saved = found
         live = is_live(folder, saved)
         before = self.find(against) if against else None
-        runs = [describe_run(result, self.run_dir(folder, result), live=live) for result in saved]
+        scored = scores(saved, before[1] if before else ())
+        runs = self.rows(folder, saved, live=live)
+        usage = task_usage(runs)
         comparison = None
         if before:
-            old = [describe_run(result, self.run_dir(before[0], result), live=False) for result in before[1]]
-            comparison = compare(before[1], saved, old, runs)
+            old = self.rows(*before, live=False)
+            comparison = compare(scored.differences, task_usage(old), usage)
         return BatchDetail(
             name=name,
             live=live,
             settings=read_settings(folder),
-            scores=list(scores(saved)),
+            scores=scored.suites,
+            tasks=scored.tasks,
+            usage=suite_usage(usage),
             runs=runs,
             comparison=comparison,
         )
+
+    def rows(self, folder: Path, saved: tuple[Result, ...], *, live: bool):
+        return [describe_run(row, read_digest(self.run_dir(folder, row)), live=live) for row in saved]
 
     @staticmethod
     def run_dir(folder: Path, result: Result):
@@ -585,7 +579,7 @@ class Library:
                 run_dir = self.run_dir(folder, result)
                 story = read_story(run_dir)
                 return RunDetail(
-                    **dict(describe_run(result, run_dir, live=is_live(folder, saved))),
+                    run=describe_run(result, digest(story), live=is_live(folder, saved)),
                     harness_started=story.harness_started,
                     harness_ended=story.harness_ended,
                     exit_code=story.exit_code,
@@ -633,11 +627,13 @@ def clip(text: str):
     return Clipped(text=text[:SHOWN_CHARS], lines=text.count("\n") + 1, chars=len(text))
 
 
-class ClippedCall(Clipped):
+class ClippedCall(Model):
     name: str
+    code: Clipped
 
 
-class TurnDetail(TurnFacts):
+class TurnDetail(Model):
+    facts: TurnFacts
     answer: str
     calls: list[ClippedCall]
     outputs: list[Clipped]
@@ -651,9 +647,9 @@ class TurnDetail(TurnFacts):
 
 def show_turn(turn: Turn):
     return TurnDetail(
-        **turn.facts(),
+        facts=turn,
         answer=turn.answer,
-        calls=[ClippedCall(name=call.name, **dict(clip(call.text))) for call in turn.calls],
+        calls=[ClippedCall(name=call.name, code=clip(call.text)) for call in turn.calls],
         outputs=[clip(output) for output in turn.outputs],
         requests=turn.requests,
     )

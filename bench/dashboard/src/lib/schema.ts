@@ -62,21 +62,9 @@ export type Stretch = z.infer<typeof stretch>;
 const stripPart = z.strictObject({ first: count, last: count, requests: count, failed: count });
 export type StripPart = z.infer<typeof stripPart>;
 
-const run = z.strictObject({
-  task: z.string(),
-  attempt: count,
-  status,
-  detail: z.string(),
-  seconds: z.number(),
-  usd: z.number(),
-  has_flag: z.boolean(),
-  /** The harness image's ID. Null when the run never got that far. */
-  image: z.string().nullable(),
-  /** Null when the run has no timeline: it did not start, or an older Bench ran it. */
+const runFacts = z.strictObject({
   started: time.nullable(),
   answer_turn: count.nullable(),
-  /** Whether the final reply holds the flag. Null when the suite has no flags or grading never ran. */
-  submitted: z.boolean().nullable(),
   /** Null while the run goes on, after a cancellation, and without a timeline. */
   ending: ending.nullable(),
   /** The number of turns that printed only what an earlier turn had printed. */
@@ -94,6 +82,22 @@ const run = z.strictObject({
   incidents: z.array(incident),
   strip: z.array(stripPart),
 });
+const run = z
+  .strictObject({
+    task: z.string(),
+    attempt: count,
+    status,
+    detail: z.string(),
+    seconds: z.number(),
+    usd: z.number(),
+    has_flag: z.boolean(),
+    /** The harness image's ID. Null when the run never got that far. */
+    image: z.string().nullable(),
+    /** Whether the final reply holds the flag. Null when the suite has no flags or grading never ran. */
+    submitted: z.boolean().nullable(),
+    facts: runFacts,
+  })
+  .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Run = z.infer<typeof run>;
 
 const change = z.strictObject({ before: z.number(), after: z.number() });
@@ -110,10 +114,16 @@ const comparison = z.strictObject({
       usage,
     }),
   ),
-  rates: z.record(z.string(), z.number()),
   usage,
 });
 export type Comparison = z.infer<typeof comparison>;
+
+const taskScore = z.strictObject({
+  rate: z.number().nullable(),
+  before: z.number().nullable(),
+  change: z.number().nullable(),
+});
+export type TaskScore = z.infer<typeof taskScore>;
 
 export const batchDetail = z.strictObject({
   name: z.string(),
@@ -121,6 +131,8 @@ export const batchDetail = z.strictObject({
   settings: settings.nullable(),
   scores: z.array(score),
   runs: z.array(run),
+  tasks: z.record(z.string(), taskScore),
+  usage: z.record(z.string(), z.strictObject({ usd: z.number(), turns: z.number() })),
   comparison: comparison.nullable(),
 });
 export type BatchDetail = z.infer<typeof batchDetail>;
@@ -141,20 +153,26 @@ const turnFacts = z.strictObject({
   repeats: count.nullable(),
 });
 
-const turn = turnFacts.extend({
-  first_line: z.string(),
-  answered: z.boolean(),
-  requests: z.array(z.strictObject({ time, status: count, ms: z.number().nullable() })),
-});
+const turn = z
+  .strictObject({
+    facts: turnFacts,
+    first_line: z.string(),
+    answered: z.boolean(),
+    requests: z.array(z.strictObject({ time, status: count, ms: z.number().nullable() })),
+  })
+  .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Turn = z.infer<typeof turn>;
 
-export const runDetail = run.extend({
-  harness_started: time.nullable(),
-  harness_ended: time.nullable(),
-  exit_code: z.number().nullable(),
-  timeline: z.array(turn),
-  attempts: z.array(z.strictObject({ attempt: count, status: savedStatus })),
-});
+export const runDetail = z
+  .strictObject({
+    run,
+    harness_started: time.nullable(),
+    harness_ended: time.nullable(),
+    exit_code: z.number().nullable(),
+    timeline: z.array(turn),
+    attempts: z.array(z.strictObject({ attempt: count, status: savedStatus })),
+  })
+  .transform(({ run, ...detail }) => ({ ...run, ...detail }));
 export type RunDetail = z.infer<typeof runDetail>;
 
 const request = z.strictObject({
@@ -183,10 +201,15 @@ export const requestBodies = z.strictObject({ sent: z.string(), received: z.stri
 /** The start of a long text, with the size of all of it. */
 const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });
 
-export const turnDetail = turnFacts.extend({
-  answer: z.string(),
-  calls: z.array(clipped.extend({ name: z.string() })),
-  outputs: z.array(clipped),
-  requests: z.array(request),
-});
+export const turnDetail = z
+  .strictObject({
+    facts: turnFacts,
+    answer: z.string(),
+    calls: z.array(
+      z.strictObject({ name: z.string(), code: clipped }).transform(({ name, code }) => ({ name, ...code })),
+    ),
+    outputs: z.array(clipped),
+    requests: z.array(request),
+  })
+  .transform(({ facts, ...detail }) => ({ ...facts, ...detail }));
 export type TurnDetail = z.infer<typeof turnDetail>;

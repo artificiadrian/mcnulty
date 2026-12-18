@@ -63,8 +63,16 @@ const runs = [
   }),
   makeRun("s/mixed", 2, "fail", { detail: "answer is wrong", ending: "reply" }),
 ];
-const comparison = { suites: [], rates: { "s/solved": 0.5, "s/mixed": 1, "s/failed": 0 }, usage: null };
-const tasks = groupTasks({ runs, comparison });
+const tasks = groupTasks({
+  runs,
+  tasks: {
+    "s/solved": { rate: 1, before: 0.5, change: 0.5 },
+    "s/mixed": { rate: 0.5, before: 1, change: -0.5 },
+    "s/failed": { rate: 0, before: 0, change: 0 },
+    "s/error": { rate: null, before: null, change: null },
+    "s/waiting": { rate: null, before: null, change: null },
+  },
+});
 const start = { filter: "all", query: "", sort: "result", direction: "down" } as const;
 
 function find(name: string) {
@@ -74,7 +82,7 @@ function find(name: string) {
 }
 
 describe("groupTasks", () => {
-  test("counts only passes and fails in the rate", () => {
+  test("uses the rates supplied by Bench", () => {
     expect(find("mixed").rate).toBe(0.5);
     expect(find("error").rate).toBeNull();
     expect(find("waiting").rate).toBeNull();
@@ -83,7 +91,10 @@ describe("groupTasks", () => {
   test("shows the facts of an ungraded run without scoring it, and no facts of a cancelled one", () => {
     const [ungraded, cancelled] = groupTasks({
       runs: [makeRun("s/open", 1, "ungraded"), makeRun("s/stopped", 1, "cancelled")],
-      comparison: null,
+      tasks: {
+        "s/open": { rate: null, before: null, change: null },
+        "s/stopped": { rate: null, before: null, change: null },
+      },
     });
     expect(ungraded).toMatchObject({ rate: null, turns: 4 });
     expect(cancelled).toMatchObject({ rate: null, turns: null });
@@ -184,6 +195,8 @@ describe("suiteRows", () => {
     live: false,
     settings: null,
     scores: [score("x"), score("y")],
+    tasks: {},
+    usage: { x: { usd: 3.5, turns: 4.5 } },
     runs: [
       makeRun("x/a", 1, "pass", { usd: 1, turns: 2 }),
       makeRun("x/a", 2, "fail", { usd: 3, turns: 4 }),
@@ -193,7 +206,7 @@ describe("suiteRows", () => {
     ],
     comparison: {
       suites: [{ suite: "x", change: 0.1, error: 0.05, shared: 2, usage }],
-      rates: {},
+
       usage,
     },
   };

@@ -10,7 +10,11 @@ const answers: { name: string; schema: z.ZodType; data: unknown }[] = [
   { name: "batchDetail", schema: batchDetail, data: fixture.batchDetail },
   { name: "runDetail", schema: runDetail, data: fixture.runDetail },
   { name: "requestBodies", schema: requestBodies, data: fixture.requestBodies },
-  ...fixture.turnDetail.map((data) => ({ name: `turnDetail ${data.number}`, schema: turnDetail, data })),
+  ...fixture.turnDetail.map((data) => ({
+    name: `turnDetail ${data.facts.number}`,
+    schema: turnDetail,
+    data,
+  })),
 ];
 
 test.for(answers)("$name matches the API", ({ schema, data }) => {

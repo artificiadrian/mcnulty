@@ -1,17 +1,13 @@
 import { cause, splitTask } from "./format";
-import type { BatchDetail, Ending, Run, Status } from "./schema";
+import type { BatchDetail, Ending, Run, Status, TaskScore } from "./schema";
 import { endings } from "./status";
 import { loopLength } from "./timeline";
 
-export interface Task {
+export interface Task extends TaskScore {
   id: string;
   suite: string;
   name: string;
   runs: Run[];
-  /** Share of passes among the runs that count, which are passes and fails. */
-  rate: number | null;
-  /** The same share in the baseline batch. */
-  before: number | null;
   /** The largest share of a lost run's turns spent in its longest stretch of repeated output, or 0. */
   repeated: number;
   /** Means over the runs that ended. */
@@ -39,16 +35,14 @@ export function endingOf(run: Run) {
   return unsubmitted(run) ? "Not submitted" : null;
 }
 
-function describe(id: string, runs: Run[], before: number | null): Task {
+function describe(id: string, runs: Run[], score: TaskScore): Task {
   const done = runs.filter((run) => ended.has(run.status));
-  const scored = done.filter((run) => run.status === "pass" || run.status === "fail");
   const lost = done.filter((run) => run.status === "fail" || run.status === "error");
   return {
     id,
     ...splitTask(id),
     runs,
-    rate: mean(scored.map((run) => Number(run.status === "pass"))),
-    before,
+    ...score,
     repeated: Math.max(0, ...lost.map((run) => (run.turns ? loopLength(run.longest_repeat) / run.turns : 0))),
     turns: mean(done.filter((run) => run.started !== null).map((run) => run.turns)),
     seconds: mean(done.map((run) => run.seconds)),
@@ -58,18 +52,16 @@ function describe(id: string, runs: Run[], before: number | null): Task {
   };
 }
 
-export function groupTasks({ runs, comparison }: Pick<BatchDetail, "runs" | "comparison">) {
-  const groups = new Map<string, Run[]>();
-  for (const run of runs) {
-    const group = groups.get(run.task);
-    if (group) group.push(run);
-    else groups.set(run.task, [run]);
-  }
-  return [...groups].map(([id, runs]) => describe(id, runs, comparison?.rates[id] ?? null));
+export function groupTasks({ runs, tasks }: Pick<BatchDetail, "runs" | "tasks">) {
+  return [...Map.groupBy(runs, (run) => run.task)].map(([id, attempts]) => {
+    const score = tasks[id];
+    if (!score) throw new Error(`Missing task score for ${id}`);
+    return describe(id, attempts, score);
+  });
 }
 
-export function change({ rate, before }: Task) {
-  return rate === null || before === null ? null : rate - before;
+export function change(task: Task) {
+  return task.change;
 }
 
 function failed(run: Run) {
@@ -283,21 +275,8 @@ export function runSegments(runs: Run[]) {
   });
 }
 
-/** Mean per run over a batch's scored tasks, each task counted once, as Bench compares usage. */
-function perRun(runs: Run[], key: "usd" | "turns") {
-  const scored = runs.filter(
-    (run) => run.started !== null && (run.status === "pass" || run.status === "fail"),
-  );
-  const tasks = [...Map.groupBy(scored, (run) => run.task).values()];
-  if (!tasks.length) return null;
-  return (
-    tasks.reduce((sum, task) => sum + task.reduce((sum, run) => sum + run[key], 0) / task.length, 0) /
-    tasks.length
-  );
-}
-
 /** Match the comparison by suite, since a baseline can cover only part of the batch. */
-export function suiteRows({ scores, runs, comparison }: BatchDetail) {
+export function suiteRows({ scores, runs, comparison, usage: averages }: BatchDetail) {
   const groups = Map.groupBy(runs, (run) => splitTask(run.task).suite);
   return scores.map((score) => {
     const change = comparison?.suites.find((other) => other.suite === score.suite);
@@ -308,8 +287,8 @@ export function suiteRows({ scores, runs, comparison }: BatchDetail) {
       change,
       runs: own,
       counts: countRuns(own),
-      usd: usage?.usd.after ?? perRun(own, "usd"),
-      turns: usage?.turns.after ?? perRun(own, "turns"),
+      usd: usage?.usd.after ?? averages[score.suite]?.usd ?? null,
+      turns: usage?.turns.after ?? averages[score.suite]?.turns ?? null,
       baseline: usage && { usd: usage.usd.before, turns: usage.turns.before },
     };
   });

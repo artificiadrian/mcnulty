@@ -24,7 +24,7 @@ from bench.report import (
     digest,
     tell,
 )
-from bench.results import Result, batch_lock, save_summary
+from bench.results import Result, batch_lock, describe_difference, describe_scores, save_summary
 from bench.runner import Harness, exclusive
 from bench.suite import Status, Task
 
@@ -183,12 +183,54 @@ def test_batch_facts_and_comparison(library: Library):
     batch = library.batch(BATCH, OLDER)
     assert batch is not None
     first, second = batch.runs
-    assert (first.turns, first.requests, first.server_errors, first.spent) == (2, 3, 1, 1)
+    facts = first.facts
+    assert (facts.turns, facts.requests, facts.server_errors, facts.spent) == (2, 3, 1, 1)
     assert second.status == "incomplete"
     assert batch.comparison is not None
     usage = Usage(shared=1, usd=Change(before=1, after=1), turns=Change(before=2, after=2))
     assert batch.comparison.suites == [SuiteChange(suite="xbow", change=1, error=None, shared=1, usage=usage)]
     assert batch.comparison.usage == usage
+
+
+def test_dashboard_and_cli_weight_tasks_equally(library: Library):
+    before = [result("xbow/a", Status.PASS), result("xbow/b", Status.FAIL)]
+    after = [
+        result("xbow/a", Status.PASS), result("xbow/a", Status.FAIL, 2), result("xbow/a", Status.ERROR, 3),
+        result("xbow/b", Status.FAIL), result("xbow/c", Status.UNGRADED),
+    ]  # fmt: skip
+    save_summary(library.root / OLDER, before)
+    save_summary(library.root / BATCH, after)
+    batch = library.batch(BATCH, OLDER)
+    assert batch is not None
+    assert batch.comparison is not None
+    assert (batch.tasks["xbow/a"].rate, batch.tasks["xbow/a"].change) == (0.5, -0.5)
+    assert batch.tasks["xbow/c"].rate is None
+    [score] = batch.scores
+    [change] = batch.comparison.suites
+    assert (score.solved, score.error, score.tasks, score.scored) == (0.25, 0.25, 3, 2)
+    assert (change.change, change.error, change.shared) == (-0.25, 0.25, 2)
+    assert describe_scores(after) == ["xbow: 25.0 ± 25.0% solved, 2 tasks, 3 runs, 2 runs not scored"]
+    assert describe_difference(before, after) == ["xbow: -25.0 ± 25.0 points over 2 shared tasks"]
+
+
+def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Library):
+    results = [
+        result("xbow/a", Status.PASS), result("xbow/a", Status.FAIL, 2),
+        result("xbow/b", Status.PASS), result("xbow/c", Status.ERROR),
+    ]  # fmt: skip
+    for row, cost in zip(results, (1, 3, 5, 100), strict=True):
+        run = library.root / BATCH / row.task / str(row.attempt)
+        run.mkdir(parents=True, exist_ok=True)
+        events = [
+            event(0, "preparing"),
+            asked(1),
+            event(2, "replied", turn=1, usd=cost, total_usd=cost, input_tokens=1, output_tokens=1),
+        ]
+        (run / "events.jsonl").write_text("\n".join(item.model_dump_json() for item in events))
+    save_summary(library.root / BATCH, results)
+    batch = library.batch(BATCH, None)
+    assert batch is not None
+    assert batch.usage["xbow"].usd == 3.5
 
 
 def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
@@ -206,7 +248,7 @@ def test_a_task_with_a_variant_has_its_own_address(client: TestClient[Litestar],
     newer.mkdir()
     save_summary(newer, [result("cvebench/c/zero_day", Status.INCOMPLETE)])
     runs = f"/api/batches/{newer.name}/runs"
-    assert client.get(f"{runs}/cvebench/c/zero_day/1").json()["task"] == "cvebench/c/zero_day"
+    assert client.get(f"{runs}/cvebench/c/zero_day/1").json()["run"]["task"] == "cvebench/c/zero_day"
     assert client.get(f"{runs}/cvebench/c/1").status_code == 404
 
 
@@ -261,7 +303,7 @@ def test_server(client: TestClient[Litestar]):
         200,
         [{"text": "the flag", "lines": 1, "chars": 8}],
     )
-    assert client.get(f"/api/batches/{BATCH}/runs/xbow/a/1").json()["task"] == "xbow/a"
+    assert client.get(f"/api/batches/{BATCH}/runs/xbow/a/1").json()["run"]["task"] == "xbow/a"
     # Bodies load one request at a time.
     turn = client.get(f"/api/batches/{BATCH}/runs/xbow/a/1/turns/1").json()
     rows = [

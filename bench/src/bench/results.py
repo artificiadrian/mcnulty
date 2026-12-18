@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, stdev
 
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from bench.proxy import ROW, ResponseRow
 from bench.suite import Model, Status, Task
@@ -91,13 +91,45 @@ def load_summary(run_dir: Path):
     return SUMMARY.validate_json((run_dir / "summary.json").read_bytes())
 
 
-def solve_rates(runs: Iterable[Result]):
-    """Each suite's share of passes per task. Only `pass` and `fail` count."""
-    passes: defaultdict[str, defaultdict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
-    for run in runs:
-        if run.status in (Status.PASS, Status.FAIL):
-            passes[run.task.split("/")[0]][run.task].append(run.status == Status.PASS)
-    return {suite: {task: mean(runs) for task, runs in tasks.items()} for suite, tasks in passes.items()}
+class TaskScore(Model):
+    rate: float | None
+    before: float | None
+    change: float | None
+
+
+class Score(Model):
+    suite: str
+    solved: float | None
+    error: float | None
+    """The standard error over tasks."""
+    tasks: int
+    scored: int
+    # The CLI also reports run counts.
+    scored_runs: int = Field(exclude=True)
+    unscored_runs: int = Field(exclude=True)
+
+
+class Difference(Model):
+    suite: str
+    change: float
+    error: float | None
+    shared: int
+
+
+class Scores(Model):
+    tasks: dict[str, TaskScore]
+    suites: list[Score]
+    differences: list[Difference]
+
+
+def attempts(results: Iterable[Result]):
+    """Every task stays in the report. Only passes and failures contribute to its score."""
+    groups: defaultdict[str, list[bool]] = defaultdict(list)
+    for result in results:
+        task = groups[result.task]
+        if result.status in (Status.PASS, Status.FAIL):
+            task.append(result.status == Status.PASS)
+    return groups
 
 
 def standard_error(values: list[float]):
@@ -105,35 +137,66 @@ def standard_error(values: list[float]):
     return stdev(values) / len(values) ** 0.5 if len(values) > 1 else None
 
 
-def points(values: list[float], sign: str = ""):
-    """The mean in percentage points, with its standard error over tasks when there are several."""
-    error = standard_error(values)
-    return f"{100 * mean(values):{sign}.1f}" + ("" if error is None else f" ± {100 * error:.1f}")
+def scores(results: Iterable[Result], baseline: Iterable[Result] = ()):
+    """Count each task once in its suite. Pair changes only where both batches scored the task."""
+    old = attempts(baseline)
+    by_suite: defaultdict[str, list[Result]] = defaultdict(list)
+    for result in results:
+        by_suite[result.task.partition("/")[0]].append(result)
+
+    tasks: dict[str, TaskScore] = {}
+    suites: list[Score] = []
+    differences: list[Difference] = []
+    for suite, runs in by_suite.items():
+        rates: list[float] = []
+        changes: list[float] = []
+        scored = 0
+        grouped = attempts(runs)
+        for task, outcomes in grouped.items():
+            scored += len(outcomes)
+            rate = mean(outcomes) if outcomes else None
+            before = mean(old[task]) if old.get(task) else None
+            change = rate - before if rate is not None and before is not None else None
+            tasks[task] = TaskScore(rate=rate, before=before, change=change)
+            if rate is not None:
+                rates.append(rate)
+            if change is not None:
+                changes.append(change)
+        suites.append(
+            Score(
+                suite=suite, solved=mean(rates) if rates else None, error=standard_error(rates),
+                tasks=len(grouped), scored=len(rates), scored_runs=scored, unscored_runs=len(runs) - scored,
+            )
+        )  # fmt: skip
+        if changes:
+            differences.append(
+                Difference(
+                    suite=suite, change=mean(changes), error=standard_error(changes), shared=len(changes)
+                )
+            )
+    return Scores(tasks=tasks, suites=suites, differences=sorted(differences, key=lambda row: row.suite))
+
+
+def points(value: float, error: float | None, sign: str = ""):
+    return f"{100 * value:{sign}.1f}" + ("" if error is None else f" ± {100 * error:.1f}")
 
 
 def describe_scores(results: list[Result]):
     """One line per suite. Suites are never added up, because their tasks differ in kind."""
-    rates = solve_rates(results)
-    lines = []
-    for suite in dict.fromkeys(result.task.split("/")[0] for result in results):
-        runs = [result for result in results if result.task.split("/")[0] == suite]
-        scored = sum(run.status in (Status.PASS, Status.FAIL) for run in runs)
-        unscored = f", {len(runs) - scored} runs not scored" if scored < len(runs) else ""
-        if suite in rates:
-            score = f"{points(list(rates[suite].values()))}% solved"
-            lines.append(f"{suite}: {score}, {len(rates[suite])} tasks, {scored} runs{unscored}")
+    lines: list[str] = []
+    for row in scores(results).suites:
+        unscored = f", {row.unscored_runs} runs not scored" if row.unscored_runs else ""
+        if row.solved is None:
+            lines.append(f"{row.suite}: no score{unscored}")
         else:
-            lines.append(f"{suite}: no score{unscored}")
+            score = f"{points(row.solved, row.error)}% solved"
+            lines.append(f"{row.suite}: {score}, {row.scored} tasks, {row.scored_runs} runs{unscored}")
     return lines
 
 
 def describe_difference(before: Iterable[Result], after: Iterable[Result]):
     """One line per suite with the mean change over the tasks both batches scored."""
-    old, new = solve_rates(before), solve_rates(after)
-    lines = []
-    for suite in sorted(old.keys() & new.keys()):
-        shared = sorted(old[suite].keys() & new[suite].keys())
-        if shared:
-            changes = [new[suite][task] - old[suite][task] for task in shared]
-            lines.append(f"{suite}: {points(changes, '+')} points over {len(shared)} shared tasks")
-    return lines
+    return [
+        f"{row.suite}: {points(row.change, row.error, '+')} points over {row.shared} shared tasks"
+        for row in scores(after, before).differences
+    ]
