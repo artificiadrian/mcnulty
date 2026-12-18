@@ -47,6 +47,20 @@ def test_select(patterns: list[str], expected: list[Task]):
     assert select(TASKS, patterns) == expected
 
 
+def test_exclusions_preserve_discovery_order_and_duplicates():
+    tasks = [CVE_ONE, XBEN, CVE_ZERO, CVE_ONE]
+    excluded = ["*/zero_day", "*/zero_day"]
+    assert select(tasks, ["cvebench/", "*", "xbow/"], excluded) == [CVE_ONE, XBEN, CVE_ONE]
+    assert select(tasks, ["*"], ["cvebench/"]) == [XBEN]
+
+
+def test_empty_list_is_allowed(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
+    monkeypatch.setattr(sys, "argv", ["bench", "list", "nothing"])
+    assert cli.main() is None
+    assert capsys.readouterr().out == ""
+
+
 def test_flag_depends_on_salt_and_task():
     flag = flag_for("salt", XBEN)
     assert flag.startswith("FLAG{")

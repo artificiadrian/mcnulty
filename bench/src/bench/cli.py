@@ -72,20 +72,23 @@ def all_tasks():
     return [task for name, suite in SUITES.items() for task in suite.tasks(CHECKOUTS / name)]
 
 
-def select(tasks: list[Task], patterns: list[str]):
+def select(tasks: list[Task], patterns: list[str], exclude: list[str] | None = None):
     """Tasks whose id matches a pattern: an exact id, an id prefix such as `xbow`, or a glob."""
 
     def matches(task: Task, pattern: str):
         pattern = pattern.rstrip("/")
         return task.id.startswith(f"{pattern}/") or fnmatch.fnmatchcase(task.id, pattern)
 
-    return [task for task in tasks if any(matches(task, pattern) for pattern in patterns)]
+    return [
+        task
+        for task in tasks
+        if any(matches(task, pattern) for pattern in patterns)
+        and not any(matches(task, pattern) for pattern in exclude or ())
+    ]
 
 
 def selected(patterns: list[str], exclude: list[str] | None = None):
-    available = all_tasks()
-    excluded = set(select(available, exclude or []))
-    tasks = [task for task in select(available, patterns) if task not in excluded]
+    tasks = select(all_tasks(), patterns, exclude)
     if not tasks:
         sys.exit(f"no task matches {' '.join(patterns)}; see `bench list`")
     return tasks

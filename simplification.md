@@ -14,7 +14,7 @@ After these changes, complete five rounds. In each, five fresh reviewers examine
 - [x] Round 1 — 1a0a3ae, 867a3aa and 60aee44 passed 152 agent, 290 Bench, 15 burst and contract, and 82 dashboard tests, plus static checks and the dashboard build.
 - [x] Round 2 — 9a0c567, c6a53ff, 2d2314d and eb861c4 passed static checks, 291 Bench, 14 catalog, 15 burst and contract, and 82 dashboard tests, plus the dashboard build.
 - [x] Round 3 — 9ed589c, ac19cad, 35ed09a and the shared dashboard schemas passed 152 agent, 294 Bench and 84 dashboard tests, static checks and the dashboard build.
-- [ ] Round 4
+- [x] Round 4 — c030663, fd8b0ea, 521036a, 339e195 and single-pass selection passed 298 Bench and 84 dashboard tests, 136 focused cases including bursts, static checks and the dashboard build.
 - [ ] Round 5
 
 Check each affected behavior with synthetic data. Use Ruff, basedpyright, pytest, cross-project contracts, isolated image, burst and memory checks plus dashboard checks, build and synthetic screenshots. Preserve the source restrictions in AGENTS.md. Record check evidence and any limitations before retiring this file.
