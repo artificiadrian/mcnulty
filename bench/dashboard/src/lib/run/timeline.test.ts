@@ -9,6 +9,8 @@ import {
   foldRepeats,
   indexRequests,
   loopLength,
+  requestKind,
+  serverErrors,
   summarize,
   ticks,
   topItem,
@@ -187,15 +189,19 @@ describe("loops", () => {
   });
 
   test("foldRepeats folds only long stretches", () => {
-    const repeats = [null, 1, 1, null, 1, 1, 1, 1, 1, null];
-    const rows = repeats.map((first, index) => ({ turn: makeTurn(index + 1, { repeats: first }) }));
-    expect(foldRepeats(rows).map(({ key, loop, rows }) => [key, loop, rows.length])).toEqual([
-      [1, false, 1],
-      [2, false, 2],
-      [4, false, 1],
-      [5, true, 5],
-      [10, false, 1],
+    const repeats = [null, 1, 1, 1, 1, null, 1, 1, 6, 6, 1, null, null];
+    const turns = repeats.map((first, index) => makeTurn(index + 1, { repeats: first }));
+    const groups = foldRepeats(turns);
+    expect(groups.map(({ first, last, loop }) => [first, last, loop])).toEqual([
+      [1, 1, false],
+      [2, 5, false],
+      [6, 6, false],
+      [7, 11, true],
+      [12, 13, false],
     ]);
+    const grouped = groups.flatMap((group) => group.turns);
+    expect(grouped).toHaveLength(turns.length);
+    turns.forEach((turn, index) => expect(grouped[index]).toBe(turn));
   });
 });
 
@@ -218,8 +224,9 @@ test("summarize prefers a failure, then words, then code", () => {
   expect(summarize(makeTurn(1, { replied: null })).text).toBe("Waiting for the model");
 });
 
-test("indexRequests keeps each request and its place in the turn", () => {
-  const requests = [200, 404, 200, 500].map((status): Request => ({
+test("the filter keeps each error's position and only server errors count as problems", () => {
+  const statuses = [399, 400, 499, 200, 500, 600];
+  const requests = statuses.map((status): Request => ({
     time: 0,
     sent: { method: "GET", host: "shop", url: "/", bytes: 0 },
     status,
@@ -228,7 +235,11 @@ test("indexRequests keeps each request and its place in the turn", () => {
     received_bytes: 0,
   }));
   const { all, errors } = indexRequests(requests);
-  expect(all.map(([index]) => index)).toEqual([0, 1, 2, 3]);
-  expect(errors.map(([index]) => index)).toEqual([1, 3]);
+  expect(statuses.map(requestKind)).toEqual(["calm", "refused", "refused", "calm", "failed", "failed"]);
+  expect(all.map(([index]) => index)).toEqual([0, 1, 2, 3, 4, 5]);
+  expect(errors.map(([index]) => index)).toEqual([1, 2, 4, 5]);
   for (const [index, request] of errors) expect(request).toBe(requests[index]);
+  const turn = makeTurn(1, { requests });
+  expect(serverErrors(turn)).toBe(2);
+  expect(binRequests([turn], { start: 0, end: 100 }, 1)).toEqual([{ requests: 6, failed: 2 }]);
 });

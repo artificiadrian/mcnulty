@@ -90,8 +90,9 @@ export function outages(run: Run) {
   return findOutages(run.incidents, run.incidents.at(-1)?.time ?? 0).length;
 }
 
-export function isServerError(status: number) {
-  return status >= 500;
+export function requestKind(status: number) {
+  if (status >= 500) return "failed";
+  return status >= 400 ? "refused" : "calm";
 }
 
 /** Requests per slice of the span, with server errors apart. */
@@ -103,14 +104,14 @@ export function binRequests(turns: Turn[], { start, end }: Span, slices: number)
       const bin = bins[Math.min(slices - 1, Math.max(0, index))];
       if (!bin) continue;
       bin.requests += 1;
-      bin.failed += Number(isServerError(request.status));
+      if (requestKind(request.status) === "failed") bin.failed += 1;
     }
   }
   return bins;
 }
 
 export function serverErrors(turn: Turn) {
-  return turn.requests.filter((request) => isServerError(request.status)).length;
+  return turn.requests.filter((request) => requestKind(request.status) === "failed").length;
 }
 
 /** The turns with a missing reply, a server error, or a service that went down. */
@@ -141,16 +142,35 @@ export function firstTurn(run: Pick<Run, "status" | "longest_repeat" | "turns" |
   return loop ? Math.max(1, loop.first - 1) : run.turns;
 }
 
-/** Neighbouring items without new output, together when there are enough for a loop. */
-export function foldRepeats<T extends { turn: Pick<Turn, "number" | "repeats"> }>(rows: T[]) {
-  const parts: { key: number; loop: boolean; rows: T[] }[] = [];
-  for (const row of rows) {
-    const loop = row.turn.repeats !== null;
-    const last = parts.at(-1);
-    if (last?.loop === loop) last.rows.push(row);
-    else parts.push({ key: row.turn.number, loop, rows: [row] });
+export interface TurnGroup extends Stretch {
+  loop: boolean;
+  turns: Turn[];
+}
+
+/** Separate stretches of repeated output, folding only those long enough to be loops. */
+export function foldRepeats(turns: Turn[]) {
+  const groups: TurnGroup[] = [];
+  for (const turn of turns) {
+    const loop = turn.repeats !== null;
+    const group = groups.at(-1);
+    if (group?.loop === loop) {
+      group.turns.push(turn);
+      group.last = turn.number;
+    } else groups.push({ first: turn.number, last: turn.number, loop, turns: [turn] });
   }
-  return parts.map((part) => ({ ...part, loop: part.loop && part.rows.length >= shortestLoop }));
+  for (const group of groups) {
+    if (group.turns.length < shortestLoop) group.loop = false;
+  }
+  return groups;
+}
+
+export function groupSeconds(group: TurnGroup, now: number | null) {
+  return group.turns.reduce((sum, turn) => sum + turnSeconds(turn, now), 0);
+}
+
+export function toggleFold(folds: Set<number>, first: number) {
+  if (folds.has(first)) folds.delete(first);
+  else folds.add(first);
 }
 
 /** One line on what a turn did: the model's own words, else its code. */
@@ -171,5 +191,5 @@ export function loudness(value: number, full: number) {
 /** The chart and body URLs use the original positions even when the list shows only errors. */
 export function indexRequests(requests: Request[]) {
   const all = [...requests.entries()];
-  return { all, errors: all.filter(([, request]) => request.status >= 400) };
+  return { all, errors: all.filter(([, request]) => requestKind(request.status) !== "calm") };
 }

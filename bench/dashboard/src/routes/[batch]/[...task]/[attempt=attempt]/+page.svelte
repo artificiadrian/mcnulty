@@ -14,7 +14,7 @@
   import Value from "#lib/ui/Value.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
   import { endings, statuses } from "#lib/ui/status.ts";
-  import { firstTurn, loopLength, outages } from "#lib/run/timeline.ts";
+  import { firstTurn, foldRepeats, loopLength, outages } from "#lib/run/timeline.ts";
   import type { Show } from "#lib/navigation/view.ts";
   import { beforeNavigate } from "$app/navigation";
   import { untrack } from "svelte";
@@ -32,6 +32,7 @@
   );
 
   const turns = $derived(run.timeline);
+  const groups = $derived(foldRepeats(turns));
   function measured(value: number, format = count) {
     if (run.started === null && !value) return "Unknown";
     return format(value);
@@ -173,6 +174,7 @@
       <section aria-label="Turns" class="flex min-h-0 w-md shrink-0 flex-col border-r border-line 2xl:w-xl">
         <TurnList
           {run}
+          {groups}
           now={clock.now}
           {current}
           {following}
@@ -191,6 +193,7 @@
         <Transcript
           bind:this={transcript}
           {run}
+          {groups}
           name={params}
           now={clock.now}
           {live}

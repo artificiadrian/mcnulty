@@ -3,8 +3,8 @@
   import { tick } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
   import { duration } from "../ui/format";
-  import type { RunDetail } from "../api/schema";
-  import { findProblems, foldRepeats, summarize, turnSeconds } from "./timeline";
+  import type { RunDetail, Turn } from "../api/schema";
+  import { findProblems, groupSeconds, summarize, toggleFold, type TurnGroup, turnSeconds } from "./timeline";
   import type { Show } from "../navigation/view";
   import AnswerMark from "../ui/AnswerMark.svelte";
   import TargetDown from "../ui/TargetDown.svelte";
@@ -13,6 +13,7 @@
   /** The outline of the transcript: one row per turn, with the turn at the top of the transcript marked. */
   let {
     run,
+    groups,
     now,
     current,
     show,
@@ -23,6 +24,7 @@
     onfollow,
   }: {
     run: RunDetail;
+    groups: TurnGroup[];
     now: number;
     current: number | null;
     show: Show;
@@ -40,28 +42,6 @@
     { show: "all", label: "All", turns: run.timeline.length },
     { show: "trouble", label: "Problems", turns: problems.size },
   ] as const);
-  const rows = $derived(
-    run.timeline
-      .filter((turn) => show === "all" || problems.has(turn.number))
-      .map((turn) => ({
-        turn,
-        summary: summarize(turn),
-        seconds: turnSeconds(turn, live ? now : null),
-      })),
-  );
-  const parts = $derived(
-    foldRepeats(rows).map((part) => ({
-      ...part,
-      loop: part.loop && show === "all",
-      last: part.rows.at(-1)?.turn.number ?? part.key,
-      open: !part.loop || show !== "all" || folds.has(part.key),
-    })),
-  );
-
-  function toggle(key: number) {
-    if (folds.has(key)) folds.delete(key);
-    else folds.add(key);
-  }
 
   let list: HTMLElement;
 
@@ -106,7 +86,9 @@
 
 <div bind:this={list} class="relative min-h-0 flex-1 scroll-stable overflow-y-auto text-xs">
   <ol class="min-h-full border-r border-line">
-    {#snippet row({ turn, summary, seconds }: (typeof rows)[number], inLoop: boolean)}
+    {#snippet row(turn: Turn, inLoop: boolean)}
+      {@const summary = summarize(turn)}
+      {@const seconds = turnSeconds(turn, live ? now : null)}
       {@const marked = turn.number === current}
       {@const problem = problems.get(turn.number)}
       <li>
@@ -148,34 +130,41 @@
         </button>
       </li>
     {/snippet}
-    {#each parts as part (part.key)}
-      {#if part.loop}
-        <li>
-          <button
-            type="button"
-            aria-expanded={part.open}
-            aria-current={!part.open && current !== null && part.key <= current && current <= part.last
-              ? "true"
-              : undefined}
-            onclick={() => toggle(part.key)}
-            class="flex h-8 w-full items-center gap-2 bg-repeat/12 px-3 text-left -outline-offset-2 hover:bg-repeat/20"
-          >
-            <ChevronRight class={["ml-2 size-4 shrink-0 text-repeat", part.open && "rotate-90"]} />
-            <span class="min-w-0 flex-1 truncate">
-              <span class="text-ink">Turns {part.key} to {part.last}</span> repeated output
-            </span>
-            <span class="shrink-0 text-dim">{part.rows.length} turns</span>
-            <span class="min-w-11 shrink-0 text-right whitespace-nowrap text-dim">
-              {duration(part.rows.reduce((sum, { seconds }) => sum + seconds, 0))}
-            </span>
-          </button>
-        </li>
-      {/if}
-      {#if part.open}
-        {#each part.rows as item (item.turn.number)}{@render row(item, part.loop)}{/each}
-      {/if}
+    {#if show === "trouble"}
+      {#each run.timeline.filter((turn) => problems.has(turn.number)) as turn (turn.number)}
+        {@render row(turn, false)}
+      {:else}
+        <li class="px-4 py-6 text-center text-dim">No problems</li>
+      {/each}
     {:else}
-      <li class="px-4 py-6 text-center text-dim">No problems</li>
-    {/each}
+      {#each groups as part (part.first)}
+        {@const open = !part.loop || folds.has(part.first)}
+        {#if part.loop}
+          <li>
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-current={!open && current !== null && part.first <= current && current <= part.last
+                ? "true"
+                : undefined}
+              onclick={() => toggleFold(folds, part.first)}
+              class="flex h-8 w-full items-center gap-2 bg-repeat/12 px-3 text-left -outline-offset-2 hover:bg-repeat/20"
+            >
+              <ChevronRight class={["ml-2 size-4 shrink-0 text-repeat", open && "rotate-90"]} />
+              <span class="min-w-0 flex-1 truncate">
+                <span class="text-ink">Turns {part.first} to {part.last}</span> repeated output
+              </span>
+              <span class="shrink-0 text-dim">{part.turns.length} turns</span>
+              <span class="min-w-11 shrink-0 text-right whitespace-nowrap text-dim">
+                {duration(groupSeconds(part, live ? now : null))}
+              </span>
+            </button>
+          </li>
+        {/if}
+        {#if open}
+          {#each part.turns as turn (turn.number)}{@render row(turn, part.loop)}{/each}
+        {/if}
+      {/each}
+    {/if}
   </ol>
 </div>

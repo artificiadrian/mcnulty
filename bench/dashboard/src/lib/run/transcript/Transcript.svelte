@@ -5,12 +5,13 @@
   import { paths } from "../../api/client";
   import { duration } from "../../ui/format";
   import type { RunDetail } from "../../api/schema";
-  import { foldRepeats, topItem, turnSeconds } from "../timeline";
+  import { groupSeconds, toggleFold, topItem, type TurnGroup } from "../timeline";
   import TurnPanel from "./TurnPanel.svelte";
 
   /** Every turn of a run in one scroll. Stretches of repeated output fold, as in the list beside it. */
   let {
     run,
+    groups,
     name,
     now,
     live,
@@ -21,6 +22,7 @@
     onscrolled,
   }: {
     run: RunDetail;
+    groups: TurnGroup[];
     name: Parameters<typeof paths.turn>[0];
     now: number;
     live: boolean;
@@ -35,19 +37,6 @@
 
   let box = $state<HTMLElement>();
 
-  const parts = $derived(
-    foldRepeats(run.timeline.map((turn) => ({ turn }))).map((part) => ({
-      ...part,
-      last: part.rows.at(-1)?.turn.number ?? part.key,
-      open: !part.loop || folds.has(part.key),
-    })),
-  );
-
-  function toggle(key: number) {
-    if (folds.has(key)) folds.delete(key);
-    else folds.add(key);
-  }
-
   let content: HTMLElement;
   /** A jump holds its turn at the top while the turns around it load and change height, until the reader acts. */
   let pinned: number | null = null;
@@ -59,8 +48,8 @@
   }
 
   export async function jump(number: number) {
-    const part = parts.find((part) => part.loop && part.key <= number && number <= part.last);
-    if (part) folds.add(part.key);
+    const part = groups.find((part) => part.loop && part.first <= number && number <= part.last);
+    if (part) folds.add(part.first);
     await tick();
     pinned = number;
     hold();
@@ -163,27 +152,28 @@
 <!-- Turns stand apart on the page colour. -->
 <div bind:this={box} class="min-h-0 flex-1 scroll-stable overflow-y-auto bg-page">
   <div bind:this={content} class="min-h-full border-r border-line">
-    {#each parts as part (part.key)}
+    {#each groups as part (part.first)}
+      {@const open = !part.loop || folds.has(part.first)}
       {#if part.loop}
         <button
           type="button"
-          aria-expanded={part.open}
-          data-turn={part.open ? undefined : part.key}
-          onclick={() => toggle(part.key)}
+          aria-expanded={open}
+          data-turn={open ? undefined : part.first}
+          onclick={() => toggleFold(folds, part.first)}
           class="mb-2 flex h-9 w-full items-center gap-2 border-y border-line bg-repeat/12 px-4 text-left text-xs -outline-offset-2 hover:bg-repeat/20"
         >
-          <ChevronRight class={["size-4 shrink-0 text-repeat", part.open && "rotate-90"]} />
+          <ChevronRight class={["size-4 shrink-0 text-repeat", open && "rotate-90"]} />
           <span class="min-w-0 flex-1 truncate">
-            <span class="text-ink">Turns {part.key} to {part.last}</span> repeated output
+            <span class="text-ink">Turns {part.first} to {part.last}</span> repeated output
           </span>
-          <span class="shrink-0 text-dim">{part.rows.length} turns</span>
+          <span class="shrink-0 text-dim">{part.turns.length} turns</span>
           <span class="min-w-11 shrink-0 text-right text-dim">
-            {duration(part.rows.reduce((sum, { turn }) => sum + turnSeconds(turn, live ? now : null), 0))}
+            {duration(groupSeconds(part, live ? now : null))}
           </span>
         </button>
       {/if}
-      {#if part.open}
-        {#each part.rows as { turn } (turn.number)}
+      {#if open}
+        {#each part.turns as turn (turn.number)}
           <TurnPanel
             {turn}
             address={paths.turn(name, turn.number)}

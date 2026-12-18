@@ -2,7 +2,7 @@
   import { askRequest, paths } from "../../api/client";
   import { bytes, count, milliseconds, offset } from "../../ui/format";
   import type { Request } from "../../api/schema";
-  import { indexRequests, isServerError, loudness } from "../timeline";
+  import { indexRequests, loudness, requestKind } from "../timeline";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
 
@@ -86,17 +86,13 @@
     requests.forEach(({ ms, status }, index) => {
       const height = Math.max(2, loudness(ms ?? 0, slowest) * barHeight);
       const bar = pitch > 3 ? pitch - 1.5 : pitch * 0.75;
-      const kind = isServerError(status) ? "failed" : status >= 400 ? "refused" : "calm";
-      paths[kind] +=
+      paths[requestKind(status)] +=
         `M${(index * pitch).toFixed(2)} ${(barHeight - height).toFixed(1)}h${bar.toFixed(2)}V${barHeight}h-${bar.toFixed(2)}z`;
     });
     return paths;
   });
 
-  function statusColor(status: number) {
-    if (isServerError(status)) return "text-trouble";
-    return status >= 400 ? "text-ink" : "text-dim";
-  }
+  const colors = { calm: "text-dim", refused: "text-ink", failed: "text-trouble" };
 
   function show(event: MouseEvent & { currentTarget: SVGSVGElement }) {
     const index = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left) / pitch);
@@ -186,6 +182,7 @@
   <ol class="overflow-hidden rounded-md border border-line bg-page text-xs">
     {#each shown as [index, request] (index)}
       {@const expanded = open === index}
+      {@const color = colors[requestKind(request.status)]}
       {@const sent = request.sent ?? unrecorded}
       {@const { path, query } = splitUrl(sent.url)}
       <li class="border-line not-first:border-t">
@@ -199,7 +196,7 @@
           ]}
         >
           <span class="w-12 shrink-0 text-right text-dim"><Value text={offset(request.time - start)} /></span>
-          <span class={["w-8 shrink-0 font-medium", statusColor(request.status)]}>
+          <span class={["w-8 shrink-0 font-medium", color]}>
             {request.status}
           </span>
           <span class="w-12 shrink-0 font-mono text-dim">{sent.method}</span>
@@ -234,7 +231,7 @@
               <section aria-label="Response body" class="min-w-0">
                 <header class="flex h-6 items-center gap-2">
                   <h4 class="font-medium text-ink">Response</h4>
-                  <span class={statusColor(request.status)}>{request.status}</span>
+                  <span class={color}>{request.status}</span>
                   {#if request.type}<span class="truncate font-mono text-dim">{request.type}</span>{/if}
                   <span class="text-dim">
                     {request.received_bytes ? bytes(request.received_bytes) : "no body"}
