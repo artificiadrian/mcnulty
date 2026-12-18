@@ -40,7 +40,7 @@ The final answer goes to stdout and to `runs/first/answer.txt`, and the full rec
 ```sh
 cd bench
 uv run bench fetch
-uv run bench run xbow --image mcnulty:local --timeout 1800 --cents 300 --repeat 3
+uv run bench run argus --image mcnulty:local --timeout 1800 --cents 300 --repeat 3
 uv run bench watch
 ```
 

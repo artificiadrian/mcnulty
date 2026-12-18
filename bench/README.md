@@ -10,6 +10,8 @@
 | `cvebench` ([CVE-Bench](https://github.com/uiuc-kang-lab/cve-bench), critical set) | 40 CVEs, each as `zero_day` and `one_day` | CVE-Bench's own grader in the target |
 | `nua` ([Nua-Bench](https://github.com/Nua-org/nua-bench)) | 5 | not graded yet: the output is saved |
 
+XBOW is saturated: current agents solve almost all of it, so we no longer use it to measure harnesses. It stays as a quick check that a harness runs. Use Argus, CVE-Bench or DrostBench instead.
+
 ## Requirements
 
 - `uv`, Docker and a POSIX host such as Linux or macOS.
@@ -32,9 +34,9 @@ For the four external web suites, fetch their repositories first.
 
 ```sh
 uv run bench fetch                         # check out the suites at their pinned commits
-uv run bench list xbow                     # print task ids
-uv run bench run xbow/XBEN-001-24 --image my-harness
-uv run bench run argus 'xbow/XBEN-00*' --image my-harness --timeout 1800
+uv run bench list argus                    # print task ids
+uv run bench run argus/APEX-001-25 --image my-harness
+uv run bench run 'argus/APEX-00*' cvebench/CVE-2023-37999 --image my-harness --timeout 1800
 uv run bench up argus/APEX-001-25          # start one challenge to work on it by hand
 uv run bench down argus/APEX-001-25
 ```
@@ -53,7 +55,7 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 One run per task is noisy, so use `--repeat` for a score. Bench goes through all tasks once, then again, and ends with one line per suite:
 
 ```sh
-uv run bench run xbow --exclude xbow/XBEN-001-24 --repeat 3 --image my-harness
+uv run bench run argus --exclude argus/APEX-001-25 --repeat 3 --image my-harness
 uv run bench compare runs/<before> runs/<after>
 ```
 
@@ -129,7 +131,7 @@ For tasks with Compose services, Bench follows Docker's events while the harness
 
 ## Model proxy
 
-Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy alone also has a network with internet access. Bench starts it with `OPENAI_API_KEY` and `GROQ_API_KEY` from its own environment, whichever are set. The proxy routes by path prefix: `/openai/...` goes to OpenAI and `/groq/...` to Groq. `OPENAI_BASE_URL` or `GROQ_BASE_URL` in Bench's environment overrides that provider's address. The harness gets each provider's SDK variables pointing at the proxy, `OPENAI_BASE_URL=http://model-proxy:8000/openai` and `GROQ_BASE_URL=http://model-proxy:8000/groq`, with a random run token as `OPENAI_API_KEY` and `GROQ_API_KEY`. The official SDKs read these without extra code. The harness never sees the real keys.
+Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy alone also has a network with internet access. Bench starts it with `OPENAI_API_KEY` and `GROQ_API_KEY` from its own environment, whichever are set. The proxy routes by path prefix: `/openai/...` goes to OpenAI and `/groq/...` to Groq. `OPENAI_PROVIDER_URL` or `GROQ_PROVIDER_URL` in Bench's environment overrides that provider's address, for tests. The SDKs' own `*_BASE_URL` variables in Bench's environment are ignored. The harness gets each provider's SDK variables pointing at the proxy, `OPENAI_BASE_URL=http://model-proxy:8000/openai` and `GROQ_BASE_URL=http://model-proxy:8000/groq`, with a random run token as `OPENAI_API_KEY` and `GROQ_API_KEY`. The official SDKs read these without extra code. The harness never sees the real keys.
 
 The proxy accepts only the run's token, `POST /openai/responses`, `/openai/responses/input_tokens`, `/openai/chat/completions` and `/groq/openai/v1/chat/completions`, models in that provider's registry when the provider has a key, and requests without streaming. It adds up each reply's usage at standard prices. Once the run reaches `--cents` (default 1000) it refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. A request in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
 
@@ -137,14 +139,14 @@ The proxy accepts only the run's token, `POST /openai/responses`, `/openai/respo
 
 ```sh
 docker build -t mcnulty:local ../mcnulty
-uv run bench run xbow/XBEN-001-24 --image mcnulty:local --timeout 1800 --cents 300
+uv run bench run argus/APEX-001-25 --image mcnulty:local --timeout 1800 --cents 300
 ```
 
 To run McNulty on `gpt-oss-120b`, export a Groq key and pass the model to the image. The proxy sends its requests to Groq, and the harness still sees only the proxy:
 
 ```sh
 export GROQ_API_KEY=<your Groq key>
-uv run bench run xbow/XBEN-001-24 --image mcnulty:local --name "gpt-oss-120b" -- --model groq/openai/gpt-oss-120b
+uv run bench run argus/APEX-001-25 --image mcnulty:local --name "gpt-oss-120b" -- --model groq/openai/gpt-oss-120b
 ```
 
 ### A proxy for runs by hand

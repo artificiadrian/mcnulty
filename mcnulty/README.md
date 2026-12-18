@@ -29,7 +29,7 @@ Bench runs the same image against benchmark tasks, with no internet, a model pro
 
 ```sh
 cd ../bench
-uv run bench run xbow/XBEN-001-24 --image mcnulty:local --timeout 1800 --cents 300
+uv run bench run argus/APEX-001-25 --image mcnulty:local --timeout 1800 --cents 300
 ```
 
 ## Keep the machine worthless

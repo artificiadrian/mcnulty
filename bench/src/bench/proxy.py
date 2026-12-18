@@ -75,7 +75,7 @@ class Provider:
     """The SDK's default base URL."""
     key_variable: str
     url_variable: str
-    """Overrides `base_url` in the proxy. Also set in the harness, pointing at the proxy."""
+    """The SDK's base URL variable. Set in the harness, pointing at the proxy."""
     paths: Mapping[str, Api | None]
     """Allowed paths under `base_url`. None means forwarded without charge."""
     models: Mapping[str, Terms]
@@ -104,6 +104,12 @@ PROVIDERS = {
         models={"openai/gpt-oss-120b": Terms((150, 75, 150, 600))},
     ),
 }
+
+
+def provider_url_variable(name: ProviderName):
+    """Overrides the provider's `base_url` in the proxy, for tests. Separate from the SDK's variable, which
+    users often set for other clients."""
+    return f"{name.upper()}_PROVIDER_URL"
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,7 +304,7 @@ def log(**row: object):
 def main():
     budget = Budget(int(os.environ["CENTS"]) * 10_000_000)
     upstreams = {
-        name: Upstream(os.environ.get(provider.url_variable) or provider.base_url, key)
+        name: Upstream(os.environ.get(provider_url_variable(name)) or provider.base_url, key)
         for name, provider in PROVIDERS.items()
         if (key := os.environ.get(provider.key_variable))
     }
