@@ -26,17 +26,19 @@ class Script(BaseModel, frozen=True, extra="forbid", strict=True):
 class Execution:
     output: str
     exit_code: int = 0
-    truncated: bool = False
     full: Path | None = None
     """The saved full output, named in the reply when it was cut. None when the output fit."""
     state: str = ""
     """The names the interpreter holds after the call, as the kernel lists them."""
 
     @property
+    def truncated(self):
+        return self.full is not None
+
+    @property
     def message(self):
         prefix = f"[exit {self.exit_code}]\n" if self.exit_code else ""
-        where = f"; full output is {self.full}" if self.full else ""
-        suffix = f"\n[output truncated{where}]" if self.truncated else ""
+        suffix = f"\n[output truncated; full output is {self.full}]" if self.truncated else ""
         state = f"\n[{self.state}]" if self.state else ""
         return prefix + self.output + suffix + state
 

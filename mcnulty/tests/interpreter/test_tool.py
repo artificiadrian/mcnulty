@@ -1,11 +1,14 @@
 import subprocess
 import sys
+from io import StringIO
+from pathlib import Path
 from typing import Literal
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
-from mcnulty.interpreter.tool import TOOL, Script
+from mcnulty import trace
+from mcnulty.interpreter.tool import TOOL, Execution, Script
 
 
 class StrictSchema(BaseModel):
@@ -24,6 +27,25 @@ def test_the_tool_schema_is_strict():
 @pytest.mark.parametrize(("timeout", "seconds"), [(None, 300), (0, 300), (-10, 1), (100_000, 86_400)])
 def test_call_duration(timeout: int | None, seconds: int):
     assert Script(code="", timeout=timeout).seconds == seconds
+
+
+class RecordedResult(BaseModel):
+    truncated: StrictBool
+
+
+@pytest.mark.parametrize(
+    ("execution", "message", "cut"),
+    [
+        (Execution("ok"), "ok", False),
+        (Execution("interrupted", 1), "[exit 1]\ninterrupted", False),
+        (Execution("abc", full=Path("full")), "abc\n[output truncated; full output is full]", True),
+    ],
+)
+def test_result(execution: Execution, message: str, cut: bool):
+    assert execution.message == message
+    stream = StringIO()
+    trace.result(stream, 1, "call", execution, 1.0)
+    assert RecordedResult.model_validate_json(stream.getvalue()).truncated is cut
 
 
 def test_provider_selection_leaves_the_interpreter_unloaded():

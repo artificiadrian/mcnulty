@@ -77,9 +77,8 @@ def session(workspace: Path):
             raise SessionError(str(error)) from error
         data = read_exactly(replies, size, deadline)
         state = read_exactly(replies, state_size, deadline).decode(errors="replace") if state_size else ""
-        truncated = size > OUTPUT_BYTES
-        full = transcript_path(workspace, calls).resolve() if truncated else None
-        return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, truncated, full, state)
+        full = transcript_path(workspace, calls).resolve() if size > OUTPUT_BYTES else None
+        return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, full=full, state=state)
 
     try:
         yield run_python
