@@ -16,6 +16,7 @@ from litestar.static_files import create_static_files_router
 
 from bench.dashboard.report import BatchDetail, BatchSummary, Library, RunDetail
 from bench.dashboard.story import Bodies, TurnDetail, bodies, show_turn
+from bench.suites.base import Task
 
 PAGE = Path(__file__).parents[1] / "page"
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
@@ -63,9 +64,6 @@ def make_app(runs: Path):
     def paths(rest: str):
         return [f"{TASK}/{rest}", f"{TASK}/{{variant:str}}/{rest}"]
 
-    def task_id(suite: str, task: str, variant: str):
-        return "/".join(part for part in (suite, task, variant) if part)
-
     @get(paths("{attempt:int}"), sync_to_thread=True)
     def run(
         name: FromPath[str],
@@ -74,7 +72,7 @@ def make_app(runs: Path):
         attempt: FromPath[int],
         variant: FromPath[str] = "",
     ) -> RunDetail:
-        return found(library.run(name, task_id(suite, task, variant), attempt))
+        return found(library.run(name, Task(suite, task, variant).id, attempt))
 
     def current(name: str, task: str, attempt: int, number: int, revision: str):
         turn = found(library.find_turn(name, task, attempt, number))
@@ -92,7 +90,7 @@ def make_app(runs: Path):
         revision: FromQuery[str],
         variant: FromPath[str] = "",
     ) -> TurnDetail:
-        return show_turn(current(name, task_id(suite, task, variant), attempt, number, revision))
+        return show_turn(current(name, Task(suite, task, variant).id, attempt, number, revision))
 
     @get(paths("{attempt:int}/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
     def request(
@@ -105,7 +103,7 @@ def make_app(runs: Path):
         index: FromPath[int],
         variant: FromPath[str] = "",
     ) -> Bodies:
-        turn = current(name, task_id(suite, task, variant), attempt, number, revision)
+        turn = current(name, Task(suite, task, variant).id, attempt, number, revision)
         return found(bodies(turn, index))
 
     # Every other address is the page's own. It never reaches a file of a run.
