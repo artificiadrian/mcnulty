@@ -1,20 +1,22 @@
 """What the dashboard shows: saved batches, and each run's timeline grouped into the agent's turns."""
 
-import contextlib
+import hashlib
 import logging
 import re
-from collections import defaultdict
+from bisect import bisect_right
+from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from functools import lru_cache
+from functools import cached_property
 from itertools import groupby
 from pathlib import Path
 from statistics import mean
+from threading import Lock
 from typing import Literal
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_serializer
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from bench.capture import events
 from bench.capture.events import EVENT, Kind, State, TimelineEvent
@@ -35,8 +37,6 @@ from bench.suite import Answer, Model, Status
 STRIP_COLUMNS = 40
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
-# A request row leaves out its bodies, which load apart, and the kind every event has.
-UNLISTED = {"kind": True, "received": True, "sent": {"body"}}
 # The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
 type Shown = Status | Literal["running", "waiting"]
 BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
@@ -83,9 +83,18 @@ class Step(BaseModel):
 
 
 class Turn(TurnFacts):
-    answer: str = ""
+    answers: list[str] = []
     steps: list[Step] = []
     requests: list[events.Request] = []
+
+    @property
+    def answer(self):
+        return "\n\n".join(self.answers)
+
+    @cached_property
+    def revision(self):
+        data = self.model_dump_json(include={"answers", "steps", "requests"})
+        return hashlib.sha256(data.encode()).hexdigest()
 
     def add_output(self, event: events.Output):
         calls = [step for step in self.steps if step.call]
@@ -121,21 +130,16 @@ class Story:
     """Every change of a target service, good or bad."""
 
 
-def read_events(path: Path):
-    """Events by time. The last line of a running batch may be half written."""
-    lines = path.read_bytes().splitlines()
-    found = [EVENT.validate_json(line) for line in lines[:-1]]
-    if lines:
-        with contextlib.suppress(ValidationError):
-            found.append(EVENT.validate_json(lines[-1]))
-    return sorted(found, key=lambda event: event.time)
+def labelled(text: str, choice: int | None):
+    return text if choice is None else f"Choice {choice}\n{text}"
 
 
 def tell(timeline: Iterable[TimelineEvent]):
     """Match model events by request ID. Unlabelled traffic follows the latest question."""
     story = Story()
-    early: list[events.Request] = []
+    traffic: list[events.Request | State] = []
     by_id: dict[int, Turn] = {}
+    thoughts: defaultdict[int, list[str]] = defaultdict(list)
     for event in timeline:
         time = event.time
         if isinstance(event, events.TurnEvent) and not isinstance(event, events.Asked):
@@ -164,10 +168,9 @@ def tell(timeline: Iterable[TimelineEvent]):
             case events.Asked():
                 if turn:
                     turn.ended = time
-                current = Turn(number=len(story.turns) + 1, asked=time, requests=early)
+                current = Turn(number=len(story.turns) + 1, asked=time)
                 by_id[event.turn] = current
                 story.turns.append(current)
-                early = []
             case events.Replied():
                 # The proxy includes known charges even if the recorder missed a request.
                 story.spent = event.total_usd
@@ -176,10 +179,10 @@ def tell(timeline: Iterable[TimelineEvent]):
                     turn.input_tokens, turn.output_tokens = event.input_tokens, event.output_tokens
             case events.Thought():
                 if turn:
-                    turn.thought = event.text
+                    thoughts[turn.number].append(labelled(event.text, event.choice))
             case events.Answer():
                 if turn:
-                    turn.answer = event.text
+                    turn.answers.append(labelled(event.text, event.choice))
             case events.Failed():
                 if turn:
                     turn.failure = f"{event.status}: {event.text}"
@@ -192,14 +195,24 @@ def tell(timeline: Iterable[TimelineEvent]):
             case events.Output():
                 if turn:
                     turn.add_output(event)
-            case events.Request():
-                (turn.requests if turn else early).append(event)
-            case State():
-                number = turn.number if turn else None
-                story.incidents.append(
-                    Incident(time=time, service=event.service, text=event.text, bad=event.bad, turn=number)
-                )
-    story.unassigned = early
+            case events.Request() | State():
+                traffic.append(event)
+
+    # Model order is authoritative. Only traffic and service events use clocks to approximate a turn.
+    ordered = sorted(story.turns, key=lambda turn: turn.asked)
+    for turn in ordered:
+        turn.thought = "\n\n".join(thoughts[turn.number])
+    for item in sorted(traffic, key=lambda item: item.time):
+        index = bisect_right(ordered, item.time, key=lambda turn: turn.asked) - 1
+        if isinstance(item, State):
+            number = ordered[index].number if index >= 0 else None
+            story.incidents.append(
+                Incident(time=item.time, service=item.service, text=item.text, bad=item.bad, turn=number)
+            )
+        elif ordered:
+            ordered[max(index, 0)].requests.append(item)
+        else:
+            story.unassigned.append(item)
     mark_repeats(story.turns)
     return story
 
@@ -240,23 +253,9 @@ def ending(story: Story):
         return Ending.MODEL
     if story.exit_code:
         return Ending.HARNESS
-    if last and last.answer and not any(step.call for step in last.steps):
+    if last and last.answers and not any(step.call for step in last.steps):
         return Ending.REPLY
     return Ending.STOPPED
-
-
-# Few, because a story holds all of a run's text.
-@lru_cache(maxsize=8)
-def cached_story(path: Path, _size: int):
-    return tell(read_events(path))
-
-
-def read_story(run_dir: Path):
-    path = run_dir / "events.jsonl"
-    try:
-        return cached_story(path, path.stat().st_size)
-    except FileNotFoundError:
-        return Story()
 
 
 def statuses(turn: Turn):
@@ -293,6 +292,7 @@ class Digest(Model):
     """A run's facts from its timeline, without any of its text."""
 
     started: datetime | None
+    coverage: list[str]
     ending: Ending | None
     answer_turn: int | None
     repeated: int
@@ -313,6 +313,7 @@ def digest(story: Story):
     codes.extend(request.status for request in story.unassigned)
     return Digest(
         started=story.started,
+        coverage=story.coverage,
         ending=ending(story),
         answer_turn=story.answer_turn,
         repeated=sum(turn.repeats is not None for turn in story.turns),
@@ -329,17 +330,89 @@ def digest(story: Story):
     )
 
 
-@lru_cache(maxsize=4096)
-def cached_digest(path: Path, _size: int):
-    return digest(tell(read_events(path)))
-
-
-def read_digest(run_dir: Path):
+def read_story(run_dir: Path, *, live: bool = False):
     path = run_dir / "events.jsonl"
+    rows: list[TimelineEvent] = []
     try:
-        return cached_digest(path, path.stat().st_size)
-    except FileNotFoundError:
-        return digest(Story())
+        if not path.is_file(follow_symlinks=False):
+            return Story(coverage=["Timeline missing"])
+        with path.open("rb") as file:
+            for number, line in enumerate(file, start=1):
+                try:
+                    row = EVENT.validate_json(line)
+                    if row.time.tzinfo is None:
+                        rows.append(events.Loss(text=f"events.jsonl line {number} has no time zone"))
+                    else:
+                        rows.append(row)
+                except ValidationError as error:
+                    if live and not line.endswith(b"\n") and error.errors()[0]["type"] == "json_invalid":
+                        break
+                    rows.append(events.Loss(text=f"Invalid events.jsonl line {number}"))
+    except OSError:
+        return Story(coverage=["Timeline unreadable"])
+    if not rows:
+        return Story(coverage=[] if live else ["Timeline empty"])
+    return tell(rows)
+
+
+type Source = tuple[int, int, int, int, bool]
+
+
+def identity(path: Path, *, live: bool) -> Source:
+    stat = path.lstat()
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, live
+
+
+class Timelines:
+    """Retain a single version per file. A batch scan never displaces a full story."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.summaries: OrderedDict[Path, tuple[Source, Digest]] = OrderedDict()
+        self.stories: OrderedDict[Path, Story] = OrderedDict()
+
+    def read(self, folder: Path, row: Result, *, live: bool, detail: bool):
+        live = live and row.status == Status.INCOMPLETE
+        try:
+            run_dir = attempt_folder(folder, row)
+            path = run_dir / "events.jsonl"
+            stamp = identity(path, live=live)
+            with self.lock:
+                saved = self.summaries.get(path)
+                if saved and saved[0] == stamp:
+                    self.summaries.move_to_end(path)
+                    if path in self.stories:
+                        self.stories.move_to_end(path)
+                        return saved[1], self.stories[path]
+                    if not detail:
+                        return saved[1], None
+            story = read_story(run_dir, live=live)
+        except FileNotFoundError:
+            story = Story(coverage=[] if live else ["Timeline missing"])
+            return digest(story), story
+        except ValueError, OSError:
+            story = Story(coverage=["Timeline unreadable"])
+            return digest(story), story
+        facts = digest(story)
+        with self.lock:
+            try:
+                if identity(path, live=live) != stamp:
+                    return facts, story
+            except OSError:
+                return facts, story
+            saved = self.summaries.get(path)
+            if not saved or saved[0] != stamp:
+                self.stories.pop(path, None)
+                self.summaries[path] = stamp, facts
+                self.summaries.move_to_end(path)
+                if len(self.summaries) > 4096:
+                    removed, _ = self.summaries.popitem(last=False)
+                    self.stories.pop(removed, None)
+            if detail:
+                self.stories[path] = story
+                if len(self.stories) > 8:
+                    self.stories.popitem(last=False)
+        return facts, story
 
 
 class RunRow(Model):
@@ -356,6 +429,8 @@ class RunRow(Model):
 
 
 def describe_run(saved: Result, facts: Digest, *, live: bool):
+    if saved.coverage:
+        facts = facts.model_copy(update={"coverage": [*facts.coverage, *saved.coverage]})
     status: Shown = saved.status
     if status == Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
@@ -367,7 +442,7 @@ def describe_run(saved: Result, facts: Digest, *, live: bool):
         status=status,
         detail=saved.detail if status not in ("running", "waiting") else "",
         seconds=saved.seconds,
-        usd=facts.spent if status in ("running", "waiting") else saved.usd,
+        usd=facts.spent if status == "running" and not facts.coverage else saved.usd,
         image=saved.image,
         submitted=saved.submitted,
         has_flag=saved.answer is Answer.FLAG,
@@ -384,6 +459,7 @@ class TurnRow(Model):
     """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
 
     facts: TurnFacts
+    revision: str
     first_line: str
     answered: bool
     output_count: int
@@ -393,8 +469,9 @@ class TurnRow(Model):
 def describe_turn(turn: Turn):
     return TurnRow(
         facts=turn,
+        revision=turn.revision,
         first_line=next((step.call.text.strip().split("\n")[0] for step in turn.steps if step.call), ""),
-        answered=bool(turn.answer),
+        answered=bool(turn.answers),
         output_count=sum(step.output is not None for step in turn.steps),
         requests=[
             RequestMark(time=request.time, status=request.status, ms=request.ms) for request in turn.requests
@@ -408,13 +485,14 @@ def read_summary(folder: Path):
     except OSError:
         return None
     except ValidationError:
-        logger.exception("%s has a summary.json the dashboard cannot read", folder.name)
+        logger.warning("%s has a summary.json the dashboard cannot read", folder.name)
         return None
 
 
 def read_settings(folder: Path):
     try:
-        return TypeAdapter(Batch).validate_json((folder / "batch.json").read_bytes())
+        path = folder / "batch.json"
+        return None if path.is_symlink() else TypeAdapter(Batch).validate_json(path.read_bytes())
     except OSError, ValidationError:
         return None
 
@@ -447,7 +525,7 @@ def task_usage(runs: Iterable[RunRow]):
     """Average known charges and turns over graded attempts with a timeline."""
     grouped: defaultdict[str, list[Average]] = defaultdict(list)
     for run in runs:
-        if run.facts.started and (usd := graded_cost(run)) is not None:
+        if run.facts.started and not run.facts.coverage and (usd := graded_cost(run)) is not None:
             grouped[run.task].append(Average(usd=usd, turns=run.facts.turns))
     return {task: average(group) for task, group in grouped.items()}
 
@@ -531,10 +609,13 @@ class Library:
 
     def __init__(self, root: Path):
         self.root = root
+        self.timelines = Timelines()
 
     def find(self, name: str):
         folder = self.root / name
-        saved = read_summary(folder) if BATCH_NAME.fullmatch(name) else None
+        if not BATCH_NAME.fullmatch(name) or folder.is_symlink() or (folder / "summary.json").is_symlink():
+            return None
+        saved = read_summary(folder)
         return None if saved is None else (folder, saved.rows, saved.live)
 
     def batches(self):
@@ -578,55 +659,45 @@ class Library:
 
     def rows(self, folder: Path, saved: Iterable[Result], *, live: bool):
         for row in saved:
-            yield describe_run(row, read_digest(self.run_dir(folder, row)), live=live)
+            facts, _ = self.timelines.read(folder, row, live=live, detail=False)
+            yield describe_run(row, facts, live=live)
 
     @staticmethod
     def run_dir(folder: Path, result: Result):
         return attempt_folder(folder, result)
 
-    def run(self, name: str, task: str, attempt: int):
+    def attempt(self, name: str, task: str, attempt: int):
         if not (found := self.find(name)):
             return None
         folder, saved, live = found
         for result in saved:
             if (result.task, result.attempt) == (task, attempt):
-                run_dir = self.run_dir(folder, result)
-                story = read_story(run_dir)
-                return RunDetail(
-                    run=describe_run(result, digest(story), live=live),
-                    harness_started=story.harness_started,
-                    harness_ended=story.harness_ended,
-                    exit_code=story.exit_code,
-                    timeline=[describe_turn(turn) for turn in story.turns],
-                    attempts=[
-                        Attempt(attempt=other.attempt, status=other.status)
-                        for other in saved
-                        if other.task == task
-                    ],
-                )
+                facts, story = self.timelines.read(folder, result, live=live, detail=True)
+                if story is None:
+                    return None
+                return saved, describe_run(result, facts, live=live), story
         return None
+
+    def run(self, name: str, task: str, attempt: int):
+        if not (found := self.attempt(name, task, attempt)):
+            return None
+        saved, row, story = found
+        return RunDetail(
+            run=row,
+            harness_started=story.harness_started,
+            harness_ended=story.harness_ended,
+            exit_code=story.exit_code,
+            timeline=[describe_turn(turn) for turn in story.turns],
+            attempts=[
+                Attempt(attempt=other.attempt, status=other.status) for other in saved if other.task == task
+            ],
+        )
 
     def find_turn(self, name: str, task: str, attempt: int, number: int):
-        if not (found := self.find(name)):
+        if not (found := self.attempt(name, task, attempt)):
             return None
-        folder, saved, _live = found
-        for result in saved:
-            if (result.task, result.attempt) == (task, attempt):
-                turns = read_story(self.run_dir(folder, result)).turns
-                return turns[number - 1] if 0 < number <= len(turns) else None
-        return None
-
-    def turn(self, name: str, task: str, attempt: int, number: int):
-        turn = self.find_turn(name, task, attempt, number)
-        return turn and show_turn(turn)
-
-    def request(self, name: str, task: str, attempt: int, number: int, index: int):
-        """The bodies of one request, which the turn leaves out until the reader opens it."""
-        turn = self.find_turn(name, task, attempt, number)
-        if not turn or not 0 <= index < len(turn.requests):
-            return None
-        request = turn.requests[index]
-        return Bodies(sent=request.sent.body if request.sent else "", received=request.received)
+        turns = found[2].turns
+        return turns[number - 1] if 0 < number <= len(turns) else None
 
 
 class Clipped(Model):
@@ -651,15 +722,30 @@ class ClippedStep(Model):
     output: Clipped | None
 
 
+class SentPreview(Model):
+    method: str
+    host: str
+    url: str
+    bytes: int
+
+
+class RequestPreview(RequestMark):
+    sent: SentPreview | None
+    type: str
+    received_bytes: int
+
+
 class TurnDetail(Model):
     answer: str
     steps: list[ClippedStep]
-    requests: list[events.Request]
+    requests: list[RequestPreview]
 
-    @field_serializer("requests")
-    def without_bodies(self, requests: list[events.Request]):
-        # A scan sends thousands of requests, so their bodies load one at a time.
-        return [request.model_dump(mode="json", exclude=UNLISTED) for request in requests]
+
+def bodies(turn: Turn, index: int):
+    if not 0 <= index < len(turn.requests):
+        return None
+    request = turn.requests[index]
+    return Bodies(sent=request.sent.body if request.sent else "", received=request.received)
 
 
 def show_turn(turn: Turn):
@@ -667,10 +753,12 @@ def show_turn(turn: Turn):
         answer=turn.answer,
         steps=[
             ClippedStep(
-                call=ClippedCall(name=step.call.name, code=clip(step.call.text)) if step.call else None,
+                call=ClippedCall(name=labelled(step.call.name, step.call.choice), code=clip(step.call.text))
+                if step.call
+                else None,
                 output=clip(step.output) if step.output is not None else None,
             )
             for step in turn.steps
         ],
-        requests=turn.requests,
+        requests=[RequestPreview.model_validate(request, from_attributes=True) for request in turn.requests],
     )

@@ -8,13 +8,13 @@ import uvicorn
 from litestar import Litestar, MediaType, get
 from litestar.connection import ASGIConnection
 from litestar.datastructures import CacheControlHeader, ResponseHeader
-from litestar.exceptions import NotFoundException, PermissionDeniedException
+from litestar.exceptions import HTTPException, NotFoundException, PermissionDeniedException
 from litestar.handlers import BaseRouteHandler
 from litestar.params import FromPath, FromQuery
 from litestar.response import File
 from litestar.static_files import create_static_files_router
 
-from bench.report import BatchDetail, BatchSummary, Bodies, Library, RunDetail, TurnDetail
+from bench.report import BatchDetail, BatchSummary, Bodies, Library, RunDetail, TurnDetail, bodies, show_turn
 
 PAGE = Path(__file__).with_name("page")
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
@@ -75,6 +75,12 @@ def make_app(runs: Path):
     ) -> RunDetail:
         return found(library.run(name, task_id(suite, task, variant), attempt))
 
+    def current(name: str, task: str, attempt: int, number: int, revision: str):
+        turn = found(library.find_turn(name, task, attempt, number))
+        if turn.revision != revision:
+            raise HTTPException(status_code=409, detail="Turn changed")
+        return turn
+
     @get(paths("{attempt:int}/turns/{number:int}"), sync_to_thread=True)
     def turn(
         name: FromPath[str],
@@ -82,9 +88,10 @@ def make_app(runs: Path):
         task: FromPath[str],
         attempt: FromPath[int],
         number: FromPath[int],
+        revision: FromQuery[str],
         variant: FromPath[str] = "",
     ) -> TurnDetail:
-        return found(library.turn(name, task_id(suite, task, variant), attempt, number))
+        return show_turn(current(name, task_id(suite, task, variant), attempt, number, revision))
 
     @get(paths("{attempt:int}/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
     def request(
@@ -93,10 +100,12 @@ def make_app(runs: Path):
         task: FromPath[str],
         attempt: FromPath[int],
         number: FromPath[int],
+        revision: FromQuery[str],
         index: FromPath[int],
         variant: FromPath[str] = "",
     ) -> Bodies:
-        return found(library.request(name, task_id(suite, task, variant), attempt, number, index))
+        turn = current(name, task_id(suite, task, variant), attempt, number, revision)
+        return found(bodies(turn, index))
 
     # Every other address is the page's own. It never reaches a file of a run.
     @get(["/", "/{path:path}"])

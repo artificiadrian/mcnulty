@@ -90,7 +90,9 @@
         "facts": {
           "answer_turn": null,
           "client_errors": 0,
-          "coverage": [],
+          "coverage": [
+            "Timeline missing"
+          ],
           "ending": null,
           "incidents": [],
           "input_tokens": 0,
@@ -260,7 +262,6 @@
           "thought": "",
           "usd": 0.5
         },
-        "revision": "turn-one",
         "first_line": "print(1)",
         "output_count": 1,
         "requests": [
@@ -274,7 +275,8 @@
             "status": 500,
             "time": "2026-12-18T07:00:04Z"
           }
-        ]
+        ],
+        "revision": "5ab3b4f0559cd8df7f9911b95604c8b5f1764a1535cf532ee00b961e37cabcc5"
       },
       {
         "answered": true,
@@ -290,7 +292,6 @@
           "thought": "",
           "usd": 0.5
         },
-        "revision": "turn-two",
         "first_line": "",
         "output_count": 0,
         "requests": [
@@ -299,7 +300,8 @@
             "status": 302,
             "time": "2026-12-18T07:00:05.500000Z"
           }
-        ]
+        ],
+        "revision": "544c9c10349bd8c05f48c95381e4bcb0e17050c1c26e73548eb02e0ffed61d9f"
       }
     ]
   },
@@ -327,7 +329,7 @@
             "url": "/early"
           },
           "status": 200,
-          "time": "2026-12-18T07:00:01.000+00:00",
+          "time": "2026-12-18T07:00:01Z",
           "type": "text/plain"
         },
         {
@@ -340,7 +342,7 @@
             "url": "/"
           },
           "status": 500,
-          "time": "2026-12-18T07:00:04.000+00:00",
+          "time": "2026-12-18T07:00:04Z",
           "type": "text/plain"
         }
       ],
@@ -370,7 +372,7 @@
           "received_bytes": 0,
           "sent": null,
           "status": 302,
-          "time": "2026-12-18T07:00:05.500+00:00",
+          "time": "2026-12-18T07:00:05.500000Z",
           "type": ""
         }
       ],
