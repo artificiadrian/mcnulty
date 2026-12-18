@@ -13,12 +13,19 @@ from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.kernel import LENGTH_BYTES, OUTPUT_BYTES
 from mcnulty.model import TOOL
-from mcnulty.providers import DEFAULT_ID, PROVIDERS, Model, default_effort, groq, openai
+from mcnulty.providers import DEFAULT_ID, PROVIDERS, groq, openai, resolve
 from tests.responses import GROQ, MESSAGE, openai_client
 
 
-def test_default_effort_is_the_default_models_own():
-    assert Model().effort == default_effort(DEFAULT_ID)
+def test_model_id_keeps_slashes_in_the_provider_model_name():
+    model = resolve("groq/openai/gpt-oss-120b", "low")
+    assert model.name == "openai/gpt-oss-120b"
+    assert model.effort == "low"
+    assert model.provider is groq.PROVIDER
+    assert model.terms is groq.PROVIDER.models[model.name]
+    source = catalog.PROVIDERS[ProviderName.GROQ]
+    assert model.pricing is source.models[model.name]
+    assert model.key_variable == source.key_variable
 
 
 def test_defaults_and_overrides():
@@ -27,9 +34,9 @@ def test_defaults_and_overrides():
     assert defaults.prompt == Path("/task/prompt.md")
     assert defaults.out == Path("/out")
     assert defaults.limits == Limits()
-    assert defaults.model == Model()
-    assert parse_args(["--effort", "high"]).model == Model(effort="high")
-    assert parse_args(["--model", GROQ.id]).model == Model(id=GROQ.id, effort="high")
+    assert defaults.model == resolve(DEFAULT_ID)
+    assert parse_args(["--effort", "high"]).model == resolve(DEFAULT_ID, "high")
+    assert parse_args(["--model", GROQ.id]).model == resolve(GROQ.id, "high")
     assert parse_args(["--turns", "4"]).limits == Limits(turns=4)
     assert parse_args(["--minutes", "30", "--usd", "2.5"]).limits == Limits(minutes=30, usd=2.5)
     assert parse_args(["--prompt", "task", "--out", "out"]).out == Path("out")
@@ -146,4 +153,6 @@ def test_every_default_effort_is_accepted():
     for provider in PROVIDERS.values():
         for terms in provider.models.values():
             assert terms.default_effort in terms.efforts
-    assert Model().effort == Model().terms.default_effort
+    for model_id in catalog.model_ids():
+        model = resolve(model_id)
+        assert model.effort == model.terms.default_effort

@@ -8,15 +8,15 @@ import json
 import logging
 import re
 import subprocess
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock, Thread
 from typing import Annotated, Literal
 
-from catalog import Api, count_tokens
-from pydantic import Field, TypeAdapter
+from catalog import Api
+from pydantic import Field, JsonValue, ValidationError
 
 from bench.events import (
     Answer,
@@ -33,7 +33,7 @@ from bench.events import (
     Thought,
     TimelineEvent,
 )
-from bench.proxy import Json, JsonObject, LogEvent, Row
+from bench.proxy import ROW, RefusedRow, RequestRow
 from bench.suite import Model
 
 logger = logging.getLogger(__name__)
@@ -104,62 +104,64 @@ def follow(command: list[str], handle: Callable[[str], None], copy: Path | None 
 # The parts of provider bodies the timeline reads. Other fields are ignored.
 
 
+def as_text(value: JsonValue):
+    return value if isinstance(value, str) else json.dumps(value)
+
+
 class InputItem(Model):
     """A Responses input item. Messages may omit "type"."""
 
     type: str = "message"
     role: str | None = None
-    output: Json = None
+    output: JsonValue = None
 
 
 class ResponsesRequest(Model):
     input: str | list[InputItem] = ""
     """Optional in the API. A single string is one user message."""
 
+    def outputs(self):
+        # A harness may resend history or append user messages after a tool output.
+        found: list[str] = []
+        for item in reversed(self.input if isinstance(self.input, list) else []):
+            if item.role == "assistant" or item.type in {"function_call", "reasoning"}:
+                break
+            if item.type == "function_call_output":
+                found.append(as_text(item.output))
+        return reversed(found)
+
 
 class ChatMessage(Model):
     role: str
-    content: Json = None
+    content: JsonValue = None
 
 
 class ChatRequest(Model):
     messages: list[ChatMessage]
 
-
-def as_text(value: Json):
-    return value if isinstance(value, str) else json.dumps(value)
-
-
-def responses_outputs(request: JsonObject):
-    """Tool outputs since the model's last item. Harnesses may resend the whole conversation and may add
-    their own messages after the outputs."""
-    items = ResponsesRequest.model_validate(request).input
-    found: list[str] = []
-    for item in reversed(items if isinstance(items, list) else []):
-        if item.role == "assistant" or item.type in {"function_call", "reasoning"}:
-            break
-        if item.type == "function_call_output":
-            found.append(as_text(item.output))
-    return reversed(found)
+    def outputs(self):
+        found: list[str] = []
+        for message in reversed(self.messages):
+            if message.role == "assistant":
+                break
+            if message.role == "tool":
+                found.append(as_text(message.content))
+        return reversed(found)
 
 
-def chat_outputs(request: JsonObject):
-    found: list[str] = []
-    for message in reversed(ChatRequest.model_validate(request).messages):
-        if message.role == "assistant":
-            break
-        if message.role == "tool":
-            found.append(as_text(message.content))
-    return reversed(found)
+class PythonArguments(Model, extra="forbid", strict=True):
+    code: str
+    timeout: int | None = None
 
 
-def call_text(arguments: str):
-    """The code of a call that has some, else its arguments as sent."""
-    try:
-        code = json.loads(arguments)["code"]
-    except KeyError, TypeError, ValueError:
+def call_text(name: str, arguments: str):
+    """Keep unknown calls and malformed arguments exactly as sent."""
+    if name != "run_python":
         return arguments
-    return code if isinstance(code, str) else arguments
+    try:
+        return PythonArguments.model_validate_json(arguments).code
+    except ValidationError:
+        return arguments
 
 
 class SummaryText(Model):
@@ -193,10 +195,27 @@ class MessageItem(Model):
     content: list[Annotated[OutputText | OutputRefusal, Field(discriminator="type")]]
 
 
+type ReplyPart = Thought | Call | Answer
+
+
 class ResponsesReply(Model):
     """Unknown output items or message parts fail validation."""
 
     output: list[Annotated[ReasoningItem | FunctionCallItem | MessageItem, Field(discriminator="type")]]
+
+    def parts(self, time: datetime) -> Iterator[ReplyPart]:
+        for item in self.output:
+            match item:
+                case ReasoningItem():
+                    if text := "\n\n".join(part.text for part in item.summary):
+                        yield Thought(time=time, text=text)
+                case FunctionCallItem():
+                    yield Call(time=time, name=item.name, text=call_text(item.name, item.arguments))
+                case MessageItem():
+                    text = "\n".join(
+                        part.text if isinstance(part, OutputText) else part.refusal for part in item.content
+                    )
+                    yield Answer(time=time, text=text)
 
 
 class ChatFunction(Model):
@@ -222,74 +241,50 @@ class ChatChoice(Model):
 class ChatReply(Model):
     choices: list[ChatChoice]
 
-
-type ReplyPart = Thought | Call | Answer
-
-
-def responses_parts(response: JsonObject, time: datetime) -> Iterator[ReplyPart]:
-    for item in ResponsesReply.model_validate(response).output:
-        match item:
-            case ReasoningItem():
-                if text := "\n\n".join(part.text for part in item.summary):
-                    yield Thought(time=time, text=text)
-            case FunctionCallItem():
-                yield Call(time=time, name=item.name, text=call_text(item.arguments))
-            case MessageItem():
-                text = "\n".join(
-                    part.text if isinstance(part, OutputText) else part.refusal for part in item.content
-                )
-                yield Answer(time=time, text=text)
+    def parts(self, time: datetime) -> Iterator[ReplyPart]:
+        for choice in self.choices:
+            message = choice.message
+            if message.reasoning:
+                yield Thought(time=time, text=message.reasoning)
+            for call in message.tool_calls or []:
+                function = call.function
+                yield Call(time=time, name=function.name, text=call_text(function.name, function.arguments))
+            if message.content:
+                yield Answer(time=time, text=message.content)
 
 
-def chat_parts(response: JsonObject, time: datetime) -> Iterator[ReplyPart]:
-    for choice in ChatReply.model_validate(response).choices:
-        message = choice.message
-        if message.reasoning:
-            yield Thought(time=time, text=message.reasoning)
-        for call in message.tool_calls or []:
-            yield Call(time=time, name=call.function.name, text=call_text(call.function.arguments))
-        if message.content:
-            yield Answer(time=time, text=message.content)
-
-
-TOOL_OUTPUTS: dict[Api, Callable[[JsonObject], Iterable[str]]] = {
-    Api.RESPONSES: responses_outputs,
-    Api.CHAT: chat_outputs,
-}
-REPLY_PARTS: dict[Api, Callable[[JsonObject, datetime], Iterator[ReplyPart]]] = {
-    Api.RESPONSES: responses_parts,
-    Api.CHAT: chat_parts,
-}
-ROW: TypeAdapter[Row] = TypeAdapter(Row)
+REQUESTS = {Api.RESPONSES: ResponsesRequest, Api.CHAT: ChatRequest}
+REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
 
 
 def model_events(timeline: Timeline, flag: str):
-    """Handle the model proxy's log. A call's output comes with the next request, so it shows at once."""
+    """Parse each log line at the boundary. A call's output arrives in the next request."""
     flag_seen = False
 
     def handle(line: str):
         nonlocal flag_seen
         row = ROW.validate_json(line)
-        time = datetime.fromisoformat(row["time"])
-        if row["event"] == LogEvent.REFUSED:
-            timeline.add(Refused(time=time, status=row["status"], code=row["code"], text=row["refused"]))
-        elif row["event"] == LogEvent.REQUEST:
-            for text in TOOL_OUTPUTS[row["api"]](row["request"]):
+        time = row.time
+        if isinstance(row, RefusedRow):
+            timeline.add(Refused(time=time, status=row.status, code=row.code, text=row.refused))
+        elif isinstance(row, RequestRow):
+            request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
+            for text in request.outputs():
                 timeline.add(Output(time=time, text=text))
-            timeline.add(Asked(time=time, turn=row["id"]))
-        elif row["status"] != 200 or row["usage"] is None or isinstance(row["response"], str):
-            # A 200 without usage was withheld from the harness; newer proxies log it as 502.
-            text = json.dumps(row["response"])
-            timeline.add(Failed(time=time, turn=row["id"], status=row["status"], text=text))
+            timeline.add(Asked(time=time, turn=row.id))
+        elif row.usage is None or row.cost is None:
+            body = row.response
+            text = body if isinstance(body, str) else body.model_dump_json(exclude_unset=True)
+            timeline.add(Failed(time=time, turn=row.id, status=row.status, text=text))
         else:
-            tokens = count_tokens(row["api"], row["usage"])
             timeline.add(
                 Replied(
-                    time=time, turn=row["id"], usd=row["cost"] / 1e9, total_usd=row["spent"] / 1e9,
-                    input_tokens=tokens.inputs, output_tokens=tokens.outputs,
+                    time=time, turn=row.id, usd=row.cost / 1e9, total_usd=row.spent / 1e9,
+                    input_tokens=row.usage.inputs, output_tokens=row.usage.outputs,
                 )
             )  # fmt: skip
-            for part in REPLY_PARTS[row["api"]](row["response"], time):
+            reply = REPLIES[row.api].model_validate(row.response, from_attributes=True)
+            for part in reply.parts(time):
                 timeline.add(part)
         if flag and not flag_seen and flag in line:
             flag_seen = True

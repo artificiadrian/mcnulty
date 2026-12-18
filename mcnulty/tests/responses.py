@@ -9,10 +9,10 @@ from openai import OpenAI
 from pydantic import BaseModel
 
 from mcnulty.model import Respond
-from mcnulty.providers import Model, groq, openai
+from mcnulty.providers import groq, openai, resolve
 
-MODEL = Model()
-GROQ = Model(id="groq/openai/gpt-oss-120b")
+MODEL = resolve()
+GROQ = resolve("groq/openai/gpt-oss-120b")
 
 USAGE = {
     "input_tokens": 100,

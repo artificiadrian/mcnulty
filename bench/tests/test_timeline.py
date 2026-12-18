@@ -1,12 +1,14 @@
 import json
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 import pytest
-from catalog import Api, ProviderName
+from catalog import Api, ProviderName, Tokens
+from pydantic import JsonValue
 
-from bench.proxy import JsonObject, LogEvent, RefusedRow, RequestRow, ResponseRow, Row
+from bench.proxy import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseBody, ResponseRow, Row
 from bench.timeline import (
     BODY_CHARACTERS,
     Timeline,
@@ -17,6 +19,8 @@ from bench.timeline import (
     target_events,
     traffic_events,
 )
+
+type JsonObject = dict[str, JsonValue]
 
 FLAG = "FLAG{fixture}"
 TIME = "2026-12-18T14:05:06.700+00:00"
@@ -33,37 +37,31 @@ def read(timeline: Timeline) -> list[dict[str, object]]:
 
 def feed(handle: Callable[[str], None], *rows: Row | JsonObject):
     for row in rows:
-        handle(json.dumps(row))
-
-
-RESPONSES = {"path": "/openai/v1/responses", "provider": ProviderName.OPENAI, "model": "gpt-6-luna"}
-CHAT = {
-    "path": "/groq/openai/v1/chat/completions",
-    "provider": ProviderName.GROQ,
-    "model": "openai/gpt-oss-120b",
-}
+        handle(json.dumps(row) if isinstance(row, dict) else row.model_dump_json(exclude_unset=True))
 
 
 def asked(turn: int, request: JsonObject, api: Api = Api.RESPONSES):
-    where = RESPONSES if api is Api.RESPONSES else CHAT
+    if api is Api.RESPONSES:
+        path, provider, model = "/openai/v1/responses", ProviderName.OPENAI, "gpt-6-luna"
+    else:
+        path, provider, model = "/groq/openai/v1/chat/completions", ProviderName.GROQ, "openai/gpt-oss-120b"
     return RequestRow(
-        event=LogEvent.REQUEST, id=turn, time=TIME, path=where["path"], provider=where["provider"], api=api,
-        model=where["model"], request=request,
+        event=LogEvent.REQUEST, id=turn, time=datetime.fromisoformat(TIME), path=path, provider=provider,
+        api=api, model=model, request=RequestBody.model_validate({"model": model, **request}),
     )  # fmt: skip
 
 
-def replied(
-    turn: int, response: JsonObject, usage: JsonObject, api: Api = Api.RESPONSES, spent: int = 2_000_000
-):
-    where = RESPONSES if api is Api.RESPONSES else CHAT
+def replied(turn: int, response: JsonObject, api: Api = Api.RESPONSES):
+    request = asked(turn, {}, api)
     return ResponseRow(
-        event=LogEvent.RESPONSE, id=turn, time=TIME, path=where["path"], provider=where["provider"], api=api,
-        model=where["model"], status=200, usage=usage, cost=1_000_000, spent=spent, response=response,
+        event=LogEvent.RESPONSE, id=turn, time=request.time, path=request.path, provider=request.provider,
+        api=api, model=request.model, status=200, usage=Tokens(inputs=100, outputs=10, cached=0, written=0),
+        cost=1_000_000, spent=2_000_000, response=ResponseBody.model_validate(response),
     )  # fmt: skip
 
 
 def responses_reply(turn: int, *output: JsonObject):
-    return replied(turn, {"output": list(output)}, {"input_tokens": 100, "output_tokens": 10})
+    return replied(turn, {"output": list(output)})
 
 
 def test_model_log(timeline: Timeline):
@@ -76,8 +74,8 @@ def test_model_log(timeline: Timeline):
     answer: JsonObject = {"type": "message", "content": [{"type": "output_text", "text": FLAG}]}
     used: JsonObject = {"role": "user", "content": "Used 1 of 200 turns."}
     refused = RefusedRow(
-        event=LogEvent.REFUSED, time=TIME, path="/openai/v1/responses", model="gpt-6-luna", status=429,
-        code="insufficient_quota", refused="spent", spent=2_000_000,
+        event=LogEvent.REFUSED, time=datetime.fromisoformat(TIME), path="/openai/v1/responses",
+        model="gpt-6-luna", status=429, code="insufficient_quota", refused="spent", spent=2_000_000,
     )  # fmt: skip
     feed(
         model_events(timeline, FLAG),
@@ -111,14 +109,13 @@ def test_chat_model_log(timeline: Timeline):
     system: JsonObject = {"role": "system", "content": "Work."}
     task: JsonObject = {"role": "user", "content": "the task"}
     result: JsonObject = {"role": "tool", "tool_call_id": "call_1", "content": "1"}
-    usage: JsonObject = {"prompt_tokens": 100, "completion_tokens": 10}
     answer: JsonObject = {"role": "assistant", "content": "1"}
     feed(
         model_events(timeline, FLAG),
         asked(1, {"messages": [system, task]}, Api.CHAT),
-        replied(1, {"choices": [{"message": said}]}, usage, Api.CHAT),
+        replied(1, {"choices": [{"message": said}]}, Api.CHAT),
         asked(2, {"messages": [system, task, said, result]}, Api.CHAT),
-        replied(2, {"choices": [{"message": answer}]}, usage, Api.CHAT),
+        replied(2, {"choices": [{"message": answer}]}, Api.CHAT),
     )
     events = read(timeline)
     assert [(event["kind"], event.get("text")) for event in events] == [
@@ -126,6 +123,19 @@ def test_chat_model_log(timeline: Timeline):
         ("output", "1"), ("asked", None), ("replied", None), ("answer", "1"),
     ]  # fmt: skip
     assert (events[1]["input_tokens"], events[1]["output_tokens"]) == (100, 10)
+
+
+@pytest.mark.parametrize("name", ["other_tool", "run_python"])
+def test_calls_keep_unknown_arguments(timeline: Timeline, name: str):
+    arguments = '{"code":"one","detail":"two"}'
+    call: JsonObject = {"type": "function_call", "name": name, "arguments": arguments}
+    feed(model_events(timeline, ""), responses_reply(1, call))
+    assert read(timeline)[-1]["text"] == arguments
+
+
+def test_wrong_api_shape_fails_at_the_log_boundary(timeline: Timeline):
+    with pytest.raises(ValueError, match="choices"):
+        feed(model_events(timeline, ""), replied(1, {"output": []}, Api.CHAT))
 
 
 def packet(**layers: str):

@@ -7,9 +7,8 @@ from statistics import mean, stdev
 
 from pydantic import TypeAdapter
 
-from bench.proxy import LogEvent
+from bench.proxy import ROW, ResponseRow
 from bench.suite import Model, Status, Task
-from bench.timeline import ROW
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
@@ -29,7 +28,7 @@ class Result(Model):
     seconds: float
     exit_code: int | None
     usd: float | None = None
-    """Model spending through the proxy at standard prices. None when the proxy never started."""
+    """Model spending through the proxy at standard prices. None when the total is unknown."""
     image: str | None = None
     """The harness image's ID, which names the exact build. None when the run never got that far."""
     timed_out: bool = False
@@ -63,8 +62,15 @@ def incomplete(task: Task, attempt: int):
 
 def spending(log: str):
     """The total cost in US dollars of the replies in a model proxy log."""
-    rows = (ROW.validate_json(line) for line in log.splitlines())
-    return sum(row["cost"] for row in rows if row["event"] == LogEvent.RESPONSE) / 1e9
+    total = 0
+    for line in log.splitlines():
+        row = ROW.validate_json(line)
+        if isinstance(row, ResponseRow):
+            if row.cost is None:
+                message = f"unknown cost for model request {row.id}"
+                raise ValueError(message)
+            total += row.cost
+    return total / 1e9
 
 
 def write_json(path: Path, data: object):

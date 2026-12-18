@@ -6,10 +6,10 @@ from pathlib import Path
 from types import FrameType
 
 from catalog import model_ids
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from mcnulty.agent import Limits, StopReason, run
-from mcnulty.providers import Model, default_effort
+from mcnulty.providers import DEFAULT_ID, Model, resolve
 from mcnulty.worker import session
 
 
@@ -23,7 +23,6 @@ class Arguments(BaseModel, frozen=True, extra="forbid"):
 
 
 DEFAULTS = Limits()
-DEFAULT_MODEL = Model()
 
 
 def parse_args(argv: list[str]):
@@ -38,28 +37,27 @@ def parse_args(argv: list[str]):
     _ = parser.add_argument("--out", type=Path, default=Path("/out"), help="folder for the trace and answer")
     _ = parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL.id,
-        help=f"one of {', '.join(model_ids())} (default {DEFAULT_MODEL.id})",
+        default=DEFAULT_ID,
+        help=f"one of {', '.join(model_ids())} (default {DEFAULT_ID})",
     )
-    _ = parser.add_argument(
-        "--effort", default="", help="reasoning effort (default the model's own: high for both models)"
-    )
+    _ = parser.add_argument("--effort", help="reasoning effort (default the model's own)")
     _ = parser.add_argument("--turns", type=int, help=f"model turns (default {DEFAULTS.turns})")
     _ = parser.add_argument("--minutes", type=int, help="stop between turns after this time (default none)")
     _ = parser.add_argument("--usd", type=float, help="stop between turns at this spending (default none)")
     fields: dict[str, object] = vars(parser.parse_args(argv))
     model_id = str(fields.pop("model"))
+    effort = str(fields.pop("effort")) if "effort" in fields else None
     try:
         return Arguments.model_validate(
             {
                 "task": fields.pop("task", None),
                 "prompt": fields.pop("prompt"),
                 "out": fields.pop("out"),
-                "model": {"id": model_id, "effort": fields.pop("effort") or default_effort(model_id)},
+                "model": resolve(model_id, effort),
                 "limits": fields,
             }
         )
-    except ValidationError as error:
+    except ValueError as error:
         parser.error(str(error))
 
 

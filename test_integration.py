@@ -17,6 +17,7 @@ from typing import ClassVar
 import pytest
 
 from bench import cli
+from bench.proxy import ROW, RequestRow, ResponseBody, ResponseRow
 
 KEY = "upstream-key"
 USAGE = {
@@ -127,12 +128,13 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert events[-1]["reason"] == "completed"
     assert (out / "answer.txt").read_text(encoding="utf-8") == "42"
     assert (out / "workspace/partial").read_text(encoding="utf-8") == "42"
-    requests = [json.loads(row) for row in (run / "model.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert [row["status"] for row in requests if row["event"] != "request"] == [200, 401, 200, 200]
+    requests = [ROW.validate_json(line) for line in (run / "model.jsonl").read_bytes().splitlines()]
+    assert [row.status for row in requests if not isinstance(row, RequestRow)] == [200, 401, 200, 200]
     # The proxy's log is the record of the run, outside the harness.
-    assert [row["response"]["output"] for row in requests if row.get("status") == 200] == [
-        [turn] for turn in TURNS
-    ]
+    replies = [row for row in requests if isinstance(row, ResponseRow) and row.status == 200]
+    for row, turn in zip(replies, TURNS, strict=True):
+        assert isinstance(row.response, ResponseBody)
+        assert row.response.model_dump(exclude_unset=True)["output"] == [turn]
     timeline = [json.loads(row) for row in (run / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     kinds = [event["kind"] for event in timeline]
     assert kinds[:3] == ["preparing", "services_ready", "harness_started"]

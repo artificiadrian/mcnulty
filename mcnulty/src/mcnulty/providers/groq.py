@@ -6,8 +6,9 @@ from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from functools import partial
 from typing import Literal, TypeIs, get_args
+from urllib.parse import urlsplit
 
-from catalog import Api, count_tokens
+from catalog import PROVIDERS, Api, ProviderName, count_tokens
 from groq import BadRequestError, Groq, RateLimitError
 from groq.types.chat import (
     ChatCompletion,
@@ -205,16 +206,17 @@ def respond(client: Groq, request: Request):
         raise
 
 
-API_PATH = "/openai/v1"
+GROQ = PROVIDERS[ProviderName.GROQ]
+API_PATH = urlsplit(GROQ.base_url).path
 
 
 @contextmanager
 def connect() -> Generator[Respond]:
     # GROQ_BASE_URL is the API base URL, as for OpenAI. The SDK adds API_PATH itself, so it gets the URL
     # without it.
-    base_url = os.environ.get("GROQ_BASE_URL", f"https://api.groq.com{API_PATH}").rstrip("/")
+    base_url = os.environ.get(GROQ.url_variable, GROQ.base_url).rstrip("/")
     if not base_url.endswith(API_PATH):
-        message = f"GROQ_BASE_URL must end with {API_PATH}"
+        message = f"{GROQ.url_variable} must end with {API_PATH}"
         raise ValueError(message)
     with Groq(base_url=base_url.removesuffix(API_PATH)) as client:
         yield partial(respond, client)

@@ -1,16 +1,23 @@
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, redirect_stdout
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import TextIOWrapper
 from pathlib import Path
 from threading import Thread
 
 import pytest
 from catalog import ProviderName
+from pydantic import ValidationError
 
 from bench.proxy import (
+    ROW,
     Budget,
+    RefusedRow,
+    RequestRow,
+    ResponseRow,
     Upstream,
     handler,
     harness_variables,
@@ -35,6 +42,8 @@ class FakeUpstream(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         seen.append((self.path, self.headers.get("Authorization"), request["model"]))
+        if request.get("disconnect"):
+            return
         if request.get("no_usage"):
             body: dict[str, object] = {}
         else:
@@ -42,7 +51,7 @@ class FakeUpstream(BaseHTTPRequestHandler):
         data = json.dumps(body).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(len(data) + int(bool(request.get("short_read")))))
         self.end_headers()
         _ = self.wfile.write(data)
 
@@ -79,6 +88,7 @@ def post(
     path: str = "/openai/v1/responses",
     auth: str = "run-token",
     model: str = "gpt-6-luna",
+    retry: bool = False,
     **body: object,
 ):
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
@@ -89,10 +99,35 @@ def post(
         response = connection.getresponse()
         reply = json.loads(response.read())
         if response.status >= 400:
-            assert response.getheader("x-should-retry") == "false"
+            assert response.getheader("x-should-retry") == (None if retry else "false")
         return response.status, reply
     finally:
         connection.close()
+
+
+def test_log_boundary_rejects_bad_rows_and_keeps_provider_fields(capsys: pytest.CaptureFixture[str]):
+    metadata = {"test": 23, "lines": "one\u2028two\u2029three\u0085four"}
+    with proxy(cents=1) as port:
+        assert post(port, metadata=metadata) == (200, RESPONSE)
+    log = capsys.readouterr().out
+    assert spending(log) == RESPONSE_COST / 1e9
+    first, second = log.splitlines()
+    request, response = ROW.validate_json(first), ROW.validate_json(second)
+    assert isinstance(request, RequestRow)
+    assert isinstance(response, ResponseRow)
+    assert request.request.model_dump(exclude_unset=True) == {"model": "gpt-6-luna", "metadata": metadata}
+    assert response.usage is not None
+    assert (response.usage.inputs, response.usage.cached, response.usage.written) == (100, 20, 10)
+    assert not isinstance(response.response, str)
+    assert response.response.model_dump(exclude_unset=True) == RESPONSE
+    with pytest.raises(ValidationError, match="frozen"):
+        response.cost = 0  # pyright: ignore[reportAttributeAccessIssue]
+    for payload in ({}, {"model": "other"}, {"model": request.model, "stream": True}):
+        with pytest.raises(ValidationError, match="request"):
+            ROW.validate_json(json.dumps(json.loads(first) | {"request": payload}))
+    for fields in ({"event": "unknown"}, {"cost": "5"}, {"cost": -1}, {"time": "oops"}, {"usage": None}):
+        with pytest.raises(ValidationError):
+            ROW.validate_json(json.dumps(json.loads(second) | fields))
 
 
 def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
@@ -100,14 +135,17 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
         assert post(port) == (200, RESPONSE)
     assert seen == [("/v1/responses", "Bearer openai-key", "gpt-6-luna")]
     log = capsys.readouterr().out
-    rows = [json.loads(line) for line in log.splitlines()]
-    assert [(row["event"], row["id"]) for row in rows] == [("request", 1), ("response", 1)]
-    assert rows[1]["cost"] == RESPONSE_COST
+    request, response = [ROW.validate_json(line) for line in log.splitlines()]
+    assert isinstance(request, RequestRow)
+    assert isinstance(response, ResponseRow)
+    assert request.id == response.id == 1
+    assert response.cost == RESPONSE_COST
     assert spending(log) == RESPONSE_COST / 1e9
     # The log holds both bodies, so it records the run outside the harness.
-    assert (rows[0]["provider"], rows[0]["api"], rows[0]["model"]) == ("openai", "responses", "gpt-6-luna")
-    assert rows[0]["request"] == {"model": "gpt-6-luna"}
-    assert rows[1]["response"] == RESPONSE
+    assert (request.provider, request.api, request.model) == ("openai", "responses", "gpt-6-luna")
+    assert request.request.model_dump(exclude_unset=True) == {"model": "gpt-6-luna"}
+    assert not isinstance(response.response, str)
+    assert response.response.model_dump(exclude_unset=True) == RESPONSE
 
 
 @pytest.mark.parametrize(
@@ -160,7 +198,9 @@ def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
     assert replies[-1][1]["error"]["code"] == "insufficient_quota"
     log = capsys.readouterr().out
     assert spending(log) == 744 * RESPONSE_COST / 1e9
-    assert '"status": 429' in log.splitlines()[-1]
+    last = ROW.validate_json(log.splitlines()[-1])
+    assert isinstance(last, RefusedRow)
+    assert last.status == 429
 
 
 def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
@@ -185,11 +225,74 @@ def test_a_reply_without_usage_is_withheld(capsys: pytest.CaptureFixture[str]):
         status, body = post(port, no_usage=True)
     assert status == 502
     assert body["error"]["message"] == "the responses reply has no usage the proxy can count"
-    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [row["event"] for row in rows] == ["request", "response"]
+    request, response = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
+    assert isinstance(request, RequestRow)
+    assert isinstance(response, ResponseRow)
     # The log holds what the harness got, not the withheld reply.
-    assert (rows[1]["status"], rows[1]["usage"], rows[1]["cost"]) == (502, None, 0)
-    assert rows[1]["response"] == body
+    assert (response.status, response.usage, response.cost) == (502, None, None)
+    assert not isinstance(response.response, str)
+    assert response.response.model_dump(exclude_unset=True) == body
+
+
+def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
+    with proxy(cents=1) as port:
+        assert post(port, no_usage=True)[0] == 502
+        assert post(port)[0] == 502
+    assert len(seen) == 1
+    with pytest.raises(ValueError, match="unknown cost"):
+        spending(capsys.readouterr().out)
+
+
+def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureFixture[str]):
+    with proxy(cents=1) as port:
+        assert post(port, disconnect=True, retry=True)[0] == 502
+        assert post(port)[0] == 200
+    log = capsys.readouterr().out
+    first, failure, *_ = [ROW.validate_json(line) for line in log.splitlines()]
+    assert isinstance(first, RequestRow)
+    assert isinstance(failure, ResponseRow)
+    assert failure.id == first.id
+    assert failure.status == 502
+    assert spending(log) == RESPONSE_COST / 1e9
+
+
+def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixture[str]):
+    with proxy(cents=1) as port:
+        status, body = post(port, short_read=True)
+    assert status == 502
+    assert "IncompleteRead" in body["error"]["message"]
+    request, response = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
+    assert isinstance(request, RequestRow)
+    assert isinstance(response, ResponseRow)
+    assert response.id == request.id
+    assert not isinstance(response.response, str)
+    assert response.response.model_dump(exclude_unset=True) == body
+    assert response.cost is None
+
+
+def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
+    """Use the unbuffered stream of the proxy image, including a mix of refusals and replies."""
+    path = tmp_path / "burst.jsonl"
+    with (
+        path.open("wb", buffering=0) as raw,
+        TextIOWrapper(raw, encoding="utf-8", write_through=True) as stream,
+        redirect_stdout(stream),
+        proxy(cents=1) as port,
+        ThreadPoolExecutor(max_workers=8) as clients,
+    ):
+        requests = [
+            clients.submit(post, port, auth="guess" if i % 4 == 0 else "run-token") for i in range(80)
+        ]
+        statuses = [request.result()[0] for request in requests]
+    assert statuses == [401, 200, 200, 200] * 20
+    log = path.read_text(encoding="utf-8")
+    rows = [ROW.validate_json(line) for line in log.splitlines()]
+    assert len(rows) == 140
+    assert [row.id for row in rows if isinstance(row, RequestRow)] == list(range(1, 61))
+    replies = [row for row in rows if isinstance(row, ResponseRow)]
+    assert sorted(row.id for row in replies) == list(range(1, 61))
+    assert [row.spent for row in replies] == [i * RESPONSE_COST for i in range(1, 61)]
+    assert spending(log) == 60 * RESPONSE_COST / 1e9
 
 
 def test_upstreams_take_api_base_urls():
