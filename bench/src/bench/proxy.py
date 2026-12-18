@@ -72,7 +72,7 @@ class Terms:
 @dataclass(frozen=True, slots=True)
 class Provider:
     base_url: str
-    """API base URL, the one `/chat/completions` hangs off."""
+    """API base URL, the one each path in `paths` hangs off."""
     key_variable: str
     url_variable: str
     """Holds an API base URL. In Bench's environment it overrides `base_url`; in the harness it points at
@@ -93,7 +93,7 @@ PROVIDERS = {
         base_url="https://api.openai.com/v1",
         key_variable="OPENAI_API_KEY",
         url_variable="OPENAI_BASE_URL",
-        paths={"/responses": Api.RESPONSES, "/responses/input_tokens": None, "/chat/completions": Api.CHAT},
+        paths={"/responses": Api.RESPONSES, "/responses/input_tokens": None},
         models={"gpt-6-luna": Terms((100, 10, 125, 500), long_context=272_000)},
     ),
     ProviderName.GROQ: Provider(

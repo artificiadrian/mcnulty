@@ -120,6 +120,7 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     [
         ({"auth": "guess"}, 401),
         ({"path": "/openai/v1/embeddings"}, 404),
+        ({"path": "/openai/v1/chat/completions"}, 404),
         ({"path": "/v1/responses"}, 404),
         ({"path": "/openai/responses"}, 404),
         ({"path": "/groq/chat/completions"}, 404),

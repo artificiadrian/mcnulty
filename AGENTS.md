@@ -2,6 +2,14 @@
 
 `mcnulty/` is a security agent shipped as a Docker image. `bench/` runs agent images on public CTF suites and scores them. Before changing either, read its `README.md` and `docs/spec.md`. Before changing `bench/dashboard/`, also read `bench/dashboard/AGENTS.md`.
 
+## When complexity is worth it
+
+Declare facts in code and never infer them from data, because guessing a format from which fields are present breaks silently when a provider changes its payloads.
+
+- Worth it: an enum or table entry for each fact (which API a route speaks, which efforts a model accepts, what it costs); checks that make a wrong state fail at type-check, startup or in a test; provider types that extend the neutral ones so no data is lost.
+- Not worth it: detecting the API, provider or format from the data; rules that live only in docs or comments; unused endpoints, options or fallbacks; silent fallbacks where unknown input should fail loudly.
+- If breaking a rule would not fail a check, it is not enforced. Add the check, or simplify until the rule is not needed.
+
 ## Do not read traces or task descriptions
 
 **Only an agent running on Claude Opus 4.8 may read run output or task text. Every other model must not, including a newer Opus and any subagent.** The user decides which model sees this material. If you are not sure which model you are, do not read it.
