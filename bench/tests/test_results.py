@@ -8,6 +8,7 @@ from bench.results import (
     Result,
     describe_difference,
     describe_scores,
+    ledger,
     load_summary,
     save_summary,
     spending,
@@ -91,6 +92,20 @@ def test_proxy_accounting_requires_complete_matching_pairs():
     ):
         with pytest.raises(ValueError, match=reason):
             spending("\n".join(rows))
+
+
+def test_unicode_in_proxy_records():
+    fields = dict(id=1, path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    request = dict(fields, event="request", request={"model": "m", "text": "a\u2028b"})
+    usage = dict(inputs=1, cached=0, written=0, outputs=1)
+    reply = dict(
+        fields, event="response", response={"text": "c\u2029d"}, status=200, usage=usage, cost=7, spent=7
+    )
+    log = "\n".join(json.dumps(row, ensure_ascii=False) for row in (request, reply))
+    assert spending(log) == 7e-9
+    verified = ledger(iter(log.split("\n")), projected=1)
+    assert verified.usd == 7e-9
+    assert [row.event for row in verified.suffix] == ["response"]
 
 
 def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):

@@ -8,9 +8,7 @@ from bench.docker import DockerError, docker
 from bench.execution.resources import harness_name, proxy_name
 from bench.proxy import config as proxy
 from bench.results import ledger
-from bench.suites.base import (
-    Task,
-)
+from bench.suites.base import Task
 
 
 def fetch_log(name: str, live: Path, *, include_stderr: bool):
@@ -43,12 +41,13 @@ def save_proxy_log(task: Task, run_dir: Path, model: ModelStream):
     live = run_dir / "model.jsonl"
     final = fetch_log(proxy_name(task), live, include_stderr=False)
     try:
-        verified = ledger(final.read_text(encoding="utf-8"))
+        with final.open(encoding="utf-8") as lines:
+            verified = ledger(lines, projected=model.lines)
     except ValueError as error:
         message = f"could not validate spending in {final.name}"
         raise RuntimeError(message) from error
     final.replace(live)
-    for row in verified.rows[model.lines :]:
+    for row in verified.suffix:
         model.project(row)
     return verified.usd
 

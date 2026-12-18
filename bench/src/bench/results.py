@@ -2,6 +2,7 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 from statistics import mean, stdev
 
@@ -59,22 +60,25 @@ def incomplete(task: Task, attempt: int, answer: Answer):
 
 
 def spending(log: str):
-    return ledger(log).usd
+    return ledger(StringIO(log)).usd
 
 
 @dataclass(frozen=True, slots=True)
 class Ledger:
-    rows: list[Row]
+    suffix: list[Row]
     usd: float
 
 
-def ledger(log: str):
-    """Return dollars only for a complete log. Requests are numbered in order, replies may race."""
+def ledger(lines: Iterable[str], *, projected: int | None = None):
+    """Validate all charges and keep only rows needed for replay after validation."""
     total = 0
     expected = 1
     pending: dict[int, RequestRow] = {}
-    rows = [ROW.validate_json(line) for line in log.splitlines()]
-    for row in rows:
+    suffix: list[Row] = []
+    for number, line in enumerate(lines, start=1):
+        row = ROW.validate_json(line)
+        if projected is not None and number > projected:
+            suffix.append(row)
         if isinstance(row, RequestRow):
             if row.id != expected:
                 message = f"expected model request {expected}, got {row.id}"
@@ -102,7 +106,7 @@ def ledger(log: str):
     if pending:
         message = f"missing response for model request {next(iter(pending))}"
         raise ValueError(message)
-    return Ledger(rows, total / 1e9)
+    return Ledger(suffix, total / 1e9)
 
 
 def write_json(path: Path, data: object):

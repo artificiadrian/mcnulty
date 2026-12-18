@@ -75,7 +75,8 @@ The events and runner reviews cover distinct guarantees for the ledger, display 
 - [x] E07 Distinguish an unfinished live fragment from a malformed complete or closed record at any position. A damaged timeline cannot hide a valid sibling or invent zero usage. Document that a proxy cannot observe outputs never sent to it.
   - test_live_fragment_only_while_writing and test_damage_preserves_siblings passed for closed, live and malformed rows (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpp4n0yb06.log). bench/README.md describes what the proxy can see.
 
-- [ ] E08 Read final proxy records one physical line at a time. A Unicode separator in a string must preserve the charge. Validate every pair but retain only the missing suffix for replay.
+- [x] E08 Read final proxy records one physical line at a time. A Unicode separator in a string must preserve the charge. Validate every pair but retain only the missing suffix for replay.
+  - bench/tests/test_results.py test_unicode_in_proxy_records failed with a truncated string (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmp1952p3x6.log). Both separators, the charge, and a one-row replay suffix passed with the four test_final_suffix cases (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpp3r9u1__.log). Final capture now streams the file and releases settled rows already observed.
 
 ## Batches, suites and scoring
 
@@ -149,7 +150,8 @@ The Python module plan and dashboard layout give the proposed hierarchy. A move 
 
 ## Final checks
 
-- [ ] V01 Run the offline Python suites, type checks, lint, formatting and synthetic cross-project contract checks through logbook. Read the saved logs and reconcile failures. Record which image or integration checks actually ran.
+- [x] V01 Run the offline Python suites, type checks, lint, formatting and synthetic cross-project contract checks through logbook. Read the saved logs and reconcile failures. Record which image or integration checks actually ran.
+  - Logs in ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/ in order of lint, formatting, basedpyright and pytest. Bench passed 278 (tmpbuz_5r6c.log, tmpgeqnnrub.log, tmp9sjwnum4.log, tmptcwwp54i.log), McNulty 149 (tmp213hxlss.log, tmpgho45t_o.log, tmp_0c0ck94.log, tmphsax7vom.log) and catalog 14 (tmpc0_fe0b8.log, tmp68xxon6z.log, tmpjbz4zd_m.log, tmpj24_t3cz.log). M09 covers the three synthetic contract cases. The recorder image built (tmp2bphwldd.log), tests/proxy/image.py passed in Docker with an isolated fake provider (tmpdy9mxpmq.log), and all 12 tests/proxy/bursts.py trials passed on main (tmpvf0jx9nf.log). The full agent runtime and test_integration.py require excluded container output or real runs and were omitted.
 - [x] V02 Run dashboard check, lint, test and build. Review synthetic screenshots at 1024px and wider for both pages, missing or stale data, baseline removal and delayed detail. Record the reviewed states.
   - Dashboard check, lint, 79 tests and build passed. Reviewed Firefox synthetic comparison, removal, delayed details, stale and missing pages, moved traffic and damaged runs at 1024 and 1440. Logs in ~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/ include tmpj76zphvp.log, tmp_td9zp8i.log, tmpadjucd6l.log, tmppp2ydgq7.log.
 - [ ] V03 Reconcile every report and new goal with the checked diff. Confirm evidence is still current, update public documentation, verify clean main and keep unrelated files untouched. Do not claim completion with unresolved checks.
