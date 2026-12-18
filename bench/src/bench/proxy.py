@@ -1,9 +1,9 @@
 """Model proxy: forwards a harness's model calls to the provider with the real key and enforces the run's
 budget.
 
-Routes by path prefix: `/<provider>/<path>` goes to that provider's base URL plus `<path>`. The harness
-points each provider SDK's base URL at `http://<proxy>/<provider>`, so requests keep the SDK's own paths and
-model names.
+Routes by path prefix. The harness gets `<PROVIDER>_BASE_URL=http://<proxy>/<provider><base path>`, such as
+`http://model-proxy:8000/groq/openai/v1`, and the proxy forwards `<path>` under it to the provider's API base
+URL. Model names pass through unchanged.
 
 Stdlib only; runs alone in a container. The harness holds a per-run token, never the key. Each request is
 logged to stdout as JSON when it arrives and when it is answered, with both bodies.
@@ -72,12 +72,13 @@ class Terms:
 @dataclass(frozen=True, slots=True)
 class Provider:
     base_url: str
-    """The SDK's default base URL."""
+    """API base URL, the one `/chat/completions` hangs off."""
     key_variable: str
     url_variable: str
-    """The SDK's base URL variable. Set in the harness, pointing at the proxy."""
+    """Holds an API base URL. In Bench's environment it overrides `base_url`; in the harness it points at
+    the proxy."""
     paths: Mapping[str, Api | None]
-    """Allowed paths under `base_url`. None means forwarded without charge."""
+    """Allowed paths under the API base URL. None means forwarded without charge."""
     models: Mapping[str, Terms]
     """Keyed by the provider's model name."""
 
@@ -96,38 +97,35 @@ PROVIDERS = {
         models={"gpt-6-luna": Terms((100, 10, 125, 500), long_context=272_000)},
     ),
     ProviderName.GROQ: Provider(
-        base_url="https://api.groq.com",
+        base_url="https://api.groq.com/openai/v1",
         key_variable="GROQ_API_KEY",
         url_variable="GROQ_BASE_URL",
-        paths={"/openai/v1/chat/completions": Api.CHAT},
+        paths={"/chat/completions": Api.CHAT},
         # No cache writes, so the write price equals the input price.
         models={"openai/gpt-oss-120b": Terms((150, 75, 150, 600))},
     ),
 }
 
 
-def provider_url_variable(name: ProviderName):
-    """Overrides the provider's `base_url` in the proxy, for tests. Separate from the SDK's variable, which
-    users often set for other clients."""
-    return f"{name.upper()}_PROVIDER_URL"
+def proxy_path(name: ProviderName):
+    """Path of the provider's API base URL on the proxy: the provider's name plus its real base path."""
+    return f"/{name}{urlsplit(PROVIDERS[name].base_url).path}"
 
 
 @dataclass(frozen=True, slots=True)
 class Route:
     provider: ProviderName
     path: str
-    """Path under the provider's base URL."""
+    """Path under the provider's API base URL."""
     api: Api | None
 
 
 def route(path: str):
-    name, _, rest = path.removeprefix("/").partition("/")
-    if name not in ProviderName.__members__.values():
-        return None
-    provider = ProviderName(name)
-    rest = f"/{rest}"
-    paths = PROVIDERS[provider].paths
-    return Route(provider, rest, paths[rest]) if rest in paths else None
+    for name, provider in PROVIDERS.items():
+        rest = path.removeprefix(proxy_path(name))
+        if rest != path and rest in provider.paths:
+            return Route(name, rest, provider.paths[rest])
+    return None
 
 
 def cost(terms: Terms, tokens: Tokens):
@@ -144,7 +142,7 @@ def harness_variables(base_url: str, token: str):
     """Environment that points each provider's SDK at the proxy at `base_url`."""
     variables: dict[str, str] = {}
     for name, provider in PROVIDERS.items():
-        variables[provider.url_variable] = f"{base_url}/{name}"
+        variables[provider.url_variable] = base_url + proxy_path(name)
         variables[provider.key_variable] = token
     return variables
 
@@ -304,7 +302,7 @@ def log(**row: object):
 def main():
     budget = Budget(int(os.environ["CENTS"]) * 10_000_000)
     upstreams = {
-        name: Upstream(os.environ.get(provider_url_variable(name)) or provider.base_url, key)
+        name: Upstream(os.environ.get(provider.url_variable) or provider.base_url, key)
         for name, provider in PROVIDERS.items()
         if (key := os.environ.get(provider.key_variable))
     }

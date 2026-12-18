@@ -1,6 +1,7 @@
 """Groq Chat Completions through the official SDK. The API is stateless, so each request resends the whole
 conversation. Groq's Responses API is not used: it is stateless too and rejects reasoning summaries."""
 
+import os
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from functools import partial
@@ -192,10 +193,18 @@ def respond(client: Groq, request: Request):
         raise
 
 
+API_PATH = "/openai/v1"
+
+
 @contextmanager
 def connect() -> Generator[Respond]:
-    # Reads GROQ_API_KEY and GROQ_BASE_URL.
-    with Groq() as client:
+    # GROQ_BASE_URL is the API base URL, as for OpenAI. The SDK adds API_PATH itself, so it gets the URL
+    # without it.
+    base_url = os.environ.get("GROQ_BASE_URL", f"https://api.groq.com{API_PATH}").rstrip("/")
+    if not base_url.endswith(API_PATH):
+        message = f"GROQ_BASE_URL must end with {API_PATH}"
+        raise ValueError(message)
+    with Groq(base_url=base_url.removesuffix(API_PATH)) as client:
         yield partial(respond, client)
 
 

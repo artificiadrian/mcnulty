@@ -107,7 +107,7 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli, "RUNS", tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     with fake_openai() as port:
-        monkeypatch.setenv("OPENAI_PROVIDER_URL", f"http://host.docker.internal:{port}/v1")
+        monkeypatch.setenv("OPENAI_BASE_URL", f"http://host.docker.internal:{port}/v1")
         argv = ["bench", "run", "arithmetic/product", "--image", "mcnulty:local", "--timeout", "120"]
         monkeypatch.setattr(sys, "argv", argv)
         status = cli.main()

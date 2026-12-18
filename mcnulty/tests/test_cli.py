@@ -2,12 +2,13 @@ import io
 from pathlib import Path
 
 import pytest
+from groq import Groq
 
 from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.model import Terms
-from mcnulty.providers import PROVIDERS, Model, openai
+from mcnulty.providers import PROVIDERS, Model, groq, openai
 from tests.responses import GROQ, MESSAGE, openai_client
 
 
@@ -89,3 +90,24 @@ def test_prices():
         ),
         "groq/openai/gpt-oss-120b": Terms(65_536, (0.15, 0.075, 0.15, 0.60), ("low", "medium", "high")),
     }
+
+
+def test_groq_base_url_is_the_api_base_url(monkeypatch: pytest.MonkeyPatch):
+    base_urls: list[str] = []
+
+    def client(base_url: str):
+        base_urls.append(base_url)
+        return Groq(api_key="fixture", base_url=base_url)
+
+    monkeypatch.setattr(groq, "Groq", client)
+    monkeypatch.setenv("GROQ_API_KEY", "fixture")
+    monkeypatch.delenv("GROQ_BASE_URL", raising=False)
+    with connect(GROQ):
+        pass
+    monkeypatch.setenv("GROQ_BASE_URL", "http://model-proxy:8000/groq/openai/v1")
+    with connect(GROQ):
+        pass
+    assert base_urls == ["https://api.groq.com", "http://model-proxy:8000/groq"]
+    monkeypatch.setenv("GROQ_BASE_URL", "https://api.groq.com")
+    with pytest.raises(ValueError, match="must end with /openai/v1"), connect(GROQ):
+        pass

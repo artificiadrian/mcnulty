@@ -274,8 +274,8 @@ def start_proxy(name: str, network: str, cents: int, token: str):
         # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
         *(
             arg
-            for name, provider in proxy.PROVIDERS.items()
-            for variable in (provider.key_variable, proxy.provider_url_variable(name))
+            for provider in proxy.PROVIDERS.values()
+            for variable in (provider.key_variable, provider.url_variable)
             for arg in ("-e", variable)
         ),
         "-e", f"PROXY_TOKEN={token}",

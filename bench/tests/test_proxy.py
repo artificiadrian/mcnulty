@@ -65,7 +65,7 @@ def proxy(cents: int, providers: tuple[ProviderName, ...] = tuple(ProviderName))
     with serve(FakeUpstream) as upstream:
         budget = Budget(cents * 10_000_000)
         # Keep each provider's base path, as the real base URLs have.
-        base = {ProviderName.OPENAI: "/v1", ProviderName.GROQ: ""}
+        base = {ProviderName.OPENAI: "/v1", ProviderName.GROQ: "/openai/v1"}
         upstreams = {
             name: Upstream(f"http://127.0.0.1:{upstream}{base[name]}", f"{name}-key") for name in providers
         }
@@ -75,7 +75,7 @@ def proxy(cents: int, providers: tuple[ProviderName, ...] = tuple(ProviderName))
 
 def post(
     port: int,
-    path: str = "/openai/responses",
+    path: str = "/openai/v1/responses",
     auth: str = "run-token",
     model: str = "gpt-6-luna",
     **body: object,
@@ -96,7 +96,7 @@ def post(
 
 def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        assert post(port, "/openai/responses/input_tokens") == (200, {"input_tokens": 100})
+        assert post(port, "/openai/v1/responses/input_tokens") == (200, {"input_tokens": 100})
         assert post(port) == (200, {"usage": USAGE})
     assert seen == [
         ("/v1/responses/input_tokens", "Bearer openai-key", "gpt-6-luna"),
@@ -119,8 +119,10 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     ("request_args", "status"),
     [
         ({"auth": "guess"}, 401),
-        ({"path": "/openai/embeddings"}, 404),
+        ({"path": "/openai/v1/embeddings"}, 404),
         ({"path": "/v1/responses"}, 404),
+        ({"path": "/openai/responses"}, 404),
+        ({"path": "/groq/chat/completions"}, 404),
         ({"path": "/groq/openai/v1/responses"}, 404),
         ({"model": "gpt-6"}, 403),
         ({"model": "openai/gpt-oss-120b"}, 403),
@@ -209,8 +211,8 @@ def test_prices():
 
 def test_harness_variables_point_every_sdk_at_the_proxy():
     assert harness_variables("http://model-proxy:8000", "run-token") == {
-        "OPENAI_BASE_URL": "http://model-proxy:8000/openai",
+        "OPENAI_BASE_URL": "http://model-proxy:8000/openai/v1",
         "OPENAI_API_KEY": "run-token",
-        "GROQ_BASE_URL": "http://model-proxy:8000/groq",
+        "GROQ_BASE_URL": "http://model-proxy:8000/groq/openai/v1",
         "GROQ_API_KEY": "run-token",
     }

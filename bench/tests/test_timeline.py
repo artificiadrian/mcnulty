@@ -36,13 +36,13 @@ def feed(handle: Callable[[str], None], *rows: dict[str, object]):
 
 def asked(turn: int, sent: object) -> dict[str, object]:
     request = {"input": sent}
-    return {"event": "request", "id": turn, "time": TIME, "path": "/openai/responses", "api": "responses",
+    return {"event": "request", "id": turn, "time": TIME, "path": "/openai/v1/responses", "api": "responses",
             "request": request}  # fmt: skip
 
 
 def replied(turn: int, *output: dict[str, object]):
     usage = {"input_tokens": 100, "output_tokens": 10}
-    return {"event": "response", "id": turn, "time": TIME, "path": "/openai/responses", "api": "responses",
+    return {"event": "response", "id": turn, "time": TIME, "path": "/openai/v1/responses", "api": "responses",
             "status": 200, "usage": usage, "cost": 1_000_000, "spent": 2_000_000, "response": {
                 "output": output}}  # fmt: skip
 
@@ -63,7 +63,7 @@ def test_model_log(timeline: Timeline):
         # A harness may send the whole conversation, and only the last call's output is new.
         asked(2, [earlier, call, result]),
         replied(2, raw_thought, answer),
-        {"event": "refused", "time": TIME, "path": "/openai/responses", "status": 429, "refused": "spent"},
+        {"event": "refused", "time": TIME, "path": "/openai/v1/responses", "status": 429, "refused": "spent"},
     )
     events = read(timeline)
     assert [(event["source"], event["kind"]) for event in events] == [
