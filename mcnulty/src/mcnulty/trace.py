@@ -42,7 +42,7 @@ def start(stream: TextIO, model: Model, instructions: str, task: str, limits: di
 
 
 def request(stream: TextIO, turn: int, sent: Request):
-    """The request's new input. The rest of the conversation is in earlier events."""
+    """Records only inputs added since the last reply."""
     _, inputs = latest(sent.conversation)
     record(
         stream,
@@ -54,14 +54,13 @@ def request(stream: TextIO, turn: int, sent: Request):
 
 
 def response(stream: TextIO, turn: int, reply: Reply, tokens: int, usd: float):
+    # Includes provider-specific fields of Reply and Usage subclasses.
+    fields: dict[str, object] = reply.model_dump(mode="json", exclude={"result"}, serialize_as_any=True)
     record(
         stream,
         turn,
         Event.RESPONSE,
-        id=reply.id,
-        model=reply.model,
-        output=[item.model_dump() for item in reply.output],
-        usage=reply.usage.model_dump() if reply.usage else None,
+        **fields,
         tokens=tokens,
         usd=usd,
     )

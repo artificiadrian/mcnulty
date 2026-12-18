@@ -15,7 +15,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from typing import Any
 
-from bench.proxy import CHARGED_PATHS, CHAT_PATH, RESPONSES_PATH, count_tokens
+from bench.proxy import Api, count_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +84,9 @@ def follow(command: list[str], handle: Callable[[str], None], copy: Path | None 
             thread.join()
 
 
-def outputs_given(items: list[dict[str, Any]], output: Callable[[dict[str, Any]], object | None]):
-    """The outputs at the end of a request's items, which are the results of the calls the model made last.
-    Some APIs and harnesses send the whole conversation each time."""
+def trailing_outputs(items: list[dict[str, Any]], output: Callable[[dict[str, Any]], object | None]):
+    """Tool outputs at the end of a request. Stops at the first other item, because harnesses may resend
+    the whole conversation."""
     found: list[str] = []
     for item in reversed(items):
         if (text := output(item)) is None:
@@ -97,7 +97,7 @@ def outputs_given(items: list[dict[str, Any]], output: Callable[[dict[str, Any]]
 
 def responses_outputs(request: dict[str, Any]):
     items = request.get("input")
-    return outputs_given(
+    return trailing_outputs(
         items if isinstance(items, list) else [],
         lambda item: item.get("output", "") if item.get("type") == "function_call_output" else None,
     )
@@ -105,7 +105,7 @@ def responses_outputs(request: dict[str, Any]):
 
 def chat_outputs(request: dict[str, Any]):
     messages = request.get("messages")
-    return outputs_given(
+    return trailing_outputs(
         messages if isinstance(messages, list) else [],
         lambda message: message.get("content", "") if message.get("role") == "tool" else None,
     )
@@ -123,7 +123,7 @@ def call_text(arguments: str):
 def responses_parts(response: dict[str, Any]) -> Iterator[tuple[Source, str, dict[str, object]]]:
     for item in response.get("output", []):
         if item["type"] == "reasoning":
-            # OpenAI sends a summary of its reasoning. Other providers may send the reasoning itself.
+            # Summary from OpenAI, full text from other providers.
             parts = item.get("summary") or item.get("content") or []
             if text := "\n\n".join(part["text"] for part in parts):
                 yield Source.MODEL, "thought", {"text": text}
@@ -151,9 +151,8 @@ def chat_parts(response: dict[str, Any]) -> Iterator[tuple[Source, str, dict[str
             yield Source.MODEL, "answer", {"text": text}
 
 
-# How to read each charged path's requests and replies.
-TOOL_OUTPUTS = {RESPONSES_PATH: responses_outputs, CHAT_PATH: chat_outputs}
-REPLY_PARTS = {RESPONSES_PATH: responses_parts, CHAT_PATH: chat_parts}
+TOOL_OUTPUTS = {Api.RESPONSES: responses_outputs, Api.CHAT: chat_outputs}
+REPLY_PARTS = {Api.RESPONSES: responses_parts, Api.CHAT: chat_parts}
 
 
 def model_events(timeline: Timeline, flag: str):
@@ -167,24 +166,25 @@ def model_events(timeline: Timeline, flag: str):
         if row["event"] == "refused":
             timeline.add(Source.MODEL, "refused", time, status=row["status"], text=row["refused"])
             return
-        if row["path"] not in CHARGED_PATHS:
+        if row.get("api") is None:
             return
+        api = Api(row["api"])
         turn = row["id"]
         if row["event"] == "request":
-            for text in TOOL_OUTPUTS[row["path"]](row["request"]):
+            for text in TOOL_OUTPUTS[api](row["request"]):
                 timeline.add(Source.CODE, "output", time, text=text)
             timeline.add(Source.MODEL, "asked", time, turn=turn)
         elif row["status"] != 200:
             text = json.dumps(row["response"])
             timeline.add(Source.MODEL, "failed", time, turn=turn, status=row["status"], text=text)
         else:
-            tokens = count_tokens(row["path"], row["usage"]) if row["usage"] else None
+            tokens = count_tokens(api, row["usage"]) if row["usage"] else None
             inputs, outputs = (tokens.inputs, tokens.outputs) if tokens else (None, None)
             timeline.add(
                 Source.MODEL, "replied", time, turn=turn, usd=row["cost"] / 1e9, total_usd=row["spent"] / 1e9,
                 input_tokens=inputs, output_tokens=outputs,
             )  # fmt: skip
-            for source, kind, data in REPLY_PARTS[row["path"]](row["response"]):
+            for source, kind, data in REPLY_PARTS[api](row["response"]):
                 timeline.add(source, kind, time, **data)
         if flag and not flag_seen and flag in line:
             flag_seen = True

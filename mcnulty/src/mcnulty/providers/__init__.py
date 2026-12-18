@@ -1,9 +1,8 @@
-"""The providers McNulty can call, and the model ids that name them: `<provider>/<model>`."""
+"""Provider registry and model ids of the form `<provider>/<model>`."""
 
 from enum import StrEnum
 
-from openai.types.shared import ReasoningEffort
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, model_validator
 
 from mcnulty.model import Provider
 from mcnulty.providers import groq, openai
@@ -26,28 +25,26 @@ def model_ids():
 
 class Model(BaseModel, frozen=True, strict=True):
     id: str = "openai/gpt-6-luna"
-    """The provider, a slash and the provider's name for the model, which may hold slashes itself."""
-    effort: ReasoningEffort = "medium"
+    """Split at the first slash. The model part may contain slashes."""
+    effort: str = "medium"
 
-    @field_validator("id")
-    @classmethod
-    def check_id(cls, value: str):
-        if value not in model_ids():
-            message = f"unknown model {value!r}, expected one of {', '.join(model_ids())}"
+    @model_validator(mode="after")
+    def check(self):
+        if self.id not in model_ids():
+            message = f"unknown model {self.id!r}, expected one of {', '.join(model_ids())}"
             raise ValueError(message)
-        return value
-
-    @property
-    def provider_name(self):
-        return ProviderName(self.id.partition("/")[0])
+        if self.effort not in self.terms.efforts:
+            message = f"{self.id} accepts effort {', '.join(self.terms.efforts)}"
+            raise ValueError(message)
+        return self
 
     @property
     def provider(self):
-        return PROVIDERS[self.provider_name]
+        return PROVIDERS[ProviderName(self.id.partition("/")[0])]
 
     @property
     def name(self):
-        """The provider's name for the model."""
+        """Provider's model name."""
         return self.id.partition("/")[2]
 
     @property

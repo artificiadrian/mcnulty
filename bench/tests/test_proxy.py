@@ -9,14 +9,15 @@ import pytest
 
 from bench.proxy import (
     PROVIDERS,
+    Api,
     Budget,
     ProviderName,
     Terms,
     Upstream,
-    chat_tokens,
     cost,
+    count_tokens,
     handler,
-    responses_tokens,
+    harness_variables,
 )
 from bench.results import spending
 
@@ -63,16 +64,20 @@ def proxy(cents: int, providers: tuple[ProviderName, ...] = tuple(ProviderName))
     seen.clear()
     with serve(FakeUpstream) as upstream:
         budget = Budget(cents * 10_000_000)
-        upstreams = {name: Upstream(f"http://127.0.0.1:{upstream}/v1", f"{name}-key") for name in providers}
+        # Keep each provider's base path, as the real base URLs have.
+        base = {ProviderName.OPENAI: "/v1", ProviderName.GROQ: ""}
+        upstreams = {
+            name: Upstream(f"http://127.0.0.1:{upstream}{base[name]}", f"{name}-key") for name in providers
+        }
         with serve(handler(upstreams, "run-token", budget)) as port:
             yield port
 
 
 def post(
     port: int,
-    path: str = "/v1/responses",
+    path: str = "/openai/responses",
     auth: str = "run-token",
-    model: str = "openai/gpt-6-luna",
+    model: str = "gpt-6-luna",
     **body: object,
 ):
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
@@ -91,7 +96,7 @@ def post(
 
 def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        assert post(port, "/v1/responses/input_tokens") == (200, {"input_tokens": 100})
+        assert post(port, "/openai/responses/input_tokens") == (200, {"input_tokens": 100})
         assert post(port) == (200, {"usage": USAGE})
     assert seen == [
         ("/v1/responses/input_tokens", "Bearer openai-key", "gpt-6-luna"),
@@ -104,8 +109,8 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     ]  # fmt: skip
     assert [row["cost"] for row in rows if row["event"] == "response"] == [0, RESPONSE_COST]
     assert spending(log) == RESPONSE_COST / 1e9
-    # The log holds both bodies as the provider saw them, so it records the run outside the harness.
-    assert rows[2]["model"] == "openai/gpt-6-luna"
+    # The log holds both bodies, so it records the run outside the harness.
+    assert (rows[2]["provider"], rows[2]["api"], rows[2]["model"]) == ("openai", "responses", "gpt-6-luna")
     assert rows[2]["request"] == {"model": "gpt-6-luna"}
     assert rows[3]["response"] == {"usage": USAGE}
 
@@ -114,10 +119,11 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     ("request_args", "status"),
     [
         ({"auth": "guess"}, 401),
-        ({"path": "/v1/embeddings"}, 404),
-        ({"model": "openai/gpt-6"}, 403),
-        ({"model": "gpt-6-luna"}, 403),
-        ({"model": "groq/gpt-6-luna"}, 403),
+        ({"path": "/openai/embeddings"}, 404),
+        ({"path": "/v1/responses"}, 404),
+        ({"path": "/groq/openai/v1/responses"}, 404),
+        ({"model": "gpt-6"}, 403),
+        ({"model": "openai/gpt-oss-120b"}, 403),
         ({"stream": True}, 400),
     ],
 )
@@ -160,16 +166,16 @@ def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
 
 def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        reply = post(port, "/v1/chat/completions", model="groq/openai/gpt-oss-120b")
+        reply = post(port, "/groq/openai/v1/chat/completions", model="openai/gpt-oss-120b")
     assert reply == (200, {"usage": CHAT_USAGE})
-    assert seen == [("/v1/chat/completions", "Bearer groq-key", "openai/gpt-oss-120b")]
+    assert seen == [("/openai/v1/chat/completions", "Bearer groq-key", "openai/gpt-oss-120b")]
     log = capsys.readouterr().out
     assert spending(log) == CHAT_COST / 1e9
 
 
 def test_a_provider_without_a_key_is_refused():
     with proxy(cents=1, providers=(ProviderName.OPENAI,)) as port:
-        status, body = post(port, "/v1/chat/completions", model="groq/openai/gpt-oss-120b")
+        status, body = post(port, "/groq/openai/v1/chat/completions", model="openai/gpt-oss-120b")
     assert status == 403
     assert body["error"]["message"] == "GROQ_API_KEY is not set for the proxy"
     assert seen == []
@@ -178,18 +184,18 @@ def test_a_provider_without_a_key_is_refused():
 def test_long_context_rates():
     usage = USAGE | {"input_tokens": 272_001}
     luna = PROVIDERS[ProviderName.OPENAI].models["gpt-6-luna"]
-    assert cost(luna, responses_tokens(usage)) == (271_971 * 100 + 1450) * 2 + 10 * 750
+    assert cost(luna, count_tokens(Api.RESPONSES, usage)) == (271_971 * 100 + 1450) * 2 + 10 * 750
 
 
 def test_chat_usage_without_cache_counts():
     """Groq leaves out cache counts, or sends them empty, and has no long-context rates."""
     usage = {"prompt_tokens": 300_000, "prompt_tokens_details": None, "completion_tokens": 10}
     gpt_oss = PROVIDERS[ProviderName.GROQ].models["openai/gpt-oss-120b"]
-    assert cost(gpt_oss, chat_tokens(usage)) == 300_000 * 150 + 10 * 600
+    assert cost(gpt_oss, count_tokens(Api.CHAT, usage)) == 300_000 * 150 + 10 * 600
 
 
 def test_prices():
-    """McNulty keeps its own copy of these prices for its cost limit, and the two must agree."""
+    """McNulty has its own copy of these prices. Keep both equal."""
     prices = {
         f"{name}/{model}": terms
         for name, provider in PROVIDERS.items()
@@ -198,4 +204,13 @@ def test_prices():
     assert prices == {
         "openai/gpt-6-luna": Terms((100, 10, 125, 500), long_context=272_000),
         "groq/openai/gpt-oss-120b": Terms((150, 75, 150, 600)),
+    }
+
+
+def test_harness_variables_point_every_sdk_at_the_proxy():
+    assert harness_variables("http://model-proxy:8000", "run-token") == {
+        "OPENAI_BASE_URL": "http://model-proxy:8000/openai",
+        "OPENAI_API_KEY": "run-token",
+        "GROQ_BASE_URL": "http://model-proxy:8000/groq",
+        "GROQ_API_KEY": "run-token",
     }

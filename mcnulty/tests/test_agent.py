@@ -1,6 +1,10 @@
 import json
+from collections.abc import Generator
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
+import httpx
 import httpx2
 import pytest
 from openai import BadRequestError, OpenAI, RateLimitError
@@ -9,18 +13,16 @@ from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, instructions, next_action, run
 from mcnulty.model import (
     Call,
-    Endpoint,
     Failure,
     FunctionCall,
     FunctionCallOutput,
     Message,
-    Provider,
     Reply,
     Request,
-    Terms,
+    Respond,
     Usage,
 )
-from mcnulty.providers import PROVIDERS, ProviderName
+from mcnulty.providers import groq, openai
 from mcnulty.worker import Execution, Script, SessionError, session
 from tests.responses import (
     CALL,
@@ -38,15 +40,16 @@ from tests.responses import (
     chat,
     chat_client_for,
     client_for,
+    groq_client,
 )
 
 
 def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     with (
-        client_for({"output": [CALL]}, {"output": [MESSAGE]}) as client,
+        client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond,
         session(tmp_path / "workspace") as execute,
     ):
-        assert run(client, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
+        assert run(respond, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
     assert (tmp_path / "answer.txt").read_text(encoding="utf-8") == "42"
     first, second = capsys.readouterr().err.splitlines()
     assert first.startswith("turn 1: exit 0 in ")
@@ -80,8 +83,8 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     sent: list[ChatRequest] = []
     cached = CHAT_USAGE | {"prompt_tokens_details": {"cached_tokens": 20}}
     turns = (chat(CHAT_CALL, "tool_calls", usage=cached), chat(CHAT_MESSAGE, usage=cached))
-    with chat_client_for(*turns, sent=sent) as client, session(tmp_path / "workspace") as execute:
-        assert run(client, GROQ, "calculate", tmp_path, Limits(), execute) == "completed"
+    with chat_client_for(*turns, sent=sent) as respond, session(tmp_path / "workspace") as execute:
+        assert run(respond, GROQ, "calculate", tmp_path, Limits(), execute) == "completed"
     assert (tmp_path / "answer.txt").read_text(encoding="utf-8") == "42"
     first, second = sent
     system = {"role": "system", "content": instructions(Limits())}
@@ -103,6 +106,13 @@ def test_groq_resends_the_conversation(tmp_path: Path):
             "arguments": CHAT_TOOL_CALL_ARGUMENTS,
         },
     ]
+    # Groq's own fields are kept.
+    assert events[2]["x_groq_id"] == "req_test"
+    assert events[2]["usage"] == {
+        "input_tokens": 100, "cached_tokens": 20, "cache_write_tokens": 0, "output_tokens": 10,
+        "reasoning_tokens": None, "queue_time": 0.01, "prompt_time": None, "completion_time": None,
+        "total_time": None,
+    }  # fmt: skip
     # Two turns of 80 fresh, 20 cached and 10 output tokens at Groq's rates.
     assert events[-1]["usd"] == pytest.approx(2 * (80 * 0.15 + 20 * 0.075 + 10 * 0.60) / 1e6)
 
@@ -112,9 +122,6 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     [
         pytest.param(chat(CHAT_MESSAGE, "length"), StopReason.INCOMPLETE, id="length"),
         pytest.param(chat(CHAT_MESSAGE, "content_filter"), StopReason.REFUSAL, id="filtered"),
-        pytest.param(
-            chat(CHAT_MESSAGE | {"content": None, "refusal": "no"}), StopReason.REFUSAL, id="refusal"
-        ),
         pytest.param(chat(CHAT_MESSAGE | {"content": " "}), StopReason.ERROR, id="empty-answer"),
         pytest.param(chat(CHAT_MESSAGE, usage=None), StopReason.ERROR, id="missing-usage"),
         pytest.param(chat(CHAT_MESSAGE, choices=[]), StopReason.ERROR, id="no-choice"),
@@ -126,34 +133,42 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     ],
 )
 def test_groq_failed_turn(tmp_path: Path, turn: dict[str, object], reason: StopReason):
-    with chat_client_for(turn) as client:
-        assert run(client, GROQ, "calculate", tmp_path, Limits(), unexpected_call) is reason
+    with chat_client_for(turn) as respond:
+        assert run(respond, GROQ, "calculate", tmp_path, Limits(), unexpected_call) is reason
     assert not (tmp_path / "answer.txt").exists()
 
 
 def test_groq_invalid_arguments(tmp_path: Path):
     broken = CHAT_TOOL_CALL | {"function": {"name": "run_python", "arguments": "{}"}}
-    with chat_client_for(chat(CHAT_CALL | {"tool_calls": [broken]}, "tool_calls")) as client:
-        assert run(client, GROQ, "test", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
+    with chat_client_for(chat(CHAT_CALL | {"tool_calls": [broken]}, "tool_calls")) as respond:
+        assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
 
 
 def test_groq_full_context_is_an_outcome(tmp_path: Path):
     """Groq names no error code for a full context, only the field and a message."""
     message = "Please reduce the length of the messages or completion."
     error = {"error": {"message": message, "type": "invalid_request_error", "param": "messages"}}
-    transport = httpx2.MockTransport(lambda _request: httpx2.Response(400, json=error))
-    client = OpenAI(api_key="fixture", http_client=httpx2.Client(transport=transport))
-    with Endpoint(client, GROQ.name) as endpoint:
-        assert run(endpoint, GROQ, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
+    transport = httpx.MockTransport(lambda _request: httpx.Response(400, json=error))
+    with groq_client(transport) as client:
+        respond = partial(groq.respond, client)
+        assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
+
+
+def test_groq_spent_proxy_budget_is_a_cost_limit(tmp_path: Path):
+    error = {"error": {"message": "spent", "type": "insufficient_quota", "code": "insufficient_quota"}}
+    transport = httpx.MockTransport(lambda _request: httpx.Response(429, json=error))
+    with groq_client(transport) as client:
+        respond = partial(groq.respond, client)
+        assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
 
 
 def test_openai_keeps_the_conversation(tmp_path: Path):
     sent: list[OpenAIRequest] = []
     with (
-        client_for({"output": [CALL]}, {"output": [MESSAGE]}, sent=sent) as client,
+        client_for({"output": [CALL]}, {"output": [MESSAGE]}, sent=sent) as respond,
         session(tmp_path / "workspace") as execute,
     ):
-        assert run(client, MODEL, "calculate", tmp_path, Limits(), execute) == "completed"
+        assert run(respond, MODEL, "calculate", tmp_path, Limits(), execute) == "completed"
     first, second = sent
     assert first.input == ({"type": "message", "role": "user", "content": "calculate"},)
     assert first.service_tier == "default"
@@ -161,32 +176,26 @@ def test_openai_keeps_the_conversation(tmp_path: Path):
     assert second.input == ({"type": "function_call_output", "call_id": "call_test", "output": "42\n"},)
 
 
-def test_the_loop_knows_providers_only_by_their_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Each request carries the whole conversation, whatever the provider sends of it."""
+def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     seen: list[Request] = []
     usage = Usage(input_tokens=100, cached_tokens=0, cache_write_tokens=0, output_tokens=10)
     call = FunctionCall(call_id="call_test", name="run_python", arguments="")
-    called = Reply("first", "fake", (call,), usage, Call("call_test", Script(code="print(42)", timeout=None)))
-    replies = iter([called, Reply("second", "fake", (), usage, Failure.REFUSAL)])
+    script = Script(code="print(42)", timeout=None)
+    called = Reply(id="first", model="fake", output=(call,), usage=usage, result=Call("call_test", script))
+    refused = Reply(id="second", model="fake", output=(), usage=usage, result=Failure.REFUSAL)
+    replies = iter([called, refused])
 
-    def respond(_client: OpenAI, request: Request):
+    def respond(request: Request):
         seen.append(request)
         return next(replies)
 
-    fake = Provider("http://fake.invalid", "FAKE_KEY", {GROQ.name: Terms(100, (1.0, 0, 0, 2.0))}, respond)
-    monkeypatch.setitem(PROVIDERS, ProviderName.GROQ, fake)
-    with Endpoint(OpenAI(api_key="fixture"), "fake") as endpoint, session(tmp_path / "workspace") as execute:
-        assert run(endpoint, GROQ, "calculate", tmp_path, Limits(), execute) == "refusal"
+    with session(tmp_path / "workspace") as execute:
+        assert run(respond, GROQ, "calculate", tmp_path, Limits(), execute) == "refusal"
     first, second = seen
-    assert (second.model, second.effort, second.max_output_tokens) == ("fake", "medium", 100)
+    assert (second.model, second.effort, second.max_output_tokens) == (GROQ.name, "medium", 65_536)
     task = Message(content="calculate")
     assert first.conversation == (task,)
     assert second.conversation == (task, called, FunctionCallOutput(call_id="call_test", output="42\n"))
-    # Usage is priced with the provider's terms: two replies of 100 input and 10 output tokens.
-    events = [
-        json.loads(line) for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
-    assert events[-1]["usd"] == pytest.approx(2 * (100 * 1.0 + 10 * 2.0) / 1e6)
 
 
 def unexpected_call(_script: Script):
@@ -196,8 +205,8 @@ def unexpected_call(_script: Script):
 def test_answer_never_replaces_a_file(tmp_path: Path):
     target = tmp_path / "elsewhere.txt"
     (tmp_path / "answer.txt").symlink_to(target)
-    with client_for({"output": [MESSAGE]}) as client, pytest.raises(FileExistsError):
-        _ = run(client, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
+        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
     assert not target.exists()
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
@@ -205,8 +214,8 @@ def test_answer_never_replaces_a_file(tmp_path: Path):
 
 
 def test_turn_limit(tmp_path: Path):
-    with client_for({"output": [CALL]}) as client:
-        assert run(client, MODEL, "test", tmp_path, Limits(turns=1), unexpected_call) == "turn_limit"
+    with client_for({"output": [CALL]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(turns=1), unexpected_call) == "turn_limit"
 
 
 def test_prompt_states_every_limit():
@@ -223,8 +232,8 @@ def test_cost_limit_stops_between_turns(tmp_path: Path):
         return Execution("ok\n")
 
     # One response at the fixture's usage costs $0.00001345, so the second turn is never requested.
-    with client_for({"output": [CALL]}) as client:
-        assert run(client, MODEL, "test", tmp_path, Limits(usd=0.00001), record) == "cost_limit"
+    with client_for({"output": [CALL]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(usd=0.00001), record) == "cost_limit"
     assert len(calls) == 1
     events = [
         json.loads(line) for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
@@ -242,27 +251,29 @@ def test_time_limit_cuts_calls_and_stops(tmp_path: Path, monkeypatch: pytest.Mon
         clock[0] += 61
         return Execution("ok\n")
 
-    with client_for({"output": [CALL]}) as client:
-        assert run(client, MODEL, "test", tmp_path, Limits(minutes=1), slow) == "time_limit"
+    with client_for({"output": [CALL]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(minutes=1), slow) == "time_limit"
     # The model asked for the default 300 seconds; only the 60 left were granted.
     assert timeouts == [60]
 
 
-def refusing_client(status: int, code: str, requests: list[httpx2.Request]):
+@contextmanager
+def refusing_client(status: int, code: str, requests: list[httpx2.Request]) -> Generator[Respond]:
     def refuse(request: httpx2.Request):
         requests.append(request)
         error = {"error": {"message": "refused", "type": code, "code": code}}
         return httpx2.Response(status, json=error, headers={"x-should-retry": "false"})
 
-    client = OpenAI(api_key="fixture", http_client=httpx2.Client(transport=httpx2.MockTransport(refuse)))
-    return Endpoint(client, MODEL.name)
+    http = httpx2.Client(transport=httpx2.MockTransport(refuse))
+    with OpenAI(api_key="fixture", http_client=http) as client:
+        yield partial(openai.respond, client)
 
 
 def test_spent_quota_is_a_cost_limit(tmp_path: Path):
     """The caller's budget ends the run as an outcome, after one request despite the client's retries."""
     requests: list[httpx2.Request] = []
-    with refusing_client(429, "insufficient_quota", requests) as client:
-        assert run(client, MODEL, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
+    with refusing_client(429, "insufficient_quota", requests) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
     assert len(requests) == 1
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
@@ -270,40 +281,40 @@ def test_spent_quota_is_a_cost_limit(tmp_path: Path):
 
 
 def test_other_rate_limits_are_errors(tmp_path: Path):
-    with refusing_client(429, "rate_limit_exceeded", []) as client, pytest.raises(RateLimitError):
-        _ = run(client, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    with refusing_client(429, "rate_limit_exceeded", []) as respond, pytest.raises(RateLimitError):
+        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
     assert events[-1]["reason"] == "error"
 
 
 def test_full_context_is_an_outcome(tmp_path: Path):
-    with refusing_client(400, "context_length_exceeded", []) as client:
-        assert run(client, MODEL, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
+    with refusing_client(400, "context_length_exceeded", []) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
 
 
 def test_other_bad_requests_are_errors(tmp_path: Path):
-    with refusing_client(400, "invalid_value", []) as client, pytest.raises(BadRequestError):
-        _ = run(client, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    with refusing_client(400, "invalid_value", []) as respond, pytest.raises(BadRequestError):
+        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
 
 
 def test_lost_interpreter_is_an_outcome(tmp_path: Path):
     def lose(_script: Script) -> Execution:
         raise SessionError
 
-    with client_for({"output": [CALL]}) as client:
-        assert run(client, MODEL, "test", tmp_path, Limits(), lose) == "interpreter_lost"
+    with client_for({"output": [CALL]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), lose) == "interpreter_lost"
 
 
 def test_invalid_arguments(tmp_path: Path):
-    with client_for({"output": [CALL | {"arguments": "{}"}]}) as client:
-        assert run(client, MODEL, "test", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
+    with client_for({"output": [CALL | {"arguments": "{}"}]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
 
 
 def test_refusal(tmp_path: Path):
     message = dict(type="message", content=[dict(type="refusal", refusal="declined")])
-    with client_for({"output": [message]}) as client:
-        assert run(client, MODEL, "test", tmp_path, Limits(), unexpected_call) == "refusal"
+    with client_for({"output": [message]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == "refusal"
 
 
 @pytest.mark.parametrize(
@@ -318,8 +329,8 @@ def test_refusal(tmp_path: Path):
     ],
 )
 def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopReason):
-    with client_for({"output": [MESSAGE]} | changes) as client:
-        assert run(client, MODEL, "calculate", tmp_path, Limits(), unexpected_call) is reason
+    with client_for({"output": [MESSAGE]} | changes) as respond:
+        assert run(respond, MODEL, "calculate", tmp_path, Limits(), unexpected_call) is reason
 
     assert not (tmp_path / "answer.txt").exists()
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()

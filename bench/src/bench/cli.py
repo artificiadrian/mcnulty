@@ -27,12 +27,12 @@ from bench.results import (
     write_json,
 )
 from bench.runner import (
-    PROXY_HOST,
     BusyError,
     Harness,
     build_recorder,
     down,
     exclusive,
+    proxy_settings,
     quiet,
     read_salt,
     run_task,
@@ -125,7 +125,8 @@ def serve_proxy(network: str, cents: int):
         sys.exit(str(error))
     print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
     print(
-        f"  -e OPENAI_BASE_URL=http://{PROXY_HOST}:{proxy.PORT}/v1 -e OPENAI_API_KEY={token}", file=sys.stderr
+        "  " + " ".join(f"-e {name}={value}" for name, value in proxy_settings(token).items()),
+        file=sys.stderr,
     )
     print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
     try:

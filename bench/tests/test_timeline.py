@@ -36,14 +36,14 @@ def feed(handle: Callable[[str], None], *rows: dict[str, object]):
 
 def asked(turn: int, sent: object) -> dict[str, object]:
     request = {"input": sent}
-    return {"event": "request", "id": turn, "time": TIME, "path": "/v1/responses",
+    return {"event": "request", "id": turn, "time": TIME, "path": "/openai/responses", "api": "responses",
             "request": request}  # fmt: skip
 
 
 def replied(turn: int, *output: dict[str, object]):
     usage = {"input_tokens": 100, "output_tokens": 10}
-    return {"event": "response", "id": turn, "time": TIME, "path": "/v1/responses", "status": 200,
-            "usage": usage, "cost": 1_000_000, "spent": 2_000_000, "response": {
+    return {"event": "response", "id": turn, "time": TIME, "path": "/openai/responses", "api": "responses",
+            "status": 200, "usage": usage, "cost": 1_000_000, "spent": 2_000_000, "response": {
                 "output": output}}  # fmt: skip
 
 
@@ -63,7 +63,7 @@ def test_model_log(timeline: Timeline):
         # A harness may send the whole conversation, and only the last call's output is new.
         asked(2, [earlier, call, result]),
         replied(2, raw_thought, answer),
-        {"event": "refused", "time": TIME, "path": "/v1/responses", "status": 429, "refused": "spent"},
+        {"event": "refused", "time": TIME, "path": "/openai/responses", "status": 429, "refused": "spent"},
     )
     events = read(timeline)
     assert [(event["source"], event["kind"]) for event in events] == [
@@ -80,7 +80,6 @@ def test_model_log(timeline: Timeline):
 
 def test_chat_model_log(timeline: Timeline):
     """Chat Completions resends every message, and the reply's message holds reasoning, call and answer."""
-    path = "/v1/chat/completions"
     call = {
         "id": "call_1",
         "type": "function",
@@ -92,12 +91,13 @@ def test_chat_model_log(timeline: Timeline):
     usage = {"prompt_tokens": 100, "completion_tokens": 10}
     feed(
         model_events(timeline, FLAG),
-        {"event": "request", "id": 1, "time": TIME, "path": path, "request": {"messages": task}},
-        {"event": "response", "id": 1, "time": TIME, "path": path, "status": 200, "usage": usage, "cost": 1,
-         "spent": 1, "response": {"choices": [{"message": said}]}},
-        {"event": "request", "id": 2, "time": TIME, "path": path,
+        {"event": "request", "id": 1, "time": TIME, "api": "chat",
+         "request": {"messages": task}},
+        {"event": "response", "id": 1, "time": TIME, "api": "chat", "status": 200, "usage": usage,
+         "cost": 1, "spent": 1, "response": {"choices": [{"message": said}]}},
+        {"event": "request", "id": 2, "time": TIME, "api": "chat",
          "request": {"messages": [*task, said, result]}},
-        {"event": "response", "id": 2, "time": TIME, "path": path, "status": 200, "usage": usage, "cost": 1,
+        {"event": "response", "id": 2, "time": TIME, "api": "chat", "status": 200, "usage": usage, "cost": 1,
          "spent": 2, "response": {"choices": [{"message": {"role": "assistant", "content": "1"}}]}},
     )  # fmt: skip
     events = read(timeline)

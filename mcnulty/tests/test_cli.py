@@ -7,8 +7,8 @@ from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.model import Terms
-from mcnulty.providers import PROVIDERS, Model
-from tests.responses import GROQ, MESSAGE, MODEL, openai_client
+from mcnulty.providers import PROVIDERS, Model, openai
+from tests.responses import GROQ, MESSAGE, openai_client
 
 
 def test_defaults_and_overrides():
@@ -35,6 +35,7 @@ def test_defaults_and_overrides():
         ["--model", "unknown"],
         ["--model", "gpt-6-luna"],
         ["--model", "groq/gpt-6-luna"],
+        ["--model", "groq/openai/gpt-oss-120b", "--effort", "xhigh"],
         ["--effort", "unknown"],
     ],
 )
@@ -57,8 +58,8 @@ def test_answer_goes_to_stdout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     monkeypatch.setenv("OPENAI_BASE_URL", "http://proxy.invalid/v1")
-    # Bench's proxy needs the whole id to find the provider.
-    monkeypatch.setattr(cli, "OpenAI", lambda: openai_client({"output": [MESSAGE]}, name=MODEL.id))
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(openai, "OpenAI", lambda: openai_client({"output": [MESSAGE]}))
     monkeypatch.setattr("sys.argv", ["mcnulty", "calculate", "--out", str(tmp_path / "out")])
     cli.main()
     output = capsys.readouterr()
@@ -66,23 +67,10 @@ def test_answer_goes_to_stdout(
     assert output.err == "turn 1: answered, 110 tokens, $0.00\n"
 
 
-def test_each_provider_takes_its_own_key(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+def test_missing_key_stops_before_the_run(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     with pytest.raises(SystemExit, match="GROQ_API_KEY is not set"):
         _ = connect(GROQ)
-    monkeypatch.setenv("GROQ_API_KEY", "groq-key")
-    with connect(GROQ) as endpoint:
-        client = endpoint.client
-        assert (str(client.base_url), client.api_key) == ("https://api.groq.com/openai/v1/", "groq-key")
-        assert endpoint.model == "openai/gpt-oss-120b"
-    # Bench's proxy takes every provider's models at one address, by their whole ids.
-    monkeypatch.setenv("OPENAI_BASE_URL", "http://model-proxy:8000/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "run-token")
-    with connect(GROQ) as endpoint:
-        client = endpoint.client
-        assert (str(client.base_url), client.api_key) == ("http://model-proxy:8000/v1/", "run-token")
-        assert endpoint.model == "groq/openai/gpt-oss-120b"
 
 
 def test_prices():
@@ -93,6 +81,11 @@ def test_prices():
         for model, terms in provider.models.items()
     }
     assert prices == {
-        "openai/gpt-6-luna": Terms(128_000, (0.10, 0.01, 0.125, 0.50), long_context=272_000),
-        "groq/openai/gpt-oss-120b": Terms(65_536, (0.15, 0.075, 0.15, 0.60)),
+        "openai/gpt-6-luna": Terms(
+            128_000,
+            (0.10, 0.01, 0.125, 0.50),
+            ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+            long_context=272_000,
+        ),
+        "groq/openai/gpt-oss-120b": Terms(65_536, (0.15, 0.075, 0.15, 0.60), ("low", "medium", "high")),
     }

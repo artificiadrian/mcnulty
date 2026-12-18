@@ -1,10 +1,14 @@
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from functools import partial
 
+import httpx
 import httpx2
+from groq import Groq
 from openai import OpenAI
 from pydantic import BaseModel
 
-from mcnulty.model import Endpoint
+from mcnulty.model import Respond
 from mcnulty.providers import Model, groq, openai
 
 MODEL = Model()
@@ -41,8 +45,8 @@ class OpenAIRequest(BaseModel, frozen=True):
     input: tuple[dict[str, str], ...]
 
 
-def openai_client(*turns: dict[str, object], name: str = MODEL.name, sent: list[OpenAIRequest] | None = None):
-    """A client whose fake Responses API answers each request with the next turn's fields."""
+def openai_client(*turns: dict[str, object], sent: list[OpenAIRequest] | None = None):
+    """OpenAI client whose fake API answers request n with turns[n] merged into a completed response."""
     replies = iter(turns)
 
     def respond(request: httpx2.Request):
@@ -51,7 +55,7 @@ def openai_client(*turns: dict[str, object], name: str = MODEL.name, sent: list[
         if sent is not None:
             sent.append(body)
         assert body.instructions.startswith("Work on the supplied task.")
-        assert body.model == name
+        assert body.model == MODEL.name
         assert body.tools == (openai.TOOL_PARAM,)
         assert not body.parallel_tool_calls
         assert body.reasoning == {"effort": "medium", "summary": "auto"}
@@ -63,11 +67,13 @@ def openai_client(*turns: dict[str, object], name: str = MODEL.name, sent: list[
     return OpenAI(api_key="fixture", http_client=http, max_retries=0)
 
 
-def client_for(*turns: dict[str, object], sent: list[OpenAIRequest] | None = None):
-    return Endpoint(openai_client(*turns, sent=sent), MODEL.name)
+@contextmanager
+def client_for(*turns: dict[str, object], sent: list[OpenAIRequest] | None = None) -> Generator[Respond]:
+    with openai_client(*turns, sent=sent) as client:
+        yield partial(openai.respond, client)
 
 
-CHAT_USAGE = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}
+CHAT_USAGE = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110, "queue_time": 0.01}
 CHAT_TOOL_CALL_ARGUMENTS = '{"code":"print(42)","timeout":null}'
 CHAT_TOOL_CALL = {
     "id": "call_test",
@@ -79,7 +85,7 @@ CHAT_MESSAGE = {"role": "assistant", "content": "42"}
 
 
 def chat(message: Mapping[str, object], finish_reason: str = "stop", **changes: object) -> dict[str, object]:
-    """One chat completion's fields: the message, why it finished and any changed field."""
+    """Chat completion fields with one choice."""
     return {"choices": [{"index": 0, "finish_reason": finish_reason, "message": message}]} | changes
 
 
@@ -92,11 +98,16 @@ class ChatRequest(BaseModel, frozen=True):
     max_completion_tokens: int
 
 
-def chat_client_for(*turns: dict[str, object], sent: list[ChatRequest] | None = None):
+def groq_client(handle: httpx.MockTransport):
+    return Groq(api_key="fixture", http_client=httpx.Client(transport=handle), max_retries=0)
+
+
+@contextmanager
+def chat_client_for(*turns: dict[str, object], sent: list[ChatRequest] | None = None) -> Generator[Respond]:
     replies = iter(turns)
 
-    def respond(request: httpx2.Request):
-        assert request.url.path.endswith("/chat/completions")
+    def respond(request: httpx.Request):
+        assert request.url.path == "/openai/v1/chat/completions"
         body = ChatRequest.model_validate_json(request.content)
         if sent is not None:
             sent.append(body)
@@ -107,9 +118,10 @@ def chat_client_for(*turns: dict[str, object], sent: list[ChatRequest] | None = 
         assert body.reasoning_effort == "medium"
         assert body.max_completion_tokens == GROQ.terms.max_output_tokens
         reply = dict(
-            id="chatcmpl_test", object="chat.completion", created=0, model=GROQ.name, usage=CHAT_USAGE
-        )
-        return httpx2.Response(200, json=reply | next(replies))
+            id="chatcmpl_test", object="chat.completion", created=0, model=GROQ.name, usage=CHAT_USAGE,
+            x_groq={"id": "req_test"},
+        )  # fmt: skip
+        return httpx.Response(200, json=reply | next(replies))
 
-    http = httpx2.Client(transport=httpx2.MockTransport(respond))
-    return Endpoint(OpenAI(api_key="fixture", http_client=http, max_retries=0), GROQ.name)
+    with groq_client(httpx.MockTransport(respond)) as client:
+        yield partial(groq.respond, client)

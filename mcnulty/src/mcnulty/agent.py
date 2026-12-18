@@ -13,12 +13,12 @@ from mcnulty.model import (
     Call,
     ContextFull,
     Conversation,
-    Endpoint,
     Failure,
     FunctionCallOutput,
     Message,
     QuotaExhausted,
     Request,
+    Respond,
 )
 from mcnulty.providers import Model
 from mcnulty.worker import Execution, Script, SessionError
@@ -88,7 +88,7 @@ def progress(turn: int, what: str, tokens: int, usd: float):
     print(f"turn {turn}: {what}, {tokens:,} tokens, ${usd:.2f}", file=sys.stderr, flush=True)
 
 
-def run(endpoint: Endpoint, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
+def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
     tokens = 0
     usd = 0.0
@@ -110,11 +110,11 @@ def run(endpoint: Endpoint, model: Model, task: str, out: Path, limits: Limits, 
                     break
                 turn += 1
                 request = Request(
-                    endpoint.model, model.effort, model.terms.max_output_tokens, system, conversation
+                    model.name, model.effort, model.terms.max_output_tokens, system, conversation
                 )
                 trace.request(stream, turn, request)
                 try:
-                    reply = model.provider.respond(endpoint.client, request)
+                    reply = respond(request)
                 except QuotaExhausted:
                     reason = StopReason.COST_LIMIT
                     break

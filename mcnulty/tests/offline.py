@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcnulty import cli
+from mcnulty.providers import openai
 from tests.responses import CALL, MESSAGE, openai_client
 
 CHECK = """
@@ -47,5 +48,5 @@ if __name__ == "__main__":
     os.environ["OPENAI_API_KEY"] = "fixture"
     task = Path("/task/prompt.md").read_text(encoding="utf-8")
     replies = openai_client(call(CHECK), call(SECOND[task]), {"output": [MESSAGE]})
-    with patch.object(cli, "OpenAI", return_value=replies):
+    with patch.object(openai, "OpenAI", return_value=replies):
         cli.main()

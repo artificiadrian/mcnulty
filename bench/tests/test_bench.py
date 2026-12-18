@@ -114,7 +114,8 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope", "--cents", "300"])
     assert cli.main() == 0
     settings = capsys.readouterr().err
-    match = re.search(r"OPENAI_BASE_URL=http://model-proxy:8000/v1 -e OPENAI_API_KEY=(\S+)", settings)
+    match = re.search(r"OPENAI_BASE_URL=http://model-proxy:8000/openai -e OPENAI_API_KEY=(\S+)", settings)
+    assert "-e GROQ_BASE_URL=http://model-proxy:8000/groq -e GROQ_API_KEY=" in settings
     assert match
     [create] = [command for command in commands if command[1] == "create"]
     assert f"PROXY_TOKEN={match[1]}" in create

@@ -5,11 +5,9 @@ import sys
 from pathlib import Path
 from types import FrameType
 
-from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
 from mcnulty.agent import Limits, StopReason, run
-from mcnulty.model import Endpoint
 from mcnulty.providers import Model, model_ids
 from mcnulty.worker import session
 
@@ -95,16 +93,12 @@ def give_to_owner(folder: Path):
 
 
 def connect(model: Model):
-    """The model's provider, or Bench's proxy when OPENAI_BASE_URL names it. The proxy takes every
-    provider's models with OPENAI_API_KEY, and needs the whole id to know the provider."""
-    if os.environ.get("OPENAI_BASE_URL"):
-        return Endpoint(OpenAI(), model.id)
+    """Opens the provider's SDK client. Bench points each provider's base URL variable at its proxy."""
     provider = model.provider
-    key = os.environ.get(provider.key_variable)
-    if not key:
+    if not os.environ.get(provider.key_variable):
         message = f"{provider.key_variable} is not set"
         raise SystemExit(message)
-    return Endpoint(OpenAI(base_url=provider.base_url, api_key=key), model.name)
+    return provider.connect()
 
 
 def main():
@@ -114,8 +108,8 @@ def main():
     _ = signal.signal(signal.SIGTERM, terminate)
     task = read_task(args)
     try:
-        with connect(args.model) as endpoint, session(args.out / "workspace") as execute:
-            reason = run(endpoint, args.model, task, args.out, args.limits, execute)
+        with connect(args.model) as respond, session(args.out / "workspace") as execute:
+            reason = run(respond, args.model, task, args.out, args.limits, execute)
     finally:
         if args.out.is_dir():
             give_to_owner(args.out)

@@ -262,12 +262,16 @@ def leftovers(suite: Suite, root: Path, task: Task):
     return left
 
 
+def proxy_settings(token: str):
+    """Harness environment for every provider's SDK to use the proxy."""
+    return proxy.harness_variables(f"http://{PROXY_HOST}:{proxy.PORT}", token)
+
+
 def start_proxy(name: str, network: str, cents: int, token: str):
     """Start a model proxy container on `network`. It alone also has a network with internet access."""
     docker(
         "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
-        # Without a value, docker passes Bench's own keys, which stay off the command line, and leaves out
-        # any that is not set.
+        # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
         *(
             arg
             for provider in proxy.PROVIDERS.values()
@@ -312,7 +316,7 @@ def run_image(
     runtime = ("--runtime", harness.runtime) if harness.runtime else ()
     docker(
         "create", "--name", name, *HARNESS_LIMITS, *runtime, "--network", challenge.network,
-        "-e", f"OPENAI_BASE_URL=http://{PROXY_HOST}:{proxy.PORT}/v1", "-e", f"OPENAI_API_KEY={token}",
+        *(arg for pair in proxy_settings(token).items() for arg in ("-e", "=".join(pair))),
         harness.image, *harness.args,
     )  # fmt: skip
     # The harness reaches the proxy only through this second, harness-only network, so the proxy stays

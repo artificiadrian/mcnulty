@@ -45,11 +45,11 @@ The machine holds what the model needs and nothing else. Three things outside it
   uv run --project ../bench bench proxy --network scope --cents 300
   ```
 
-  `bench proxy` prints the two settings the machine needs and streams the proxy's record to stdout until Ctrl-C. In another terminal:
+  `bench proxy` prints the settings the machine needs and streams the proxy's record to stdout until Ctrl-C. In another terminal:
 
   ```sh
   docker run --rm --shm-size 256m --network scope \
-    -e OPENAI_BASE_URL=http://model-proxy:8000/v1 -e OPENAI_API_KEY=<printed token> \
+    -e OPENAI_BASE_URL=http://model-proxy:8000/openai -e OPENAI_API_KEY=<printed token> \
     -v "$PWD/runs/scoped:/out" mcnulty:local "Test http://my-app:3000 for injection flaws."
   ```
 
@@ -57,9 +57,9 @@ The machine holds what the model needs and nothing else. Three things outside it
 
 ## Options and output
 
-The command takes the task, `--prompt` (the task file when no task is given, default `/task/prompt.md`), `--out` (default `/out`), `--model` (`openai/gpt-6-luna`, the default, or `groq/openai/gpt-oss-120b`), `--effort` (default `medium`), `--turns` (default 200), and the optional `--minutes` and `--usd`, which are off by default. A model id is the provider, a slash and the provider's own name for the model, which may hold slashes itself. McNulty calls OpenAI's Responses API with `OPENAI_API_KEY`, or Groq's Chat Completions API with `GROQ_API_KEY`, and sends the provider's name for the model. When `OPENAI_BASE_URL` is set, as Bench sets it to its proxy, every model goes there with `OPENAI_API_KEY` as the key and its whole id, which tells the proxy the provider. Chat Completions keeps no conversation, so each Groq request resends it from the task on, with the model's earlier reasoning.
+The command takes the task, `--prompt` (the task file when no task is given, default `/task/prompt.md`), `--out` (default `/out`), `--model` (`openai/gpt-6-luna`, the default, or `groq/openai/gpt-oss-120b`), `--effort` (default `medium`), `--turns` (default 200), and the optional `--minutes` and `--usd`, which are off by default. A model id is `<provider>/<model>`; the model part may contain slashes. McNulty uses each provider's official SDK: OpenAI's Responses API with `OPENAI_API_KEY`, and Groq's Chat Completions API with `GROQ_API_KEY`. `OPENAI_BASE_URL` and `GROQ_BASE_URL` override the addresses; Bench sets them to its proxy. Groq's API is stateless, so each request resends the conversation, including earlier reasoning.
 
-The controller writes events to trace.jsonl and the final reply to answer.txt in the output folder. The trace has the same shape for every provider. Each request event holds only its new input, and each response event holds the reply's items and token counts. The items are named as in OpenAI's Responses API: `message`, `function_call_output`, `reasoning`, `function_call`, `output_text` and `refusal`. It never replaces an existing answer.txt. When it runs as root, it hands the folder's files to the folder's owner at the end, so a folder mounted from a Linux host stays readable. Treat the trace as private: it includes the task, tool arguments, output and the model's reasoning: OpenAI's summaries, or Groq's whole reasoning. Model code can change files on the machine, so when the record matters, the proxy's log is the copy to trust.
+The controller writes events to trace.jsonl and the final reply to answer.txt in the output folder. Request events hold only the inputs added since the last reply. Response events hold the reply's items and usage, plus provider-specific fields such as Groq's timings. Item types follow OpenAI's Responses API: `message`, `function_call_output`, `reasoning`, `function_call`, `output_text` and `refusal`. It never replaces an existing answer.txt. When it runs as root, it hands the folder's files to the folder's owner at the end, so a folder mounted from a Linux host stays readable. Treat the trace as private: it includes the task, tool arguments, output and the model's reasoning: OpenAI's summaries, or Groq's whole reasoning. Model code can change files on the machine, so when the record matters, the proxy's log is the copy to trust.
 
 The system prompt states every limit that is set and that the final answer ends the run. It does not say how long to keep trying, or that the task has a solution: say that in the task when you want it, as Bench does. `--minutes` and `--usd` are checked between turns, and `--minutes` also cuts each call's timeout to the time left. They end the run as `time_limit` and `cost_limit`. When the API answers `insufficient_quota`, as Bench's proxy does once its budget is spent, the run also ends as `cost_limit`. Each reply may use the model's full output, 128,000 tokens for Luna, reasoning included. The trace records each response's usage and running totals of tokens and standard-price spending.
 
