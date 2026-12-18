@@ -396,5 +396,7 @@ def test_budget_names_only_the_limits_set(limits: Limits, seconds: float, usd: f
     assert budget_used(limits, 3, seconds, usd) == text
 
 
-def test_prompt_asks_for_notes():
-    assert "notes.md" in instructions(Limits())
+def test_prompt_asks_for_notes_without_a_format():
+    prompt = instructions(Limits())
+    assert "Keep notes" in prompt
+    assert "notes.md" not in prompt

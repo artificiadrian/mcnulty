@@ -1,4 +1,8 @@
+import os
 import shutil
+import signal
+import subprocess
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -15,6 +19,13 @@ def test_clipping_preserves_later_writes(tmp_path: Path):
         assert result.truncated
         assert result.output.endswith("�")
         assert result.exit_code == 0
+        assert result.full is not None
+        assert result.full.read_bytes() == ("x" * 32767 + "€" * 500000 + "\n").encode()
+        assert f"full output is {result.full}" in result.message
+        kept = worker(Script(timeout=None, code="print('y' * 40000)"))
+        assert kept.full is not None
+        assert kept.full.read_bytes() == b"y" * 40000 + b"\n"
+        assert f"full output is {kept.full}" in kept.message
         assert worker(Script(timeout=None, code="print(open('done').read())")).output == "ok\n"
     assert (tmp_path / "workspace/done").read_text(encoding="utf-8") == "ok"
 
@@ -77,6 +88,46 @@ def test_interpreter_exit(tmp_path: Path):
     with session(directory) as worker, pytest.raises(SessionError, match="interpreter"):
         _ = worker(Script(timeout=None, code="import os; open('partial', 'w').write('ok'); os._exit(5)"))
     assert (directory / "partial").read_text(encoding="utf-8") == "ok"
+
+
+def running(pid: int):
+    ps = shutil.which("ps")
+    assert ps is not None
+    completed = subprocess.run(
+        [ps, "-p", str(pid), "-o", "stat="], capture_output=True, text=True, check=False
+    )
+    stat = completed.stdout.strip()
+    return bool(stat) and not stat.startswith("Z")
+
+
+def test_timeout_stops_children_and_keeps_earlier_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A timed-out call stops processes it started. A process an earlier call left running stays."""
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    directory = tmp_path / "workspace"
+    earlier = 0
+    try:
+        with session(directory) as worker:
+            first = """import subprocess
+child = subprocess.Popen(["sleep", "30"])
+open("earlier", "w").write(str(child.pid))
+"""
+            assert worker(Script(timeout=None, code=first)).exit_code == 0
+            earlier = int((directory / "earlier").read_text(encoding="utf-8"))
+            assert running(earlier)
+            second = """import subprocess, time
+child = subprocess.Popen(["sleep", "30"])
+open("later", "w").write(str(child.pid))
+time.sleep(20)
+"""
+            result = worker(Script(timeout=None, code=second))
+            later = int((directory / "later").read_text(encoding="utf-8"))
+            assert "Processes started by this call were stopped." in result.output
+            assert running(earlier)
+            assert not running(later)
+    finally:
+        if earlier:
+            with suppress(ProcessLookupError):
+                os.kill(earlier, signal.SIGKILL)
 
 
 def test_call_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

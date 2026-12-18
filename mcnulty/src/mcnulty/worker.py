@@ -43,11 +43,14 @@ class Execution:
     output: str
     exit_code: int = 0
     truncated: bool = False
+    full: Path | None = None
+    """Where the kernel kept the bytes past the cap. None when the output fit."""
 
     @property
     def message(self):
         prefix = f"[exit {self.exit_code}]\n" if self.exit_code else ""
-        suffix = "\n[output truncated]" if self.truncated else ""
+        where = f"; full output is {self.full}" if self.full else ""
+        suffix = f"\n[output truncated{where}]" if self.truncated else ""
         return prefix + self.output + suffix
 
 
@@ -91,8 +94,11 @@ def session(workspace: Path):
         message = "Python interpreter started without pipes"
         raise SessionError(message)
     replies = output.fileno()
+    calls = 0
 
     def run_python(script: Script):
+        nonlocal calls
+        calls += 1
         try:
             _ = requests.write(f"{script.seconds} ".encode() + base64.b64encode(script.code.encode()) + b"\n")
             requests.flush()
@@ -106,7 +112,9 @@ def session(workspace: Path):
             message = "Invalid Python interpreter response"
             raise SessionError(message)
         data = read_exactly(replies, size, deadline)
-        return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, size > OUTPUT_BYTES)
+        truncated = size > OUTPUT_BYTES
+        full = (workspace / "calls" / f"{calls:04d}.out").resolve() if truncated else None
+        return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, truncated, full)
 
     try:
         yield run_python

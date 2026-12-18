@@ -51,16 +51,15 @@ The interpreter runs on this machine with the harness's rights. Use what the mac
 what you need when the network allows it.
 Print only the output you need, and print it compactly, such as minified JSON without indentation,
 because everything a call prints returns to you as input on the next turn.
+Write raw command output to your own files and filter them, by reading a small part or searching them,
+instead of printing it raw.
 You have {limits.description}. Each call stops after the timeout you give it and returns at most
-{OUTPUT_BYTES // 1024} KiB of output.
-Keep notes.md in the working folder: what you found, what you ruled out and why, and what to try
-next. Read it before you choose a step and update it as you learn, so you build on earlier work
-instead of repeating it.
-Before you drop an idea, check from the response itself, such as its status, headers and body, why it
-failed. When several values are plausible, try them all in one call and print only what tells them
-apart.
-Keep working while you have budget left. Give your final answer when the task is done or no approach
-is left.
+{OUTPUT_BYTES // 1024} KiB. Output past that is kept in calls/ in the working folder, and the reply
+names the file. A stopped call also stops the processes it started.
+Keep notes of what you found, what you ruled out and what is left to try, and build on them instead
+of repeating work. Before you drop an approach, make sure you know why it failed.
+Keep working while you have budget left. Give your final answer when the task is done or nothing is
+left to try.
 Each turn, either call run_python or give your final answer, which ends the run.
 State any uncertainty and never invent results.
 """
