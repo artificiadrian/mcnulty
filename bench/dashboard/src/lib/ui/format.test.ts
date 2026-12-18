@@ -9,6 +9,7 @@ import {
   limits,
   milliseconds,
   money,
+  offset,
   plural,
   signed,
   splitTask,
@@ -44,6 +45,10 @@ test.each([
   [112_000, "31h 06m"],
 ])("duration of %d seconds", (seconds, text) => {
   expect(duration(seconds)).toBe(text);
+});
+
+test("traffic before the first turn has one negative sign", () => {
+  expect([-1000, 0, 2000].map(offset)).toEqual(["−1.0s", "+0.0s", "+2.0s"]);
 });
 
 test("clock", () => {

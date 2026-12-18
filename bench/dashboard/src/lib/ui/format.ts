@@ -9,6 +9,10 @@ export function duration(seconds: number) {
   return `${Math.floor(whole / 3600)}h ${pad(Math.floor((whole % 3600) / 60))}m`;
 }
 
+export function offset(milliseconds: number) {
+  return `${milliseconds < 0 ? "−" : "+"}${duration(Math.abs(milliseconds) / 1000)}`;
+}
+
 /** A moment in a run, such as 4:07 or 1:02:09. */
 export function clock(milliseconds: number) {
   const whole = Math.max(0, Math.floor(milliseconds / 1000));

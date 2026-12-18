@@ -1,8 +1,9 @@
 <script lang="ts">
   import { askRequest, paths } from "../../api/client";
-  import { bytes, count, duration, milliseconds } from "../../ui/format";
+  import { bytes, count, milliseconds, offset } from "../../ui/format";
   import type { Request } from "../../api/schema";
   import { isServerError, loudness, pickRequests } from "../timeline";
+  import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
 
   /** A turn's web requests. `address` is the turn's, below which each request's bodies load when opened. */
@@ -196,7 +197,7 @@
             expanded && "bg-raised",
           ]}
         >
-          <span class="w-12 shrink-0 text-right text-dim">+{duration((request.time - start) / 1000)}</span>
+          <span class="w-12 shrink-0 text-right text-dim"><Value text={offset(request.time - start)} /></span>
           <span class={["w-8 shrink-0 font-medium", statusColor(request.status)]}>
             {request.status}
           </span>
