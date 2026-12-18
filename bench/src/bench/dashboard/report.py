@@ -3,7 +3,7 @@
 import logging
 import re
 from collections import OrderedDict, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -39,29 +39,33 @@ SETTINGS = TypeAdapter(Batch)
 logger = logging.getLogger(__name__)
 
 
+def read_events(lines: Iterable[bytes], *, live: bool) -> Iterator[TimelineEvent]:
+    number = 0
+    for number, line in enumerate(lines, start=1):
+        try:
+            row = EVENT.validate_json(line)
+        except ValidationError as error:
+            if live and not line.endswith(b"\n") and error.errors()[0]["type"] == "json_invalid":
+                return
+            yield events.Loss(text=f"Invalid events.jsonl line {number}")
+            continue
+        if row.time.tzinfo is None:
+            yield events.Loss(text=f"events.jsonl line {number} has no time zone")
+        else:
+            yield row
+    if not number and not live:
+        yield events.Loss(text="Timeline empty")
+
+
 def read_story(run_dir: Path, *, live: bool = False):
     path = run_dir / "events.jsonl"
-    rows: list[TimelineEvent] = []
     try:
         if not path.is_file(follow_symlinks=False):
             return Story(coverage=["Timeline missing"])
         with path.open("rb") as file:
-            for number, line in enumerate(file, start=1):
-                try:
-                    row = EVENT.validate_json(line)
-                    if row.time.tzinfo is None:
-                        rows.append(events.Loss(text=f"events.jsonl line {number} has no time zone"))
-                    else:
-                        rows.append(row)
-                except ValidationError as error:
-                    if live and not line.endswith(b"\n") and error.errors()[0]["type"] == "json_invalid":
-                        break
-                    rows.append(events.Loss(text=f"Invalid events.jsonl line {number}"))
+            return tell(read_events(file, live=live))
     except OSError:
         return Story(coverage=["Timeline unreadable"])
-    if not rows:
-        return Story(coverage=[] if live else ["Timeline empty"])
-    return tell(rows)
 
 
 type Source = tuple[int, int, int, int, bool]

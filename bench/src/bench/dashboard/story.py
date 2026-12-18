@@ -104,7 +104,7 @@ class Story:
     """The turn in which the correct flag first appeared, in the model's reply or its code's output."""
     turns: list[Turn] = field(default_factory=list)
     coverage: list[str] = field(default_factory=list)
-    unassigned: list[events.Request] = field(default_factory=list)
+    unassigned_statuses: list[int] = field(default_factory=list)
     incidents: list[Incident] = field(default_factory=list)
     """Every change of a target service, good or bad."""
 
@@ -191,7 +191,7 @@ def tell(timeline: Iterable[TimelineEvent]):
         elif ordered:
             ordered[max(index, 0)].requests.append(item)
         else:
-            story.unassigned.append(item)
+            story.unassigned_statuses.append(item.status)
     mark_repeats(story.turns)
     return story
 
@@ -289,7 +289,7 @@ class Digest(Model):
 
 def digest(story: Story):
     codes = [code for turn in story.turns for code in statuses(turn)]
-    codes.extend(request.status for request in story.unassigned)
+    codes.extend(story.unassigned_statuses)
     return Digest(
         started=story.started,
         coverage=story.coverage,

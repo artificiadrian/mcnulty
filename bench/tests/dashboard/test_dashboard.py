@@ -548,6 +548,48 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
     assert batch.usage["xbow"] == Average(usd=1, turns=2)
 
 
+def test_empty_and_partial_first_line(tmp_path: Path):
+    path = tmp_path / "events.jsonl"
+    path.touch()
+    assert report.read_story(tmp_path).coverage == ["Timeline empty"]
+    assert report.read_story(tmp_path, live=True).coverage == []
+    path.write_bytes(b'{"time":')
+    assert report.read_story(tmp_path).coverage == ["Invalid events.jsonl line 1"]
+    assert report.read_story(tmp_path, live=True).coverage == []
+
+
+def test_read_failure_discards_the_partial_story(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def interrupted(_lines: object, *, live: bool):
+        yield asked(1)
+        raise OSError
+
+    (tmp_path / "events.jsonl").touch()
+    monkeypatch.setattr(report, "read_events", interrupted)
+    story = report.read_story(tmp_path)
+    assert story.coverage == ["Timeline unreadable"]
+    assert story.turns == []
+
+
+def test_traffic_before_the_first_turn(library: Library):
+    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    rows = [request(i, "/", status, body=str(i)) for i, status in enumerate((200, 404, 503))]
+    path.write_text("".join(row.model_dump_json() + "\n" for row in rows), encoding="utf-8")
+    before = library.run(BATCH, "xbow/a", 1)
+    assert before
+    assert not before.timeline
+    assert not before.run.facts.strip
+    with path.open("a", encoding="utf-8") as file:
+        print(asked(4).model_dump_json(), file=file)
+    after = library.run(BATCH, "xbow/a", 1)
+    assert after
+    assert len(after.timeline) == 1
+    for facts in (before.run.facts, after.run.facts):
+        assert (facts.requests, facts.client_errors, facts.server_errors) == (3, 1, 1)
+    turn = library.find_turn(BATCH, "xbow/a", 1, 1)
+    assert turn
+    assert turn.requests == rows
+
+
 def test_live_fragment_only_while_writing(library: Library):
     folder = library.root / BATCH
     save_summary(folder, [result("xbow/a", Status.INCOMPLETE)])

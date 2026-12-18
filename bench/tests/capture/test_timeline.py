@@ -8,6 +8,7 @@ import pytest
 from catalog import Api, ProviderName, Tokens
 from pydantic import JsonValue
 
+from bench.capture.events import Asked
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, body_text, traffic_events
@@ -410,7 +411,9 @@ def test_preview_budget_on_arrival(timeline: Timeline, monkeypatch: pytest.Monke
         feed(handle, packet(frame_number=index, http_request_method="POST", http_file_data="61"))
     for index in ("2", "1"):
         feed(handle, packet(http_request_in=index, http_response_code="200", http_file_data="62"))
-    second, first = read_story(timeline.path.parent).unassigned
+    assert digest(read_story(timeline.path.parent)).requests == 2
+    timeline.add(Asked(turn=1))
+    second, first = read_story(timeline.path.parent).turns[0].requests
     assert second.sent
     assert second.sent.body == second.received == ""
     assert first.sent
@@ -429,10 +432,12 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
     feed(handle, packet(http_request_in="3", http_response_code="200"))
     story = read_story(timeline.path.parent)
     assert "dropped" in story.coverage[0]
-    assert story.unassigned[0].sent is None
-    assert story.unassigned[0].received_bytes == 1
-    assert story.unassigned[1].sent
     assert digest(story).server_errors == 1
+    timeline.add(Asked(turn=1))
+    first, second = read_story(timeline.path.parent).turns[0].requests
+    assert first.sent is None
+    assert first.received_bytes == 1
+    assert second.sent
 
 
 @pytest.mark.parametrize("cut", [0, 1, 2, 3])
