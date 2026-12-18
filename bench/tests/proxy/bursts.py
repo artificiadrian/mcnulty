@@ -1,4 +1,4 @@
-"""Synthetic load probe. Run explicitly with pytest -qs tests/bursts.py on a POSIX host."""
+"""Synthetic load probe. Run explicitly with pytest -qs tests/proxy/bursts.py on a POSIX host."""
 
 import json
 import os
@@ -20,7 +20,9 @@ import pytest
 from catalog import ProviderName
 from test_proxy import RESPONSE, post, serve
 
-from bench import proxy
+from bench.proxy import server
+from bench.proxy.config import Upstream
+from bench.proxy.records import Row
 from bench.results import spending
 from bench.timeline import Timeline, model_events
 
@@ -58,9 +60,9 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
         def log_message(self, format: str, *args: object):
             return
 
-    log = proxy.log
+    log = server.log
 
-    def write(row: proxy.Row):
+    def write(row: Row):
         start = monotonic()
         if case == "blocked-log":
             waiting.set()
@@ -68,16 +70,16 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
         log(row)
         writes.append(monotonic() - start)
 
-    monkeypatch.setattr(proxy, "log", write)
+    monkeypatch.setattr(server, "log", write)
     peak = before = resources()
     stream = StringIO()
     with serve(Provider) as upstream, redirect_stdout(stream):
-        target = proxy.Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
-        budget = proxy.Budget(100_000_000)
-        handler = proxy.handler({ProviderName.OPENAI: target}, "run-token", budget)
-        with proxy.ProxyServer(("127.0.0.1", 0), handler) as server:
-            port = server.server_port
-            thread = Thread(target=server.serve_forever, args=(0.01,))
+        target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
+        budget = server.Budget(100_000_000)
+        handler = server.handler({ProviderName.OPENAI: target}, "run-token", budget)
+        with server.ProxyServer(("127.0.0.1", 0), handler) as listener:
+            port = listener.server_port
+            thread = Thread(target=listener.serve_forever, args=(0.01,))
             thread.start()
 
             def request():
@@ -103,15 +105,15 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
                         peak = tuple(map(max, peak, resources(), strict=True))
                         sleep(0.01)
                     if case == "shutdown":
-                        server.shutdown()
-                    assert len(server.active) <= proxy.MAX_CLIENTS
+                        listener.shutdown()
+                    assert len(listener.active) <= server.MAX_CLIENTS
                     pending = sum(not call.done() for call in calls)
                     peak = tuple(map(max, peak, resources(), strict=True))
                 finally:
                     release.set()
                     for call in calls:
                         call.result()
-                    server.shutdown()
+                    listener.shutdown()
                     thread.join()
                 outcomes = Counter(call.result() for call in calls)
     after = resources()

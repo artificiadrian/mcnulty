@@ -15,19 +15,9 @@ import pytest
 from catalog import ProviderName
 from pydantic import ValidationError
 
-from bench.proxy import (
-    ROW,
-    Budget,
-    ProxyServer,
-    RefusedRow,
-    RequestRow,
-    ResponseRow,
-    Upstream,
-    handler,
-    harness_variables,
-    main,
-    upstreams,
-)
+from bench.proxy.config import Upstream, harness_variables, upstreams
+from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow
+from bench.proxy.server import Budget, ProxyServer, handler, main
 from bench.results import spending
 from bench.timeline import Timeline, model_events
 
@@ -593,8 +583,8 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
 
 
 def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
-    monkeypatch.setattr("bench.proxy.MAX_CLIENTS", 1)
-    monkeypatch.setattr("bench.proxy.CLIENT_SECONDS", 0.4)
+    monkeypatch.setattr("bench.proxy.server.MAX_CLIENTS", 1)
+    monkeypatch.setattr("bench.proxy.server.CLIENT_SECONDS", 0.4)
     with proxy(cents=1) as port, socket.create_connection(("127.0.0.1", port), timeout=2) as idle:
         idle.sendall(b"POST / HTTP/1.1\r\n")
         status, body = post(port, retry=True)
@@ -608,7 +598,7 @@ def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: p
 
 @pytest.mark.parametrize("extra", [0, 1])
 def test_response_bound(monkeypatch: pytest.MonkeyPatch, extra: int, capsys: pytest.CaptureFixture[str]):
-    monkeypatch.setattr("bench.proxy.MAX_REPLY_BYTES", len(json.dumps(RESPONSE).encode()) - extra)
+    monkeypatch.setattr("bench.proxy.server.MAX_REPLY_BYTES", len(json.dumps(RESPONSE).encode()) - extra)
     with proxy(cents=1) as port:
         status, _ = post(port)
         assert status == (502 if extra else 200)

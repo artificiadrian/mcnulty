@@ -4,5 +4,9 @@
 !catalog/uv.lock
 !catalog/README.md
 !catalog/src/
-!bench/src/bench/proxy.py
+!bench/src/bench/__init__.py
+!bench/src/bench/proxy/__init__.py
+!bench/src/bench/proxy/config.py
+!bench/src/bench/proxy/records.py
+!bench/src/bench/proxy/server.py
 **/__pycache__/

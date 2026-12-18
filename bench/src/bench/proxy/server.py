@@ -19,195 +19,32 @@ from collections.abc import Mapping
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
 from http.client import HTTPConnection, HTTPException, HTTPSConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Condition, Lock
 from time import monotonic
-from typing import Annotated, Literal, Self, override
-from urllib.parse import SplitResult, urlsplit
+from typing import override
 
-from catalog import PROVIDERS, Api, Pricing, ProviderName, Tokens, cost, count_tokens
-from pydantic import (
-    AwareDatetime,
-    BaseModel,
-    Field,
-    JsonValue,
-    NonNegativeInt,
-    PositiveInt,
-    TypeAdapter,
-    ValidationError,
-    model_validator,
+from catalog import PROVIDERS, Pricing, ProviderName, Tokens, cost, count_tokens
+from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
+
+from bench.proxy.config import DRAIN_SECONDS, PORT, ROUTES, Route, Upstream, upstreams
+from bench.proxy.records import (
+    LogEvent,
+    RefusalCode,
+    RefusedRow,
+    RequestBody,
+    RequestRow,
+    ResponseBody,
+    ResponseRow,
+    Row,
 )
 
-PORT = 8000
-DRAIN_SECONDS = 5
 UPSTREAM_SECONDS = 600
 MAX_CLIENTS = 32
 CLIENT_SECONDS = 30
 MAX_REPLY_BYTES = 16 * 1024 * 1024
 MAX_BODY_BYTES = 64 * 1024 * 1024
-
-
-# Keep provider fields that the proxy only forwards. The log omits defaults absent from the wire.
-class RequestBody(BaseModel, frozen=True, strict=True, extra="allow"):
-    model: JsonValue = None
-    stream: bool | None = None
-
-
-class ResponseBody(BaseModel, frozen=True, strict=True, extra="allow"):
-    usage: JsonValue = None
-    error: JsonValue = None
-
-    def encoded(self):
-        return self.model_dump_json(exclude_unset=True).encode()
-
-
-def proxy_path(name: ProviderName):
-    """Path of the provider's API base URL on the proxy: the provider's name plus its real base path."""
-    return f"/{name}{urlsplit(PROVIDERS[name].base_url).path}"
-
-
-@dataclass(frozen=True, slots=True)
-class Route:
-    provider: ProviderName
-    path: str
-    """Path under the provider's API base URL."""
-    api: Api
-
-
-ROUTES = {
-    proxy_path(name) + path: Route(name, path, api)
-    for name, provider in PROVIDERS.items()
-    for path, api in provider.paths.items()
-}
-
-
-def harness_variables(base_url: str, token: str):
-    """Environment that points each provider's SDK at the proxy at `base_url`."""
-    variables: dict[str, str] = {}
-    for name, provider in PROVIDERS.items():
-        variables[provider.url_variable] = base_url + proxy_path(name)
-        variables[provider.key_variable] = token
-    return variables
-
-
-@dataclass(frozen=True, slots=True)
-class Upstream:
-    base: SplitResult
-    key: str = field(repr=False)
-
-
-def upstreams(environ: Mapping[str, str]):
-    """Providers whose key is in `environ`. Raises ValueError for a base URL whose path is not the
-    provider's API base path, since the proxy appends API paths to it."""
-    found: dict[ProviderName, Upstream] = {}
-    for name, provider in PROVIDERS.items():
-        if not (key := environ.get(provider.key_variable)):
-            continue
-        base_url = environ.get(provider.url_variable, provider.base_url).rstrip("/")
-        path = urlsplit(provider.base_url).path
-        message = (
-            f"{provider.url_variable} must be an http(s) API base URL ending in {path}. "
-            "Use HTTPS outside localhost, loopback and host.docker.internal."
-        )
-        try:
-            parts = urlsplit(base_url)
-            port = parts.port
-        except ValueError:
-            raise ValueError(message) from None
-        local = parts.hostname in {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
-        if (
-            not parts.hostname
-            or parts.username is not None
-            or port == 0
-            or parts.netloc.endswith(":")
-            or not base_url.isascii()
-            or not base_url.isprintable()
-            or any(c in base_url for c in " ?#\\")
-            or not parts.path.endswith(path)
-            or not (parts.scheme == "https" or (parts.scheme == "http" and local))
-        ):
-            raise ValueError(message)
-        if not key.isascii() or not key.isprintable():
-            message = f"invalid {provider.key_variable}"
-            raise ValueError(message)
-        found[name] = Upstream(parts, key)
-    return found
-
-
-# Log rows, one JSON object per line on stdout.
-
-
-class LogEvent(StrEnum):
-    REQUEST = "request"
-    RESPONSE = "response"
-    REFUSED = "refused"
-
-
-type RefusalCode = Literal["bench_proxy", "insufficient_quota"]
-"""`insufficient_quota` is OpenAI's code for spent credit, used for a spent budget only."""
-
-
-class LogRow(BaseModel, frozen=True, strict=True, extra="forbid"):
-    time: AwareDatetime
-    path: str
-
-
-class ModelRow(LogRow, frozen=True):
-    id: PositiveInt
-    provider: ProviderName
-    api: Api
-    model: str
-
-
-class RequestRow(ModelRow, frozen=True):
-    event: Literal[LogEvent.REQUEST]
-    request: RequestBody
-
-    @model_validator(mode="after")
-    def check_request(self) -> Self:
-        if self.request.model != self.model or self.request.stream:
-            message = "a forwarded request must match the recorded model and disable streaming"
-            raise ValueError(message)
-        return self
-
-
-class ResponseRow(ModelRow, frozen=True):
-    """The harness sees the full response. Usage holds the counts the proxy priced."""
-
-    event: Literal[LogEvent.RESPONSE]
-    status: int
-    usage: Tokens | None
-    cost: NonNegativeInt | None
-    """Billionths of a USD. None when the charge is unknown."""
-    spent: NonNegativeInt
-    response: ResponseBody | str
-
-    @model_validator(mode="after")
-    def check_usage(self) -> Self:
-        if self.status == 200:
-            if self.usage is None or self.cost is None or isinstance(self.response, str):
-                message = "a successful response needs a body, usage and cost"
-                raise ValueError(message)
-        elif self.usage is not None or self.cost not in (0, None):
-            message = "a failed response cannot report billable usage"
-            raise ValueError(message)
-        return self
-
-
-class RefusedRow(LogRow, frozen=True):
-    event: Literal[LogEvent.REFUSED]
-    model: JsonValue
-    """The request's model as sent, which may be missing or of any type."""
-    status: int
-    code: RefusalCode
-    refused: str
-    spent: NonNegativeInt
-
-
-type Row = Annotated[RequestRow | ResponseRow | RefusedRow, Field(discriminator="event")]
-ROW: TypeAdapter[Row] = TypeAdapter(Row)
 
 
 def log(row: Row):
