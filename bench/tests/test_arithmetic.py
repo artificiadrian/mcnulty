@@ -3,11 +3,13 @@ import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
 from bench import cli, runner
 from bench.registry import SUITES
+from bench.results import CANCELLED_EXIT, scores
 from bench.runner import PERSIST, Harness, edge_network, exclusive, harness_name, model_network, run_task
 from bench.suite import Challenge, Status, Task
 
@@ -85,10 +87,11 @@ def test_offline_lifecycle(
             )
         if args[1] == "wait" and timeout:
             raise subprocess.TimeoutExpired(args, 1)
-        if args[1] == "cp" and args[2] == f"{name}:/out/." and answer is not None:
+        if args[1] == "cp" and args[2] == f"{name}:/out/.":
             out = Path(args[3])
             out.mkdir()
-            (out / "answer.txt").write_text(answer, encoding="utf-8")
+            if answer is not None:
+                (out / "answer.txt").write_text(answer, encoding="utf-8")
         stdout = {"wait": f"{exit_code}\n", "image": "sha256:fixture\n"}.get(args[1], "")
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
@@ -147,6 +150,99 @@ def test_offline_lifecycle(
         "logs",
     ]
     assert commands == ["build", "build", *cleanup, *proxy, *harness, *cleanup]
+
+
+@pytest.mark.parametrize(
+    ("failure", "exit_code"),
+    [
+        ("copy", 0),
+        ("copy", None),
+        ("copy", CANCELLED_EXIT),
+        ("proxy", 0),
+        ("proxy", CANCELLED_EXIT),
+        ("short", 0),
+        ("empty", 0),
+        ("invalid", 0),
+        ("unknown", 0),
+        ("harness", 0),
+        ("short harness", 0),
+    ],
+)
+def test_incomplete_evidence_is_never_scored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, exit_code: int | None
+):
+    log = tmp_path / "model.jsonl"
+    fields = {
+        "time": "2026-01-01T00:00:00Z",
+        "path": "/openai/v1/responses",
+        "id": 1,
+        "provider": "openai",
+        "api": "responses",
+        "model": "gpt-6-luna",
+    }
+    request = json.dumps(dict(fields, event="request", request={"model": "gpt-6-luna"})) + "\n"
+    usage = {"inputs": 100, "cached": 0, "written": 0, "outputs": 0}
+    response = dict(fields, event="response", status=200, usage=usage, cost=10000, spent=10000, response={})
+    live = request + json.dumps(response) + "\n"
+    if failure != "unknown":
+        log.write_text(live, encoding="utf-8")
+    harness = tmp_path / "harness.log"
+    harness.write_text("live", encoding="utf-8")
+
+    def docker(args: list[str], stdout: BinaryIO | None = None, **_kwargs: object):
+        code = 0
+        if args[1] == "wait" and exit_code is None:
+            raise subprocess.TimeoutExpired(args, 1)
+        if args[1] == "cp" and args[2].endswith(":/out/."):
+            out = Path(args[3])
+            out.mkdir()
+            (out / "answer.txt").write_text("42", encoding="utf-8")
+            code = int(failure == "copy")
+        if args[1] == "logs" and stdout:
+            if args[2] == runner.proxy_name(PRODUCT):
+                code = int(failure == "proxy")
+                if failure == "unknown":
+                    reply = dict(
+                        fields, event="response", status=502, usage=None, cost=None, spent=0, response={}
+                    )
+                    stdout.write((request + json.dumps(reply) + "\n").encode())
+                elif failure == "short":
+                    stdout.write(request.encode())
+                elif failure not in {"proxy", "empty"}:
+                    stdout.write(live.encode())
+                if failure == "invalid":
+                    stdout.write(b"{broken\n")
+            else:
+                code = int(failure == "harness")
+                stdout.write(b"li" if failure == "short harness" else b"live and more")
+        output = str(exit_code) if args[1] == "wait" else ""
+        return subprocess.CompletedProcess(args, code, stdout=output, stderr="transfer error")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    result = run_task(
+        SUITE, tmp_path, PRODUCT, harness=Harness("fixture", (), 1), timeout=1, salt="", run_dir=tmp_path
+    )
+    assert result.status == (Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR)
+    assert result.grade is None
+    assert scores([result]).suites[0].scored == 0
+    assert result.exit_code == exit_code
+    assert result.timed_out == (exit_code is None)
+    assert result.usd == (0.00001 if failure in {"copy", "harness", "short harness"} else None)
+    if failure == "unknown":
+        assert not log.exists()
+        assert "model.final.jsonl" in result.detail
+        assert '"cost": null' in (tmp_path / "model.final.jsonl").read_text(encoding="utf-8")
+    else:
+        assert log.read_text(encoding="utf-8") == live
+    if failure in {"harness", "short harness"}:
+        assert harness.read_text(encoding="utf-8") == "live"
+    else:
+        assert harness.read_text(encoding="utf-8") == "live and more"
+    if failure == "invalid":
+        assert "model.final.jsonl" in result.detail
+        assert (tmp_path / "model.final.jsonl").read_text(encoding="utf-8") == live + "{broken\n"
+    assert (tmp_path / "out/answer.txt").read_text(encoding="utf-8") == "42"
 
 
 def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

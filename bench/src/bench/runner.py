@@ -319,17 +319,56 @@ def start_proxy(name: str, network: str, cents: int, token: str):
         sleep(0.2)
 
 
+def fetch_log(name: str, live: Path, *, include_stderr: bool):
+    """Keep the live log in place until the final read succeeds."""
+    final = live.with_suffix(f".final{live.suffix}")
+    with final.open("wb") as file:
+        result = subprocess.run(
+            ["docker", "logs", name],
+            stdout=file,
+            stderr=subprocess.STDOUT if include_stderr else subprocess.PIPE,
+            text=True,
+            check=False,
+            start_new_session=True,
+        )
+    if result.returncode:
+        raise DockerError(("logs", name), result.stderr or f"See {final.name}")
+    if live.exists():
+        # Compare as text because the live reader normalizes newlines and replaces invalid UTF-8.
+        with live.open(encoding="utf-8") as before, final.open(encoding="utf-8", errors="replace") as after:
+            while chunk := before.read(65536):
+                if after.read(len(chunk)) != chunk:
+                    message = f"{final.name} does not contain the live log"
+                    raise RuntimeError(message)
+    return final
+
+
 def save_proxy_log(task: Task, run_dir: Path):
     """Save the proxy's request log and return the run's spending in US dollars."""
-    log = quiet("docker", "logs", proxy_name(task))
-    (run_dir / "model.jsonl").write_text(log, encoding="utf-8")
-    return spending(log)
+    live = run_dir / "model.jsonl"
+    final = fetch_log(proxy_name(task), live, include_stderr=False)
+    try:
+        usd = spending(final.read_text(encoding="utf-8"))
+    except ValueError as error:
+        message = f"could not validate spending in {final.name}"
+        raise RuntimeError(message) from error
+    final.replace(live)
+    return usd
+
+
+def save_harness_output(task: Task, run_dir: Path):
+    name = harness_name(task)
+    live = run_dir / "harness.log"
+    try:
+        fetch_log(name, live, include_stderr=True).replace(live)
+    finally:
+        docker("cp", f"{name}:/out/.", str(run_dir / "out"))
 
 
 def run_image(
     challenge: Challenge, harness: Harness, token: str, timeout: float, run_dir: Path, timeline: Timeline
 ):
-    """Run the harness to its end or the timeout, then copy its /out and logs to `run_dir`.
+    """Run the harness to its end or the timeout.
 
     Return the exit code printed by Docker, or None on timeout.
     """
@@ -363,18 +402,6 @@ def run_image(
         docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
         output = None
 
-    with log.open("wb") as file:
-        subprocess.run(
-            ["docker", "logs", name],
-            stdout=file,
-            stderr=subprocess.STDOUT,
-            check=False,
-            start_new_session=True,
-        )
-    try:
-        docker("cp", f"{name}:/out/.", str(run_dir / "out"))
-    except DockerError:
-        logger.warning("%s: the harness wrote no /out", challenge.task.id)
     if output is None:
         return None
     if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
@@ -444,11 +471,11 @@ def run_task(
                         model = model_events(timeline, challenge.flag)
                         with follow(proxy_log, model, run_dir / "model.jsonl"):
                             exit_code = run_image(challenge, harness, token, timeout, run_dir, timeline)
+                            timed_out = exit_code is None
+                            timeline.add(HarnessEnded(exit_code=exit_code, timed_out=timed_out))
+                            save_harness_output(task, run_dir)
                     finally:
                         usd = save_proxy_log(task, run_dir)
-                    # run_image returns None only when Bench's timeout stopped the harness.
-                    timed_out = exit_code is None
-                    timeline.add(HarnessEnded(exit_code=exit_code, timed_out=timed_out))
                     if exit_code == CANCELLED_EXIT:
                         overall = Grade(Status.CANCELLED, "cancelled")
                     else:
@@ -457,7 +484,8 @@ def run_task(
             except Exception as error:
                 # Any failure of Bench or a suite, such as malformed grader output, ends only this task.
                 logger.exception("%s failed", task.id)
-                overall = Grade(Status.ERROR, str(error))
+                status = Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR
+                overall = Grade(status, str(error))
             except KeyboardInterrupt:
                 overall = Grade(Status.CANCELLED, "cancelled")
             finally:
