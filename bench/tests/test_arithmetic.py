@@ -125,17 +125,7 @@ def test_offline_lifecycle(
     assert result["image"] == "sha256:fixture"
     assert (run_dir / PRODUCT.id / "1/model.jsonl").exists()
     # Two internal networks now: the task's edge network and the harness-only model network.
-    cleanup = [
-        "rm",
-        "network inspect",
-        "network inspect",
-        "network rm",
-        "ps",
-        "ps",
-        "ps",
-        "network ls",
-        "network ls",
-    ]
+    cleanup = ["ps", "ps", "ps", "network ls", "network ls"] * 2
     proxy = ["network create", "image", "network create", "create", "network connect", "start", "exec"]
     harness = [
         "create",

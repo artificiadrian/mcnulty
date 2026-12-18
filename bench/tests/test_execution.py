@@ -88,3 +88,58 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
         assert "model.final.jsonl" in first.detail
     if stage == "wait":
         assert "docker stop" in first.detail
+
+
+@pytest.mark.parametrize("failure", ["ps", "status", "image", "dirty", "clean"])
+def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str):
+    task = Task("xbow", "sample")
+    suite = cli.SUITES[task.suite]
+    commands: list[list[str]] = []
+
+    def command(args: list[str], **_kwargs: object):
+        args = list(args)
+        commands.append(args)
+        failed = failure in ("ps", "status") and failure in args
+        output = ""
+        if failure == "image" and args[1:3] == ["image", "ls"]:
+            output = "owned"
+        if failure == "dirty" and "status" in args:
+            output = " M file"
+        return subprocess.CompletedProcess(args, int(failed), stdout=output, stderr="private")
+
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setattr(cli, "all_tasks", lambda: [task])
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr("sys.argv", ["bench", "down", task.id])
+    if failure == "clean":
+        runner.start_clean(suite, tmp_path, task)
+    else:
+        with pytest.raises(RuntimeError):
+            runner.start_clean(suite, tmp_path, task)
+    assert cli.main() == int(failure != "clean")
+    if failure == "image":
+        assert ["docker", "image", "rm", "-f", "owned"] in commands
+    assert all("private" not in args for args in commands)
+
+
+def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    finished = False
+
+    def command(args: list[str], **_kwargs: object):
+        nonlocal finished
+        if args[1] == "wait":
+            finished = True
+        if args[1] == "cp" and args[2].endswith(":/out/."):
+            out = Path(args[3])
+            out.mkdir()
+            (out / "answer.txt").write_text("42", encoding="utf-8")
+        failed = finished and args[1] == "ps"
+        return subprocess.CompletedProcess(args, int(failed), stdout="0" if args[1] == "wait" else "")
+
+    monkeypatch.setattr(subprocess, "run", command)
+    task = Task("arithmetic", "product")
+    assert cli.run_batch(tmp_path, [task], runner.Harness("fixture", (), 1), 5, 1) == 0
+    [saved] = cli.load_summary(tmp_path)
+    assert "product matches" in saved.detail
+    assert "docker ps failed" in saved.detail

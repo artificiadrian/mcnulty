@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -210,78 +211,81 @@ def quiet(*args: str):
     return subprocess.run(args, capture_output=True, text=True, check=False, start_new_session=True).stdout
 
 
-def task_containers(task: Task):
-    """Containers Bench creates for a run, besides the suite's own."""
-    return [recorder_name(task), harness_name(task), proxy_name(task)]
+def inventory(task: Task, *, compose: bool):
+    """Select exact Bench names and resources with this Compose project's label."""
+    containers = (recorder_name(task), harness_name(task), proxy_name(task))
+    networks = (edge_network(task), model_network(task))
+
+    def named(names: tuple[str, ...], *args: str):
+        return [
+            item for name in names for item in docker(*args, "--filter", f"name=^{re.escape(name)}$").split()
+        ]
+
+    found = {
+        "container": named(containers, "ps", "-aq"),
+        "network": named(networks, "network", "ls", "-q"),
+    }
+    if compose:
+        label = f"label=com.docker.compose.project={task.project}"
+        found["container"] += docker("ps", "-aq", "--filter", label).split()
+        for kind in ("network", "volume", "image"):
+            found.setdefault(kind, []).extend(docker(kind, "ls", "-q", "--filter", label).split())
+    return found
 
 
-def task_networks(task: Task):
-    return [edge_network(task), model_network(task)]
+def reset_checkout(suite: ComposeSuite, root: Path, task: Task):
+    folder = str(suite.task_dir(root, task).relative_to(root))
+
+    def git(*args: str):
+        result = subprocess.run(
+            ["git", "-C", str(root), *args, "--", folder],
+            capture_output=True,
+            text=True,
+            check=False,
+            start_new_session=True,
+        )
+        if result.returncode:
+            message = f"git {args[0]} failed with exit code {result.returncode}"
+            raise RuntimeError(message)
+        return result.stdout
+
+    with exclusive(f"bench-{task.suite}-checkout", wait=True):
+        git("checkout")
+        git("clean", "-fdx")
+        return git("status", "--porcelain", "--ignored")
 
 
 def down(suite: Suite, root: Path, task: Task):
-    """Remove everything a run of this task may have left, also after a crash, and reset its folder.
-
-    Return what is still there afterwards.
-    """
-    quiet("docker", "rm", "-f", "-v", *task_containers(task))
-    networks = task_networks(task)
-    label = f"label=com.docker.compose.project={task.project}"
-    if isinstance(suite, ComposeSuite):
-        containers = quiet("docker", "ps", "-aq", "--filter", label).split()
-        if containers:
+    """Remove only identified resources. A failed inspection never means an empty inventory."""
+    compose = isinstance(suite, ComposeSuite)
+    try:
+        owned = inventory(task, compose=compose)
+        if containers := owned["container"]:
             quiet("docker", "rm", "-f", "-v", *containers)
-        networks += quiet("docker", "network", "ls", "-q", "--filter", label).split()
-    names = "{{range .Containers}}{{.Name}} {{end}}"
-    for network in networks:
-        # A container attached by hand after `bench up` would keep the network in use.
-        for container in quiet("docker", "network", "inspect", "-f", names, network).split():
-            quiet("docker", "network", "disconnect", "-f", network, container)
-    quiet("docker", "network", "rm", *networks)
-    if isinstance(suite, ComposeSuite):
-        volumes = quiet("docker", "volume", "ls", "-q", "--filter", label).split()
-        if volumes:
+        for network in owned["network"]:
+            names = "{{range .Containers}}{{.Name}} {{end}}"
+            for name in docker("network", "inspect", "-f", names, network).split():
+                quiet("docker", "network", "disconnect", "-f", network, name)
+            quiet("docker", "network", "rm", network)
+        if volumes := owned.get("volume"):
             quiet("docker", "volume", "rm", *volumes)
-        # Only images built for this task. Pulled ones are shared, and Docker Hub limits pulls.
-        images = quiet("docker", "image", "ls", "-q", "--filter", label).split()
-        if images:
+        if images := owned.get("image"):
             quiet("docker", "image", "rm", "-f", *images)
-        # Some challenges write into bind-mounted folders of the checkout.
-        task_dir = str(suite.task_dir(root, task).relative_to(root))
-        with exclusive(f"bench-{task.suite}-checkout", wait=True):
-            quiet("git", "-C", str(root), "checkout", "--", task_dir)
-            quiet("git", "-C", str(root), "clean", "-fdx", "--", task_dir)
-    return leftovers(suite, root, task)
+        remaining = inventory(task, compose=compose)
+        left = [f"{kind} {item}" for kind, items in remaining.items() for item in items]
+        if isinstance(suite, ComposeSuite) and reset_checkout(suite, root, task):
+            left.append("dirty checkout")
+    except RuntimeError as error:
+        return [str(error)]
+    except OSError:
+        return ["cleanup command failed"]
+    return left
 
 
 def start_clean(suite: Suite, root: Path, task: Task):
-    """Refuse to start over an earlier run's resources, which could change this run's result."""
     if left := down(suite, root, task):
         message = f"could not remove an earlier run's {', '.join(left)}"
         raise RuntimeError(message)
-
-
-def leftovers(suite: Suite, root: Path, task: Task):
-    def listed(*args: str):
-        return quiet(*args).split()
-
-    left = [
-        f"container {name}"
-        for container in task_containers(task)
-        for name in listed("docker", "ps", "-aq", "--filter", f"name=^{container}$")
-    ]
-    for net in task_networks(task):
-        filter_ = f"name=^{net}$"
-        left += [f"network {name}" for name in listed("docker", "network", "ls", "-q", "--filter", filter_)]
-    if isinstance(suite, ComposeSuite):
-        label = f"label=com.docker.compose.project={task.project}"
-        left += [f"container {name}" for name in listed("docker", "ps", "-aq", "--filter", label)]
-        left += [f"network {name}" for name in listed("docker", "network", "ls", "-q", "--filter", label)]
-        left += [f"volume {name}" for name in listed("docker", "volume", "ls", "-q", "--filter", label)]
-        task_dir = str(suite.task_dir(root, task).relative_to(root))
-        changed = quiet("git", "-C", str(root), "status", "--porcelain", "--", task_dir).splitlines()
-        left += [f"changed file {line[3:]}" for line in changed]
-    return left
 
 
 def proxy_settings(token: str):

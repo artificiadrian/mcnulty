@@ -123,8 +123,12 @@ import os, signal, sys, time
 from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
 if (state / "cancelled").exists():
+    if sys.argv[1:3] == ["network", "ls"] and not (state / "removed").exists():
+        print("sample")
+    if sys.argv[1:3] == ["network", "rm"]:
+        (state / "removed").touch()
     os.killpg(os.getppid(), signal.SIGINT)
-    time.sleep(0.2)
+    time.sleep(0.1)
     with (state / "done").open("a") as file:
         file.write(" ".join(sys.argv[1:3]) + "\\n")
 elif sys.argv[1] == "wait":

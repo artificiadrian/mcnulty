@@ -162,11 +162,14 @@ def test_proxy_always_cleans_up(monkeypatch: pytest.MonkeyPatch, failure: str):
 def test_down_removes_only_the_images_the_task_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     commands: list[tuple[str, ...]] = []
 
-    def quiet(*args: str):
-        commands.append(args)
-        return "built\n" if args[1:3] == ("image", "ls") else ""
+    def command(args: list[str], **_kwargs: object):
+        commands.append(tuple(args))
+        built = (
+            tuple(args[1:3]) == ("image", "ls") and ("docker", "image", "rm", "-f", "built") not in commands
+        )
+        return subprocess.CompletedProcess(args, 0, stdout="built\n" if built else "")
 
-    monkeypatch.setattr(runner, "quiet", quiet)
+    monkeypatch.setattr(subprocess, "run", command)
     task = Task("xbow", "XBEN-001-24")
     assert runner.down(SUITES["xbow"], tmp_path, task) == []
     label = "label=com.docker.compose.project=bench-xbow-xben-001-24"
