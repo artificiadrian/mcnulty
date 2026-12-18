@@ -65,9 +65,12 @@ The events and runner reviews cover distinct guarantees for the ledger, display 
 
 The boundaries, dashboard and runner reviews share these goals.
 
-- [ ] B01 Select inclusions and exclusions from one discovery snapshot. Test changed discovery, overlap, order, empty and ambiguous selection, duplicate suite names and argument forwarding after the CLI separator.
-- [ ] B02 Interrupt publication after a completed attempt and before the summary update. For a stopped batch both readers recover the same verified outcome, preserve plan order and reject mismatched or unsafe paths. Live waiting rows and missing files stay incomplete. The dashboard never writes repairs.
-- [ ] B03 Change or remove a suite in a test. Planned, failed-start and completed rows retain the originally declared answer kind without consulting today's registry. Document the changed stopped-batch behavior.
+- [x] B01 Select inclusions and exclusions from one discovery snapshot. Test changed discovery, overlap, order, empty and ambiguous selection, duplicate suite names and argument forwarding after the CLI separator.
+  - test_results.py test_one_snapshot, test_bench.py selection, ambiguous up and duplicate registration, and test_arithmetic.py argument forwarding passed (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpkrafchmo.log).
+- [x] B02 Interrupt publication after a completed attempt and before the summary update. For a stopped batch both readers recover the same verified outcome, preserve plan order and reject mismatched or unsafe paths. Live waiting rows and missing files stay incomplete. The dashboard never writes repairs.
+  - test_results.py recovery kept order and the original summary. Live, missing, mismatched and unsafe entries stayed incomplete or were rejected. Both readers agreed (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpkrafchmo.log).
+- [x] B03 Change or remove a suite in a test. Planned, failed-start and completed rows retain the originally declared answer kind without consulting today's registry. Document the changed stopped-batch behavior.
+  - test_stopped_batch_recovery changed the suite after saving. Waiting and final rows kept the flag kind. test_private_failure checked failed startup (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpkrafchmo.log).
 - [ ] B04 Keep one eligibility rule for scoring and a separate explicit population for comparable usage. Verify task weighting, missing costs, incomplete coverage and skipped baseline reads in the CLI and dashboard.
 - [ ] B05 Check shared flag grading for both opting-in suites, missing replies and skipped links. Keep suite-specific live grading local. Validate external suite metadata with typed fixtures, including malformed input.
 
@@ -96,7 +99,8 @@ Use the dashboard review and layout together. Cover synthetic states on both sid
 
 The Python module plan and dashboard layout give the proposed hierarchy. A move is complete only when the dependency or behavior it improves can be checked.
 
-- [ ] M01 Extract shared locking. A fresh dashboard import leaves the runner unloaded. Check liveness, project contention, variant locks and checkout serialization.
+- [x] M01 Extract shared locking. A fresh dashboard import leaves the runner unloaded. Check liveness, project contention, variant locks and checkout serialization.
+  - test_bench.py test_lock_scope_and_dashboard_import covered both variants, checkout waiting and fresh dashboard imports. test_dashboard.py live locks and arithmetic contention passed (~/.cache/logbook/01a28a25-8bd5-7541-b4f6-bd880b66a28e/tmpkrafchmo.log).
 - [ ] M02 Group execution, resources and final evidence under `bench.execution`. One inventory drives cleanup and inspection. The runner retains one readable sequence through grading and teardown. Check both Docker build contexts after moving files.
 - [ ] M03 Group typed events, followers, provider parsing and traffic under `bench.capture`. Importing event definitions leaves live processing unloaded. Verify parser coverage for every declared API and one source of call attribution.
 - [ ] M04 Group suite contracts, registry and implementations in `bench.suites`. Importing the base contract does not load concrete suites. Confirm registry agreement and exercise a built-in and a Compose fixture.

@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_seria
 
 from bench import events
 from bench.events import EVENT, Kind, State, TimelineEvent
-from bench.registry import SUITES
 from bench.results import (
     CANCELLED_EXIT,
     Batch,
@@ -26,11 +25,11 @@ from bench.results import (
     Result,
     Score,
     TaskScore,
-    batch_lock,
-    load_summary,
+    attempt_folder,
+    scored,
     scores,
+    snapshot,
 )
-from bench.runner import BusyError, exclusive
 from bench.suite import Answer, Model, Status
 
 STRIP_COLUMNS = 40
@@ -354,7 +353,6 @@ def describe_run(saved: Result, facts: Digest, *, live: bool):
     if status == Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
         status = "running" if facts.started else "waiting"
-    suite = SUITES.get(saved.task.split("/")[0])
     return RunRow(
         facts=facts,
         task=saved.task,
@@ -365,7 +363,7 @@ def describe_run(saved: Result, facts: Digest, *, live: bool):
         usd=facts.spent if status in ("running", "waiting") else saved.usd,
         image=saved.image,
         submitted=saved.submitted,
-        has_flag=suite is not None and suite.answer is Answer.FLAG,
+        has_flag=saved.answer is Answer.FLAG,
     )
 
 
@@ -399,7 +397,7 @@ def describe_turn(turn: Turn):
 
 def read_summary(folder: Path):
     try:
-        return load_summary(folder)
+        return snapshot(folder)
     except OSError:
         return None
     except ValidationError:
@@ -412,17 +410,6 @@ def read_settings(folder: Path):
         return TypeAdapter(Batch).validate_json((folder / "batch.json").read_bytes())
     except OSError, ValidationError:
         return None
-
-
-def is_live(folder: Path, saved: Iterable[Result]):
-    """Whether `bench run` still works on the batch. It holds the batch's lock until it ends."""
-    if all(result.status != Status.INCOMPLETE for result in saved):
-        return False
-    try:
-        with exclusive(batch_lock(folder), wait=False):
-            return False
-    except BusyError:
-        return True
 
 
 class Average(Model):
@@ -446,7 +433,7 @@ class Comparison(Model):
 
 
 def graded_cost(run: Result | RunRow):
-    return run.usd if run.status in (Status.PASS, Status.FAIL) else None
+    return run.usd if scored(run.status) else None
 
 
 def task_usage(runs: Iterable[RunRow]):
@@ -541,14 +528,13 @@ class Library:
     def find(self, name: str):
         folder = self.root / name
         saved = read_summary(folder) if BATCH_NAME.fullmatch(name) else None
-        return None if saved is None else (folder, saved)
+        return None if saved is None else (folder, saved.rows, saved.live)
 
     def batches(self):
         names = sorted((path.name for path in self.root.glob("*")), reverse=True)
         for name in names:
             if found := self.find(name):
-                folder, saved = found
-                live = is_live(folder, saved)
+                folder, saved, live = found
                 yield BatchSummary(
                     name=name,
                     live=live,
@@ -561,15 +547,14 @@ class Library:
     def batch(self, name: str, against: str | None):
         if not (found := self.find(name)):
             return None
-        folder, saved = found
-        live = is_live(folder, saved)
+        folder, saved, live = found
         before = self.find(against) if against else None
         scored = scores(saved, before[1] if before else ())
         runs = list(self.rows(folder, saved, live=live))
         usage = task_usage(runs)
         comparison = None
         if before:
-            baseline, results = before
+            baseline, results, _ = before
             paired = (row for row in results if row.task in usage and graded_cost(row) is not None)
             old = self.rows(baseline, paired, live=False)
             comparison = compare(scored.differences, task_usage(old), usage)
@@ -590,18 +575,18 @@ class Library:
 
     @staticmethod
     def run_dir(folder: Path, result: Result):
-        return folder / result.task / str(result.attempt)
+        return attempt_folder(folder, result)
 
     def run(self, name: str, task: str, attempt: int):
         if not (found := self.find(name)):
             return None
-        folder, saved = found
+        folder, saved, live = found
         for result in saved:
             if (result.task, result.attempt) == (task, attempt):
                 run_dir = self.run_dir(folder, result)
                 story = read_story(run_dir)
                 return RunDetail(
-                    run=describe_run(result, digest(story), live=is_live(folder, saved)),
+                    run=describe_run(result, digest(story), live=live),
                     harness_started=story.harness_started,
                     harness_ended=story.harness_ended,
                     exit_code=story.exit_code,
@@ -617,7 +602,7 @@ class Library:
     def find_turn(self, name: str, task: str, attempt: int, number: int):
         if not (found := self.find(name)):
             return None
-        folder, saved = found
+        folder, saved, _live = found
         for result in saved:
             if (result.task, result.attempt) == (task, attempt):
                 turns = read_story(self.run_dir(folder, result)).turns

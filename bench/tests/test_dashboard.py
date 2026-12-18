@@ -11,6 +11,7 @@ from litestar.testing import TestClient
 
 from bench import cli, dashboard
 from bench.events import EVENT, Kind, TimelineEvent
+from bench.locks import batch_lock, exclusive
 from bench.report import (
     SHOWN_CHARS,
     Average,
@@ -25,9 +26,9 @@ from bench.report import (
     digest,
     tell,
 )
-from bench.results import Result, batch_lock, describe_difference, describe_scores, save_summary
-from bench.runner import Harness, exclusive
-from bench.suite import Status, Task
+from bench.results import Result, describe_difference, describe_scores, save_summary
+from bench.runner import Harness
+from bench.suite import Answer, Status, Task
 
 BATCH = "20261218-070000-000000"
 OLDER = "20261218-060000-000000"
@@ -85,6 +86,7 @@ EVENTS = [
 def result(task: str, status: Status, attempt: int = 1, *, usd: float | None = None):
     return Result(
         task=task,
+        answer=Answer.FLAG if task.startswith("xbow/") else Answer.NONE,
         attempt=attempt,
         status=status,
         grade=None,

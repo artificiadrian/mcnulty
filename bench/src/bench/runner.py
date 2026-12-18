@@ -1,6 +1,5 @@
 """Prepare a task, run the harness, grade its output and clean up."""
 
-import fcntl
 import hashlib
 import json
 import logging
@@ -21,6 +20,7 @@ from catalog import PROVIDERS
 from bench import proxy
 from bench.docker import DockerError, DockerTimeout, child_environment, docker
 from bench.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
+from bench.locks import BusyError, exclusive
 from bench.results import CANCELLED_EXIT, Result, incomplete, spending, write_json
 from bench.suite import (
     Answer,
@@ -75,23 +75,6 @@ class Harness:
     """The proxy refuses model requests once the run's spending reaches this."""
     runtime: str | None = None
     """A Docker runtime for the harness container, such as `runsc`, for a wall of its own to the host."""
-
-
-class BusyError(Exception):
-    """Another run holds the lock."""
-
-
-@contextmanager
-def exclusive(name: str, *, wait: bool):
-    """Hold a lock shared by every run on this machine, since Docker names and checkouts are too."""
-    path = Path(tempfile.gettempdir()) / f"{name}.lock"
-    with path.open("a", encoding="utf-8") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            message = f"another run of {name} is active"
-            raise BusyError(message) from None
-        yield
 
 
 def outcome(grade: Grade, exit_code: int | None):
@@ -466,7 +449,7 @@ def run_task(
     timeline = Timeline(run_dir / "events.jsonl")
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
-    write_json(run_dir / "result.json", incomplete(task, attempt).model_dump(mode="json"))
+    write_json(run_dir / "result.json", incomplete(task, attempt, suite.answer).model_dump(mode="json"))
     timeline.add(Preparing())
     failures = Failures()
     overall = Grade(Status.ERROR, "")
@@ -547,6 +530,7 @@ def run_task(
     seconds = round(time.monotonic() - started, 1)
     result = Result(
         task=task.id,
+        answer=suite.answer,
         attempt=attempt,
         status=overall.status,
         grade=grade.status if grade else None,

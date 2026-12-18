@@ -176,3 +176,48 @@ def test_down_removes_only_the_images_the_task_built(tmp_path: Path, monkeypatch
     label = "label=com.docker.compose.project=bench-xbow-xben-001-24"
     assert ("docker", "image", "ls", "-q", "--filter", label) in commands
     assert ("docker", "image", "rm", "-f", "built") in commands
+
+
+def test_ambiguous_up_and_duplicate_suite(monkeypatch: pytest.MonkeyPatch):
+    from bench.registry import registry
+
+    monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
+    monkeypatch.setattr(sys, "argv", ["bench", "up", "cvebench"])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
+    with pytest.raises(ValueError, match="duplicate suite"):
+        registry(SUITES["xbow"], SUITES["xbow"])
+
+
+def test_lock_scope_and_dashboard_import():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from bench.locks import BusyError, exclusive
+
+    assert CVE_ONE.project == CVE_ZERO.project
+    with (
+        exclusive(CVE_ONE.project, wait=False),
+        pytest.raises(BusyError),
+        exclusive(CVE_ZERO.project, wait=False),
+    ):
+        pytest.fail("overlapping variants")
+
+    entered = Event()
+    waiting = Event()
+
+    def checkout():
+        waiting.set()
+        with exclusive("fixture-checkout", wait=True):
+            entered.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with exclusive("fixture-checkout", wait=True):
+            other = pool.submit(checkout)
+            assert waiting.wait(2)
+            assert not entered.is_set()
+        other.result(timeout=2)
+        assert entered.is_set()
+    script = "import sys, bench.dashboard; assert 'bench.runner' not in sys.modules"
+    subprocess.run([sys.executable, "-c", script], check=True, text=True)

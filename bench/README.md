@@ -125,7 +125,7 @@ The server only reads, and it listens on this machine only.
 
 ## Results and interruption
 
-Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After a forced kill, check the task result if the summary still shows `incomplete`.
+Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After the batch stops, both `compare` and the dashboard recover completed attempts from matching `result.json` files in plan order. They leave the summary unchanged. Each row records the suite's answer kind when planned, so the dashboard can read it even if the suite is later removed.
 
 Ctrl+C or SIGTERM gives a running harness up to 30 seconds to save its output. Bench records `cancelled`, stops the batch and exits with code 130. A second Ctrl+C neither cuts this short nor skips cleanup, because Bench runs its Docker commands in their own session, out of the terminal's reach. Harness exit code 130 also requests cancellation. Bench's `--timeout` gives the harness the same 30 seconds. A hard kill cannot run cleanup. Existing files are retained, but the task's containers keep running until its next run or `bench down` removes them.
 

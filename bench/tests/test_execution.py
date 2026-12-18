@@ -36,6 +36,7 @@ def test_private_failure(
     assert cli.run_batch(folder, [task], runner.Harness("fixture", (), 1), 5, 1) == 1
     api = Library(tmp_path).run(folder.name, task.id, 1)
     assert api
+    assert api.run.has_flag == (stage == "build")
     operation = "build" if stage == "build" else "create"
     attempt = folder / task.id / "1"
     for text in (
@@ -241,7 +242,7 @@ def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
             raise subprocess.TimeoutExpired(args, timeout)
         assert args[1:] in (
             ["start", "owned"],
-            ["network", "connect", "--alias", "model-proxy", "scope", "owned"]
+            ["network", "connect", "--alias", "model-proxy", "scope", "owned"],
         )
         return subprocess.CompletedProcess(args, 0, stdout="")
 

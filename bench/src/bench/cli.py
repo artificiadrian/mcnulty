@@ -17,11 +17,11 @@ from types import FrameType
 from catalog import PROVIDERS
 
 from bench import dashboard, proxy
+from bench.locks import BusyError, batch_lock, exclusive
 from bench.registry import CHECKOUT_SUITES, SUITES
 from bench.results import (
     CANCELLED_EXIT,
     Batch,
-    batch_lock,
     describe_difference,
     describe_scores,
     incomplete,
@@ -30,13 +30,11 @@ from bench.results import (
     write_json,
 )
 from bench.runner import (
-    BusyError,
     Harness,
     build_images,
     build_proxy,
     create_proxy,
     down,
-    exclusive,
     proxy_settings,
     quiet,
     read_salt,
@@ -86,8 +84,9 @@ def select(tasks: list[Task], patterns: list[str]):
 
 
 def selected(patterns: list[str], exclude: list[str] | None = None):
-    excluded = select(all_tasks(), exclude or [])
-    tasks = [task for task in select(all_tasks(), patterns) if task not in excluded]
+    available = all_tasks()
+    excluded = set(select(available, exclude or []))
+    tasks = [task for task in select(available, patterns) if task not in excluded]
     if not tasks:
         sys.exit(f"no task matches {' '.join(patterns)}; see `bench list`")
     return tasks
@@ -167,7 +166,7 @@ def run_batch(run_dir: Path, tasks: list[Task], harness: Harness, timeout: float
     results = []
     # Whole rounds, so a batch that stops early still covers the tasks evenly.
     plan = list(product(range(1, repeat + 1), tasks))
-    waiting = [incomplete(task, attempt) for attempt, task in plan]
+    waiting = [incomplete(task, attempt, SUITES[task.suite].answer) for attempt, task in plan]
     save_summary(run_dir, waiting)
     for attempt, task in plan:
         suite = SUITES[task.suite]
@@ -275,8 +274,10 @@ def main():
         for task in select(all_tasks(), args.patterns):
             print(task.id)
     elif args.command == "up":
-        [task] = selected([args.task])
-        start_by_hand(task)
+        matches = selected([args.task])
+        if len(matches) != 1:
+            up_parser.error("select exactly one task")
+        start_by_hand(matches[0])
     elif args.command == "down":
         failed = False
         for task in selected(args.patterns):

@@ -8,9 +8,10 @@ from typing import BinaryIO
 import pytest
 
 from bench import cli, runner
+from bench.locks import exclusive
 from bench.registry import SUITES
 from bench.results import CANCELLED_EXIT, scores
-from bench.runner import PERSIST, Harness, edge_network, exclusive, harness_name, model_network, run_task
+from bench.runner import PERSIST, Harness, edge_network, harness_name, model_network, run_task
 from bench.suite import Challenge, Status, Task
 
 PRODUCT = Task("arithmetic", "product")

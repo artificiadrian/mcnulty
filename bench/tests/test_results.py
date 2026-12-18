@@ -12,13 +12,21 @@ from bench.results import (
     save_summary,
     spending,
 )
-from bench.suite import Status
+from bench.suite import Answer, Status
 
 
 def results(task: str, *statuses: Status):
     return [
         Result(
-            task=task, attempt=n, status=status, grade=None, submitted=None, detail="", seconds=1, exit_code=0
+            task=task,
+            answer=Answer.FLAG,
+            attempt=n,
+            status=status,
+            grade=None,
+            submitted=None,
+            detail="",
+            seconds=1,
+            exit_code=0,
         )
         for n, status in enumerate(statuses, start=1)
     ]
@@ -83,3 +91,47 @@ def test_proxy_accounting_requires_complete_matching_pairs():
     ):
         with pytest.raises(ValueError, match=reason):
             spending("\n".join(rows))
+
+
+def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):
+    from bench.suite import Task
+
+    tasks = [Task("s", "b"), Task("s", "a"), Task("s", "c")]
+    discoveries = iter([tasks, []])
+    monkeypatch.setattr(cli, "all_tasks", lambda: next(discoveries))
+    assert cli.selected(["s", "s/b"], ["s/a"]) == [tasks[0], tasks[2]]
+
+
+def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from bench.report import Library
+    from bench.results import write_json
+
+    folder = tmp_path / "20261218-121212-000000"
+    waiting = results("xbow/a", Status.INCOMPLETE, Status.INCOMPLETE, Status.INCOMPLETE)
+    path = folder / "xbow/a/1/result.json"
+    path.parent.mkdir(parents=True)
+    save_summary(folder, waiting)
+    summary = (folder / "summary.json").read_bytes()
+    [done] = results("xbow/a", Status.PASS)
+    write_json(path, done.model_dump(mode="json"))
+    wrong = folder / "xbow/a/2"
+    wrong.mkdir()
+    write_json(wrong / "result.json", done.model_dump(mode="json"))
+    with cli.exclusive(cli.batch_lock(folder), wait=True):
+        assert list(load_summary(folder)) == waiting
+    monkeypatch.setattr(cli.SUITES["xbow"], "answer", Answer.TEXT)
+    assert list(load_summary(folder)) == [done, *waiting[1:]]
+    batch = Library(tmp_path).batch(folder.name, None)
+    assert batch
+    assert [row.status for row in batch.runs] == ["pass", "incomplete", "incomplete"]
+    assert all(row.has_flag for row in batch.runs)
+    assert (folder / "summary.json").read_bytes() == summary
+    path.unlink()
+    path.symlink_to(wrong / "result.json")
+    assert list(load_summary(folder)) == waiting
+
+
+@pytest.mark.parametrize("task", ["../a", "s/../a", "/bad", "a//b", "s/a/b/c"])
+def test_invalid_saved_path(task: str):
+    with pytest.raises(ValueError, match="task"):
+        results(task, Status.PASS)

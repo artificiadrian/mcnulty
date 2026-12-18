@@ -7,8 +7,9 @@ from statistics import mean, stdev
 
 from pydantic import Field, TypeAdapter
 
+from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy import ROW, RequestRow, ResponseRow
-from bench.suite import Model, Status, Task
+from bench.suite import Answer, Model, Status, Task
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
@@ -17,8 +18,9 @@ CANCELLED_EXIT = 130
 class Result(Model):
     """A run's outcome, saved as `result.json` and as a row of `summary.json`."""
 
-    task: str
-    attempt: int
+    task: str = Field(pattern=r"^[\w-][\w.-]*/[\w-][\w.-]*(/[\w-][\w.-]*)?$")
+    answer: Answer
+    attempt: int = Field(strict=True, gt=0)
     status: Status
     grade: Status | None
     """What the output earned, also when the harness failed. None when grading never ran."""
@@ -48,14 +50,9 @@ class Batch:
     """What the batch tries, set with `bench run --name`. Older batches have none."""
 
 
-def batch_lock(run_dir: Path):
-    """The lock `bench run` holds while it works on a batch."""
-    return f"bench-batch-{run_dir.name}"
-
-
-def incomplete(task: Task, attempt: int):
+def incomplete(task: Task, attempt: int, answer: Answer):
     return Result(
-        task=task.id, attempt=attempt, status=Status.INCOMPLETE, grade=None, submitted=None,
+        task=task.id, answer=answer, attempt=attempt, status=Status.INCOMPLETE, grade=None, submitted=None,
         detail="no final result yet", seconds=0, exit_code=None,
     )  # fmt: skip
 
@@ -111,8 +108,48 @@ def save_summary(run_dir: Path, results: list[Result]):
 SUMMARY: TypeAdapter[tuple[Result, ...]] = TypeAdapter(tuple[Result, ...])
 
 
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    rows: tuple[Result, ...]
+    live: bool
+
+
+def attempt_folder(folder: Path, row: Result):
+    path = folder / row.task / str(row.attempt)
+    if path.resolve() != folder.resolve() / row.task / str(row.attempt):
+        message = "attempt directory contains a link"
+        raise ValueError(message)
+    return path
+
+
+def recover(folder: Path, row: Result):
+    if row.status != Status.INCOMPLETE:
+        return row
+    try:
+        path = attempt_folder(folder, row) / "result.json"
+        if not path.is_file(follow_symlinks=False):
+            return row
+        saved = Result.model_validate_json(path.read_bytes())
+    except ValueError, OSError:
+        return row
+    if (saved.task, saved.attempt, saved.answer) != (row.task, row.attempt, row.answer):
+        return row
+    return saved if saved.status != Status.INCOMPLETE else row
+
+
+def snapshot(folder: Path):
+    rows = SUMMARY.validate_json((folder / "summary.json").read_bytes())
+    if all(row.status != Status.INCOMPLETE for row in rows):
+        return Snapshot(rows, live=False)
+    try:
+        with exclusive(batch_lock(folder), wait=False):
+            return Snapshot(tuple(recover(folder, row) for row in rows), live=False)
+    except BusyError:
+        return Snapshot(rows, live=True)
+
+
 def load_summary(run_dir: Path):
-    return SUMMARY.validate_json((run_dir / "summary.json").read_bytes())
+    return snapshot(run_dir).rows
 
 
 class TaskScore(Model):
@@ -146,12 +183,16 @@ class Scores(Model):
     differences: list[Difference]
 
 
+def scored(status: str):
+    return status in (Status.PASS, Status.FAIL)
+
+
 def attempts(results: Iterable[Result]):
     """Every task stays in the report. Only passes and failures contribute to its score."""
     groups: defaultdict[str, list[bool]] = defaultdict(list)
     for result in results:
         task = groups[result.task]
-        if result.status in (Status.PASS, Status.FAIL):
+        if scored(result.status):
             task.append(result.status == Status.PASS)
     return groups
 
