@@ -17,6 +17,7 @@ from types import FrameType
 from catalog import PROVIDERS
 
 from bench.dashboard import api as dashboard
+from bench.docker import child_environment
 from bench.execution.resources import (
     build_images,
     build_proxy,
@@ -149,7 +150,9 @@ def serve_proxy(network: str, cents: int):
                 file=sys.stderr,
             )
             print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
-            return subprocess.run(["docker", "logs", "-f", container], check=False).returncode
+            return subprocess.run(
+                ["docker", "logs", "-f", container], env=child_environment(), check=False
+            ).returncode
         finally:
             quiet("rm", "-f", container)
 

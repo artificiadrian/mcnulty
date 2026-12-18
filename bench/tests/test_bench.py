@@ -130,16 +130,14 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("UNRELATED", "keep")
 
-    def docker(args: list[str], env: dict[str, str] | None = None, **_kwargs: object):
+    def docker(args: list[str], env: dict[str, str], **_kwargs: object):
         commands.append(list(args))
-        if args[1] != "logs":
-            assert env is not None
-            assert env["UNRELATED"] == "keep"
-            if args[1] == "create":
-                assert variables.items() <= env.items()
-                assert all(value not in arg for value in variables.values() for arg in args)
-            else:
-                assert variables.keys().isdisjoint(env)
+        assert env["UNRELATED"] == "keep"
+        if args[1] == "create":
+            assert variables.items() <= env.items()
+            assert all(value not in arg for value in variables.values() for arg in args)
+        else:
+            assert variables.keys().isdisjoint(env)
         if args[1] == "logs":
             raise KeyboardInterrupt
         return subprocess.CompletedProcess(args, 0, stdout="fixture-id", stderr="")
