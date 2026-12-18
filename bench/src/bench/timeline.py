@@ -69,6 +69,8 @@ def follow(command: list[str], handle: Callable[[str], None], copy: Path | None 
         text=True,
         encoding="utf-8",
         errors="replace",
+        # Bench stops it below. A Ctrl-C in the terminal must not end the record early.
+        start_new_session=True,
     ) as process:
         output = process.stdout
         assert output is not None  # noqa: S101 - PIPE always sets it

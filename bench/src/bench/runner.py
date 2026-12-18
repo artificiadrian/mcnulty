@@ -194,8 +194,11 @@ def task_prompt(suite: Suite, root: Path, task: Task, endpoints: list[Endpoint])
 
 
 def quiet(*args: str):
-    """Run a cleanup command whose failure, such as a missing resource, is checked afterwards."""
-    return subprocess.run(args, capture_output=True, text=True, check=False).stdout
+    """Run a cleanup command whose failure, such as a missing resource, is checked afterwards.
+
+    Like `docker`, it runs in its own session so a Ctrl-C cannot kill it.
+    """
+    return subprocess.run(args, capture_output=True, text=True, check=False, start_new_session=True).stdout
 
 
 def task_containers(task: Task):
@@ -297,7 +300,10 @@ def start_proxy(name: str, network: str, cents: int, token: str):
     probe = f"import socket; socket.create_connection(('127.0.0.1', {proxy.PORT}), timeout=1)"
     deadline = monotonic() + PROXY_READY_SECONDS
     while subprocess.run(
-        ["docker", "exec", name, "python", "-c", probe], capture_output=True, check=False
+        ["docker", "exec", name, "python", "-c", probe],
+        capture_output=True,
+        check=False,
+        start_new_session=True,
     ).returncode:
         if monotonic() > deadline:
             message = "the model proxy did not start"
@@ -350,7 +356,13 @@ def run_image(
         output = None
 
     with log.open("wb") as file:
-        subprocess.run(["docker", "logs", name], stdout=file, stderr=subprocess.STDOUT, check=False)
+        subprocess.run(
+            ["docker", "logs", name],
+            stdout=file,
+            stderr=subprocess.STDOUT,
+            check=False,
+            start_new_session=True,
+        )
     try:
         docker("cp", f"{name}:/out/.", str(run_dir / "out"))
     except DockerError:

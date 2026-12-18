@@ -114,3 +114,54 @@ sys.exit(cli.main())
         assert result == json.loads(path.read_text(encoding="utf-8"))
     if not killed:
         assert (batch / second["task"] / "2/out/partial").read_text(encoding="utf-8") == "saved"
+
+
+# Stands in for the docker command. Once the run is cancelled, every command presses Ctrl-C again
+# before it does its work, as a terminal sends it to the whole foreground process group.
+REPEATED_CTRL_C = """
+import os, signal, sys, time
+from pathlib import Path
+state = Path(os.environ["FAKE_STATE"])
+if (state / "cancelled").exists():
+    os.killpg(os.getppid(), signal.SIGINT)
+    time.sleep(0.2)
+    with (state / "done").open("a") as file:
+        file.write(" ".join(sys.argv[1:3]) + "\\n")
+elif sys.argv[1] == "wait":
+    (state / "cancelled").touch()
+    os.killpg(os.getppid(), signal.SIGINT)
+    time.sleep(5)
+"""
+
+
+def test_repeated_ctrl_c_keeps_cleanup(tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "docker"
+    fake.write_text(f"#!{sys.executable}\n{REPEATED_CTRL_C}", encoding="utf-8")
+    fake.chmod(0o755)
+    runs = tmp_path / "runs"
+    env = os.environ | {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_STATE": str(tmp_path),
+        "OPENAI_API_KEY": "fixture",
+    }
+    script = """
+import sys
+from pathlib import Path
+from bench import cli
+cli.RUNS = Path(sys.argv.pop(1))
+sys.exit(cli.main())
+"""
+    command = [sys.executable, "-c", script, str(runs), "run", "arithmetic/product", "--image", "fixture"]
+    # Its own process group stands in for the terminal's foreground group, which Ctrl-C reaches.
+    completed = subprocess.run(
+        command, timeout=30, check=False, text=True, capture_output=True, env=env, start_new_session=True
+    )
+    assert completed.returncode == 130, completed.stderr
+    [batch] = runs.iterdir()
+    [result] = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
+    assert result["status"] == "cancelled", result["detail"]
+    done = (tmp_path / "done").read_text(encoding="utf-8").splitlines()
+    assert "stop --timeout" in done
+    assert "network rm" in done
