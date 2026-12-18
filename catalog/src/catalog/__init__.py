@@ -48,10 +48,7 @@ PROVIDERS = {
         url_variable="OPENAI_BASE_URL",
         paths={"/responses": Api.RESPONSES},
         # Cache writes at the default 30-minute retention. McNulty does not ask for longer.
-        models={
-            "gpt-6-luna": Pricing((100, 10, 125, 500), long_context=272_000),
-            "gpt-6.1-terra": Pricing((1000, 50, 1250, 5000), long_context=272_000),
-        },
+        models={"gpt-6-luna": Pricing((100, 10, 125, 500), long_context=272_000)},
     ),
     ProviderName.GROQ: Provider(
         base_url="https://api.groq.com/openai/v1",

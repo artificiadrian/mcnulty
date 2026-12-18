@@ -182,9 +182,7 @@ def connect() -> Generator[Respond]:
 PROVIDER = Provider(
     models={
         # High effort: at medium it reasoned little before each call and guessed instead of testing.
-        "gpt-6-luna": Terms(128_000, ("none", "minimal", "low", "medium", "high", "xhigh", "max"), "high"),
-        # High for the same reason as Luna, so the two compare at the same effort.
-        "gpt-6.1-terra": Terms(128_000, ("none", "low", "medium", "high", "xhigh", "max"), "high"),
+        "gpt-6-luna": Terms(128_000, ("none", "minimal", "low", "medium", "high", "xhigh", "max"), "high")
     },
     connect=connect,
 )
