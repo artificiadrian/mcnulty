@@ -7,7 +7,7 @@ from statistics import mean, stdev
 
 from pydantic import Field, TypeAdapter
 
-from bench.proxy import ROW, ResponseRow
+from bench.proxy import ROW, RequestRow, ResponseRow
 from bench.suite import Model, Status, Task
 
 CANCELLED_EXIT = 130
@@ -61,15 +61,39 @@ def incomplete(task: Task, attempt: int):
 
 
 def spending(log: str):
-    """The total cost in US dollars of the replies in a model proxy log."""
+    """Return dollars only for a complete log. Requests are numbered in order, replies may race."""
     total = 0
+    expected = 1
+    pending: dict[int, RequestRow] = {}
     for line in log.splitlines():
         row = ROW.validate_json(line)
+        if isinstance(row, RequestRow):
+            if row.id != expected:
+                message = f"expected model request {expected}, got {row.id}"
+                raise ValueError(message)
+            pending[row.id] = row
+            expected += 1
+            continue
         if isinstance(row, ResponseRow):
+            request = pending.pop(row.id, None)
+            if request is None or (
+                request.provider != row.provider
+                or request.api != row.api
+                or request.path != row.path
+                or request.model != row.model
+            ):
+                message = f"unmatched model response {row.id}"
+                raise ValueError(message)
             if row.cost is None:
                 message = f"unknown cost for model request {row.id}"
                 raise ValueError(message)
             total += row.cost
+        if row.spent != total:
+            message = "proxy spending disagrees with recorded charges"
+            raise ValueError(message)
+    if pending:
+        message = f"missing response for model request {next(iter(pending))}"
+        raise ValueError(message)
     return total / 1e9
 
 

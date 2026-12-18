@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from bench.results import (
     describe_scores,
     load_summary,
     save_summary,
+    spending,
 )
 from bench.suite import Status
 
@@ -62,3 +64,22 @@ def test_compare_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 def test_excluded_tasks_are_not_selected():
     with pytest.raises(SystemExit, match="no task matches"):
         cli.selected(["arithmetic"], ["arithmetic/product"])
+
+
+def test_proxy_accounting_requires_complete_matching_pairs():
+    fields = dict(id=1, path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    request = json.dumps(dict(fields, event="request", request={"model": "m"}))
+    response = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
+    reply = json.dumps(response)
+    assert spending("") == 0
+    assert spending("\n".join([request, reply])) == 0
+    for reason, rows in (
+        ("missing response", [request]),
+        ("unmatched model response", [reply]),
+        ("expected model request", [request, request, reply]),
+        ("unmatched model response", [request, reply, reply]),
+        ("unmatched model response", [request, json.dumps(dict(response, model="other"))]),
+        ("spending disagrees", [request, json.dumps(dict(response, spent=1))]),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            spending("\n".join(rows))
