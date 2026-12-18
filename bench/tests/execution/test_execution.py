@@ -6,7 +6,7 @@ import pytest
 
 from bench import cli
 from bench.dashboard.report import Library
-from bench.execution import resources, runner
+from bench.execution import evidence, resources, runner
 from bench.suites.base import Challenge, Task
 
 
@@ -92,17 +92,53 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
         assert "docker stop" in first.detail
 
 
-@pytest.mark.parametrize("failure", ["ps", "status", "image", "dirty", "clean"])
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancelled: bool):
+    task = Task("arithmetic", "product")
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    transfers: list[str] = []
+
+    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
+        if args[1] == "wait":
+            if cancelled:
+                raise KeyboardInterrupt
+            return subprocess.CompletedProcess(args, 0, stdout="0")
+        if args[1] in {"cp", "logs"}:
+            assert timeout
+            assert 0 < timeout <= evidence.TRANSFER_SECONDS
+            transfers.append(args[1])
+            if args[1] == "logs" or args[2].endswith(":/out/."):
+                raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
+        return subprocess.CompletedProcess(args, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", command)
+    code = cli.run_batch(tmp_path, [task], runner.Harness("fixture", (), 1), 5, 1)
+    assert code == (130 if cancelled else 1)
+    assert transfers == ["cp", "logs", "cp", "logs"]
+    [result] = cli.load_summary(tmp_path)
+    assert result.grade is None
+    assert result.usd is None
+    assert result.detail.count("timed out") == 3
+    assert "PRIVATE_" not in result.detail
+
+
+@pytest.mark.parametrize("failure", ["ps", "status", "image", "dirty", "clean", "inspect", "rm", "checkout"])
 def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str):
     task = Task("xbow", "sample")
     suite = cli.SUITES[task.suite]
     commands: list[list[str]] = []
 
-    def command(args: list[str], **_kwargs: object):
+    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
+        assert timeout
+        assert 0 < timeout <= resources.CLEANUP_SECONDS
         args = list(args)
         commands.append(args)
+        if failure in ("inspect", "rm", "checkout") and failure in args:
+            raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
         failed = failure in ("ps", "status") and failure in args
         output = ""
+        if failure in ("inspect", "rm") and args[1:3] == ["network", "ls"]:
+            output = "owned"
         if failure == "image" and args[1:3] == ["image", "ls"]:
             output = "owned"
         if failure == "dirty" and "status" in args:
@@ -116,19 +152,23 @@ def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
     if failure == "clean":
         resources.start_clean(suite, tmp_path, task)
     else:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError) as caught:
             resources.start_clean(suite, tmp_path, task)
+        if failure in ("inspect", "rm", "checkout"):
+            assert "timed out" in str(caught.value)
+            assert "PRIVATE_" not in str(caught.value)
     assert cli.main() == int(failure != "clean")
     if failure == "image":
         assert ["docker", "image", "rm", "-f", "owned"] in commands
     assert all("private" not in args for args in commands)
 
 
-def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("stall", [False, True])
+def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stall: bool):
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     finished = False
 
-    def command(args: list[str], **_kwargs: object):
+    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
         nonlocal finished
         if args[1] == "wait":
             finished = True
@@ -137,6 +177,9 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.Monke
             out.mkdir()
             (out / "answer.txt").write_text("42", encoding="utf-8")
         failed = finished and args[1] == "ps"
+        if failed and stall:
+            assert timeout
+            raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
         return subprocess.CompletedProcess(args, int(failed), stdout="0" if args[1] == "wait" else "")
 
     monkeypatch.setattr(subprocess, "run", command)
@@ -144,7 +187,8 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.Monke
     assert cli.run_batch(tmp_path, [task], runner.Harness("fixture", (), 1), 5, 1) == 0
     [saved] = cli.load_summary(tmp_path)
     assert "product matches" in saved.detail
-    assert "docker ps failed" in saved.detail
+    assert ("docker ps timed out" if stall else "docker ps failed") in saved.detail
+    assert "PRIVATE_" not in saved.detail
 
 
 def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

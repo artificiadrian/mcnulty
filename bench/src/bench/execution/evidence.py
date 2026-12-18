@@ -4,11 +4,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bench.capture.model_events import ModelStream
-from bench.docker import DockerError, docker
+from bench.docker import DockerError, child_environment, docker
 from bench.execution.resources import harness_name, proxy_name
 from bench.proxy import config as proxy
 from bench.results import ledger
 from bench.suites.base import Task
+
+TRANSFER_SECONDS = 120
 
 
 def fetch_log(name: str, live: Path, *, include_stderr: bool):
@@ -17,6 +19,8 @@ def fetch_log(name: str, live: Path, *, include_stderr: bool):
     with final.open("wb") as file:
         result = subprocess.run(
             ["docker", "logs", name],
+            timeout=TRANSFER_SECONDS,
+            env=child_environment(),
             stdout=file,
             stderr=subprocess.STDOUT if include_stderr else subprocess.PIPE,
             text=True,
@@ -66,6 +70,8 @@ class Failures:
         except KeyboardInterrupt:
             self.cancelled = True
             self.details.append(f"{operation} interrupted")
+        except subprocess.TimeoutExpired:
+            self.details.append(f"{operation} timed out")
         except Exception as error:
             message = f"{operation}: {error}" if isinstance(error, RuntimeError) else f"{operation} failed"
             self.details.append(message)
@@ -78,7 +84,7 @@ def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Fa
     with failures.collect("save harness log"):
         fetch_log(name, live, include_stderr=True).replace(live)
     with failures.collect("copy harness output"):
-        docker("cp", f"{name}:/out/.", str(run_dir / "out"))
+        docker("cp", f"{name}:/out/.", str(run_dir / "out"), timeout=TRANSFER_SECONDS)
     drained = False
     with failures.collect("drain proxy"):
         grace = proxy.DRAIN_SECONDS + 2

@@ -14,7 +14,7 @@ from bench.capture.model_events import model_events
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import traffic_command, traffic_events
 from bench.docker import DockerError, DockerTimeout, docker
-from bench.execution.evidence import Failures, collect_evidence
+from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.resources import (
     RECORDER_IMAGE,
     create_edge,
@@ -119,7 +119,7 @@ def run_image(
     # The harness reaches the proxy only through this second, harness-only network, so the proxy stays
     # off the task network where the agent scans for targets.
     docker("network", "connect", model_network(challenge.task), name)
-    docker("cp", f"{run_dir / 'task'}/.", f"{name}:/task")
+    docker("cp", f"{run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
 
     docker("start", name)
     timeline.add(HarnessStarted())

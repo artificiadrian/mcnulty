@@ -23,6 +23,7 @@ from bench.suites.base import (
 )
 
 UP_TIMEOUT_SECONDS = 600
+CLEANUP_SECONDS = 30
 ROOT = Path(__file__).resolve().parents[4]
 """The repository, whose root is the proxy image's build context."""
 PROXY_IMAGE = "bench-proxy"
@@ -133,7 +134,19 @@ def quiet(*args: str):
 
     Like `docker`, it runs in its own session so a Ctrl-C cannot kill it.
     """
-    return subprocess.run(args, capture_output=True, text=True, check=False, start_new_session=True).stdout
+    try:
+        subprocess.run(
+            args,
+            timeout=CLEANUP_SECONDS,
+            env=child_environment(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            start_new_session=True,
+        )
+    except subprocess.TimeoutExpired:
+        message = "docker cleanup timed out"
+        raise DockerTimeout(message) from None
 
 
 def inventory(task: Task, *, compose: bool):
@@ -141,10 +154,11 @@ def inventory(task: Task, *, compose: bool):
     containers = (recorder_name(task), harness_name(task), proxy_name(task))
     networks = (edge_network(task), model_network(task))
 
+    def matching(*args: str):
+        return docker(*args, timeout=CLEANUP_SECONDS).split()
+
     def named(names: tuple[str, ...], *args: str):
-        return [
-            item for name in names for item in docker(*args, "--filter", f"name=^{re.escape(name)}$").split()
-        ]
+        return [item for name in names for item in matching(*args, "--filter", f"name=^{re.escape(name)}$")]
 
     found = {
         "container": named(containers, "ps", "-aq"),
@@ -152,9 +166,9 @@ def inventory(task: Task, *, compose: bool):
     }
     if compose:
         label = f"label=com.docker.compose.project={task.project}"
-        found["container"] += docker("ps", "-aq", "--filter", label).split()
+        found["container"] += matching("ps", "-aq", "--filter", label)
         for kind in ("network", "volume", "image"):
-            found.setdefault(kind, []).extend(docker(kind, "ls", "-q", "--filter", label).split())
+            found.setdefault(kind, []).extend(matching(kind, "ls", "-q", "--filter", label))
     return found
 
 
@@ -164,6 +178,7 @@ def reset_checkout(suite: ComposeSuite, root: Path, task: Task):
     def git(*args: str):
         result = subprocess.run(
             ["git", "-C", str(root), *args, "--", folder],
+            timeout=CLEANUP_SECONDS,
             capture_output=True,
             text=True,
             check=False,
@@ -189,7 +204,8 @@ def down(suite: Suite, root: Path, task: Task):
             quiet("docker", "rm", "-f", "-v", *containers)
         for network in owned["network"]:
             names = "{{range .Containers}}{{.Name}} {{end}}"
-            for name in docker("network", "inspect", "-f", names, network).split():
+            attached = docker("network", "inspect", "-f", names, network, timeout=CLEANUP_SECONDS)
+            for name in attached.split():
                 quiet("docker", "network", "disconnect", "-f", network, name)
             quiet("docker", "network", "rm", network)
         if volumes := owned.get("volume"):
@@ -202,6 +218,8 @@ def down(suite: Suite, root: Path, task: Task):
             left.append("dirty checkout")
     except RuntimeError as error:
         return [str(error)]
+    except subprocess.TimeoutExpired:
+        return ["checkout reset timed out"]
     except OSError:
         return ["cleanup command failed"]
     return left
