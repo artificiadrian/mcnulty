@@ -8,6 +8,7 @@ import secrets
 import signal
 import subprocess
 import sys
+from contextlib import contextmanager
 from dataclasses import asdict
 from itertools import product
 from pathlib import Path
@@ -33,6 +34,7 @@ from bench.runner import (
     BusyError,
     Harness,
     build_images,
+    build_proxy,
     down,
     exclusive,
     proxy_settings,
@@ -130,27 +132,19 @@ def serve_proxy(network: str, cents: int):
     """
     name = f"bench-proxy-{network}"
     token = secrets.token_urlsafe(32)
+    build_proxy()
     quiet("docker", "rm", "-f", name)
     try:
         start_proxy(name, network, cents, token)
-    except DockerError as error:
-        quiet("docker", "rm", "-f", name)
-        sys.exit(str(error))
-    print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
-    print(
-        "  " + " ".join(f"-e {name}={value}" for name, value in proxy_settings(token).items()),
-        file=sys.stderr,
-    )
-    print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
-    try:
-        subprocess.run(["docker", "logs", "-f", name], check=False)
-    except KeyboardInterrupt:
-        pass
+        print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
+        print(
+            "  " + " ".join(f"-e {key}={value}" for key, value in proxy_settings(token).items()),
+            file=sys.stderr,
+        )
+        print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
+        return subprocess.run(["docker", "logs", "-f", name], check=False).returncode
     finally:
-        # Ctrl-C reaches this process and `docker logs` at once, so a second interrupt must not skip this.
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
         quiet("docker", "rm", "-f", name)
-    return 0
 
 
 def run(tasks: list[Task], harness: Harness, timeout: float, repeat: int, name: str = ""):
@@ -190,6 +184,7 @@ def run_batch(run_dir: Path, tasks: list[Task], harness: Harness, timeout: float
     return int(any(result.status not in (Status.PASS, Status.UNGRADED) for result in results))
 
 
+@contextmanager
 def cancellation_handler():
     # A wrapper may forward a signal twice. Leave the handler installed throughout cleanup.
     cancelled = False
@@ -200,7 +195,12 @@ def cancellation_handler():
             cancelled = True
             raise KeyboardInterrupt
 
-    return cancel
+    previous = {sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def main():
@@ -292,7 +292,13 @@ def main():
         if args.cents <= 0:
             proxy_parser.error("--cents must be positive")
         check_upstreams(proxy_parser)
-        return serve_proxy(args.network, args.cents)
+        try:
+            with cancellation_handler():
+                return serve_proxy(args.network, args.cents)
+        except KeyboardInterrupt:
+            return 0
+        except (DockerError, RuntimeError) as error:
+            sys.exit(str(error))
     elif args.command == "run":
         if not math.isfinite(args.timeout) or args.timeout <= 0:
             run_parser.error("--timeout must be positive and finite")
@@ -304,12 +310,8 @@ def main():
         harness = Harness(args.image, image_args, args.cents, args.runtime)
         tasks = selected(args.patterns, args.exclude)
         build_images()
-        cancel = cancellation_handler()
-        previous = {sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM)}
         try:
-            return run(tasks, harness, args.timeout, args.repeat, args.name)
+            with cancellation_handler():
+                return run(tasks, harness, args.timeout, args.repeat, args.name)
         except KeyboardInterrupt:
             return CANCELLED_EXIT
-        finally:
-            for sig, handler in previous.items():
-                signal.signal(sig, handler)

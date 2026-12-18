@@ -1,4 +1,5 @@
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -114,18 +115,48 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope", "--cents", "300"])
+    before = signal.getsignal(signal.SIGINT)
     assert cli.main() == 0
-    settings = capsys.readouterr().err
+    assert signal.getsignal(signal.SIGINT) == before
+    output = capsys.readouterr()
+    assert output.out == ""
+    settings = output.err
     match = re.search(r"OPENAI_BASE_URL=http://model-proxy:8000/openai/v1 -e OPENAI_API_KEY=(\S+)", settings)
     assert "-e GROQ_BASE_URL=http://model-proxy:8000/groq/openai/v1 -e GROQ_API_KEY=" in settings
     assert match
     [create] = [command for command in commands if command[1] == "create"]
+    [build] = [command for command in commands if command[1] == "build"]
+    assert runner.PROXY_IMAGE in build
+    assert commands.index(build) < commands.index(create)
     assert f"PROXY_TOKEN={match[1]}" in create
     assert "CENTS=300" in create
     name = "bench-proxy-scope"
     assert ["docker", "network", "connect", "--alias", "model-proxy", "scope", name] in commands
     assert ["docker", "logs", "-f", name] in commands
     assert commands[-1] == ["docker", "rm", "-f", name]
+
+
+@pytest.mark.parametrize("failure", ["interrupt", "timeout", "logs"])
+def test_proxy_always_cleans_up(monkeypatch: pytest.MonkeyPatch, failure: str):
+    commands: list[str] = []
+
+    def docker(args: list[str], **_kwargs: object):
+        commands.append(args[1])
+        if args[1] == "start" and failure == "interrupt":
+            raise KeyboardInterrupt
+        failed = (args[1], failure) in {("exec", "timeout"), ("logs", "logs")}
+        return subprocess.CompletedProcess(args, int(failed), stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(runner, "PROXY_READY_SECONDS", 0)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope"])
+    if failure == "timeout":
+        with pytest.raises(SystemExit, match="did not start"):
+            cli.main()
+    else:
+        assert cli.main() == (1 if failure == "logs" else 0)
+    assert commands[-1] == "rm"
 
 
 def test_down_removes_only_the_images_the_task_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
