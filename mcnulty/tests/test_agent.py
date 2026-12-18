@@ -434,3 +434,9 @@ def test_prompt_asks_for_notes_without_a_format():
     prompt = instructions(Limits())
     assert "Keep notes" in prompt
     assert "notes.md" not in prompt
+
+
+def test_prompt_lines_end_sentences():
+    """A line break inside a sentence is noise to the model."""
+    lines = instructions(Limits(turns=9, minutes=30, usd=2.5)).splitlines()
+    assert [line for line in lines if not line.endswith(".")] == []
