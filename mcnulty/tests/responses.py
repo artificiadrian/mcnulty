@@ -29,6 +29,12 @@ CALL = dict(
     name="run_python",
     arguments='{"code":"print(42)","timeout":null}',
 )
+SHELL_CALL = dict(
+    type="function_call",
+    call_id="call_test",
+    name="run_shell",
+    arguments='{"command":"echo 42","timeout":null}',
+)
 MESSAGE = dict(type="message", role="assistant", content=[dict(type="output_text", text="42")])
 INVALID_USAGE = USAGE | {"input_tokens_details": {"cached_tokens": 90, "cache_write_tokens": 11}}
 
@@ -56,7 +62,7 @@ def openai_client(*turns: dict[str, object], sent: list[OpenAIRequest] | None = 
             sent.append(body)
         assert body.instructions.startswith("Work on the supplied task.")
         assert body.model == MODEL.name
-        assert body.tools == (openai.TOOL_PARAM,)
+        assert body.tools == openai.TOOL_PARAMS
         assert not body.parallel_tool_calls
         assert body.reasoning == {"effort": MODEL.effort, "summary": "auto"}
         assert body.max_output_tokens == MODEL.terms.max_output_tokens
@@ -81,6 +87,13 @@ CHAT_TOOL_CALL = {
     "function": {"name": "run_python", "arguments": CHAT_TOOL_CALL_ARGUMENTS},
 }
 CHAT_CALL = {"role": "assistant", "reasoning": "Multiply.", "tool_calls": [CHAT_TOOL_CALL]}
+CHAT_SHELL_ARGUMENTS = '{"command":"echo 42","timeout":null}'
+CHAT_SHELL_TOOL_CALL = {
+    "id": "call_test",
+    "type": "function",
+    "function": {"name": "run_shell", "arguments": CHAT_SHELL_ARGUMENTS},
+}
+CHAT_SHELL_CALL = {"role": "assistant", "reasoning": "Run it.", "tool_calls": [CHAT_SHELL_TOOL_CALL]}
 CHAT_MESSAGE = {"role": "assistant", "content": "42"}
 
 
@@ -116,7 +129,7 @@ def chat_client_for(
             sent.append(body)
         assert body.messages[0]["role"] == "system"
         assert body.model == GROQ.name
-        assert body.tools == (groq.TOOL_PARAM,)
+        assert body.tools == groq.TOOL_PARAMS
         assert not body.parallel_tool_calls
         assert body.reasoning_effort == GROQ.effort
         assert body.max_completion_tokens == GROQ.terms.max_output_tokens

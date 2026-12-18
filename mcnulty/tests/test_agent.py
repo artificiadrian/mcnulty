@@ -22,14 +22,16 @@ from mcnulty.model import (
     Reply,
     Request,
     Respond,
+    ToolName,
     Usage,
 )
 from mcnulty.providers import groq, openai
-from mcnulty.worker import Execution, Script, SessionError, session
+from mcnulty.worker import Command, Execution, Script, SessionError, session
 from tests.responses import (
     CALL,
     CHAT_CALL,
     CHAT_MESSAGE,
+    CHAT_SHELL_CALL,
     CHAT_TOOL_CALL,
     CHAT_TOOL_CALL_ARGUMENTS,
     CHAT_USAGE,
@@ -37,6 +39,7 @@ from tests.responses import (
     INVALID_USAGE,
     MESSAGE,
     MODEL,
+    SHELL_CALL,
     ChatRequest,
     OpenAIRequest,
     chat,
@@ -228,7 +231,13 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     usage = Usage(input_tokens=100, cached_tokens=0, cache_write_tokens=0, output_tokens=10)
     call = FunctionCall(call_id="call_test", name="run_python", arguments="")
     script = Script(code="print(42)", timeout=None)
-    called = Reply(id="first", model="fake", output=(call,), usage=usage, result=Call("call_test", script))
+    called = Reply(
+        id="first",
+        model="fake",
+        output=(call,),
+        usage=usage,
+        result=Call("call_test", ToolName.RUN_PYTHON, script),
+    )
     refused = Reply(id="second", model="fake", output=(), usage=usage, result=Failure.REFUSAL)
     replies = iter([called, refused])
 
@@ -246,7 +255,7 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     assert second.conversation == (task, called, output, Message(content="Used 1 of 200 turns."))
 
 
-def unexpected_call(_script: Script):
+def unexpected_call(_request: Script | Command):
     pytest.fail("Unexpected worker call")
 
 
@@ -273,10 +282,10 @@ def test_prompt_states_every_limit():
 
 
 def test_cost_limit_stops_between_turns(tmp_path: Path):
-    calls: list[Script] = []
+    calls: list[Script | Command] = []
 
-    def record(script: Script):
-        calls.append(script)
+    def record(request: Script | Command):
+        calls.append(request)
         return Execution("ok\n")
 
     # One response at the fixture's usage costs $0.00001345, so the second turn is never requested.
@@ -294,8 +303,8 @@ def test_time_limit_cuts_calls_and_stops(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(agent, "monotonic", lambda: clock[0])
     timeouts: list[int] = []
 
-    def slow(script: Script):
-        timeouts.append(script.seconds)
+    def slow(request: Script | Command):
+        timeouts.append(request.seconds)
         clock[0] += 61
         return Execution("ok\n")
 
@@ -347,7 +356,7 @@ def test_other_bad_requests_are_errors(tmp_path: Path):
 
 
 def test_lost_interpreter_is_an_outcome(tmp_path: Path):
-    def lose(_script: Script) -> Execution:
+    def lose(_request: Script | Command) -> Execution:
         raise SessionError
 
     with client_for({"output": [CALL]}) as respond:
@@ -443,3 +452,78 @@ def test_prompt_lines_end_sentences():
 
 def test_every_failure_is_a_stop_reason():
     assert {failure.value for failure in Failure} <= {reason.value for reason in StopReason}
+
+
+def events_of(tmp_path: Path) -> list[dict[str, object]]:
+    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def shell_turn(command: str) -> dict[str, object]:
+    return {"output": [SHELL_CALL | {"arguments": json.dumps({"command": command, "timeout": None})}]}
+
+
+def python_turn(code: str) -> dict[str, object]:
+    return {"output": [CALL | {"arguments": json.dumps({"code": code, "timeout": None})}]}
+
+
+def test_run_shell_executes_a_command(tmp_path: Path):
+    """A shell call runs bash and its output comes back, and a final answer after it ends the run."""
+    with (
+        client_for(shell_turn("echo 42"), {"output": [MESSAGE]}) as respond,
+        session(tmp_path / "workspace") as execute,
+    ):
+        assert run(respond, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
+    events = events_of(tmp_path)
+    # The start event declares both tools.
+    trace = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
+    assert '"name": "run_python"' in trace
+    assert '"name": "run_shell"' in trace
+    [result] = [event for event in events if event["event"] == "tool_result"]
+    assert (result["tool"], result["output"], result["exit_code"]) == ("run_shell", "42\n", 0)
+    # The model gets the command's output back, and the shell keeps no names to append.
+    assert events[4]["input"] == [
+        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+        {"type": "message", "role": "user", "content": "Used 1 of 2 turns."},
+    ]
+
+
+def test_shell_and_python_share_the_working_folder(tmp_path: Path):
+    """A mixed run: the shell writes a file in the working folder and Python reads it back."""
+    turns: tuple[dict[str, object], ...] = (
+        shell_turn("echo saved > note"),
+        python_turn("print(open('note').read().strip())"),
+        {"output": [MESSAGE]},
+    )
+    with client_for(*turns) as respond, session(tmp_path / "workspace") as execute:
+        assert run(respond, MODEL, "task", tmp_path, Limits(), execute) == "completed"
+    results = [event for event in events_of(tmp_path) if event["event"] == "tool_result"]
+    assert [result["tool"] for result in results] == ["run_shell", "run_python"]
+    assert results[0]["output"] == ""
+    assert results[1]["output"] == "saved\n"
+
+
+def test_shell_nonzero_exit_is_a_result(tmp_path: Path):
+    """A failing command is a result the model sees, not a failure of the run."""
+    with (
+        client_for(shell_turn("exit 3"), {"output": [MESSAGE]}) as respond,
+        session(tmp_path / "workspace") as execute,
+    ):
+        assert run(respond, MODEL, "task", tmp_path, Limits(), execute) == "completed"
+    [result] = [event for event in events_of(tmp_path) if event["event"] == "tool_result"]
+    assert result["exit_code"] == 3
+
+
+def test_shell_invalid_arguments(tmp_path: Path):
+    """A shell call missing its command ends the run as invalid arguments, like any malformed call."""
+    with client_for({"output": [SHELL_CALL | {"arguments": "{}"}]}) as respond:
+        assert run(respond, MODEL, "task", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
+
+
+def test_groq_runs_a_shell_call(tmp_path: Path):
+    """Groq gets run_shell as a function tool and the run completes after it."""
+    turns = (chat(CHAT_SHELL_CALL, "tool_calls"), chat(CHAT_MESSAGE))
+    with chat_client_for(*turns) as respond, session(tmp_path / "workspace") as execute:
+        assert run(respond, GROQ, "task", tmp_path, Limits(), execute) == "completed"
+    [result] = [event for event in events_of(tmp_path) if event["event"] == "tool_result"]
+    assert (result["tool"], result["output"]) == ("run_shell", "42\n")

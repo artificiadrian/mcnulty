@@ -12,7 +12,7 @@ from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.kernel import LENGTH_BYTES, OUTPUT_BYTES
-from mcnulty.model import TOOL
+from mcnulty.model import TOOLS, Tool
 from mcnulty.providers import DEFAULT_ID, PROVIDERS, Model, default_effort, groq, openai
 from tests.responses import GROQ, MESSAGE, openai_client
 
@@ -132,9 +132,11 @@ class StrictSchema(BaseModel):
     additionalProperties: Literal[False]
 
 
-def test_the_tool_schema_is_strict():
+@pytest.mark.parametrize("tool", TOOLS, ids=[tool.name for tool in TOOLS])
+def test_the_tool_schema_is_strict(tool: object):
     """OpenAI's strict mode needs every property required and no others allowed."""
-    schema = StrictSchema.model_validate(TOOL.parameters)
+    assert isinstance(tool, Tool)
+    schema = StrictSchema.model_validate(tool.parameters)
     assert schema.required == list(schema.properties)
 
 

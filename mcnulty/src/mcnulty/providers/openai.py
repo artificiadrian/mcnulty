@@ -24,7 +24,7 @@ from pydantic import NonNegativeInt
 
 from mcnulty import model
 from mcnulty.model import (
-    TOOL,
+    TOOLS,
     ContextFull,
     Failure,
     FunctionCall,
@@ -40,17 +40,23 @@ from mcnulty.model import (
     Request,
     Respond,
     Terms,
+    Tool,
     decide,
     latest,
 )
 
-TOOL_PARAM: FunctionToolParam = {
-    "type": "function",
-    "name": TOOL.name,
-    "description": TOOL.description,
-    "parameters": TOOL.parameters,
-    "strict": True,
-}
+
+def tool_param(tool: Tool) -> FunctionToolParam:
+    return {
+        "type": "function",
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": tool.parameters,
+        "strict": True,
+    }
+
+
+TOOL_PARAMS: tuple[FunctionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
 
 # ReasoningEffort without None. Pyright checks it against the SDK where it is passed.
 Effort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -130,7 +136,7 @@ def send(client: OpenAI, request: Request):
     response = client.responses.create(
         model=request.model,
         instructions=request.instructions,
-        tools=[TOOL_PARAM],
+        tools=list(TOOL_PARAMS),
         input=[item_param(item) for item in inputs],
         previous_response_id=previous.id if previous else None,
         parallel_tool_calls=False,

@@ -9,7 +9,7 @@ import pytest
 
 from mcnulty import worker as worker_module
 from mcnulty.kernel import OUTPUT_BYTES, STATE_CHARACTERS
-from mcnulty.worker import Script, SessionError, session
+from mcnulty.worker import Command, Script, SessionError, session
 
 
 def test_clipping_preserves_later_writes(tmp_path: Path):
@@ -86,8 +86,7 @@ import os
 Path('factors.txt').write_text('6\\n7\\n')
 print(os.getcwd())"""
         assert (
-            worker(Script(timeout=None, code=first)).output
-            == f"{(tmp_path / 'first/workspace').resolve()}\n"
+            worker(Script(timeout=None, code=first)).output == f"{(tmp_path / 'first/workspace').resolve()}\n"
         )
         second = """a, b = map(int, Path('factors.txt').read_text().split())
 print(a * b)"""
@@ -223,3 +222,57 @@ def test_call_sets_its_own_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         assert worker(longer).output == "done\n"
         shorter = worker(Script(code="time.sleep(5)", timeout=1))
         assert "stopped after 1 seconds" in shorter.output
+
+
+def test_shell_output_and_exit_code(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        result = worker(Command(command="echo out; echo err >&2; exit 7", timeout=None))
+    assert result.output == "out\nerr\n"
+    assert result.exit_code == 7
+    assert "[exit 7]" in result.message
+    assert result.state == ""
+
+
+def test_shell_starts_fresh_in_the_working_folder(tmp_path: Path):
+    """Shell state does not carry over: cd and exports from one call are gone in the next, and a Python
+    chdir does not move the shell."""
+    directory = tmp_path / "workspace"
+    with session(directory) as worker:
+        assert worker(Command(command="cd /; export MARK=set; pwd", timeout=None)).output == "/\n"
+        back = worker(Command(command='pwd; echo "mark=${MARK:-unset}"', timeout=None))
+        assert back.output == f"{directory.resolve()}\nmark=unset\n"
+        _ = worker(Script(code="import os; os.chdir('/')", timeout=None))
+        assert worker(Command(command="pwd", timeout=None)).output == f"{directory.resolve()}\n"
+
+
+def test_shell_reads_closed_stdin(tmp_path: Path):
+    """An interactive program gets end of input at once instead of hanging the call."""
+    with session(tmp_path / "workspace") as worker:
+        result = worker(
+            Command(command='if read -r line; then echo "got"; else echo "eof"; fi', timeout=None)
+        )
+    assert result.output == "eof\n"
+    assert result.exit_code == 0
+
+
+def test_shell_output_over_the_cap_is_saved_and_named(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        result = worker(Command(command=f"printf 'y%.0s' $(seq {OUTPUT_BYTES + 1})", timeout=None))
+    assert result.truncated
+    assert result.full is not None
+    assert result.full.read_bytes() == b"y" * (OUTPUT_BYTES + 1)
+    assert f"full output is {result.full}" in result.message
+
+
+def test_shell_timeout_stops_a_background_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A timed-out shell call stops a process it backgrounded, even though the trap blocks TERM, because
+    the whole group is killed."""
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    directory = tmp_path / "workspace"
+    with session(directory) as worker:
+        command = "trap '' TERM; sleep 30 & echo $! > child; wait"
+        result = worker(Command(command=command, timeout=None))
+    child = int((directory / "child").read_text(encoding="utf-8"))
+    assert "stopped after 1 seconds" in result.output
+    assert result.exit_code == 1
+    assert not running(child)

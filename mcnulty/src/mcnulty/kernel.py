@@ -13,8 +13,9 @@ import signal
 import subprocess
 import sys
 import traceback
-from collections.abc import Sized
+from collections.abc import Callable, Sized
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from threading import Lock, Thread
 from time import sleep
@@ -113,6 +114,30 @@ def stop_new_children(existing: set[int]):
         sleep(0.05)
 
 
+def execute_shell(command: str, origin: Path):
+    """Run one command in a fresh bash in the starting directory, so shell state never carries over. Its
+    output is captured by the same pipe as Python code. bash leads its own process group, so a timeout stops
+    the command and every process it started, backgrounded ones included, while earlier calls' groups stay."""
+    bash = shutil.which("bash")
+    if bash is None:
+        print("bash is not available on this machine", file=sys.stderr)
+        return 127
+    # The machine is the boundary. stdin is closed, so an interactive prompt gets end of input and exits.
+    process = subprocess.Popen(  # noqa: S603
+        [bash, "-c", command], cwd=origin, stdin=subprocess.DEVNULL, start_new_session=True
+    )
+    try:
+        return process.wait() % 256
+    except CallTimeout as error:
+        print(error, file=sys.stderr)
+        # SIGKILL the whole group, which a trap cannot block, then reap the leader.
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        with suppress(ProcessLookupError):
+            _ = process.wait()
+        return 1
+
+
 def execute(code: str, namespace: dict[str, object]):
     existing = set(descendants(os.getpid()))
     try:
@@ -183,7 +208,9 @@ def describe(namespace: dict[str, object]):
     return "; ".join(parts).encode()
 
 
-def capture(code: str, namespace: dict[str, object], seconds: int, transcript: Path):
+def capture(run: Callable[[], int], state: Callable[[], bytes], seconds: int, transcript: Path):
+    """Run one call, capturing its combined output and stopping it after `seconds`. `run` returns the exit
+    status; `state` describes what persists afterwards, which is empty for a stateless shell call."""
     reader, writer = os.pipe()
     output = bytearray()
     lock = Lock()
@@ -221,7 +248,7 @@ def capture(code: str, namespace: dict[str, object], seconds: int, transcript: P
     _ = signal.signal(signal.SIGALRM, stop)
     _ = signal.alarm(seconds)
     try:
-        status = execute(code, namespace)
+        status = run()
     finally:
         _ = signal.alarm(0)
         _ = os.dup2(0, 1)
@@ -231,9 +258,9 @@ def capture(code: str, namespace: dict[str, object], seconds: int, transcript: P
         with lock:
             returned = True
             result = bytes(output)
-    state = describe(namespace)
-    lengths = len(result).to_bytes(LENGTH_BYTES) + len(state).to_bytes(LENGTH_BYTES)
-    return bytes([status]) + lengths + result + state
+    names = state()
+    lengths = len(result).to_bytes(LENGTH_BYTES) + len(names).to_bytes(LENGTH_BYTES)
+    return bytes([status]) + lengths + result + names
 
 
 def main():
@@ -249,9 +276,15 @@ def main():
     namespace: dict[str, object] = {"__name__": "__main__"}
     with requests, replies:
         for number, request in enumerate(requests, start=1):
-            seconds, code = request.split(b" ", 1)
+            seconds, kind, encoded = request.split(b" ", 2)
+            payload = base64.b64decode(encoded).decode()
             transcript = origin / "calls" / f"{number:04d}.out"
-            reply = capture(base64.b64decode(code).decode(), namespace, int(seconds), transcript)
+            if kind == b"sh":
+                # A shell call keeps no names, so its state is empty.
+                run, state = partial(execute_shell, payload, origin), bytes
+            else:
+                run, state = partial(execute, payload, namespace), partial(describe, namespace)
+            reply = capture(run, state, int(seconds), transcript)
             _ = replies.write(reply)
             replies.flush()
 

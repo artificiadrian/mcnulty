@@ -24,18 +24,37 @@ GRACE_SECONDS = 30
 KERNEL = files("mcnulty").joinpath("kernel.py").read_text(encoding="utf-8")
 
 
-class Script(BaseModel, frozen=True, extra="forbid", strict=True):
-    code: str
-    # Required but nullable, the form strict tool schemas use for an optional value. Tested.
-    timeout: int | None = Field(
-        description=f"Seconds before the call is stopped; null means {CALL_SECONDS}. Estimate how long the "
-        + "code will run and set the timeout well above that for long work such as scans, brute force or "
+def timeout_help(work: str):
+    return (
+        f"Seconds before the call is stopped; null means {CALL_SECONDS}. Estimate how long the {work} "
+        + "will run and set the timeout well above that for long work such as scans, brute force or "
         + "large downloads, so the call finishes instead of being cut off."
     )
+
+
+class Timed(BaseModel, frozen=True, extra="forbid", strict=True):
+    """A tool call with a time limit. Subclasses add the payload the call runs. The timeout is required but
+    nullable, the form strict tool schemas use for an optional value. Tested."""
+
+    timeout: int | None
 
     @property
     def seconds(self):
         return min(max(1, self.timeout or CALL_SECONDS), MAX_CALL_SECONDS)
+
+
+class Script(Timed, frozen=True):
+    """A run_python call: code for the persistent interpreter."""
+
+    code: str
+    timeout: int | None = Field(description=timeout_help("code"))
+
+
+class Command(Timed, frozen=True):
+    """A run_shell call: a command for a fresh bash in the working folder."""
+
+    command: str
+    timeout: int | None = Field(description=timeout_help("command"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,16 +118,20 @@ def session(workspace: Path):
     replies = output.fileno()
     calls = 0
 
-    def run_python(script: Script):
+    def run(request: Script | Command):
         nonlocal calls
         calls += 1
+        # The kernel runs code in the persistent interpreter and a command in a fresh bash. One counter
+        # numbers both kinds, so the saved files in calls/ match the kernel's own numbering.
+        kind, payload = (b"sh", request.command) if isinstance(request, Command) else (b"py", request.code)
+        line = f"{request.seconds} ".encode() + kind + b" " + base64.b64encode(payload.encode()) + b"\n"
         try:
-            _ = requests.write(f"{script.seconds} ".encode() + base64.b64encode(script.code.encode()) + b"\n")
+            _ = requests.write(line)
             requests.flush()
         except BrokenPipeError as error:
             message = "Python interpreter exited during execution"
             raise SessionError(message) from error
-        deadline = monotonic() + script.seconds + GRACE_SECONDS
+        deadline = monotonic() + request.seconds + GRACE_SECONDS
         header = read_exactly(replies, HEADER_BYTES, deadline)
         status = header[0]
         size, state_size = (
@@ -125,7 +148,7 @@ def session(workspace: Path):
         return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, truncated, full, state)
 
     try:
-        yield run_python
+        yield run
     finally:
         # Stop the interpreter and whatever it started, such as a browser. macOS refuses to signal a
         # group whose leader has exited but is not yet reaped.

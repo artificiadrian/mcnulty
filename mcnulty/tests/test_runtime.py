@@ -22,6 +22,43 @@ def responses(name: str):
     return trace.stdout.count('"event": "response"')
 
 
+DECLARED_TOOLS_PRESENT = """
+from pathlib import Path
+from mcnulty.machine import SECURITY_TOOLS, WORDLISTS
+from mcnulty.worker import Command, session
+with session(Path('/tmp/toolcheck')) as run:
+    for program in SECURITY_TOOLS:
+        result = run(Command(command=f'command -v {program.command}', timeout=None))
+        assert result.exit_code == 0, (program.command, result.message)
+    listed = run(Command(command=f'ls {WORDLISTS}/*.txt', timeout=None))
+    assert listed.exit_code == 0, listed.message
+print('tools-ok')
+"""
+
+
+def test_declared_tools_run_in_the_image():
+    """Every tool the prompt names runs in the image through run_shell, so the list cannot drift."""
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--entrypoint",
+            "/opt/mcnulty/.venv/bin/python",
+            "mcnulty:local",
+            "-c",
+            DECLARED_TOOLS_PRESENT,
+        ],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "tools-ok" in result.stdout
+
+
 @pytest.mark.parametrize(("task", "status"), [("calculate", 0), ("hang", 130), ("crash", 0)])
 def test_runtime(tmp_path: Path, task: str, status: int):
     (tmp_path / "task").mkdir()

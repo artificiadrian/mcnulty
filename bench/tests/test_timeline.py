@@ -12,6 +12,7 @@ from bench.timeline import (
     Timeline,
     body_size,
     body_text,
+    call_text,
     follow,
     model_events,
     target_events,
@@ -64,6 +65,14 @@ def replied(
 
 def responses_reply(turn: int, *output: JsonObject):
     return replied(turn, {"output": list(output)}, {"input_tokens": 100, "output_tokens": 10})
+
+
+def test_call_text_reads_code_and_command():
+    """The timeline shows a run_python call's code and a run_shell call's command, else the raw arguments."""
+    assert call_text('{"code":"print(42)","timeout":null}') == "print(42)"
+    assert call_text('{"command":"nmap -p- target","timeout":null}') == "nmap -p- target"
+    assert call_text('{"other":1}') == '{"other":1}'
+    assert call_text("not json") == "not json"
 
 
 def test_model_log(timeline: Timeline):

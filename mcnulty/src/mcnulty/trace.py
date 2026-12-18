@@ -1,10 +1,9 @@
 import json
-from dataclasses import asdict
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TextIO
 
-from mcnulty.model import TOOL, Reply, Request, latest
+from mcnulty.model import TOOLS, Reply, Request, ToolName, latest
 from mcnulty.providers import Model
 from mcnulty.worker import Execution
 
@@ -37,7 +36,10 @@ def start(stream: TextIO, model: Model, instructions: str, task: str, limits: di
         effort=model.effort,
         limits=limits,
         instructions=instructions,
-        tool=asdict(TOOL),
+        tools=[
+            {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
+            for tool in TOOLS
+        ],
         task=task,
     )
 
@@ -71,12 +73,13 @@ def rejected(stream: TextIO, turn: int, message: str):
     record(stream, turn, Event.REJECTED, message=message)
 
 
-def result(stream: TextIO, turn: int, call_id: str, execution: Execution, seconds: float):
+def result(stream: TextIO, turn: int, call_id: str, tool: ToolName, execution: Execution, seconds: float):
     record(
         stream,
         turn,
         Event.TOOL_RESULT,
         call_id=call_id,
+        tool=tool,
         seconds=seconds,
         output=execution.output,
         exit_code=execution.exit_code,

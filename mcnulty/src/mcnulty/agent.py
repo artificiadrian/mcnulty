@@ -8,6 +8,7 @@ from pydantic import BaseModel, PositiveFloat, PositiveInt
 
 from mcnulty import trace
 from mcnulty.kernel import OUTPUT_BYTES
+from mcnulty.machine import catalog
 from mcnulty.model import (
     Answer,
     Call,
@@ -22,9 +23,9 @@ from mcnulty.model import (
     Respond,
 )
 from mcnulty.providers import Model
-from mcnulty.worker import Execution, Script, SessionError
+from mcnulty.worker import Command, Execution, Script, SessionError
 
-type Worker = Callable[[Script], Execution]
+type Worker = Callable[[Script | Command], Execution]
 
 
 class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
@@ -47,16 +48,18 @@ class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
 def instructions(limits: Limits):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
-Work on the supplied task. Use run_python to explore, calculate and verify.
-Calls share one Python interpreter and its working folder for this task. Imports and variables persist, each reply lists them, and one call can run any amount of code.
-The interpreter runs on this machine with the harness's rights. Use what the machine has, and install what you need when the network allows it.
+Work on the supplied task. You have two tools, both running on this machine with the harness's rights.
+Use run_shell to run programs and the machine's tools, and run_python to parse, filter and keep results.
+run_python calls share one persistent interpreter and its working folder. Imports and variables persist, each reply lists them, and one call can run any amount of code.
+Each run_shell call runs a fresh bash in that same working folder. Shell state such as the working directory and exported variables does not carry over, so keep state in files or in the interpreter.
+{catalog()} Install what you need when the network allows it.
 You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started.
 Each call's full output is saved in calls/ in the working folder. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.
 Your work is judged by the evidence in your final answer: for each claim, show what you ran and what it returned, and the more and stronger the evidence, the better. Also state what you ruled out and why, and anything uncertain. Never invent results.
-Each turn, either call run_python or give your final answer, which ends the run.
+Each turn, either call a tool or give your final answer, which ends the run.
 """  # noqa: E501
 
 
@@ -160,26 +163,31 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     reason = StopReason.COMPLETED
                     progress(turn, "answered", tokens, usd)
                     break
-                script = action.script
+                request = action.request
                 if deadline:
                     left = max(1, int(deadline - monotonic()))
-                    script = script.model_copy(update={"timeout": min(script.seconds, left)})
+                    request = request.model_copy(update={"timeout": min(request.seconds, left)})
                 before = monotonic()
                 try:
-                    result = worker(script)
+                    result = worker(request)
                 except KeyboardInterrupt:
                     trace.result(
-                        stream, turn, action.call_id, Execution("interrupted", 1), monotonic() - before
+                        stream,
+                        turn,
+                        action.call_id,
+                        action.tool,
+                        Execution("interrupted", 1),
+                        monotonic() - before,
                     )
                     raise
                 except SessionError as error:
                     failure = Execution(str(error), 1)
-                    trace.result(stream, turn, action.call_id, failure, monotonic() - before)
+                    trace.result(stream, turn, action.call_id, action.tool, failure, monotonic() - before)
                     # Model code ended the interpreter or ignored its timeout, so this is the model's outcome.
                     reason = StopReason.INTERPRETER_LOST
                     break
                 seconds = monotonic() - before
-                trace.result(stream, turn, action.call_id, result, seconds)
+                trace.result(stream, turn, action.call_id, action.tool, result, seconds)
                 progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd)
                 output = FunctionCallOutput(call_id=action.call_id, output=result.message)
                 used = Message(content=budget_used(limits, turn, monotonic() - start, usd))

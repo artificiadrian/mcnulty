@@ -23,7 +23,7 @@ from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt, ValidationErro
 
 from mcnulty import model
 from mcnulty.model import (
-    TOOL,
+    TOOLS,
     ContextFull,
     Conversation,
     Failure,
@@ -39,6 +39,7 @@ from mcnulty.model import (
     Request,
     Respond,
     Terms,
+    Tool,
     decide,
 )
 
@@ -49,10 +50,14 @@ def is_effort(effort: str) -> TypeIs[Effort]:
     return effort in get_args(Effort)
 
 
-TOOL_PARAM: ChatCompletionToolParam = {
-    "type": "function",
-    "function": {"name": TOOL.name, "description": TOOL.description, "parameters": TOOL.parameters},
-}
+def tool_param(tool: Tool) -> ChatCompletionToolParam:
+    return {
+        "type": "function",
+        "function": {"name": tool.name, "description": tool.description, "parameters": tool.parameters},
+    }
+
+
+TOOL_PARAMS: tuple[ChatCompletionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
 
 
 class Usage(model.Usage, frozen=True):
@@ -141,7 +146,7 @@ def send(client: Groq, request: Request):
     completion = client.chat.completions.create(
         model=request.model,
         messages=list(messages(request.instructions, request.conversation)),
-        tools=[TOOL_PARAM],
+        tools=list(TOOL_PARAMS),
         parallel_tool_calls=False,
         reasoning_effort=request.effort,
         max_completion_tokens=request.max_output_tokens,

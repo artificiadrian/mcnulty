@@ -154,12 +154,13 @@ def chat_outputs(request: JsonObject):
 
 
 def call_text(arguments: str):
-    """The code of a call that has some, else its arguments as sent."""
+    """A call's Python code or shell command, else its arguments as sent."""
     try:
-        code = json.loads(arguments)["code"]
-    except KeyError, TypeError, ValueError:
+        parsed = json.loads(arguments)
+        text = parsed.get("code", parsed.get("command"))
+    except TypeError, ValueError, AttributeError:
         return arguments
-    return code if isinstance(code, str) else arguments
+    return text if isinstance(text, str) else arguments
 
 
 class SummaryText(Model):
