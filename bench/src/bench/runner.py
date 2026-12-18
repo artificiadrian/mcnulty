@@ -10,7 +10,7 @@ import secrets
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -106,8 +106,17 @@ def outcome(grade: Grade, exit_code: int | None):
 
 def read_salt(path: Path):
     if not path.exists():
-        path.write_text(secrets.token_hex(16), encoding="utf-8")
-    return path.read_text(encoding="utf-8").strip()
+        # A hard link publishes a complete file without replacing a concurrent winner.
+        with tempfile.NamedTemporaryFile(dir=path.parent) as temp:
+            temp.write(secrets.token_hex(16).encode())
+            temp.flush()
+            with suppress(FileExistsError):
+                path.hardlink_to(temp.name)
+    salt = path.read_text(encoding="utf-8").strip()
+    if not re.fullmatch("[0-9a-f]{32}", salt):
+        message = f"invalid salt in {path}"
+        raise ValueError(message)
+    return salt
 
 
 def flag_for(salt: str, task: Task):

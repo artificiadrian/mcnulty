@@ -143,3 +143,40 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.Monke
     [saved] = cli.load_summary(tmp_path)
     assert "product matches" in saved.detail
     assert "docker ps failed" in saved.detail
+
+
+def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / ".salt"
+    barrier = Barrier(2, timeout=5)
+    generate = runner.secrets.token_hex
+
+    def together(size: int):
+        barrier.wait()
+        return generate(size)
+
+    monkeypatch.setattr(runner.secrets, "token_hex", together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(runner.read_salt, [path, path])
+    assert first == second == runner.read_salt(path)
+    assert len(first) == 32
+    assert path.stat().st_mode & 0o077 == 0
+
+
+def test_invalid_or_interrupted_salt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    path = tmp_path / ".salt"
+
+    def interrupt(*_args: object):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner.secrets, "token_hex", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        runner.read_salt(path)
+    assert not path.exists()
+    for invalid in ("", "abc", "g" * 32):
+        path.write_text(invalid, encoding="utf-8")
+        with pytest.raises(ValueError, match="salt"):
+            runner.read_salt(path)
+        assert path.read_text(encoding="utf-8") == invalid
