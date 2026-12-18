@@ -32,7 +32,7 @@ const batchSummary = z.strictObject({
   live: z.boolean(),
   settings: settings.nullable(),
   scores: z.array(score),
-  counts: z.record(z.string(), count),
+  stopped: z.boolean(),
 });
 export type BatchSummary = z.infer<typeof batchSummary>;
 export const batchList = z.array(batchSummary);
@@ -72,7 +72,7 @@ const runFacts = z.strictObject({
   /** The longest stretch of turns that printed only what earlier turns had printed. */
   longest_repeat: stretch.nullable(),
   turns: count,
-  /** The sum of the turns' costs. `usd` is the saved result's cost when there is one. */
+  /** The latest known proxy subtotal. `usd` is the saved final charge when available. */
   spent: z.number(),
   input_tokens: count,
   output_tokens: count,
@@ -89,7 +89,7 @@ const run = z
     status,
     detail: z.string(),
     seconds: z.number(),
-    usd: z.number(),
+    usd: z.number().nullable(),
     has_flag: z.boolean(),
     /** The harness image's ID. Null when the run never got that far. */
     image: z.string().nullable(),
@@ -100,9 +100,9 @@ const run = z
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Run = z.infer<typeof run>;
 
-const change = z.strictObject({ before: z.number(), after: z.number() });
+const average = z.strictObject({ usd: z.number(), turns: z.number() });
 /** Usage needs a scored run with a timeline on both sides, so its task count can be smaller than the score's. */
-const usage = z.strictObject({ shared: count, usd: change, turns: change }).nullable();
+const usage = z.strictObject({ shared: count, before: average, after: average }).nullable();
 
 const comparison = z.strictObject({
   suites: z.array(
@@ -132,12 +132,12 @@ export const batchDetail = z.strictObject({
   scores: z.array(score),
   runs: z.array(run),
   tasks: z.record(z.string(), taskScore),
-  usage: z.record(z.string(), z.strictObject({ usd: z.number(), turns: z.number() })),
+  usage: z.record(z.string(), average),
   comparison: comparison.nullable(),
 });
 export type BatchDetail = z.infer<typeof batchDetail>;
 
-/** What a turn's row and an opened turn both show. */
+/** The timeline carries these facts even before the full turn loads. */
 const turnFacts = z.strictObject({
   number: count,
   asked: time,
@@ -157,6 +157,7 @@ const turn = z
   .strictObject({
     facts: turnFacts,
     first_line: z.string(),
+    output_count: count,
     answered: z.boolean(),
     requests: z.array(z.strictObject({ time, status: count, ms: z.number().nullable() })),
   })
@@ -201,15 +202,12 @@ export const requestBodies = z.strictObject({ sent: z.string(), received: z.stri
 /** The start of a long text, with the size of all of it. */
 const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });
 
-export const turnDetail = z
-  .strictObject({
-    facts: turnFacts,
-    answer: z.string(),
-    calls: z.array(
-      z.strictObject({ name: z.string(), code: clipped }).transform(({ name, code }) => ({ name, ...code })),
-    ),
-    outputs: z.array(clipped),
-    requests: z.array(request),
-  })
-  .transform(({ facts, ...detail }) => ({ ...facts, ...detail }));
+export const turnDetail = z.strictObject({
+  answer: z.string(),
+  calls: z.array(
+    z.strictObject({ name: z.string(), code: clipped }).transform(({ name, code }) => ({ name, ...code })),
+  ),
+  outputs: z.array(clipped),
+  requests: z.array(request),
+});
 export type TurnDetail = z.infer<typeof turnDetail>;

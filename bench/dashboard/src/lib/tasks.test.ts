@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import type { Run, Status } from "./schema";
 import {
   arrange,
-  change,
   countTasks,
   endingOf,
   groupByChange,
@@ -121,10 +120,18 @@ describe("groupTasks", () => {
     expect(find("waiting").turns).toBeNull();
   });
 
+  test("an unknown charge keeps the mean cost unknown", () => {
+    const [task] = groupTasks({
+      runs: [makeRun("s/a", 1, "pass"), makeRun("s/a", 2, "error", { usd: null })],
+      tasks: { "s/a": { rate: 1, before: null, change: null } },
+    });
+    expect(task?.usd).toBeNull();
+  });
+
   test("compares with the baseline only where both have a score", () => {
-    expect(change(find("solved"))).toBe(0.5);
-    expect(change(find("mixed"))).toBe(-0.5);
-    expect(change(find("error"))).toBeNull();
+    expect(find("solved").change).toBe(0.5);
+    expect(find("mixed").change).toBe(-0.5);
+    expect(find("error").change).toBeNull();
   });
 });
 
@@ -189,7 +196,7 @@ test("countTasks counts each filter", () => {
 
 describe("suiteRows", () => {
   const score = (suite: string) => ({ suite, solved: 0.5, error: null, tasks: 2, scored: 2 });
-  const usage = { shared: 2, usd: { before: 0.3, after: 0.2 }, turns: { before: 9, after: 8 } };
+  const usage = { shared: 2, before: { usd: 0.3, turns: 9 }, after: { usd: 0.2, turns: 8 } };
   const batch = {
     name: "b",
     live: false,
@@ -202,7 +209,7 @@ describe("suiteRows", () => {
       makeRun("x/a", 2, "fail", { usd: 3, turns: 4 }),
       makeRun("x/b", 1, "pass", { usd: 5, turns: 6 }),
       makeRun("x/c", 1, "error", { usd: 100 }),
-      makeRun("y/a", 1, "waiting", { started: null }),
+      makeRun("y/a", 1, "ungraded", { started: null }),
     ],
     comparison: {
       suites: [{ suite: "x", change: 0.1, error: 0.05, shared: 2, usage }],
@@ -213,14 +220,14 @@ describe("suiteRows", () => {
 
   test("a suite with tasks in both compares over them", () => {
     const [x] = suiteRows(batch);
-    expect(x).toMatchObject({ score: { suite: "x" }, usd: 0.2, turns: 8, baseline: { usd: 0.3, turns: 9 } });
-    expect(x?.counts).toMatchObject({ pass: 2, fail: 1, error: 1 });
+    expect(x).toMatchObject({ score: { suite: "x" }, average: usage.after, baseline: usage.before });
+    expect(x?.ungraded).toBe(false);
   });
 
   test("without a baseline, each task's runs count once and unscored runs not at all", () => {
     const [x, y] = suiteRows({ ...batch, comparison: null });
-    expect(x).toMatchObject({ usd: (2 + 5) / 2, turns: (3 + 6) / 2, baseline: undefined });
-    expect(y).toMatchObject({ score: { suite: "y" }, usd: null, change: undefined });
+    expect(x).toMatchObject({ average: { usd: (2 + 5) / 2, turns: (3 + 6) / 2 }, baseline: undefined });
+    expect(y).toMatchObject({ score: { suite: "y" }, average: undefined, change: undefined, ungraded: true });
   });
 
   test("only suites scored in both batches have a change", () => {

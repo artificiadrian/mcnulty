@@ -51,6 +51,7 @@ test("clock", () => {
 });
 
 test("numbers", () => {
+  expect([money(null), money(null, 2), money(0, 2)]).toEqual(["Unknown", "≥$2.00", "$0.00"]);
   expect([money(0), money(0.0312), money(14.2)]).toEqual(["$0.00", "$0.031", "$14.20"]);
   expect([milliseconds(7.4), milliseconds(1250)]).toEqual(["7 ms", "1.3 s"]);
   expect([count(1210), plural(1, "turn"), plural(1200, "turn")]).toEqual(["1,210", "1 turn", "1,200 turns"]);

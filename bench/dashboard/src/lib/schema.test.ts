@@ -10,8 +10,8 @@ const answers: { name: string; schema: z.ZodType; data: unknown }[] = [
   { name: "batchDetail", schema: batchDetail, data: fixture.batchDetail },
   { name: "runDetail", schema: runDetail, data: fixture.runDetail },
   { name: "requestBodies", schema: requestBodies, data: fixture.requestBodies },
-  ...fixture.turnDetail.map((data) => ({
-    name: `turnDetail ${data.facts.number}`,
+  ...fixture.turnDetail.map((data, index) => ({
+    name: `turnDetail ${index + 1}`,
     schema: turnDetail,
     data,
   })),

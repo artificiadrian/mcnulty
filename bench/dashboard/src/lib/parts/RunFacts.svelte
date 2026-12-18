@@ -40,7 +40,7 @@
   <p class="mt-1 flex gap-3 text-ink">
     <span>{plural(run.turns, "turn")}</span>
     {#if run.seconds}<span><Value text={duration(run.seconds)} /></span>{/if}
-    <span><Value text={money(run.usd)} /></span>
+    <span><Value text={money(run.usd, run.spent)} /></span>
     <span>{plural(run.requests, "request")}</span>
   </p>
   {#if run.server_errors || down}

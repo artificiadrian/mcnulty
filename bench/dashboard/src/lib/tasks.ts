@@ -13,15 +13,17 @@ export interface Task extends TaskScore {
   /** Means over the runs that ended. */
   turns: number | null;
   seconds: number | null;
-  usd: number | null;
+  /** Undefined until an attempt ends. Null when a charge is unknown. */
+  usd: number | null | undefined;
   serverErrors: number;
   outages: number;
 }
 
 const ended = new Set<Status>(["pass", "fail", "error", "ungraded"]);
 
-function mean(values: number[]) {
-  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+function mean(values: (number | null)[]) {
+  if (!values.length || !values.every((value) => value !== null)) return null;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
 export function outages(run: Run) {
@@ -46,7 +48,7 @@ function describe(id: string, runs: Run[], score: TaskScore): Task {
     repeated: Math.max(0, ...lost.map((run) => (run.turns ? loopLength(run.longest_repeat) / run.turns : 0))),
     turns: mean(done.filter((run) => run.started !== null).map((run) => run.turns)),
     seconds: mean(done.map((run) => run.seconds)),
-    usd: mean(done.map((run) => run.usd)),
+    usd: done.length ? mean(done.map((run) => run.usd)) : undefined,
     serverErrors: runs.reduce((sum, run) => sum + run.server_errors, 0),
     outages: runs.reduce((sum, run) => sum + outages(run), 0),
   };
@@ -58,10 +60,6 @@ export function groupTasks({ runs, tasks }: Pick<BatchDetail, "runs" | "tasks">)
     if (!score) throw new Error(`Missing task score for ${id}`);
     return describe(id, attempts, score);
   });
-}
-
-export function change(task: Task) {
-  return task.change;
 }
 
 function failed(run: Run) {
@@ -141,12 +139,12 @@ export const filters = {
   better: {
     label: "Improved",
     hint: "",
-    keeps: (task) => (change(task) ?? 0) > 0,
+    keeps: (task) => (task.change ?? 0) > 0,
   },
   worse: {
     label: "Regressed",
     hint: "",
-    keeps: (task) => (change(task) ?? 0) < 0,
+    keeps: (task) => (task.change ?? 0) < 0,
   },
 } satisfies Record<string, { label: string; hint: string } & (TaskTest | RunTest)>;
 
@@ -169,10 +167,10 @@ export const sorts = {
   repeated: { key: (task) => task.repeated || null, first: "down" },
   turns: { key: (task) => task.turns, first: "down" },
   time: { key: (task) => task.seconds, first: "down" },
-  cost: { key: (task) => task.usd, first: "down" },
+  cost: { key: (task) => task.usd ?? null, first: "down" },
   // Outages first, then 5xx.
   down: { key: (task) => task.outages + task.serverErrors / 1e6 || null, first: "down" },
-  change: { key: change, first: "up" },
+  change: { key: (task) => task.change, first: "up" },
 } satisfies Record<string, { key: (task: Task) => Key; first: Direction }>;
 
 export type Direction = "up" | "down";
@@ -218,7 +216,7 @@ export const groups = {
 } as const;
 
 function groupOf(task: Task): keyof typeof groups {
-  const moved = change(task);
+  const moved = task.change;
   if (moved === null) return "apart";
   return moved < 0 ? "worse" : moved > 0 ? "better" : "same";
 }
@@ -286,10 +284,9 @@ export function suiteRows({ scores, runs, comparison, usage: averages }: BatchDe
       score,
       change,
       runs: own,
-      counts: countRuns(own),
-      usd: usage?.usd.after ?? averages[score.suite]?.usd ?? null,
-      turns: usage?.turns.after ?? averages[score.suite]?.turns ?? null,
-      baseline: usage && { usd: usage.usd.before, turns: usage.turns.before },
+      ungraded: own.some((run) => run.status === "ungraded"),
+      average: usage?.after ?? averages[score.suite],
+      baseline: usage?.before,
     };
   });
 }

@@ -22,8 +22,10 @@ export function milliseconds(value: number) {
 }
 
 /** Runs cost cents, so small amounts keep a third decimal. */
-export function money(usd: number) {
-  return `$${usd.toFixed(usd > 0 && usd < 1 ? 3 : 2)}`;
+export function money(usd: number | null, observed = 0) {
+  if (usd === null && !observed) return "Unknown";
+  const amount = usd ?? observed;
+  return `${usd === null ? "≥" : ""}$${amount.toFixed(amount > 0 && amount < 1 ? 3 : 2)}`;
 }
 
 const compactCount = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });

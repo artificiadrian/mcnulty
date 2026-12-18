@@ -25,13 +25,13 @@
   }
 
   function cost(runs: Run[]) {
-    return money(runs.reduce((sum, run) => sum + run.usd, 0));
+    const observed = runs.reduce((sum, run) => sum + (run.usd ?? run.spent), 0);
+    return runs.some((run) => run.usd === null) ? money(null, observed) : money(observed);
   }
 
-  function details({ runs, usd, turns, baseline }: SuiteRow) {
+  function details({ runs, average, baseline }: SuiteRow) {
     const lines = [plural(runs.length, "run"), cost(runs), duration(seconds(runs))];
-    if (usd !== null && turns !== null)
-      lines.push(`Per run ${money(usd)}, ${plural(Math.round(turns), "turn")}`);
+    if (average) lines.push(`Per run ${money(average.usd)}, ${plural(Math.round(average.turns), "turn")}`);
     if (baseline)
       lines.push(`Baseline ${money(baseline.usd)}, ${plural(Math.round(baseline.turns), "turn")}`);
     return lines.join("\n");
@@ -59,7 +59,7 @@
       </div>
       <div class="flex h-7 items-baseline gap-1 xl:gap-2">
         {#if score.solved === null}
-          <span class="text-sm/7">{row.counts.ungraded ? "Not graded" : "No score"}</span>
+          <span class="text-sm/7">{row.ungraded ? "Not graded" : "No score"}</span>
         {:else}
           <strong class="text-xl/7 font-semibold text-ink xl:text-2xl/7">
             <Value text="{percent(score.solved, 1)}%" />
@@ -176,13 +176,13 @@
                 <tbody class="text-text">
                   <tr>
                     <th scope="row" class="text-left font-normal">Cost per run</th>
-                    <td class="pl-3 font-semibold text-ink"><Value text={money(usage.usd.after)} /></td>
-                    <td class="pl-3"><Value text={money(usage.usd.before)} /></td>
+                    <td class="pl-3 font-semibold text-ink"><Value text={money(usage.after.usd)} /></td>
+                    <td class="pl-3"><Value text={money(usage.before.usd)} /></td>
                   </tr>
                   <tr>
                     <th scope="row" class="text-left font-normal">Turns per run</th>
-                    <td class="pl-3 font-semibold text-ink">{count(Math.round(usage.turns.after))}</td>
-                    <td class="pl-3">{count(Math.round(usage.turns.before))}</td>
+                    <td class="pl-3 font-semibold text-ink">{count(Math.round(usage.after.turns))}</td>
+                    <td class="pl-3">{count(Math.round(usage.before.turns))}</td>
                   </tr>
                 </tbody>
               </table>

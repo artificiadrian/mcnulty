@@ -16,7 +16,7 @@
       <span class="flex items-center gap-2 text-accent">
         <span class="size-2 rounded-full bg-accent"></span>Running
       </span>
-    {:else if batch.counts.incomplete || batch.counts.cancelled}
+    {:else if batch.stopped}
       <span>Stopped early</span>
     {/if}
     {#if scores.length}

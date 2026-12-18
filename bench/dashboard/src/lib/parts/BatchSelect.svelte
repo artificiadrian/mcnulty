@@ -128,7 +128,7 @@
                 <span class="flex gap-3 justify-self-end text-xs text-dim">
                   {#if batch.live}
                     <span class="text-accent">Running</span>
-                  {:else if batch.counts.incomplete || batch.counts.cancelled}
+                  {:else if batch.stopped}
                     <span>Stopped</span>
                   {/if}
                   {#each batch.scores as { suite, scored, tasks } (suite)}<span>{scored}/{tasks}</span>{/each}

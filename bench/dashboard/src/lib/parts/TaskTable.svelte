@@ -7,7 +7,7 @@
   import { resolve } from "$app/paths";
   import { here, search, setView } from "../here.svelte";
   import type { Run } from "../schema";
-  import { change, endingOf, groupByChange, groups, mainRun, type Sort, sorts, type Task } from "../tasks";
+  import { endingOf, groupByChange, groups, mainRun, type Sort, sorts, type Task } from "../tasks";
   import RunFacts from "./RunFacts.svelte";
   import StatusMark from "./StatusMark.svelte";
   import Strip from "./Strip.svelte";
@@ -179,7 +179,7 @@
       {/if}
       {#each part.tasks as task (task.id)}
         {@const main = mainRun(task, here.view.filter)}
-        {@const moved = change(task)}
+        {@const moved = task.change}
         <tr
           class="relative *:border-b *:border-line/60 hover:bg-hover"
           onpointerenter={() => (pointed = task.id)}
@@ -217,7 +217,7 @@
             {#if task.seconds !== null}<Value text={duration(task.seconds)} />{/if}
           </td>
           <td class="px-2 py-0 text-right max-xl:hidden">
-            {#if task.usd !== null}<Value text={money(task.usd)} />{/if}
+            {#if task.usd !== undefined}<Value text={money(task.usd)} />{/if}
           </td>
           <td
             class={["py-0 pl-2 text-right max-xl:hidden", compared ? "pr-2" : "pr-6"]}

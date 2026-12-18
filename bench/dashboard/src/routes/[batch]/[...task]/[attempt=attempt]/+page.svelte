@@ -133,7 +133,7 @@
     <div class="flex items-stretch gap-6 self-stretch">
       <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
         <Fact label="Time"><Value text={duration(elapsed)} /></Fact>
-        <Fact label="Cost"><Value text={money(run.usd)} /></Fact>
+        <Fact label="Cost"><Value text={money(run.usd, run.spent)} /></Fact>
         <Fact label="Turns">{count(run.turns)}</Fact>
         <Fact label="Tokens in"><Value text={compact(run.input_tokens)} /></Fact>
         <Fact label="Tokens out"><Value text={compact(run.output_tokens)} /></Fact>
