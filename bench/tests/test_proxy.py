@@ -7,20 +7,26 @@ from threading import Thread
 
 import pytest
 
-from bench.proxy import Budget, cost, handler
+from bench.proxy import Budget, ModelName, ProviderName, Upstream, cost, handler
 from bench.results import spending
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
          "output_tokens": 10}  # fmt: skip
 RESPONSE_COST = 13_450
+CHAT_USAGE = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 20}, "completion_tokens": 10}
+# 80 fresh and 20 cached input tokens and 10 output tokens at Groq's rates.
+CHAT_COST = 80 * 150 + 20 * 75 + 10 * 600
 seen: list[tuple[str, str | None]] = []
 
 
-class Upstream(BaseHTTPRequestHandler):
+class FakeUpstream(BaseHTTPRequestHandler):
     def do_POST(self):
         _ = self.rfile.read(int(self.headers["Content-Length"]))
         seen.append((self.path, self.headers.get("Authorization")))
-        body = {"input_tokens": 100} if self.path.endswith("/input_tokens") else {"usage": USAGE}
+        if self.path.endswith("/input_tokens"):
+            body: dict[str, object] = {"input_tokens": 100}
+        else:
+            body = {"usage": CHAT_USAGE if self.path.endswith("/chat/completions") else USAGE}
         data = json.dumps(body).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -42,18 +48,22 @@ def serve(handler_class: type[BaseHTTPRequestHandler]) -> Iterator[int]:
 
 
 @contextmanager
-def proxy(cents: int) -> Iterator[int]:
+def proxy(cents: int, providers: tuple[ProviderName, ...] = tuple(ProviderName)) -> Iterator[int]:
+    """A proxy with a key for each of `providers`, all served by one fake upstream."""
     seen.clear()
-    with serve(Upstream) as upstream:
+    with serve(FakeUpstream) as upstream:
         budget = Budget(cents * 10_000_000)
-        with serve(handler("real-key", "run-token", f"http://127.0.0.1:{upstream}/v1", budget)) as port:
+        upstreams = {name: Upstream(f"http://127.0.0.1:{upstream}/v1", f"{name}-key") for name in providers}
+        with serve(handler(upstreams, "run-token", budget)) as port:
             yield port
 
 
-def post(port: int, path: str = "/v1/responses", auth: str = "run-token", **body: object):
+def post(
+    port: int, path: str = "/v1/responses", auth: str = "run-token", model: str = "gpt-6-luna", **body: object
+):
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        data = json.dumps({"model": "gpt-6-luna", **body}).encode()
+        data = json.dumps({"model": model, **body}).encode()
         headers = {"Authorization": f"Bearer {auth}", "Content-Type": "application/json"}
         connection.request("POST", path, data, headers)
         response = connection.getresponse()
@@ -69,7 +79,10 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
         assert post(port, "/v1/responses/input_tokens") == (200, {"input_tokens": 100})
         assert post(port) == (200, {"usage": USAGE})
-    assert seen == [("/v1/responses/input_tokens", "Bearer real-key"), ("/v1/responses", "Bearer real-key")]
+    assert seen == [
+        ("/v1/responses/input_tokens", "Bearer openai-key"),
+        ("/v1/responses", "Bearer openai-key"),
+    ]
     log = capsys.readouterr().out
     rows = [json.loads(line) for line in log.splitlines()]
     assert [(row["event"], row["id"]) for row in rows] == [
@@ -86,7 +99,7 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     ("request_args", "status"),
     [
         ({"auth": "guess"}, 401),
-        ({"path": "/v1/chat/completions"}, 404),
+        ({"path": "/v1/embeddings"}, 404),
         ({"model": "gpt-6"}, 403),
         ({"stream": True}, 400),
     ],
@@ -128,11 +141,28 @@ def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
     assert '"status": 429' in log.splitlines()[-1]
 
 
+def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
+    with proxy(cents=1) as port:
+        assert post(port, "/v1/chat/completions", model="openai/gpt-oss-120b") == (200, {"usage": CHAT_USAGE})
+    assert seen == [("/v1/chat/completions", "Bearer groq-key")]
+    log = capsys.readouterr().out
+    assert spending(log) == CHAT_COST / 1e9
+
+
+def test_a_provider_without_a_key_is_refused():
+    with proxy(cents=1, providers=(ProviderName.OPENAI,)) as port:
+        status, body = post(port, "/v1/chat/completions", model="openai/gpt-oss-120b")
+    assert status == 403
+    assert body["error"]["message"] == "GROQ_API_KEY is not set for the proxy"
+    assert seen == []
+
+
 def test_long_context_rates():
     usage = USAGE | {"input_tokens": 272_001}
-    assert cost("gpt-6-luna", usage) == (271_971 * 100 + 1450) * 2 + 10 * 750
+    assert cost(ModelName.GPT_6_LUNA, usage) == (271_971 * 100 + 1450) * 2 + 10 * 750
 
 
-def test_groq_rates_without_cache_counts():
-    usage = {"input_tokens": 300_000, "output_tokens": 10}
-    assert cost("openai/gpt-oss-120b", usage) == 300_000 * 150 + 10 * 600
+def test_chat_usage_without_cache_counts():
+    """Groq leaves out cache counts, or sends them empty, and has no long-context rates."""
+    usage = {"prompt_tokens": 300_000, "prompt_tokens_details": None, "completion_tokens": 10}
+    assert cost(ModelName.GPT_OSS_120B, usage) == 300_000 * 150 + 10 * 600

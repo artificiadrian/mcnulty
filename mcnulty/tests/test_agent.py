@@ -7,9 +7,24 @@ from openai import BadRequestError, OpenAI, RateLimitError
 
 from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, instructions, next_action, run
-from mcnulty.model import Failure, Model
+from mcnulty.model import Failure
 from mcnulty.worker import Execution, Script, SessionError, session
-from tests.responses import CALL, INVALID_USAGE, MESSAGE, MODEL, USAGE, Request, client_for
+from tests.responses import (
+    CALL,
+    CHAT_CALL,
+    CHAT_MESSAGE,
+    CHAT_TOOL_CALL,
+    CHAT_USAGE,
+    GROQ,
+    INVALID_USAGE,
+    MESSAGE,
+    MODEL,
+    ChatRequest,
+    Request,
+    chat,
+    chat_client_for,
+    client_for,
+)
 
 
 def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -29,7 +44,7 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert events[0]["instructions"] == instructions(Limits(turns=2))
     assert "You have 2 turns." in trace
     assert events[4]["previous_response_id"] == "resp_test"
-    assert events[4]["input"] == [{"type": "function_call_output", "call_id": "call_test", "output": "42\n"}]
+    assert events[4]["input"] == {"call_id": "call_test", "output": "42\n"}
     assert events[-1]["tokens"] == 220
     assert [event["event"] for event in events] == [
         "start",
@@ -47,30 +62,67 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
 
 
 def test_groq_resends_the_conversation(tmp_path: Path):
-    """Groq keeps no conversation and takes no service tier, and reports no cache counts."""
-    model = Model(name="openai/gpt-oss-120b")
-    sent: list[Request] = []
-    usage = {key: value for key, value in USAGE.items() if key != "input_tokens_details"}
-    turns: tuple[dict[str, object], ...] = (
-        {"output": [CALL], "usage": usage},
-        {"output": [MESSAGE], "usage": usage},
-    )
-    with client_for(*turns, model=model, sent=sent) as client, session(tmp_path / "workspace") as execute:
-        assert run(client, model, "calculate", tmp_path, Limits(), execute) == "completed"
+    """Chat Completions keeps nothing, so each request repeats the messages, with the model's reasoning."""
+    sent: list[ChatRequest] = []
+    cached = CHAT_USAGE | {"prompt_tokens_details": {"cached_tokens": 20}}
+    turns = (chat(CHAT_CALL, "tool_calls", usage=cached), chat(CHAT_MESSAGE, usage=cached))
+    with chat_client_for(*turns, sent=sent) as client, session(tmp_path / "workspace") as execute:
+        assert run(client, GROQ, "calculate", tmp_path, Limits(), execute) == "completed"
+    assert (tmp_path / "answer.txt").read_text(encoding="utf-8") == "42"
     first, second = sent
-    assert first.input == ({"role": "user", "content": "calculate"},)
-    assert second.input == (
-        {"role": "user", "content": "calculate"},
-        CALL,
-        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
-    )
-    assert second.previous_response_id is None
-    assert first.service_tier is None
+    system = {"role": "system", "content": instructions(Limits())}
+    task = {"role": "user", "content": "calculate"}
+    output = {"role": "tool", "tool_call_id": "call_test", "content": "42\n"}
+    assert first.messages == (system, task)
+    assert second.messages == (system, task, CHAT_CALL, output)
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    assert events[0]["provider"] == "groq"
+    assert events[0]["summary"] is None
+    # The trace keeps only what is new each turn.
+    assert events[4]["input"] == {"call_id": "call_test", "output": "42\n"}
     assert all(event.get("previous_response_id") is None for event in events)
-    # Two turns of 100 input and 10 output tokens, all uncached, at Groq's rates.
-    assert events[-1]["usd"] == pytest.approx(2 * (100 * 0.15 + 10 * 0.60) / 1e6)
+    # Two turns of 80 fresh, 20 cached and 10 output tokens at Groq's rates.
+    assert events[-1]["usd"] == pytest.approx(2 * (80 * 0.15 + 20 * 0.075 + 10 * 0.60) / 1e6)
+
+
+@pytest.mark.parametrize(
+    ("turn", "reason"),
+    [
+        pytest.param(chat(CHAT_MESSAGE, "length"), StopReason.INCOMPLETE, id="length"),
+        pytest.param(chat(CHAT_MESSAGE, "content_filter"), StopReason.REFUSAL, id="filtered"),
+        pytest.param(
+            chat(CHAT_MESSAGE | {"content": None, "refusal": "no"}), StopReason.REFUSAL, id="refusal"
+        ),
+        pytest.param(chat(CHAT_MESSAGE | {"content": " "}), StopReason.ERROR, id="empty-answer"),
+        pytest.param(chat(CHAT_MESSAGE, usage=None), StopReason.ERROR, id="missing-usage"),
+        pytest.param(chat(CHAT_MESSAGE, choices=[]), StopReason.ERROR, id="no-choice"),
+        pytest.param(
+            chat(CHAT_CALL | {"tool_calls": [CHAT_TOOL_CALL, CHAT_TOOL_CALL]}, "tool_calls"),
+            StopReason.ERROR,
+            id="multiple-calls",
+        ),
+    ],
+)
+def test_groq_failed_turn(tmp_path: Path, turn: dict[str, object], reason: StopReason):
+    with chat_client_for(turn) as client:
+        assert run(client, GROQ, "calculate", tmp_path, Limits(), unexpected_call) is reason
+    assert not (tmp_path / "answer.txt").exists()
+
+
+def test_groq_invalid_arguments(tmp_path: Path):
+    broken = CHAT_TOOL_CALL | {"function": {"name": "run_python", "arguments": "{}"}}
+    with chat_client_for(chat(CHAT_CALL | {"tool_calls": [broken]}, "tool_calls")) as client:
+        assert run(client, GROQ, "test", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
+
+
+def test_groq_full_context_is_an_outcome(tmp_path: Path):
+    """Groq names no error code for a full context, only the field and a message."""
+    message = "Please reduce the length of the messages or completion."
+    error = {"error": {"message": message, "type": "invalid_request_error", "param": "messages"}}
+    transport = httpx2.MockTransport(lambda _request: httpx2.Response(400, json=error))
+    with OpenAI(api_key="fixture", http_client=httpx2.Client(transport=transport)) as client:
+        assert run(client, GROQ, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
 
 
 def test_openai_keeps_the_conversation(tmp_path: Path):

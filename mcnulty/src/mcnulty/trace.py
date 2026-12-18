@@ -1,9 +1,10 @@
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TextIO
 
-from mcnulty.model import TOOL, Model, Reply, Request
+from mcnulty.model import TOOL, Api, Model, Reply, Request
 from mcnulty.worker import Execution
 
 
@@ -32,7 +33,8 @@ def start(stream: TextIO, model: Model, instructions: str, task: str, limits: di
         Event.START,
         model=model.name,
         effort=model.effort,
-        summary="auto" if model.terms.openai else None,
+        provider=model.terms.provider,
+        summary="auto" if model.provider.api is Api.RESPONSES else None,
         limits=limits,
         instructions=instructions,
         tool=TOOL,
@@ -45,8 +47,8 @@ def request(stream: TextIO, turn: int, sent: Request, model: Model):
         stream,
         turn,
         Event.REQUEST,
-        input=sent.inputs,
-        previous_response_id=sent.previous if model.terms.openai else None,
+        input=sent.inputs if isinstance(sent.inputs, str) else asdict(sent.inputs),
+        previous_response_id=sent.previous,
         max_output_tokens=model.terms.max_output_tokens,
     )
 

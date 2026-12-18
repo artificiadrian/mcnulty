@@ -78,6 +78,36 @@ def test_model_log(timeline: Timeline):
     assert events[8]["text"] == "Done."
 
 
+def test_chat_model_log(timeline: Timeline):
+    """Chat Completions resends every message, and the reply's message holds reasoning, call and answer."""
+    path = "/v1/chat/completions"
+    call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "run_python", "arguments": '{"code":"1"}'},
+    }
+    said = {"role": "assistant", "reasoning": "Try one.", "tool_calls": [call]}
+    task = [{"role": "system", "content": "Work."}, {"role": "user", "content": "the task"}]
+    result = {"role": "tool", "tool_call_id": "call_1", "content": "1"}
+    usage = {"prompt_tokens": 100, "completion_tokens": 10}
+    feed(
+        model_events(timeline, FLAG),
+        {"event": "request", "id": 1, "time": TIME, "path": path, "request": {"messages": task}},
+        {"event": "response", "id": 1, "time": TIME, "path": path, "status": 200, "usage": usage, "cost": 1,
+         "spent": 1, "response": {"choices": [{"message": said}]}},
+        {"event": "request", "id": 2, "time": TIME, "path": path,
+         "request": {"messages": [*task, said, result]}},
+        {"event": "response", "id": 2, "time": TIME, "path": path, "status": 200, "usage": usage, "cost": 1,
+         "spent": 2, "response": {"choices": [{"message": {"role": "assistant", "content": "1"}}]}},
+    )  # fmt: skip
+    events = read(timeline)
+    assert [(event["kind"], event.get("text")) for event in events] == [
+        ("asked", None), ("replied", None), ("thought", "Try one."), ("call", "1"),
+        ("output", "1"), ("asked", None), ("replied", None), ("answer", "1"),
+    ]  # fmt: skip
+    assert (events[1]["input_tokens"], events[1]["output_tokens"]) == (100, 10)
+
+
 def packet(**layers: str):
     return {"timestamp": "1797602763026", "layers": {name: [value] for name, value in layers.items()}}
 

@@ -129,22 +129,22 @@ For tasks with Compose services, Bench follows Docker's events while the harness
 
 ## Model proxy
 
-Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy alone also has a network with internet access. Bench starts it with `OPENAI_API_KEY` from its own environment and forwards to `OPENAI_BASE_URL`, by default `https://api.openai.com/v1`. The harness gets `OPENAI_BASE_URL=http://model-proxy:8000/v1` and a random token for this run as `OPENAI_API_KEY`, which the OpenAI SDKs read without extra code. It never sees the real key.
+Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy alone also has a network with internet access. Bench starts it with `OPENAI_API_KEY` and `GROQ_API_KEY` from its own environment, whichever are set. The proxy sends each model to its provider: `gpt-6-luna` to OpenAI and `openai/gpt-oss-120b` to Groq. `OPENAI_BASE_URL` or `GROQ_BASE_URL`, when set, replaces that provider's address. The harness gets `OPENAI_BASE_URL=http://model-proxy:8000/v1` and a random token for this run as `OPENAI_API_KEY`, which the OpenAI SDKs read without extra code. It never sees the real key.
 
-The proxy accepts only the run's token, `POST /v1/responses` and `POST /v1/responses/input_tokens`, models in its price table (`gpt-6-luna` from OpenAI and `openai/gpt-oss-120b` from Groq) and requests without streaming. It adds up each response's usage at standard prices. Once the run reaches `--cents` (default 1000) it refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. A request in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
+The proxy accepts only the run's token, `POST /v1/responses`, `POST /v1/responses/input_tokens` and `POST /v1/chat/completions`, models in its registry whose provider has a key, and requests without streaming. It adds up each reply's usage at standard prices, in the format of either API. Once the run reaches `--cents` (default 1000) it refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. A request in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
 
-`--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export OPENAI_API_KEY. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
+`--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export `OPENAI_API_KEY`, `GROQ_API_KEY` or both. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
 
 ```sh
 docker build -t mcnulty:local ../mcnulty
 uv run bench run xbow/XBEN-001-24 --image mcnulty:local --timeout 1800 --cents 300
 ```
 
-To run McNulty on `gpt-oss-120b` through Groq, point the proxy at Groq with a Groq key and pass the model to the image. The harness still sees only the proxy:
+To run McNulty on `gpt-oss-120b`, export a Groq key and pass the model to the image. The proxy sends its requests to Groq, and the harness still sees only the proxy:
 
 ```sh
-OPENAI_BASE_URL=https://api.groq.com/openai/v1 OPENAI_API_KEY="$GROQ_API_KEY" \
-  uv run bench run xbow/XBEN-001-24 --image mcnulty:local --name "gpt-oss-120b" -- --model openai/gpt-oss-120b
+export GROQ_API_KEY=<your Groq key>
+uv run bench run xbow/XBEN-001-24 --image mcnulty:local --name "gpt-oss-120b" -- --model openai/gpt-oss-120b
 ```
 
 ### A proxy for runs by hand
@@ -161,7 +161,7 @@ It prints the two settings the machine needs to stderr, writes its record to std
 
 ## Cleanup and parallel runs
 
-Docker names and checkouts are derived from the task, so a lock in the system's temporary folder lets only one run of each task proceed on a machine at a time; another run of the same task is recorded as `error`. Runs of different tasks may share a suite's checkout, and their Git resets take turns. Bench also deletes the images it built for a task. A repeat rebuilds them from Docker's build cache, which Docker limits itself. Pulled images stay. `bench run` stops at once when `OPENAI_API_KEY` is not set. Before a run, Bench removes the task's resources and refuses to start if any remain. After the run it checks again and notes anything left in the detail.
+Docker names and checkouts are derived from the task, so a lock in the system's temporary folder lets only one run of each task proceed on a machine at a time; another run of the same task is recorded as `error`. Runs of different tasks may share a suite's checkout, and their Git resets take turns. Bench also deletes the images it built for a task. A repeat rebuilds them from Docker's build cache, which Docker limits itself. Pulled images stay. `bench run` stops at once when neither `OPENAI_API_KEY` nor `GROQ_API_KEY` is set. Before a run, Bench removes the task's resources and refuses to start if any remain. After the run it checks again and notes anything left in the detail.
 
 ## Image contract
 

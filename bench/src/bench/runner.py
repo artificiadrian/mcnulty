@@ -68,8 +68,6 @@ class Harness:
     args: tuple[str, ...]
     cents: int
     """The proxy refuses model requests once the run's spending reaches this."""
-    upstream: str
-    """The OpenAI API base URL the proxy forwards to."""
     runtime: str | None = None
     """A Docker runtime for the harness container, such as `runsc`, for a wall of its own to the host."""
 
@@ -264,12 +262,19 @@ def leftovers(suite: Suite, root: Path, task: Task):
     return left
 
 
-def start_proxy(name: str, network: str, cents: int, upstream: str, token: str):
+def start_proxy(name: str, network: str, cents: int, token: str):
     """Start a model proxy container on `network`. It alone also has a network with internet access."""
     docker(
         "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
-        # Without a value, docker passes Bench's own OPENAI_API_KEY, which stays off the command line.
-        "-e", "OPENAI_API_KEY", "-e", f"PROXY_TOKEN={token}", "-e", f"UPSTREAM={upstream}",
+        # Without a value, docker passes Bench's own keys, which stay off the command line, and leaves out
+        # any that is not set.
+        *(
+            arg
+            for provider in proxy.PROVIDERS.values()
+            for variable in (provider.key_variable, provider.url_variable)
+            for arg in ("-e", variable)
+        ),
+        "-e", f"PROXY_TOKEN={token}",
         "-e", f"CENTS={cents}", PROXY_IMAGE, "python", "-I", "-u", "/proxy.py",
     )  # fmt: skip
     docker("cp", str(PROXY_SCRIPT), f"{name}:/proxy.py")
@@ -378,7 +383,7 @@ def run_task(
                 token = secrets.token_urlsafe(32)
                 model_net = model_network(task)
                 docker("network", "create", "--internal", model_net)
-                start_proxy(proxy_name(task), model_net, harness.cents, harness.upstream, token)
+                start_proxy(proxy_name(task), model_net, harness.cents, token)
                 endpoints = list(challenge.endpoints)
                 task_info = {
                     "id": task.id,

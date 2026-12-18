@@ -157,7 +157,7 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    harness = Harness("fixture", (), 1, "http://upstream.invalid/v1")
+    harness = Harness("fixture", (), 1)
 
     def run(folder: str):
         run_dir = tmp_path / folder
@@ -198,8 +198,9 @@ def test_missing_key_stops_the_batch(
 ):
     monkeypatch.setattr(cli, "RUNS", tmp_path)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "x"])
     with pytest.raises(SystemExit):
         cli.main()
-    assert "OPENAI_API_KEY is not set" in capsys.readouterr().err
+    assert "set OPENAI_API_KEY or GROQ_API_KEY" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())

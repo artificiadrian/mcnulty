@@ -4,12 +4,22 @@ from enum import StrEnum
 from pathlib import Path
 from time import monotonic
 
-from openai import BadRequestError, OpenAI
+from openai import OpenAI
 from pydantic import BaseModel, PositiveFloat, PositiveInt
 
 from mcnulty import trace
 from mcnulty.kernel import OUTPUT_BYTES
-from mcnulty.model import Answer, Call, Failure, Model, QuotaExhausted, Request, follow_up, respond
+from mcnulty.model import (
+    Answer,
+    Call,
+    ContextFull,
+    Failure,
+    Model,
+    QuotaExhausted,
+    Request,
+    follow_up,
+    respond,
+)
 from mcnulty.worker import Execution, Script, SessionError
 
 type Worker = Callable[[Script], Execution]
@@ -104,9 +114,7 @@ def run(client: OpenAI, model: Model, task: str, out: Path, limits: Limits, work
                 except QuotaExhausted:
                     reason = StopReason.COST_LIMIT
                     break
-                except BadRequestError as error:
-                    if error.code != "context_length_exceeded":
-                        raise
+                except ContextFull:
                     reason = StopReason.CONTEXT_LIMIT
                     break
                 if reply.usage:
@@ -146,7 +154,7 @@ def run(client: OpenAI, model: Model, task: str, out: Path, limits: Limits, work
                 seconds = monotonic() - before
                 trace.result(stream, turn, action.call_id, result, seconds)
                 progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd)
-                request = follow_up(action, result.message, request, reply)
+                request = follow_up(model, action, result.message, request, reply)
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:

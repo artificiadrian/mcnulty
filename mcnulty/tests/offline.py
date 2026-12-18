@@ -1,6 +1,7 @@
 """Run the CLI inside the image with simulated model replies, as `python -m tests.offline`."""
 
 import json
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,6 +44,7 @@ def call(code: str) -> dict[str, object]:
 
 
 if __name__ == "__main__":
+    os.environ["OPENAI_API_KEY"] = "fixture"
     task = Path("/task/prompt.md").read_text(encoding="utf-8")
     replies = client_for(call(CHECK), call(SECOND[task]), {"output": [MESSAGE]})
     with patch.object(cli, "OpenAI", return_value=replies):

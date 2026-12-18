@@ -93,6 +93,19 @@ def give_to_owner(folder: Path):
         os.chown(path, owner.st_uid, owner.st_gid, follow_symlinks=False)
 
 
+def connect(model: Model):
+    """A client for the model's provider. Bench sets OPENAI_BASE_URL to its proxy, which takes every
+    provider's models with OPENAI_API_KEY."""
+    if os.environ.get("OPENAI_BASE_URL"):
+        return OpenAI()
+    provider = model.provider
+    key = os.environ.get(provider.key_variable)
+    if not key:
+        message = f"{provider.key_variable} is not set"
+        raise SystemExit(message)
+    return OpenAI(base_url=provider.base_url, api_key=key)
+
+
 def main():
     args = parse_args(sys.argv[1:])
     terminate = cancellation_handler()
@@ -101,7 +114,7 @@ def main():
     task = read_task(args)
     try:
         with (
-            OpenAI() as client,
+            connect(args.model) as client,
             session(args.out / "workspace") as execute,
         ):
             reason = run(client, args.model, task, args.out, args.limits, execute)

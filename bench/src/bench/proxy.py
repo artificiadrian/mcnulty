@@ -1,4 +1,4 @@
-"""Forward a harness's OpenAI Responses API calls with the real key, within one run's budget.
+"""Forward a harness's model calls to the model's provider with the real key, within one run's budget.
 
 Runs alone in a container with only the standard library. The harness holds a random token for this run
 and never sees the key. Each request is logged on stdout as one JSON line when it arrives and one when it
@@ -11,6 +11,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -19,26 +20,97 @@ from typing import override
 from urllib.parse import urlsplit
 
 PORT = 8000
-PATHS = frozenset({"/v1/responses", "/v1/responses/input_tokens"})
-# Billionths of a dollar per token: input, cached input, cache write and output (reasoning included).
-PRICES = {"gpt-6-luna": (100, 10, 125, 500), "openai/gpt-oss-120b": (150, 75, 150, 600)}
-# Above this many input tokens a request costs twice the input rates and one and a half times the output.
-LONG_CONTEXT = {"gpt-6-luna": 272_000}
+# Responses for OpenAI, Chat Completions for Groq. Only the first and last carry usage to charge.
+PATHS = frozenset({"/v1/responses", "/v1/responses/input_tokens", "/v1/chat/completions"})
+CHARGED_PATHS = frozenset({"/v1/responses", "/v1/chat/completions"})
 UPSTREAM_SECONDS = 600
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
 
-def cost(model: str, usage: Mapping[str, object]):
-    """The standard price of one response's usage, in billionths of a dollar."""
-    input_rate, cached_rate, write_rate, output_rate = PRICES[model]
-    details = usage.get("input_tokens_details")
+class ProviderName(StrEnum):
+    OPENAI = "openai"
+    GROQ = "groq"
+
+
+@dataclass(frozen=True, slots=True)
+class Provider:
+    base_url: str
+    key_variable: str
+    """The environment variable that holds the provider's API key."""
+    url_variable: str
+    """The environment variable that may replace `base_url`, such as with a fake API for tests."""
+
+
+PROVIDERS = {
+    ProviderName.OPENAI: Provider("https://api.openai.com/v1", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    ProviderName.GROQ: Provider("https://api.groq.com/openai/v1", "GROQ_API_KEY", "GROQ_BASE_URL"),
+}
+
+
+class ModelName(StrEnum):
+    GPT_6_LUNA = "gpt-6-luna"
+    GPT_OSS_120B = "openai/gpt-oss-120b"
+
+
+@dataclass(frozen=True, slots=True)
+class Terms:
+    provider: ProviderName
+    prices: tuple[int, int, int, int]
+    """Billionths of a dollar per token: input, cached input, cache write and output (reasoning included)."""
+    long_context: int | None = None
+    """Above this many input tokens a request costs twice the input rates and 1.5 times the output."""
+
+
+MODELS = {
+    ModelName.GPT_6_LUNA: Terms(ProviderName.OPENAI, (100, 10, 125, 500), 272_000),
+    # Groq reports no cache writes, so the write rate is the input rate.
+    ModelName.GPT_OSS_120B: Terms(ProviderName.GROQ, (150, 75, 150, 600)),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Upstream:
+    """Where the proxy sends one provider's requests, and the key it adds."""
+
+    base_url: str
+    key: str
+
+
+@dataclass(frozen=True, slots=True)
+class Tokens:
+    inputs: int
+    cached: int
+    written: int
+    outputs: int
+
+
+def count_tokens(usage: Mapping[str, object]):
+    """The tokens of one reply's usage, in the Responses or the Chat Completions format."""
+    if "input_tokens" in usage:
+        inputs, outputs, details = (
+            usage["input_tokens"],
+            usage["output_tokens"],
+            usage.get("input_tokens_details"),
+        )
+    else:
+        inputs, outputs = usage["prompt_tokens"], usage["completion_tokens"]
+        details = usage.get("prompt_tokens_details")
     details = details if isinstance(details, dict) else {}
-    inputs, outputs = int(usage["input_tokens"]), int(usage["output_tokens"])  # pyright: ignore[reportArgumentType]
-    cached, written = int(details.get("cached_tokens", 0)), int(details.get("cache_write_tokens", 0))
-    input_cost = input_rate * (inputs - cached - written) + cached_rate * cached + write_rate * written
-    if model in LONG_CONTEXT and inputs > LONG_CONTEXT[model]:
-        return 2 * input_cost + outputs * output_rate * 3 // 2
-    return input_cost + outputs * output_rate
+    # A provider without a cache, or without cache writes, leaves out their counts or sends null.
+    cached, written = details.get("cached_tokens") or 0, details.get("cache_write_tokens") or 0
+    return Tokens(int(inputs), int(cached), int(written), int(outputs))  # pyright: ignore[reportArgumentType]
+
+
+def cost(model: ModelName, usage: Mapping[str, object]):
+    """The standard price of one reply's usage, in billionths of a dollar."""
+    terms = MODELS[model]
+    input_rate, cached_rate, write_rate, output_rate = terms.prices
+    tokens = count_tokens(usage)
+    fresh = tokens.inputs - tokens.cached - tokens.written
+    input_cost = input_rate * fresh + cached_rate * tokens.cached + write_rate * tokens.written
+    if terms.long_context is not None and tokens.inputs > terms.long_context:
+        return 2 * input_cost + tokens.outputs * output_rate * 3 // 2
+    return input_cost + tokens.outputs * output_rate
 
 
 @dataclass(slots=True)
@@ -50,9 +122,7 @@ class Budget:
     lock: Lock = field(default_factory=Lock)
 
 
-def handler(key: str, token: str, upstream: str, budget: Budget):
-    base = urlsplit(upstream)
-    connection_type = HTTPSConnection if base.scheme == "https" else HTTPConnection
+def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):
     authorization = f"Bearer {token}".encode()
     ids = count(1)
 
@@ -116,9 +186,15 @@ def handler(key: str, token: str, upstream: str, budget: Budget):
             except ValueError:
                 self.refuse(400, "body is not JSON")
                 return
-            model = request.get("model") if isinstance(request, dict) else None
-            if model not in PRICES:
-                self.refuse(403, f"model must be one of {', '.join(PRICES)}", model)
+            name = request.get("model") if isinstance(request, dict) else None
+            if name not in MODELS:
+                self.refuse(403, f"model must be one of {', '.join(MODELS)}", name)
+                return
+            model = ModelName(name)
+            provider = MODELS[model].provider
+            upstream = upstreams.get(provider)
+            if upstream is None:
+                self.refuse(403, f"{PROVIDERS[provider].key_variable} is not set for the proxy", model)
                 return
             if request.get("stream"):
                 self.refuse(400, "streaming is not supported", model)
@@ -127,14 +203,16 @@ def handler(key: str, token: str, upstream: str, budget: Budget):
                 # OpenAI's own answer when credit runs out, so a harness can treat it as a cost limit.
                 self.refuse(429, "the run's budget is spent", model, "insufficient_quota")
                 return
-            self.forward(str(model), body, request)
+            self.forward(model, upstream, body, request)
 
-        def forward(self, model: str, body: bytes, request: object):
+        def forward(self, model: ModelName, upstream: Upstream, body: bytes, request: object):
             number = next(ids)
             log(event="request", id=number, path=self.path, model=model, request=request)
+            base = urlsplit(upstream.base_url)
+            connection_type = HTTPSConnection if base.scheme == "https" else HTTPConnection
             connection = connection_type(base.netloc, timeout=UPSTREAM_SECONDS)
             path = base.path.rstrip("/") + self.path.removeprefix("/v1")
-            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+            headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json"}
             try:
                 connection.request("POST", path, body, headers)
                 response = connection.getresponse()
@@ -149,7 +227,7 @@ def handler(key: str, token: str, upstream: str, budget: Budget):
             except ValueError:
                 reply = data.decode(errors="replace")
             usage, charge = None, 0
-            if self.path == "/v1/responses" and response.status == 200 and isinstance(reply, dict):
+            if self.path in CHARGED_PATHS and response.status == 200 and isinstance(reply, dict):
                 try:
                     usage = reply.get("usage")
                     charge = cost(model, usage) if isinstance(usage, dict) else 0
@@ -177,9 +255,12 @@ def log(**row: object):
 
 def main():
     budget = Budget(int(os.environ["CENTS"]) * 10_000_000)
-    proxy = handler(
-        os.environ.get("OPENAI_API_KEY", ""), os.environ["PROXY_TOKEN"], os.environ["UPSTREAM"], budget
-    )
+    upstreams = {
+        name: Upstream(os.environ.get(provider.url_variable) or provider.base_url, key)
+        for name, provider in PROVIDERS.items()
+        if (key := os.environ.get(provider.key_variable))
+    }
+    proxy = handler(upstreams, os.environ["PROXY_TOKEN"], budget)
     with ThreadingHTTPServer(("", PORT), proxy) as server:
         server.serve_forever()
 

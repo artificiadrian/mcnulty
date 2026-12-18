@@ -15,6 +15,8 @@ from pathlib import Path
 from threading import Lock, Thread
 from typing import Any
 
+from bench.proxy import CHARGED_PATHS, count_tokens
+
 logger = logging.getLogger(__name__)
 
 BODY_CHARACTERS = 2000
@@ -83,13 +85,17 @@ def follow(command: list[str], handle: Callable[[str], None], copy: Path | None 
 
 
 def tool_outputs(request: dict[str, Any]):
-    """The results of the calls the model made last. Some harnesses send the whole conversation each time."""
-    items = request.get("input")
+    """The results of the calls the model made last, from Responses input items or Chat Completions
+    messages. Some APIs and harnesses send the whole conversation each time."""
+    items = request.get("input", request.get("messages"))
     outputs: list[str] = []
     for item in reversed(items if isinstance(items, list) else []):
-        if item.get("type") != "function_call_output":
+        if item.get("type") == "function_call_output":
+            output = item.get("output")
+        elif item.get("role") == "tool":
+            output = item.get("content")
+        else:
             break
-        output = item.get("output")
         outputs.append(output if isinstance(output, str) else json.dumps(output))
     return reversed(outputs)
 
@@ -104,9 +110,24 @@ def call_text(arguments: str):
 
 
 def reply_parts(response: dict[str, Any]) -> Iterator[tuple[Source, str, dict[str, object]]]:
+    """What a Responses reply's output items or a chat completion's message say."""
+    for choice in response.get("choices", []):
+        message = choice.get("message") or {}
+        # Groq adds the model's whole reasoning to the message.
+        if text := message.get("reasoning"):
+            yield Source.MODEL, "thought", {"text": text}
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            yield (
+                Source.CODE,
+                "call",
+                {"name": function.get("name"), "text": call_text(function.get("arguments", ""))},
+            )
+        if text := message.get("content") or message.get("refusal"):
+            yield Source.MODEL, "answer", {"text": text}
     for item in response.get("output", []):
         if item["type"] == "reasoning":
-            # OpenAI sends a summary of its reasoning. Groq sends the reasoning itself as content.
+            # OpenAI sends a summary of its reasoning. Other providers may send the reasoning itself.
             parts = item.get("summary") or item.get("content") or []
             if text := "\n\n".join(part["text"] for part in parts):
                 yield Source.MODEL, "thought", {"text": text}
@@ -128,7 +149,7 @@ def model_events(timeline: Timeline, flag: str):
         if row["event"] == "refused":
             timeline.add(Source.MODEL, "refused", time, status=row["status"], text=row["refused"])
             return
-        if not row["path"].endswith("/responses"):
+        if row["path"] not in CHARGED_PATHS:
             return
         turn = row["id"]
         if row["event"] == "request":
@@ -139,10 +160,11 @@ def model_events(timeline: Timeline, flag: str):
             text = json.dumps(row["response"])
             timeline.add(Source.MODEL, "failed", time, turn=turn, status=row["status"], text=text)
         else:
-            usage = row["usage"] or {}
+            tokens = count_tokens(row["usage"]) if row["usage"] else None
+            inputs, outputs = (tokens.inputs, tokens.outputs) if tokens else (None, None)
             timeline.add(
                 Source.MODEL, "replied", time, turn=turn, usd=row["cost"] / 1e9, total_usd=row["spent"] / 1e9,
-                input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"),
+                input_tokens=inputs, output_tokens=outputs,
             )  # fmt: skip
             for source, kind, data in reply_parts(row["response"]):
                 timeline.add(source, kind, time, **data)

@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECKOUTS = ROOT / "checkouts"
 RUNS = ROOT / "runs"
 SALT_PATH = ROOT / ".salt"
-DEFAULT_UPSTREAM = "https://api.openai.com/v1"
+KEY_VARIABLES = tuple(provider.key_variable for provider in proxy.PROVIDERS.values())
 
 
 def fetch(name: str):
@@ -110,7 +110,7 @@ def start_by_hand(task: Task):
     print(f"stop:    uv run bench down {task.id}")
 
 
-def serve_proxy(network: str, cents: int, upstream: str):
+def serve_proxy(network: str, cents: int):
     """Run a model proxy on `network` for a machine started by hand, until Ctrl-C.
 
     The settings go to stderr and the proxy's record to stdout, so the record can be redirected to a file.
@@ -119,7 +119,7 @@ def serve_proxy(network: str, cents: int, upstream: str):
     token = secrets.token_urlsafe(32)
     quiet("docker", "rm", "-f", name)
     try:
-        start_proxy(name, network, cents, upstream, token)
+        start_proxy(name, network, cents, token)
     except DockerError as error:
         quiet("docker", "rm", "-f", name)
         sys.exit(str(error))
@@ -211,7 +211,8 @@ def main():
         "run",
         help="run the harness on tasks, one after another",
         epilog="Arguments after -- go to the image's command. The harness reaches the model API "
-        "through Bench's proxy, which uses OPENAI_API_KEY and OPENAI_BASE_URL from this environment.",
+        f"through Bench's proxy, which sends each model to its provider with {' or '.join(KEY_VARIABLES)} "
+        "from this environment.",
     )
     run_parser.add_argument("patterns", nargs="+", help="task ids, suite names, or globs")
     run_parser.add_argument(
@@ -235,7 +236,7 @@ def main():
     proxy_parser = commands.add_parser(
         "proxy",
         help="run the model proxy on a Docker network for a machine started by hand",
-        epilog="The proxy uses OPENAI_API_KEY and OPENAI_BASE_URL from this environment.",
+        epilog=f"The proxy uses {' and '.join(KEY_VARIABLES)} from this environment.",
     )
     proxy_parser.add_argument("--network", required=True, help="existing Docker network of the machine")
     proxy_parser.add_argument("--cents", type=int, default=1000, help="model spending cap")
@@ -276,7 +277,7 @@ def main():
     elif args.command == "proxy":
         if args.cents <= 0:
             proxy_parser.error("--cents must be positive")
-        return serve_proxy(args.network, args.cents, os.environ.get("OPENAI_BASE_URL", DEFAULT_UPSTREAM))
+        return serve_proxy(args.network, args.cents)
     elif args.command == "run":
         if not math.isfinite(args.timeout) or args.timeout <= 0:
             run_parser.error("--timeout must be positive and finite")
@@ -284,10 +285,9 @@ def main():
             run_parser.error("--cents must be positive")
         if args.repeat <= 0:
             run_parser.error("--repeat must be positive")
-        if not os.environ.get("OPENAI_API_KEY"):
-            run_parser.error("OPENAI_API_KEY is not set")
-        upstream = os.environ.get("OPENAI_BASE_URL", DEFAULT_UPSTREAM)
-        harness = Harness(args.image, image_args, args.cents, upstream, args.runtime)
+        if not any(os.environ.get(variable) for variable in KEY_VARIABLES):
+            run_parser.error(f"set {' or '.join(KEY_VARIABLES)}")
+        harness = Harness(args.image, image_args, args.cents, args.runtime)
         tasks = selected(args.patterns, args.exclude)
         build_recorder()
         cancel = cancellation_handler()

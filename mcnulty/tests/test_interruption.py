@@ -12,7 +12,7 @@ import pytest
 def test_interrupted_controller(tmp_path: Path, stop: signal.Signals):
     # Wait until the tool has written a file and is ready for interruption.
     code = """
-import json, sys, time
+import json, os, sys, time
 from tests.responses import CALL, client_for
 from mcnulty import cli
 from mcnulty.worker import session
@@ -29,6 +29,7 @@ def ready(*args):
         yield execute
 
 call = CALL | dict(arguments=json.dumps(dict(code="open('partial', 'w').write('ok')", timeout=None)))
+os.environ["OPENAI_API_KEY"] = "fixture"
 cli.OpenAI = lambda **kwargs: client_for({"output":[call]})
 cli.session = ready
 cli.main()

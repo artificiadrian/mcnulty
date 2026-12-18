@@ -46,7 +46,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         SUITES["arithmetic"],
         tmp_path,
         TASK,
-        harness=Harness("fixture", (), 1, "http://upstream.invalid/v1"),
+        harness=Harness("fixture", (), 1),
         timeout=3,
         salt="",
         run_dir=tmp_path / "run",
