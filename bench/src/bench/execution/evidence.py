@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bench.capture.model_events import ModelStream
-from bench.docker import DockerError, child_environment, docker
+from bench.docker import DockerError, docker, run_docker
 from bench.execution.resources import harness_name, proxy_name
 from bench.proxy import config as proxy
 from bench.results import ledger
@@ -17,15 +17,12 @@ def fetch_log(name: str, live: Path, *, include_stderr: bool):
     """Keep the live log in place until the final read succeeds."""
     final = live.with_suffix(f".final{live.suffix}")
     with final.open("wb") as file:
-        result = subprocess.run(
-            ["docker", "logs", name],
+        result = run_docker(
+            "logs",
+            name,
             timeout=TRANSFER_SECONDS,
-            env=child_environment(),
             stdout=file,
             stderr=subprocess.STDOUT if include_stderr else subprocess.PIPE,
-            text=True,
-            check=False,
-            start_new_session=True,
         )
     if result.returncode:
         message = f"docker logs failed with exit code {result.returncode} for {final.name}"

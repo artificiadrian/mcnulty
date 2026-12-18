@@ -1,5 +1,6 @@
 import os
 import subprocess
+from typing import BinaryIO
 
 from catalog import PROVIDERS
 
@@ -20,6 +21,26 @@ class DockerTimeout(DockerError):
     pass
 
 
+def run_docker(
+    *args: str,
+    timeout: float | None,
+    env: dict[str, str] | None = None,
+    stdout: BinaryIO | int = subprocess.PIPE,
+    stderr: int = subprocess.PIPE,
+):
+    """Keep Docker clients outside the terminal's foreground process group during cleanup."""
+    return subprocess.run(
+        ["docker", *args],
+        env=child_environment() if env is None else env,
+        timeout=timeout,
+        stdout=stdout,
+        stderr=stderr,
+        text=True,
+        check=False,
+        start_new_session=True,
+    )
+
+
 def docker(*args: str, env: dict[str, str] | None = None, timeout: float | None = None):
     operation = args[0]
     if operation == "compose":
@@ -28,16 +49,7 @@ def docker(*args: str, env: dict[str, str] | None = None, timeout: float | None 
     elif operation in {"network", "image", "volume"}:
         operation = f"{operation} {args[1]}"
     try:
-        # Keep cleanup commands out of the terminal's foreground process group.
-        result = subprocess.run(
-            ["docker", *args],
-            env=child_environment() if env is None else env,
-            timeout=timeout,
-            capture_output=True,
-            text=True,
-            check=False,
-            start_new_session=True,
-        )
+        result = run_docker(*args, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         message = f"docker {operation} timed out"
         raise DockerTimeout(message) from None

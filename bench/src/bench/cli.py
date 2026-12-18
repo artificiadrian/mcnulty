@@ -148,7 +148,7 @@ def serve_proxy(network: str, cents: int):
             print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
             return subprocess.run(["docker", "logs", "-f", container], check=False).returncode
         finally:
-            quiet("docker", "rm", "-f", container)
+            quiet("rm", "-f", container)
 
 
 def run(tasks: list[Task], harness: Harness, timeout: float, repeat: int, name: str = ""):

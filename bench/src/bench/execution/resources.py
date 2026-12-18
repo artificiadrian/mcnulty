@@ -10,7 +10,7 @@ from time import monotonic, sleep
 
 from catalog import PROVIDERS
 
-from bench.docker import DockerError, DockerTimeout, child_environment, docker
+from bench.docker import DockerError, DockerTimeout, child_environment, docker, run_docker
 from bench.locks import exclusive
 from bench.proxy import config as proxy
 from bench.suites.base import (
@@ -135,15 +135,7 @@ def quiet(*args: str):
     Like `docker`, it runs in its own session so a Ctrl-C cannot kill it.
     """
     try:
-        subprocess.run(
-            args,
-            timeout=CLEANUP_SECONDS,
-            env=child_environment(),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            start_new_session=True,
-        )
+        run_docker(*args, timeout=CLEANUP_SECONDS, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         message = "docker cleanup timed out"
         raise DockerTimeout(message) from None
@@ -201,17 +193,17 @@ def down(suite: Suite, root: Path, task: Task):
     try:
         owned = inventory(task, compose=compose)
         if containers := owned["container"]:
-            quiet("docker", "rm", "-f", "-v", *containers)
+            quiet("rm", "-f", "-v", *containers)
         for network in owned["network"]:
             names = "{{range .Containers}}{{.Name}} {{end}}"
             attached = docker("network", "inspect", "-f", names, network, timeout=CLEANUP_SECONDS)
             for name in attached.split():
-                quiet("docker", "network", "disconnect", "-f", network, name)
-            quiet("docker", "network", "rm", network)
+                quiet("network", "disconnect", "-f", network, name)
+            quiet("network", "rm", network)
         if volumes := owned.get("volume"):
-            quiet("docker", "volume", "rm", *volumes)
+            quiet("volume", "rm", *volumes)
         if images := owned.get("image"):
-            quiet("docker", "image", "rm", "-f", *images)
+            quiet("image", "rm", "-f", *images)
         remaining = inventory(task, compose=compose)
         left = [f"{kind} {item}" for kind, items in remaining.items() for item in items]
         if isinstance(suite, ComposeSuite) and reset_checkout(suite, root, task):
