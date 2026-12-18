@@ -1,7 +1,7 @@
 <script lang="ts">
   import Search from "@lucide/svelte/icons/search";
   import { here, setView } from "../navigation/here.svelte";
-  import { type Filter, filterNames, filters } from "./tasks";
+  import { type Filter, filterNames, filters, needsBaseline } from "./tasks";
 
   let {
     counts,
@@ -14,8 +14,7 @@
   const listed = $derived(
     filterNames.filter(
       (name) =>
-        (compared || (name !== "better" && name !== "worse")) &&
-        (counts[name] || name === "all" || name === here.view.filter),
+        (compared || !needsBaseline(name)) && (counts[name] || name === "all" || name === here.view.filter),
     ),
   );
 </script>

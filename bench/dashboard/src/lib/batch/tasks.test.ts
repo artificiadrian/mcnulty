@@ -151,6 +151,7 @@ describe("arrange", () => {
   test("finds words in the name and in the full reason", () => {
     expect(arrange(tasks, { ...start, query: "WRONG mix" })).toEqual(["s/mixed"]);
     expect(arrange(tasks, { ...start, query: "no answer" })).toEqual(["s/failed", "s/error"]);
+    expect(arrange(tasks, { ...start, query: "no answer", filter: "failed" })).toEqual(["s/failed"]);
   });
 
   test("filters", () => {
@@ -159,6 +160,7 @@ describe("arrange", () => {
     expect(arrange(tasks, { ...start, filter: "time" })).toEqual(["s/failed"]);
     expect(arrange(tasks, { ...start, filter: "unsubmitted" })).toEqual(["s/solved"]);
     expect(arrange(tasks, { ...start, filter: "better" })).toEqual(["s/solved"]);
+    expect(arrange(tasks, { ...start, filter: "worse" })).toEqual(["s/mixed"]);
   });
 });
 

@@ -2,7 +2,7 @@
   import { askRequest, paths } from "../../api/client";
   import { bytes, count, milliseconds, offset } from "../../ui/format";
   import type { Request } from "../../api/schema";
-  import { isServerError, loudness, pickRequests } from "../timeline";
+  import { indexRequests, isServerError, loudness } from "../timeline";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
 
@@ -27,7 +27,7 @@
   let full = $state(false);
   let width = $state(0);
 
-  const errors = $derived(requests.filter((request) => request.status >= 400).length);
+  const { all, errors } = $derived(indexRequests(requests));
   /** Requests by the first digit of their status, for the header. */
   const classes = $derived.by(() => {
     const counts: Record<string, number> = {};
@@ -75,7 +75,8 @@
     return at < 0 ? { path: url, query: "" } : { path: url.slice(0, at), query: url.slice(at) };
   }
   const cut = $derived(!full && requests.length > preview);
-  const picked = $derived(pickRequests(requests, errorsOnly, cut ? preview : limit));
+  const listed = $derived(errorsOnly ? errors : all);
+  const shown = $derived(listed.slice(0, cut ? preview : limit));
   const slowest = $derived(Math.max(1, ...requests.map((request) => request.ms ?? 0)));
   const hosts = $derived(new Set(requests.map((request) => request.sent?.host ?? "")).size);
   const pitch = $derived(Math.min(10, width / requests.length));
@@ -140,7 +141,7 @@
       <span class="ml-2 text-faint">{name}</span>
       <span class={name === "5xx" ? "text-trouble" : "text-text"}>{count(times)}</span>
     {/each}
-    {#if !cut && errors && errors < requests.length}
+    {#if !cut && errors.length && errors.length < requests.length}
       <button
         type="button"
         aria-pressed={errorsOnly}
@@ -151,7 +152,7 @@
           errorsOnly ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
         ]}
       >
-        Errors only <span class={errorsOnly ? "text-accent" : "text-text"}>{count(errors)}</span>
+        Errors only <span class={errorsOnly ? "text-accent" : "text-text"}>{count(errors.length)}</span>
       </button>
     {/if}
   </header>
@@ -183,15 +184,15 @@
   {/if}
 
   <ol class="overflow-hidden rounded-md border border-line bg-page text-xs">
-    {#each picked.shown as request (request.index)}
-      {@const expanded = open === request.index}
+    {#each shown as [index, request] (index)}
+      {@const expanded = open === index}
       {@const sent = request.sent ?? unrecorded}
       {@const { path, query } = splitUrl(sent.url)}
       <li class="border-line not-first:border-t">
         <button
           type="button"
           aria-expanded={expanded}
-          onclick={() => (open = expanded ? null : request.index)}
+          onclick={() => (open = expanded ? null : index)}
           class={[
             "flex h-7 w-full items-center gap-3 px-3 text-left -outline-offset-2 hover:bg-hover",
             expanded && "bg-raised",
@@ -227,7 +228,7 @@
                     <h4 class="font-medium text-ink">Request</h4>
                     <span class="text-dim">{bytes(sent.bytes)}</span>
                   </header>
-                  {@render body(bodies?.index === request.index ? bodies.sent : null, sent.bytes, null)}
+                  {@render body(bodies?.index === index ? bodies.sent : null, sent.bytes, null)}
                 </section>
               {/if}
               <section aria-label="Response body" class="min-w-0">
@@ -240,7 +241,7 @@
                   </span>
                 </header>
                 {@render body(
-                  bodies?.index === request.index ? bodies.received : null,
+                  bodies?.index === index ? bodies.received : null,
                   request.received_bytes,
                   request.type,
                 )}
@@ -260,14 +261,14 @@
           Show all {count(requests.length)}
         </button>
       </li>
-    {:else if picked.total > picked.shown.length}
+    {:else if listed.length > shown.length}
       <li class="border-t border-line">
         <button
           type="button"
           onclick={() => (limit += portion)}
           class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
         >
-          Show {count(Math.min(portion, picked.total - picked.shown.length))} more of {count(picked.total)}
+          Show {count(Math.min(portion, listed.length - shown.length))} more of {count(listed.length)}
         </button>
       </li>
     {/if}

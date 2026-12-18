@@ -44,16 +44,16 @@
   const sort = $derived(here.view.sort);
   const direction = $derived(here.view.direction);
   const view = $derived({ filter, query, sort, direction });
+  const proposed = $derived(arrange(tasks, view));
   let updates = $state(0);
 
   // New results must not move rows under the reader, so only the reader's own choices and another batch or
   // baseline arrange the list again.
   const order = $derived.by(() => {
-    void [name, against, updates];
-    const chosen = view;
-    return untrack(() => arrange(tasks, chosen));
+    void [name, against, view, updates];
+    return untrack(() => proposed);
   });
-  const stale = $derived(arrange(tasks, view).join() !== order.join());
+  const stale = $derived(proposed.join() !== order.join());
   const rows = $derived(order.flatMap((id) => byId.get(id) ?? []));
   const shown = $derived(filter === "all" && !query ? null : new Set(order));
 

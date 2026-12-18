@@ -1,4 +1,12 @@
-import { type Direction, type Filter, filterNames, type Sort, sortNames, sorts } from "../batch/tasks";
+import {
+  type Direction,
+  type Filter,
+  filterNames,
+  needsBaseline,
+  type Sort,
+  sortNames,
+  sorts,
+} from "../batch/tasks";
 
 /** The turns that the list of a run shows. */
 export type Show = "all" | "trouble";
@@ -33,7 +41,7 @@ function normalize(view: View): View {
   return {
     ...view,
     against: null,
-    filter: view.filter === "better" || view.filter === "worse" ? start.filter : view.filter,
+    filter: needsBaseline(view.filter) ? start.filter : view.filter,
     ...(view.sort === "change" && { sort: start.sort, direction: sorts[start.sort].first }),
   };
 }

@@ -95,6 +95,23 @@ export function mainRun({ runs }: Task, filter: Filter) {
   );
 }
 
+export const groups = {
+  worse: { label: "Regressed", color: "text-failed" },
+  better: { label: "Improved", color: "text-solved" },
+  same: { label: "Unchanged", color: "text-ink" },
+  apart: { label: "Not comparable", color: "text-ink" },
+} as const;
+
+function groupOf(task: Task): keyof typeof groups {
+  const moved = task.change;
+  if (moved === null) return "apart";
+  return moved < 0 ? "worse" : moved > 0 ? "better" : "same";
+}
+
+function inGroup(name: keyof typeof groups) {
+  return { label: groups[name].label, hint: "", keeps: (task: Task) => groupOf(task) === name };
+}
+
 export const filters = {
   all: { label: "All", hint: "", keeps: () => true },
   failed: {
@@ -128,20 +145,16 @@ export const filters = {
     hint: "≥ 1 run could not be graded",
     picks: errored,
   },
-  better: {
-    label: "Improved",
-    hint: "",
-    keeps: (task) => (task.change ?? 0) > 0,
-  },
-  worse: {
-    label: "Regressed",
-    hint: "",
-    keeps: (task) => (task.change ?? 0) < 0,
-  },
+  better: inGroup("better"),
+  worse: inGroup("worse"),
 } satisfies Record<string, { label: string; hint: string } & (TaskTest | RunTest)>;
 
 export type Filter = keyof typeof filters;
 export const filterNames = Object.keys(filters) as Filter[];
+
+export function needsBaseline(filter: Filter) {
+  return filter in groups;
+}
 
 type Key = number | string | null;
 
@@ -191,26 +204,15 @@ export function arrange(tasks: Task[], { filter, query, sort, direction }: View)
   const { key } = sorts[sort];
   return tasks
     .filter((task) => {
+      if (!keeps(filter, task)) return false;
+      if (!words.length) return true;
       const said = task.runs.flatMap((run) => [endingOf(run) ?? "", run.detail]);
       const text = [task.id, ...said].join(" ").toLowerCase();
-      return keeps(filter, task) && words.every((word) => text.includes(word));
+      return words.every((word) => text.includes(word));
     })
     .map((task) => ({ id: task.id, key: key(task) }))
     .sort((a, b) => compareKeys(a.key, b.key, direction) || names.compare(a.id, b.id))
     .map((task) => task.id);
-}
-
-export const groups = {
-  worse: { label: "Regressed", color: "text-failed" },
-  better: { label: "Improved", color: "text-solved" },
-  same: { label: "Unchanged", color: "text-ink" },
-  apart: { label: "Not comparable", color: "text-ink" },
-} as const;
-
-function groupOf(task: Task): keyof typeof groups {
-  const moved = task.change;
-  if (moved === null) return "apart";
-  return moved < 0 ? "worse" : moved > 0 ? "better" : "same";
 }
 
 /** Tasks by how they moved against the baseline, worse ones first. The order inside a group stays. */

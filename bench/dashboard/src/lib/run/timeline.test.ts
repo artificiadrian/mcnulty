@@ -7,8 +7,8 @@ import {
   findProblems,
   firstTurn,
   foldRepeats,
+  indexRequests,
   loopLength,
-  pickRequests,
   summarize,
   ticks,
   topItem,
@@ -96,6 +96,14 @@ test("an open turn lasts until now", () => {
   expect(open.code).toEqual({ start: 13_000, end: 13_000 });
 });
 
+test("a stopped turn without an end stops at its reply or question unless the chart supplies an end", () => {
+  const turn = { asked: 0, replied: 3000, ended: null };
+  expect(turnSeconds(turn, null)).toBe(3);
+  expect(turnSeconds({ ...turn, replied: null }, null)).toBe(0);
+  expect(turnSeconds(turn, 7000)).toBe(7);
+  expect(turnSeconds({ asked: -1000, replied: null, ended: null }, 0)).toBe(1);
+});
+
 test("a reply after the next request cannot leave a negative span", () => {
   const turn = makeTurn(1, { replied: 25_000, ended: 20_000 });
   expect(turnSpans(turn, 50_000).code).toEqual({ start: 25_000, end: 25_000 });
@@ -139,9 +147,21 @@ test("findProblems", () => {
     makeTurn(3, { requests: [{ time: 0, status: 503, ms: 1 }] }),
     makeTurn(4, { requests: [{ time: 0, status: 404, ms: 1 }] }),
     makeTurn(5),
+    makeTurn(6, { requests: [500, 404, 502].map((status) => ({ time: 0, status, ms: 1 })) }),
   ];
-  const incidents = [{ time: 0, service: "web", text: "stopped", bad: true, turn: 5 }];
-  expect([...findProblems({ timeline, incidents })]).toEqual([2, 3, 5]);
+  const incidents = [null, 5, 6].map((turn) => ({
+    time: 0,
+    service: "web",
+    text: "stopped",
+    bad: true,
+    turn,
+  }));
+  expect([...findProblems({ timeline, incidents })]).toEqual([
+    [2, { errors: 0, down: false }],
+    [3, { errors: 1, down: false }],
+    [5, { errors: 0, down: true }],
+    [6, { errors: 2, down: true }],
+  ]);
 });
 
 describe("loops", () => {
@@ -198,7 +218,7 @@ test("summarize prefers a failure, then words, then code", () => {
   expect(summarize(makeTurn(1, { replied: null })).text).toBe("Waiting for the model");
 });
 
-test("pickRequests keeps each request's place in the turn", () => {
+test("indexRequests keeps each request and its place in the turn", () => {
   const requests = [200, 404, 200, 500].map((status): Request => ({
     time: 0,
     sent: { method: "GET", host: "shop", url: "/", bytes: 0 },
@@ -207,6 +227,8 @@ test("pickRequests keeps each request's place in the turn", () => {
     type: "",
     received_bytes: 0,
   }));
-  expect(pickRequests(requests, true, 1)).toMatchObject({ shown: [{ index: 1 }], total: 2 });
-  expect(pickRequests(requests, false, 9).shown.map((request) => request.index)).toEqual([0, 1, 2, 3]);
+  const { all, errors } = indexRequests(requests);
+  expect(all.map(([index]) => index)).toEqual([0, 1, 2, 3]);
+  expect(errors.map(([index]) => index)).toEqual([1, 3]);
+  for (const [index, request] of errors) expect(request).toBe(requests[index]);
 });

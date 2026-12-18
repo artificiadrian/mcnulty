@@ -4,7 +4,7 @@
   import type { SvelteSet } from "svelte/reactivity";
   import { duration } from "../ui/format";
   import type { RunDetail } from "../api/schema";
-  import { findProblems, foldRepeats, serverErrors, summarize, turnSeconds } from "./timeline";
+  import { findProblems, foldRepeats, summarize, turnSeconds } from "./timeline";
   import type { Show } from "../navigation/view";
   import AnswerMark from "../ui/AnswerMark.svelte";
   import TargetDown from "../ui/TargetDown.svelte";
@@ -36,9 +36,6 @@
 
   const live = $derived(run.status === "running");
   const problems = $derived(findProblems(run));
-  const down = $derived(
-    new Set(run.incidents.filter((incident) => incident.bad).map((incident) => incident.turn)),
-  );
   const tabs = $derived([
     { show: "all", label: "All", turns: run.timeline.length },
     { show: "trouble", label: "Problems", turns: problems.size },
@@ -49,8 +46,7 @@
       .map((turn) => ({
         turn,
         summary: summarize(turn),
-        errors: serverErrors(turn),
-        seconds: turnSeconds(turn, live ? now : (turn.replied ?? turn.asked)),
+        seconds: turnSeconds(turn, live ? now : null),
       })),
   );
   const parts = $derived(
@@ -110,8 +106,9 @@
 
 <div bind:this={list} class="relative min-h-0 flex-1 scroll-stable overflow-y-auto text-xs">
   <ol class="min-h-full border-r border-line">
-    {#snippet row({ turn, summary, errors, seconds }: (typeof rows)[number], inLoop: boolean)}
+    {#snippet row({ turn, summary, seconds }: (typeof rows)[number], inLoop: boolean)}
       {@const marked = turn.number === current}
+      {@const problem = problems.get(turn.number)}
       <li>
         <button
           type="button"
@@ -145,8 +142,8 @@
           {#if turn.repeats !== null && !inLoop}
             <span class="shrink-0 text-repeat">= {turn.repeats}</span>
           {/if}
-          {#if down.has(turn.number)}<TargetDown />{/if}
-          {#if errors}<span class="shrink-0 text-trouble">5xx {errors}</span>{/if}
+          {#if problem?.down}<TargetDown />{/if}
+          {#if problem?.errors}<span class="shrink-0 text-trouble">5xx {problem.errors}</span>{/if}
           <span class="w-11 shrink-0 text-right text-dim"><Value text={duration(seconds)} /></span>
         </button>
       </li>

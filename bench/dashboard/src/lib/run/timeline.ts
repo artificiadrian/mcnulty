@@ -35,10 +35,11 @@ export function ticks({ start, end }: Span, parts: number) {
   return Array.from({ length: Math.floor((end - start) / step) + 1 }, (_, index) => index * step);
 }
 
-/** When the model answered and when the code ended. An open turn lasts until `now`. */
-export function turnSpans(turn: Pick<Turn, "asked" | "replied" | "ended">, now: number) {
-  const replied = Math.max(turn.asked, turn.replied ?? turn.ended ?? now);
-  const end = Math.max(replied, turn.ended ?? now);
+/** Without a clock or a recorded end, a turn stops at its last known event. */
+export function turnSpans(turn: Pick<Turn, "asked" | "replied" | "ended">, now: number | null) {
+  const until = now ?? turn.replied ?? turn.asked;
+  const replied = Math.max(turn.asked, turn.replied ?? turn.ended ?? until);
+  const end = Math.max(replied, turn.ended ?? until);
   return { model: { start: turn.asked, end: replied }, code: { start: replied, end } };
 }
 
@@ -47,7 +48,7 @@ export function seconds({ start, end }: Span) {
 }
 
 /** Model and code time of a turn in seconds. An open turn lasts until `now`. */
-export function turnSeconds(turn: Pick<Turn, "asked" | "replied" | "ended">, now: number) {
+export function turnSeconds(turn: Pick<Turn, "asked" | "replied" | "ended">, now: number | null) {
   const { model, code } = turnSpans(turn, now);
   return seconds(model) + seconds(code);
 }
@@ -114,12 +115,14 @@ export function serverErrors(turn: Turn) {
 
 /** The turns with a missing reply, a server error, or a service that went down. */
 export function findProblems({ timeline, incidents }: Pick<RunDetail, "timeline" | "incidents">) {
-  const down = new Set(incidents.filter((incident) => incident.bad).map((incident) => incident.turn));
-  return new Set(
-    timeline
-      .filter((turn) => turn.failure || serverErrors(turn) || down.has(turn.number))
-      .map((turn) => turn.number),
-  );
+  const outages = new Set(incidents.filter((incident) => incident.bad).map((incident) => incident.turn));
+  const problems = new Map<number, { errors: number; down: boolean }>();
+  for (const turn of timeline) {
+    const errors = serverErrors(turn);
+    const down = outages.has(turn.number);
+    if (turn.failure || errors || down) problems.set(turn.number, { errors, down });
+  }
+  return problems;
 }
 
 /** Agents check some things twice, so only a longer stretch counts as a loop. */
@@ -165,10 +168,8 @@ export function loudness(value: number, full: number) {
   return value <= 0 ? 0 : Math.min(1, Math.sqrt(value / full));
 }
 
-/** The requests to list. Thousands of rows would make the page slow, so it shows them in portions. */
-export function pickRequests(requests: Request[], errorsOnly: boolean, limit: number) {
-  const listed = requests
-    .map((request, index) => ({ ...request, index }))
-    .filter((request) => !errorsOnly || request.status >= 400);
-  return { shown: listed.slice(0, limit), total: listed.length };
+/** The chart and body URLs use the original positions even when the list shows only errors. */
+export function indexRequests(requests: Request[]) {
+  const all = [...requests.entries()];
+  return { all, errors: all.filter(([, request]) => request.status >= 400) };
 }

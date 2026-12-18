@@ -178,12 +178,7 @@
           </span>
           <span class="shrink-0 text-dim">{part.rows.length} turns</span>
           <span class="min-w-11 shrink-0 text-right text-dim">
-            {duration(
-              part.rows.reduce(
-                (sum, { turn }) => sum + turnSeconds(turn, live ? now : (turn.replied ?? turn.asked)),
-                0,
-              ),
-            )}
+            {duration(part.rows.reduce((sum, { turn }) => sum + turnSeconds(turn, live ? now : null), 0))}
           </span>
         </button>
       {/if}

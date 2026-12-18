@@ -74,7 +74,7 @@
   function cutOf({ text, chars }: { text: string; chars: number }) {
     return chars > text.length ? `${compact(text.length)} of ${compact(chars)} characters` : undefined;
   }
-  const spans = $derived(turnSpans(turn, open ? now : (turn.replied ?? turn.asked)));
+  const spans = $derived(turnSpans(turn, open ? now : null));
   /** Models start a summary with a title in two pairs of asterisks. */
   const thoughts = $derived(
     turn.thought
