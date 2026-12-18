@@ -12,7 +12,7 @@ Keep public behavior, CLI and saved formats, scores, dashboard display, credenti
 After these changes, complete five rounds. In each, five fresh reviewers examine the whole repository from distinct perspectives. Save their reports with the original audit. Verify findings against current code, implement supported in-scope improvements and record reasons for exclusions. Commit checked changes and tell the user what changed each round.
 
 - [x] Round 1 — 1a0a3ae, 867a3aa and 60aee44 passed 152 agent, 290 Bench, 15 burst and contract, and 82 dashboard tests, plus static checks and the dashboard build.
-- [ ] Round 2
+- [x] Round 2 — 9a0c567, c6a53ff, 2d2314d and eb861c4 passed static checks, 291 Bench, 14 catalog, 15 burst and contract, and 82 dashboard tests, plus the dashboard build.
 - [ ] Round 3
 - [ ] Round 4
 - [ ] Round 5
