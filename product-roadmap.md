@@ -35,9 +35,15 @@ Preserve official grades, eligibility, equal task weights, budgets and isolation
 
 - [ ] A tag change during a batch affects only later batches. Preserve the requested tag and actual image ID. A failed initial lookup stops before task setup. A disappearing build never triggers a silent switch. Keep mixed-build warnings for historical comparisons.
 
+## Second review
+
+Moving from a regression to the baseline clears the comparison filter and sort. Include item 7 now and verify browser Back with unequal repeat counts. The review also exposed an exact tie displayed as a tiny gain. Verify ties in both directions and flag gaps in the collapsed comparison even when settings agree.
+
+## Review workflow
+
+- [ ] **7. Review changed tasks.** Link each side's attempts from the changed row. Verify unequal repeat counts and preserve filters and sort on return. Skip synchronized transcripts.
 ## Later, only when needed
 
-- [ ] **7. Review changed tasks.** When finding baseline attempts slows reviews, link each side's attempts from the changed row. Verify unequal repeat counts and preserve filters and sort on return. Skip synchronized transcripts.
 - [ ] **8. Report standalone outcomes.** When a caller needs the stop reason without trace access, expose the existing final facts without private text. Distinguish completion, limits and uncertain cost. Preserve exit codes and keep self-reports outside grading and billing.
 - [ ] **9. Explain price changes.** When a cost increase needs attribution, reconcile fresh input, cache reads, cache writes and output exactly to recorded charges across pricing thresholds. Never reprice history.
 - [ ] **10. Continue stopped batches.** When interruptions justify recovery, run only untouched attempts with matching settings, build and suite revisions. Repeating a completed continuation schedules nothing. Preserve partial and finished attempts. Refuse live or mismatched batches. Skip retries and session restoration.
