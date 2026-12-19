@@ -272,10 +272,14 @@ def settings_changes(baseline: Batch | None, current: Batch | None):
             yield f"{suite} commit {a or 'unknown'} → {b or 'unknown'}"
 
 
+def builds(batch: Snapshot):
+    return {row.image for row in batch.rows if row.image is not None or row.status != Status.INCOMPLETE}
+
+
 def conditions(before: Snapshot, after: Snapshot, previous: Batch | None, current: Batch | None):
     yield from settings_changes(previous, current)
-    old = {row.image for row in before.rows if row.status != Status.INCOMPLETE}
-    new = {row.image for row in after.rows if row.status != Status.INCOMPLETE}
+    old = builds(before)
+    new = builds(after)
     if old != new or len(old) != 1 or None in old:
         yield f"Image IDs {identities(old)} → {identities(new)}"
 

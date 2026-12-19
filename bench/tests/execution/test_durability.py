@@ -121,8 +121,8 @@ sys.exit(cli.main())
     for result in (first, second):
         path = batch / result["task"] / str(result["attempt"]) / "result.json"
         assert result == json.loads(path.read_text(encoding="utf-8"))
+    assert second["image"] == first["image"]
     if not killed:
-        assert second["image"] == first["image"]
         assert (batch / second["task"] / "2/out/partial").read_text(encoding="utf-8") == "saved"
 
 

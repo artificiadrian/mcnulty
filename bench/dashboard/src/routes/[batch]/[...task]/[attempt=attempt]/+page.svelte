@@ -152,7 +152,7 @@
       {#if run.proxy}
         <p class="text-xs/5 text-dim">
           Proxy refusals · {count(run.proxy.capacity)} at capacity · {count(run.proxy.log_unavailable)} log unavailable
-          · {count(run.proxy.budget)} over budget
+          · {count(run.proxy.budget)} budget exhausted
         </p>
       {:else if !live && run.status !== "waiting"}
         <p class="text-xs/5 text-dim">Proxy refusals unknown</p>

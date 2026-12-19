@@ -71,7 +71,7 @@ Cost uses scored attempts with a known final charge, including zero. Turns use t
 
 For flag suites, correct answers and the pass rate beside them use the same scored attempts with a known submission verdict. A missing file or wrong answer counts against submission. Unknown verdicts are counted on shared scored tasks before pairing the assessed attempts. The dashboard also shows how many solved runs submitted correctly. Neither measure judges the explanation.
 
-Bench resolves the requested harness image once before setup. The batch keeps the requested tag and each completed result records the resolved ID. Moving the tag affects later batches. Removing the build can fail subsequent attempts in this batch.
+Bench resolves the requested harness image once before setup. The batch keeps the requested tag and each planned attempt records the resolved ID. Moving the tag affects later batches. Removing the build can fail subsequent attempts in this batch.
 
 The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
 
@@ -115,7 +115,8 @@ The page uses these terms, and only these:
 |---|---|
 | Run | One attempt of the agent at one task. "Attempt 2" is the second run of a task. |
 | Turn | One model call and the tool calls it made. |
-| Unknown | Bench could not determine the final cost. A known subtotal appears with ≥, such as ≥$1.00. A running attempt shows spending so far. |
+| Proxy refusals | Local refusals at capacity, while logging is unavailable or once the budget is exhausted. Retries count separately. Unknown means no valid report. |
+| Unknown cost | Bench could not determine the final cost. A known subtotal appears with ≥, such as ≥$1.00. A running attempt shows spending so far. |
 | Approximate turn | Traffic is assigned to a turn by time. Concurrent turns may overlap. |
 | Timeline missing | Bench has no timeline for the run. The grade and known cost remain available. |
 | Turn unavailable | Bench could not load a turn. Retry requests its details again. |

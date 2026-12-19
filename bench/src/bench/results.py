@@ -89,11 +89,11 @@ class Batch:
             raise ValueError(message)
 
 
-def incomplete(task: Task, attempt: int, suite: Suite):
+def incomplete(task: Task, attempt: int, suite: Suite, *, image: str | None = None):
     return Result(
         task=task.id, answer=suite.answer, has_grader=suite.has_grader, attempt=attempt,
         status=Status.INCOMPLETE, grade=None, submitted=None, detail="no final result yet",
-        seconds=0, exit_code=None,
+        seconds=0, exit_code=None, image=image,
     )  # fmt: skip
 
 
@@ -193,6 +193,8 @@ def recover(folder: Path, row: Result):
             return row
         saved = Result.model_validate_json(path.read_bytes())
     except ValueError, OSError:
+        return row
+    if row.image is not None and saved.image != row.image:
         return row
     if (saved.task, saved.attempt, saved.answer, saved.has_grader) != (
         row.task,

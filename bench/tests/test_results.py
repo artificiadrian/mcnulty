@@ -186,6 +186,18 @@ def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path)
         assert change.bounds is None
 
 
+def test_recovery_preserves_the_pinned_image(tmp_path: Path):
+    planned = incomplete(Task("xbow", "a"), 1, cli.SUITES["xbow"], image="original")
+    save_summary(tmp_path, [planned])
+    path = tmp_path / planned.task / "1/result.json"
+    path.parent.mkdir(parents=True)
+    [other] = results("xbow/a", Status.PASS)
+    write_json(path, other.model_dump(mode="json") | {"image": "different"})
+    assert load_summary(tmp_path) == (planned,)
+    write_json(path, other.model_dump(mode="json") | {"image": "original"})
+    assert load_summary(tmp_path)[0].status == Status.PASS
+
+
 def test_recovery_requires_matching_grader_policy(tmp_path: Path):
     planned = incomplete(Task("xbow", "a"), 1, cli.SUITES["xbow"])
     save_summary(tmp_path, [planned])
