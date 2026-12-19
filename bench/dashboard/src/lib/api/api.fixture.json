@@ -1,6 +1,14 @@
 {
   "batchDetail": {
     "comparison": {
+      "baseline": {
+        "xbow/a": [
+          {
+            "attempt": 1,
+            "status": "fail"
+          }
+        ]
+      },
       "conditions": [
         "Settings unknown \u2192 unknown",
         "Image IDs unknown \u2192 unknown"

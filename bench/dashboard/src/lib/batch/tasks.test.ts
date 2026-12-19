@@ -283,6 +283,7 @@ describe("suiteRows", () => {
       makeRun("y/a", 1, "ungraded", { started: null }),
     ],
     comparison: {
+      baseline: {},
       suites: [
         {
           suite: "x",

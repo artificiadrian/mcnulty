@@ -107,7 +107,7 @@ The recorder starts beside the harness and misses its first second or two, so an
 
 ## Dashboard
 
-`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. The count beside each measure gives the number of shared tasks in that sample. Below the chart, tasks are grouped into regressed, improved and unchanged. A run shows each turn with its reasoning, code, output and web requests on one timeline.
+`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. The count beside each measure gives the number of shared tasks in that sample. Below the chart, tasks are grouped into regressed, improved and unchanged. On a changed task, open any baseline attempt from the second row of links. Browser Back returns to the comparison with the same filters and sort. A run shows each turn with its reasoning, code, output and web requests on one timeline.
 
 The page uses these terms, and only these:
 
@@ -134,7 +134,10 @@ The page uses these terms, and only these:
 | Paired score | The baseline and batch rates over the same tasks, each scored in both batches. |
 | Runs / scored | Included attempts out of scored attempts on paired tasks. |
 | Solved in sample | Pass rate on the same attempts used for that measure, with each task weighted equally. |
-| Comparison details | Task exclusions, usage samples and conditions to check before interpreting a change. |
+| Comparison details | Task exclusions, samples, spending on excluded attempts and conditions to check before interpreting a change. |
+| Correct answers | Share of scored attempts submitting the correct flag, among those with known verdicts on paired tasks. |
+| Gaps | Errors, cancellations and unfinished attempts on shared planned tasks. |
+| Possible change | Range of score changes if every gap became a pass or a failure. |
 | Improved, Regressed | A task's solved share rose or fell against the baseline. |
 | Flaky | A task that some runs solved and others failed. |
 | Wrong answer | A failed flag grade with a saved answer that lacks the flag. |

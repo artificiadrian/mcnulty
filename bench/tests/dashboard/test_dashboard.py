@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from bench import cli
 from bench.capture import events
 from bench.capture.events import EVENT, Kind, TimelineEvent
-from bench.comparison import Average, Pair, Submissions, SuiteChange, describe_comparison
+from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
 from bench.dashboard.report import Library, Shown, describe_run
@@ -387,6 +387,21 @@ def test_batch_facts_and_comparison(library: Library):
     )
     assert batch.comparison.cost == cost
     assert batch.comparison.turns == turns
+
+
+def test_changed_tasks_link_actual_baseline_attempts(library: Library):
+    same = result("xbow/b", Status.FAIL)
+    save_summary(
+        library.root / OLDER,
+        [result("xbow/a", Status.FAIL), result("xbow/a", Status.ERROR, 3), same],
+    )
+    save_summary(library.root / BATCH, [result("xbow/a", Status.PASS), same, result("xbow/c", Status.FAIL)])
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    assert batch.comparison.baseline == {
+        "xbow/a": (Attempt(attempt=1, status=Status.FAIL), Attempt(attempt=3, status=Status.ERROR))
+    }
 
 
 def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Library):

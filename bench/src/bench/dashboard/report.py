@@ -16,8 +16,10 @@ from pydantic import TypeAdapter, ValidationError
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
 from bench.comparison import (
+    Attempt,
     Average,
     Comparison,
+    baseline_attempts,
     costs,
     paired,
     spending_changes,
@@ -312,11 +314,6 @@ class BatchDetail(BatchRow):
     comparison: Comparison | None
 
 
-class Attempt(Model):
-    attempt: int
-    status: Status
-
-
 class RunDetail(Model):
     run: RunRow
     models: tuple[str, ...]
@@ -389,6 +386,7 @@ class Library:
                 if left != right or len(left) != 1 or None in left:
                     notes.append(f"Observed models in turn sample {identities(left)} → {identities(right)}")
             comparison = Comparison(
+                baseline=baseline_attempts(before.rows, scored),
                 suites=suite_changes(
                     scored, before.rows, batch.rows, cost=(old_cost, cost), turns=(previous, turns)
                 ),

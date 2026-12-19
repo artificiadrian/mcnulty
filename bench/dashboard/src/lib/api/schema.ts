@@ -126,7 +126,9 @@ const average = z.strictObject({
 const pair = z.strictObject({ shared: count, before: average, after: average }).nullable();
 const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
 
+const attempts = z.array(z.strictObject({ attempt: count, status: savedStatus }));
 const comparison = z.strictObject({
+  baseline: z.record(z.string(), attempts),
   sensitivity: z.array(
     z.strictObject({
       suite: z.string(),
@@ -231,7 +233,7 @@ export const runDetail = z
     harness_ended: time.nullable(),
     exit_code: z.number().nullable(),
     timeline: z.array(turn),
-    attempts: z.array(z.strictObject({ attempt: count, status: savedStatus })),
+    attempts,
   })
   .transform(({ run, ...detail }) => ({ ...run, ...detail }));
 export type RunDetail = z.infer<typeof runDetail>;

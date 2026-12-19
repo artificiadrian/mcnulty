@@ -111,7 +111,7 @@
         tasks={rows}
         {repeat}
         suites={batch.scores.length}
-        compared={batch.comparison !== null}
+        comparison={batch.comparison}
         bind:pointed
       />
     {:else}

@@ -6,7 +6,7 @@
   import { duration, money, percent } from "../ui/format";
   import { resolve } from "$app/paths";
   import { here, search, setView } from "../navigation/here.svelte";
-  import type { Run } from "../api/schema";
+  import type { Comparison, Run } from "../api/schema";
   import { endingOf, groupByChange, groups, mainRun, type Sort, sorts, type Task } from "./tasks";
   import RunFacts from "./RunFacts.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
@@ -20,17 +20,18 @@
     tasks,
     repeat,
     suites,
-    compared,
+    comparison,
     pointed = $bindable(),
   }: {
     batch: string;
     tasks: Task[];
     repeat: number;
     suites: number;
-    compared: boolean;
+    comparison: Comparison | null;
     pointed: string | null;
   } = $props();
 
+  const compared = $derived(comparison !== null);
   const tipId = $props.id();
   let pointer = $state.raw<{ task: string; attempt: number; x: number; y: number } | null>(null);
   const hovered = $derived(
@@ -214,6 +215,28 @@
           </th>
           <td class="p-0">
             <div class="flex h-7 items-center">{@render attempts(task)}</div>
+            {#if moved && here.view.against && comparison}
+              {@const baseline = here.view.against}
+              <div class="flex flex-wrap items-center gap-x-1 pb-1 pl-1 text-dim">
+                Baseline
+                {#each comparison.baseline[task.id] ?? [] as attempt (attempt.attempt)}
+                  <a
+                    href={resolve(`/[batch]/[...task]/[attempt=attempt]${search({ against: null })}`, {
+                      batch: baseline,
+                      task: task.id,
+                      attempt: attempt.attempt,
+                    })}
+                    aria-label="{task.name}, baseline attempt {attempt.attempt}, {statuses[
+                      attempt.status
+                    ].word.toLowerCase()}"
+                    class="relative z-10 flex h-6 items-center gap-1 rounded-sm px-1 hover:bg-edge/70 hover:text-ink"
+                  >
+                    <StatusMark status={attempt.status} />
+                    {attempt.attempt}
+                  </a>
+                {/each}
+              </div>
+            {/if}
           </td>
           <td></td>
           <td

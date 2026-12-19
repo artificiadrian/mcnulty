@@ -55,7 +55,13 @@ class ExcludedSpend(Model):
     after: Spending
 
 
+class Attempt(Model):
+    attempt: int
+    status: Status
+
+
 class Comparison(Model):
+    baseline: dict[str, tuple[Attempt, ...]]
     suites: tuple[SuiteChange, ...]
     cost: Pair | None
     turns: Pair | None
@@ -63,6 +69,15 @@ class Comparison(Model):
     sensitivity: tuple[Sensitivity, ...]
     exclusions: tuple[Exclusions, ...]
     conditions: tuple[str, ...]
+
+
+def baseline_attempts(rows: Iterable[Result], scores: Scores):
+    changed = {task for task, score in scores.tasks.items() if score.change}
+    grouped: defaultdict[str, list[Attempt]] = defaultdict(list)
+    for row in rows:
+        if row.task in changed:
+            grouped[row.task].append(Attempt(attempt=row.attempt, status=row.status))
+    return {task: tuple(attempts) for task, attempts in grouped.items()}
 
 
 def average(values: list[Average]):
