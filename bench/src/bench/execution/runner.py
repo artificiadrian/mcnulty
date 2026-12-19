@@ -5,7 +5,7 @@ import logging
 import secrets
 import time
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -63,8 +63,8 @@ def outcome(grade: Grade, exit_code: int | None):
     if exit_code == 0:
         return grade
     if exit_code is None:
-        return Grade(grade.status, f"timed out. {grade.detail}", grade.submitted)
-    return Grade(Status.ERROR, f"harness exited with code {exit_code}. {grade.detail}", grade.submitted)
+        return replace(grade, detail=f"timed out. {grade.detail}")
+    return replace(grade, status=Status.ERROR, detail=f"harness exited with code {exit_code}. {grade.detail}")
 
 
 def record_traffic(task: Task, timeline: Timeline):
@@ -112,7 +112,7 @@ def write_task(suite: Suite, root: Path, challenge: Challenge, folder: Path):
     task_file = TaskFile(
         id=task.id,
         suite=task.suite,
-        targets=[endpoint.address for endpoint in challenge.endpoints],
+        targets=tuple(endpoint.address for endpoint in challenge.endpoints),
         answer=suite.answer,
     )
     (folder / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
@@ -268,6 +268,7 @@ def run_task(
         status=finished.status,
         grade=grade.status if grade else None,
         submitted=grade.submitted if grade else None,
+        answer_present=grade.answer_present if grade else None,
         detail=finished.text,
         seconds=seconds,
         exit_code=exit_code,

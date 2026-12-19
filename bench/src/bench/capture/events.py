@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
+from catalog import ProviderName
 from pydantic import Field, TypeAdapter, field_serializer
 
 from bench.proxy.records import RefusalCode
@@ -54,7 +55,7 @@ class Preparing(Event):
 
 class ServicesReady(Event):
     kind: Literal[Kind.SERVICES_READY] = Kind.SERVICES_READY
-    targets: list[str]
+    targets: tuple[str, ...]
 
 
 class HarnessStarted(Event):
@@ -79,12 +80,23 @@ class TurnEvent(Event):
     """The proxy request ID. The dashboard numbers visible turns separately."""
 
 
-class FlagSeen(TurnEvent):
+type FlagSource = Literal["request", "response", "output", "refusal"]
+
+
+class FlagSeen(Event):
     kind: Literal[Kind.FLAG_SEEN] = Kind.FLAG_SEEN
+    turn: int | None = None
+    """The originating request ID when known. Its time can precede the observation."""
+    source: FlagSource | None = None
+    spent: float | None = None
+    """Settled USD at observation. A lower bound while charges are uncertain."""
+    uncertain: bool = False
 
 
 class Asked(TurnEvent):
     kind: Literal[Kind.ASKED] = Kind.ASKED
+    model: str | None = None
+    provider: ProviderName | None = None
 
 
 class Replied(TurnEvent):
@@ -109,6 +121,7 @@ class Answer(TurnEvent):
 
 class Failed(TurnEvent):
     kind: Literal[Kind.FAILED] = Kind.FAILED
+    usd: Literal[0] | None = None
     status: int
     text: str
 

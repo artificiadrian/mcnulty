@@ -26,7 +26,9 @@ class Result(Model):
     grade: Status | None
     """What the output earned, also when the harness failed. None when grading never ran."""
     submitted: bool | None
-    """Whether the final reply contains the flag. None for suites without flags."""
+    """Whether the saved answer contains the flag. None when unavailable or inapplicable."""
+    answer_present: bool | None = None
+    """Whether an answer file was found. None when it could not be checked."""
     detail: str
     seconds: float
     exit_code: int | None

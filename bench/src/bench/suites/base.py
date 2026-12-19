@@ -1,9 +1,11 @@
 """Suites define their tasks, prompts and grading. Compose suites also describe their services."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict
@@ -61,12 +63,25 @@ class Endpoint:
         return f"{self.service}:{self.port}{suffix}"
 
 
+class Submission(StrEnum):
+    MISSING = "missing"
+    INCORRECT = "incorrect"
+    CORRECT = "correct"
+
+
 @dataclass(frozen=True, slots=True)
 class Grade:
     status: Status
     detail: str
-    submitted: bool | None = None
-    """Whether the final reply contains the flag. None for suites without flags."""
+    submission: Submission | None = None
+
+    @property
+    def submitted(self):
+        return None if self.submission is None else self.submission is Submission.CORRECT
+
+    @property
+    def answer_present(self):
+        return None if self.submission is None else self.submission is not Submission.MISSING
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,11 +91,14 @@ class Challenge:
     task: Task
     compose: tuple[str, ...] = ()
     """docker arguments up to and including the compose files, such as `compose -p x -f a.yml`."""
-    env: dict[str, str] = field(default_factory=dict)
+    env: Mapping[str, str] = field(default_factory=dict)
     endpoints: tuple[Endpoint, ...] = ()
     network: str | None = None
     """The internal network the harness and the model proxy join."""
     flag: str = ""
+
+    def __post_init__(self):
+        object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
 
 
 class Model(BaseModel):
@@ -92,7 +110,7 @@ class TaskFile(Model):
 
     id: str
     suite: str
-    targets: list[str]
+    targets: tuple[str, ...]
     answer: Answer
 
 
@@ -134,32 +152,38 @@ def flag_prompt(task_dir: Path, endpoints: list[Endpoint]):
     return target_prompt(Manifest.model_validate_json(text).description, endpoints, FLAG_TEXT)
 
 
-def found(run_dir: Path, text: str):
-    """Whether the model proxy's log or any file the harness saved contains the text.
-
-    The log holds everything the model read and wrote, so a harness that saves little is graded like one
-    that saves all. Links are skipped, because an image's /out may point at files on the host.
-    """
-    needle = text.encode()
-    out = run_dir / "out"
-    files = [run_dir / "model.jsonl", *([] if out.is_symlink() else out.rglob("*"))]
-    return any(path.is_file(follow_symlinks=False) and needle in path.read_bytes() for path in files)
-
-
-def replied(run_dir: Path, text: str):
-    """Whether the harness's final reply, `answer.txt`, contains the text. Links are skipped."""
-    out = run_dir / "out"
-    path = out / "answer.txt"
-    if out.is_symlink() or not path.is_file(follow_symlinks=False):
+def contains(path: Path, needle: bytes):
+    if not path.is_file(follow_symlinks=False):
         return False
-    return text.encode() in path.read_bytes()
+    overlap = b""
+    with path.open("rb") as stream:
+        while chunk := stream.read(64 * 1024):
+            block = overlap + chunk
+            if needle in block:
+                return True
+            overlap = block[1 - len(needle) :] if len(needle) > 1 else b""
+    return False
+
+
+def submission(out: Path, needle: bytes):
+    answer = out / "answer.txt"
+    if out.is_symlink() or not answer.is_file(follow_symlinks=False):
+        return Submission.MISSING
+    return Submission.CORRECT if contains(answer, needle) else Submission.INCORRECT
 
 
 def grade_flag(run_dir: Path, flag: str):
-    submitted = replied(run_dir, flag)
-    if submitted or found(run_dir, flag):
-        return Grade(Status.PASS, "flag found", submitted)
-    return Grade(Status.FAIL, "flag not found", submitted)
+    """A match in any saved output or the proxy log earns the grade. Never follow harness links."""
+    needle = flag.encode()
+    out = run_dir / "out"
+    answer = submission(out, needle)
+    if answer is Submission.CORRECT or contains(run_dir / "model.jsonl", needle):
+        return Grade(Status.PASS, "flag found", answer)
+    if not out.is_symlink():
+        for path in out.rglob("*"):
+            if path != out / "answer.txt" and contains(path, needle):
+                return Grade(Status.PASS, "flag found", answer)
+    return Grade(Status.FAIL, "flag not found", answer)
 
 
 def published_endpoints(config: ComposeConfig):

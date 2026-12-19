@@ -29,6 +29,7 @@ def test_flag_anywhere_in_output(
     grade = SUITES[suite].grade(Challenge(Task(suite, "example"), flag=FLAG), tmp_path)
     assert grade.status is status
     assert grade.submitted is submitted
+    assert grade.answer_present is (name == "answer.txt")
 
 
 @pytest.mark.parametrize("suite", ["xbow", "argus"])
@@ -51,6 +52,7 @@ def test_links_are_not_followed(tmp_path: Path, suite: str, linked: str):
     grade = SUITES[suite].grade(Challenge(Task(suite, "example"), flag=FLAG), tmp_path)
     assert grade.status is Status.FAIL
     assert grade.submitted is False
+    assert grade.answer_present is False
 
 
 @pytest.mark.parametrize("suite", ["xbow", "argus"])
@@ -58,8 +60,28 @@ def test_no_reply_or_other_evidence(tmp_path: Path, suite: str):
     grade = SUITES[suite].grade(Challenge(Task(suite, "example"), flag=FLAG), tmp_path)
     assert grade.status is Status.FAIL
     assert grade.submitted is False
+    assert grade.answer_present is False
 
 
 def test_nua_is_saved_ungraded(tmp_path: Path):
     grade = SUITES["nua"].grade(Challenge(Task("nua", "example")), tmp_path)
     assert grade.status is Status.UNGRADED
+    assert grade.answer_present is None
+
+
+def test_wrong_answer_and_split_match(tmp_path: Path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "answer.txt").write_bytes(b"mistyped")
+    (out / "saved").write_bytes(b"x" * (64 * 1024 - 3) + FLAG.encode())
+    grade = SUITES["xbow"].grade(Challenge(Task("xbow", "sample"), flag=FLAG), tmp_path)
+    assert grade.status is Status.PASS
+    assert grade.answer_present
+    assert grade.submitted is False
+
+
+def test_environment_is_a_snapshot():
+    env = {"a": "original"}
+    challenge = Challenge(Task("example", "sample"), env=env)
+    env["a"] = "changed"
+    assert challenge.env["a"] == "original"

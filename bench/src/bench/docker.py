@@ -1,5 +1,6 @@
 import os
 import subprocess
+from collections.abc import Mapping
 from typing import BinaryIO
 
 from catalog import PROVIDERS
@@ -27,7 +28,7 @@ class DockerTimeout(DockerError):
 def run_docker(
     *args: str,
     timeout: float | None,
-    env: dict[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
     stdout: BinaryIO | int = subprocess.PIPE,
     stderr: int = subprocess.PIPE,
 ):
@@ -44,7 +45,7 @@ def run_docker(
     )
 
 
-def docker(*args: str, env: dict[str, str] | None = None, timeout: float | None = 30):
+def docker(*args: str, env: Mapping[str, str] | None = None, timeout: float | None = 30):
     operation = args[0]
     if operation == "compose":
         action = next(arg for arg in args if arg in {"build", "config", "up", "ps", "exec"})
