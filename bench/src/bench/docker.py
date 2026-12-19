@@ -44,7 +44,7 @@ def run_docker(
     )
 
 
-def docker(*args: str, env: dict[str, str] | None = None, timeout: float | None = None):
+def docker(*args: str, env: dict[str, str] | None = None, timeout: float | None = 30):
     operation = args[0]
     if operation == "compose":
         action = next(arg for arg in args if arg in {"build", "config", "up", "ps", "exec"})

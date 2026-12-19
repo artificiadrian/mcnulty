@@ -82,12 +82,14 @@ def recorder_name(task: Task):
 
 def build_images():
     """Bench's own images: the traffic recorder and the model proxy."""
-    docker("build", "-q", "-t", RECORDER_IMAGE, str(RECORDER_FOLDER))
+    docker("build", "-q", "-t", RECORDER_IMAGE, str(RECORDER_FOLDER), timeout=None)
     build_proxy()
 
 
 def build_proxy():
-    docker("build", "-q", "-t", PROXY_IMAGE, "-f", str(ROOT / "bench/proxy.Dockerfile"), str(ROOT))
+    docker(
+        "build", "-q", "-t", PROXY_IMAGE, "-f", str(ROOT / "bench/proxy.Dockerfile"), str(ROOT), timeout=None
+    )
 
 
 def create_edge(task: Task):
@@ -109,7 +111,7 @@ def up(suite: ComposeSuite, root: Path, task: Task, salt: str, work_dir: Path):
 
     suite.prepare(root, task)
     if build_args := suite.build_args(flag):
-        docker(*compose, "build", *build_args, env=env)
+        docker(*compose, "build", *build_args, env=env, timeout=None)
     docker(
         *compose, "up", "-d", "--wait", "--wait-timeout", str(UP_TIMEOUT_SECONDS),
         env=env, timeout=UP_TIMEOUT_SECONDS + 60,
@@ -226,9 +228,10 @@ def proxy_settings(token: str):
     return proxy.harness_variables(f"http://{PROXY_HOST}:{proxy.PORT}", token)
 
 
-def create_proxy(name: str, cents: int, token: str):
+def create_proxy(name: str, cents: int, token: str, *, label: str | None = None):
     return docker(
         "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
+        *(("--label", label) if label else ()),
         # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
         *(arg for variable in PROVIDER_VARIABLES for arg in ("-e", variable)),
         "-e", f"PROXY_TOKEN={token}",
@@ -236,19 +239,39 @@ def create_proxy(name: str, cents: int, token: str):
     ).strip()  # fmt: skip
 
 
+def remove_manual_proxy(container: str | None, label: str):
+    try:
+        # An interrupted create can leave a container without returning its ID. Names can predate us.
+        if not container:
+            container = docker(
+                "ps", "-aq", "--no-trunc", "--filter", f"label={label}", timeout=CLEANUP_SECONDS
+            ).strip()
+        if container:
+            docker("rm", "-f", container, timeout=CLEANUP_SECONDS)
+    except KeyboardInterrupt:
+        message = "manual proxy cleanup interrupted"
+        raise DockerError(message) from None
+
+
 def start_proxy(name: str, network: str):
-    docker("network", "connect", "--alias", PROXY_HOST, network, name)
-    docker("start", name)
-    probe = f"import socket; socket.create_connection(('127.0.0.1', {proxy.PORT}), timeout=1)"
     deadline = monotonic() + PROXY_READY_SECONDS
-    while (remaining := deadline - monotonic()) > 0:
+    message = "the model proxy did not start"
+
+    def remaining():
+        seconds = deadline - monotonic()
+        if seconds <= 0:
+            raise DockerTimeout(message)
+        return seconds
+
+    docker("network", "connect", "--alias", PROXY_HOST, network, name, timeout=remaining())
+    docker("start", name, timeout=remaining())
+    probe = f"import socket; socket.create_connection(('127.0.0.1', {proxy.PORT}), timeout=1)"
+    while True:
         try:
-            docker("exec", name, "python", "-c", probe, timeout=remaining)
+            docker("exec", name, "python", "-c", probe, timeout=remaining())
         except DockerTimeout:
-            break
+            raise DockerTimeout(message) from None
         except DockerError:
-            sleep(min(0.2, remaining))
+            sleep(min(0.2, remaining()))
         else:
             return
-    message = "the model proxy did not start"
-    raise RuntimeError(message)

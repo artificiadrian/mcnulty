@@ -176,7 +176,7 @@ def test_proxy_always_cleans_up(monkeypatch: pytest.MonkeyPatch, failure: str):
         if args[1] == "start" and failure == "interrupt":
             raise KeyboardInterrupt
         failed = (args[1], failure) in {("exec", "timeout"), ("logs", "logs")}
-        return subprocess.CompletedProcess(args, int(failed), stdout="", stderr="")
+        return subprocess.CompletedProcess(args, int(failed), stdout="fixture-id", stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(resources, "PROXY_READY_SECONDS", 0 if failure == "timeout" else 1)

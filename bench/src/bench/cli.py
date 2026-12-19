@@ -24,8 +24,8 @@ from bench.execution.resources import (
     create_proxy,
     down,
     proxy_settings,
-    quiet,
     read_salt,
+    remove_manual_proxy,
     start_clean,
     start_proxy,
     up,
@@ -141,8 +141,13 @@ def serve_proxy(network: str, cents: int):
     token = secrets.token_urlsafe(32)
     with exclusive(name, wait=False):
         build_proxy()
-        container = create_proxy(name, cents, token)
+        label = f"bench.proxy-owner={secrets.token_hex(16)}"
+        container = None
         try:
+            container = create_proxy(name, cents, token, label=label)
+            if not container:
+                message = "docker create returned no proxy ID"
+                raise RuntimeError(message)
             start_proxy(container, network)
             print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
             print(
@@ -154,7 +159,7 @@ def serve_proxy(network: str, cents: int):
                 ["docker", "logs", "-f", container], env=child_environment(), check=False
             ).returncode
         finally:
-            quiet("rm", "-f", container)
+            remove_manual_proxy(container, label)
 
 
 def run(tasks: list[Task], batch: Batch, runtime: str | None = None):

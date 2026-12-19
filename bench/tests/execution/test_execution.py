@@ -90,6 +90,58 @@ def test_partial_results_survive_failure(tmp_path: Path, monkeypatch: pytest.Mon
     assert result.detail == f"{failure}; cleanup left resource"
 
 
+@pytest.mark.parametrize(
+    "stage",
+    [
+        "image inspect",
+        "network create",
+        "proxy create",
+        "proxy connect",
+        "proxy start",
+        "harness create",
+        "harness connect",
+        "harness start",
+    ],
+)
+def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str):
+    task = Task("arithmetic", "product")
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    cleaned: list[Task] = []
+
+    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
+        assert timeout
+        assert 0 < timeout <= max(evidence.TRANSFER_SECONDS, 60)
+        action = " ".join(args[1:3])
+        if args[1] in {"create", "start"} or action == "network connect":
+            name = args[3] if args[1] == "create" else args[-1]
+            action = f"{name.rsplit('-', 1)[-1]} {args[2] if args[1] == 'network' else args[1]}"
+        if not cleaned and stage == action:
+            raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
+        if args[1] == "wait":
+            assert timeout == 5
+        value = {"image": "sha256:fixture", "wait": "0"}.get(args[1], "")
+        return subprocess.CompletedProcess(args, 0, stdout=value)
+
+    def cleanup(_suite: object, _root: Path, task: Task):
+        with pytest.raises(cli.BusyError), runner.exclusive(task.project, wait=False):
+            pytest.fail("cleanup must hold the task lock")
+        cleaned.append(task)
+        return []
+
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setattr(runner, "down", cleanup)
+    assert cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 2)) == 1
+    first, second = cli.load_summary(tmp_path)
+    assert cleaned == [task, task]
+    assert first.status == Status.ERROR
+    assert first.image == (None if stage in {"network create", "image inspect"} else "sha256:fixture")
+    assert first.usd == (0 if stage.startswith("harness") else None)
+    assert not first.timed_out
+    assert "timed out" in first.detail
+    assert "PRIVATE_" not in first.detail
+    assert second.exit_code == 0
+
+
 @pytest.mark.parametrize("stage", ["wait", "exit", "transfer", "cleanup", "multiple"])
 def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str):
     task = Task("arithmetic", "product")
@@ -288,6 +340,50 @@ def test_manual_proxy_ownership(monkeypatch: pytest.MonkeyPatch):
     ]
 
 
+@pytest.mark.parametrize("stage", ["create", "existing", "remove", "cancel", "interrupt cleanup"])
+def test_manual_proxy_cleanup(monkeypatch: pytest.MonkeyPatch, stage: str):
+    removed: list[str] = []
+    label = ""
+
+    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
+        nonlocal label
+        if args[1] == "build":
+            assert timeout is None
+        if args[1] == "create":
+            label = args[args.index("--label") + 1]
+            assert label.startswith("bench.proxy-owner=")
+            if stage == "create":
+                raise KeyboardInterrupt
+            return subprocess.CompletedProcess(
+                args, int(stage == "existing"), stdout="owned", stderr="PRIVATE"
+            )
+        if args[1] == "ps":
+            assert args[2:] == ["-aq", "--no-trunc", "--filter", f"label={label}"]
+            return subprocess.CompletedProcess(args, 0, stdout="" if stage == "existing" else "owned\n")
+        if args[1] == "logs" and stage == "cancel":
+            raise KeyboardInterrupt
+        if args[1] == "rm":
+            assert timeout
+            assert 0 < timeout <= resources.CLEANUP_SECONDS
+            removed.extend(args[3:])
+            if stage == "interrupt cleanup":
+                raise KeyboardInterrupt
+            return subprocess.CompletedProcess(args, int(stage != "create"), stderr="PRIVATE")
+        return subprocess.CompletedProcess(args, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr("sys.argv", ["bench", "proxy", "--network", "scope"])
+    if stage == "create":
+        assert cli.main() == 0
+    else:
+        message = {"existing": "docker create failed", "interrupt cleanup": "cleanup interrupted"}
+        with pytest.raises(SystemExit, match=message.get(stage, "docker rm failed")) as error:
+            cli.main()
+        assert "PRIVATE" not in str(error.value)
+    assert removed == ([] if stage == "existing" else ["owned"])
+
+
 def test_manual_up_rolls_back_on_prompt_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     task = Task("xbow", "sample")
     removed: list[Task] = []
@@ -319,10 +415,14 @@ def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.
 
 
 def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
+    times = iter((0, 1, 2, 3))
+    monkeypatch.setattr(resources, "monotonic", lambda: next(times))
+    deadlines: list[float] = []
+
     def command(args: list[str], timeout: float | None = None, **_kwargs: object):
+        assert timeout
+        deadlines.append(timeout)
         if args[1] == "exec":
-            assert timeout
-            assert 0 < timeout <= resources.PROXY_READY_SECONDS
             raise subprocess.TimeoutExpired(args, timeout)
         assert args[1:] in (
             ["start", "owned"],
@@ -333,3 +433,4 @@ def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(subprocess, "run", command)
     with pytest.raises(RuntimeError, match="did not start"):
         resources.start_proxy("owned", "scope")
+    assert deadlines == [resources.PROXY_READY_SECONDS - elapsed for elapsed in (1, 2, 3)]
