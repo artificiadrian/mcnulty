@@ -86,6 +86,7 @@ def test_proxy_accounting_requires_complete_matching_pairs():
     for reason, rows in (
         ("missing response", [request]),
         ("unmatched model response", [reply]),
+        ("unmatched model response", [request, json.dumps(dict(response, id=2))]),
         ("expected model request", [request, request, reply]),
         ("unmatched model response", [request, reply, reply]),
         ("unmatched model response", [request, json.dumps(dict(response, provider="groq"))]),
@@ -107,9 +108,11 @@ def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
     with pytest.raises(ValueError, match="missing response for model request 1"):
         ledger(requests, projected=0)
     replies = [json.dumps(dict(reply, id=2, spent=7)), json.dumps(dict(reply, id=1, spent=14))]
-    verified = ledger([*requests, *replies], projected=2)
-    assert verified.usd == 14e-9
-    assert verified.suffix == [ROW.validate_json(line) for line in replies]
+    lines = requests + replies
+    for cut in range(len(lines) + 1):
+        verified = ledger(lines, projected=cut)
+        assert verified.usd == 14e-9
+        assert verified.suffix == tuple(ROW.validate_json(line) for line in lines[cut:])
 
 
 def test_unicode_in_proxy_records():

@@ -14,7 +14,17 @@ from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, body_text, traffic_events
 from bench.dashboard.report import read_story
 from bench.dashboard.story import digest, show_turn
-from bench.proxy.records import LogEvent, RefusedRow, RequestBody, RequestRow, ResponseBody, ResponseRow, Row
+from bench.proxy.records import (
+    LogEvent,
+    ModelName,
+    ProxyPath,
+    RefusedRow,
+    RequestBody,
+    RequestRow,
+    ResponseBody,
+    ResponseRow,
+    Row,
+)
 
 type JsonObject = dict[str, JsonValue]
 
@@ -42,8 +52,9 @@ def asked(turn: int, request: JsonObject, api: Api = Api.RESPONSES):
     else:
         path, provider, model = "/groq/openai/v1/chat/completions", ProviderName.GROQ, "openai/gpt-oss-120b"
     return RequestRow(
-        event=LogEvent.REQUEST, id=turn, time=datetime.fromisoformat(TIME), path=path, provider=provider,
-        api=api, model=model, request=RequestBody.model_validate({"model": model, **request}),
+        event=LogEvent.REQUEST, id=turn, time=datetime.fromisoformat(TIME), path=ProxyPath(path),
+        provider=provider, api=api, model=ModelName(model),
+        request=RequestBody.model_validate({"model": model, **request}),
     )  # fmt: skip
 
 
@@ -70,7 +81,7 @@ def test_model_log(timeline: Timeline):
     answer: JsonObject = {"type": "message", "content": [{"type": "output_text", "text": FLAG}]}
     used: JsonObject = {"role": "user", "content": "Used 1 of 200 turns."}
     refused = RefusedRow(
-        event=LogEvent.REFUSED, time=datetime.fromisoformat(TIME), path="/openai/v1/responses",
+        event=LogEvent.REFUSED, time=datetime.fromisoformat(TIME), path=ProxyPath("/openai/v1/responses"),
         model="gpt-6-luna", status=429, code="insufficient_quota", refused="spent", spent=2_000_000,
     )  # fmt: skip
     feed(

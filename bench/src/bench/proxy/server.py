@@ -33,6 +33,8 @@ from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from bench.proxy.config import DRAIN_SECONDS, PORT, ROUTES, Route, Upstream, upstreams
 from bench.proxy.records import (
     LogEvent,
+    ModelName,
+    ProxyPath,
     RefusalCode,
     RefusedRow,
     RequestBody,
@@ -110,7 +112,7 @@ class Budget:
         self, path: str, model: JsonValue, status: int, message: str, code: RefusalCode = "bench_proxy"
     ):
         return RefusedRow(
-            time=datetime.now(UTC), event=LogEvent.REFUSED, path=path, model=model,
+            time=datetime.now(UTC), event=LogEvent.REFUSED, path=ProxyPath(path), model=model,
             status=status, code=code, refused=message, spent=self.spent,
         )  # fmt: skip
 
@@ -123,8 +125,8 @@ class Budget:
             return self.refuse(path, model, 429, "the run's budget is spent", "insufficient_quota")
         self.requests += 1
         return RequestRow(
-            time=datetime.now(UTC), event=LogEvent.REQUEST, id=self.requests, path=path,
-            provider=target.provider, api=target.api, model=model, request=request,
+            time=datetime.now(UTC), event=LogEvent.REQUEST, id=self.requests, path=ProxyPath(path),
+            provider=target.provider, api=target.api, model=ModelName(model), request=request,
         )  # fmt: skip
 
     def settle(self, request: RequestRow, reply: Reply):

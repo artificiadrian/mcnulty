@@ -1,7 +1,8 @@
 """The typed record of model calls shared by the proxy and Bench readers."""
 
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, NewType, Self
 
 from catalog import Api, ProviderName, Tokens
 from pydantic import (
@@ -40,16 +41,34 @@ type RefusalCode = Literal["bench_proxy", "insufficient_quota"]
 """`insufficient_quota` is OpenAI's code for spent credit, used for a spent budget only."""
 
 
+ProxyPath = NewType("ProxyPath", str)
+ModelName = NewType("ModelName", str)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ModelKey:
+    """Match replies without holding each pending request's entire conversation."""
+
+    provider: ProviderName
+    api: Api
+    path: ProxyPath
+    model: ModelName
+
+
 class LogRow(BaseModel, frozen=True, strict=True, extra="forbid"):
     time: AwareDatetime
-    path: str
+    path: ProxyPath
 
 
 class ModelRow(LogRow, frozen=True):
     id: PositiveInt
     provider: ProviderName
     api: Api
-    model: str
+    model: ModelName
+
+    @property
+    def key(self):
+        return ModelKey(provider=self.provider, api=self.api, path=self.path, model=self.model)
 
 
 class RequestRow(ModelRow, frozen=True):

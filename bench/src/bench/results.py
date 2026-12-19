@@ -5,11 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, stdev
 
-from catalog import Api, ProviderName
 from pydantic import Field, TypeAdapter
 
 from bench.locks import BusyError, batch_lock, exclusive
-from bench.proxy.records import ROW, ModelRow, RequestRow, ResponseRow, Row
+from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow, Row
 from bench.suites.base import Answer, Model, Status, Task
 
 CANCELLED_EXIT = 130
@@ -61,16 +60,8 @@ def incomplete(task: Task, attempt: int, answer: Answer):
 
 @dataclass(frozen=True, slots=True)
 class Ledger:
-    suffix: list[Row]
+    suffix: tuple[Row, ...]
     usd: float
-
-
-type ModelKey = tuple[ProviderName, Api, str, str]
-
-
-def model_key(row: ModelRow) -> ModelKey:
-    """Match replies without holding each pending request's entire conversation."""
-    return row.provider, row.api, row.path, row.model
 
 
 def ledger(lines: Iterable[str], *, projected: int):
@@ -87,11 +78,11 @@ def ledger(lines: Iterable[str], *, projected: int):
             if row.id != expected:
                 message = f"expected model request {expected}, got {row.id}"
                 raise ValueError(message)
-            pending[row.id] = model_key(row)
+            pending[row.id] = row.key
             expected += 1
             continue
         if isinstance(row, ResponseRow):
-            if pending.pop(row.id, None) != model_key(row):
+            if pending.pop(row.id, None) != row.key:
                 message = f"unmatched model response {row.id}"
                 raise ValueError(message)
             if row.cost is None:
@@ -104,7 +95,7 @@ def ledger(lines: Iterable[str], *, projected: int):
     if pending:
         message = f"missing response for model request {next(iter(pending))}"
         raise ValueError(message)
-    return Ledger(suffix, total / 1e9)
+    return Ledger(tuple(suffix), total / 1e9)
 
 
 def write_json(path: Path, data: object):
