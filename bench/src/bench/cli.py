@@ -20,7 +20,7 @@ from catalog import PROVIDERS
 from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard.report import Library, read_settings, settings_changes
-from bench.docker import child_environment
+from bench.docker import DockerError, child_environment
 from bench.execution.resources import (
     Images,
     build_images,
@@ -445,9 +445,11 @@ def main():
             except ValueError as error:
                 command.error(str(error))
             return 0
-        images = build_images()
         try:
             with cancellation_handler():
+                images = build_images(batch.image)
                 return run(tasks, batch, images)
+        except DockerError as error:
+            sys.exit(str(error))
         except KeyboardInterrupt:
             return CANCELLED_EXIT

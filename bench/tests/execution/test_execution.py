@@ -11,7 +11,7 @@ from bench.execution import evidence, resources, runner
 from bench.results import Batch
 from bench.suites.base import Challenge, Status, Task
 
-IMAGES = resources.Images(recorder="recorder-id", proxy="proxy-id")
+IMAGES = resources.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
 
 
 @pytest.mark.parametrize("stage", ["proxy", "harness", "build", "timeout"])
@@ -64,7 +64,7 @@ def test_partial_results_survive_failure(tmp_path: Path, monkeypatch: pytest.Mon
 
     def command(args: list[str], **_kwargs: object):
         failed = stage == "proxy" and args[1] == "create"
-        value = {"image": "sha256:fixture", "wait": "0"}.get(args[1], "")
+        value = "0" if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, int(failed), stdout=value)
 
     def grade(*_args: object):
@@ -83,7 +83,7 @@ def test_partial_results_survive_failure(tmp_path: Path, monkeypatch: pytest.Mon
         suite, tmp_path, task, batch=Batch("fixture", (), 1, 5, 1), images=IMAGES, salt="", run_dir=tmp_path
     )
     assert removed == [task]
-    assert result.image == "sha256:fixture"
+    assert result.image == IMAGES.harness
     assert result.status == Status.ERROR
     assert result.grade is None
     assert not result.timed_out
@@ -96,7 +96,6 @@ def test_partial_results_survive_failure(tmp_path: Path, monkeypatch: pytest.Mon
 @pytest.mark.parametrize(
     "stage",
     [
-        "image inspect",
         "network create",
         "proxy create",
         "proxy connect",
@@ -122,7 +121,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
             raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
         if args[1] == "wait":
             assert timeout == 5
-        value = {"image": "sha256:fixture", "wait": "0"}.get(args[1], "")
+        value = "0" if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, 0, stdout=value)
 
     def cleanup(_suite: object, _root: Path, task: Task):
@@ -137,7 +136,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
     first, second = cli.snapshot(tmp_path).rows
     assert cleaned == [task, task]
     assert first.status == Status.ERROR
-    assert first.image == (None if stage in {"network create", "image inspect"} else "sha256:fixture")
+    assert first.image == IMAGES.harness
     assert first.usd == (0 if stage.startswith("harness") else None)
     assert not first.timed_out
     assert "timed out" in first.detail

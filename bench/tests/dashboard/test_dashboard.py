@@ -783,7 +783,7 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(cli, "RUNS", tmp_path)
     monkeypatch.setattr(cli, "SALT_PATH", tmp_path / ".salt")
     monkeypatch.setattr(cli, "run_task", run_task)
-    images = cli.Images(recorder="recorder-id", proxy="proxy-id")
+    images = cli.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
     assert cli.run(tasks, Batch("image", (), 1, 1, 1), images) == 0
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
 

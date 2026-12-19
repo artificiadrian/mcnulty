@@ -83,8 +83,9 @@ def recorder_name(task: Task):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Images:
-    """IDs from this batch's builds. Another checkout can move either tag between attempts."""
+    """Image IDs stay fixed even if another build moves a tag between attempts."""
 
+    harness: str
     recorder: str
     proxy: str
 
@@ -97,8 +98,16 @@ def build_image(tag: str, *args: str):
     return image
 
 
-def build_images():
-    return Images(recorder=build_image(RECORDER_IMAGE, str(RECORDER_FOLDER)), proxy=build_proxy())
+def build_images(harness: str):
+    image = docker("image", "inspect", "--format", "{{.Id}}", "--", harness).strip()
+    if not image:
+        message = "docker image inspect returned no harness image ID"
+        raise DockerError(message)
+    return Images(
+        harness=image,
+        recorder=build_image(RECORDER_IMAGE, str(RECORDER_FOLDER)),
+        proxy=build_proxy(),
+    )
 
 
 def build_proxy():

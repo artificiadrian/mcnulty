@@ -19,18 +19,31 @@ from bench.suites.registry import SUITES
 PRODUCT = Task("arithmetic", "product")
 SUITE = SUITES[PRODUCT.suite]
 BATCH = Batch("fixture", (), 1, 1, 1)
-IMAGES = resources.Images(recorder="recorder-id", proxy="proxy-id")
+IMAGES = resources.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
 
 
-def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    tags = {resources.PROXY_IMAGE: "sha256:proxy", resources.RECORDER_IMAGE: "sha256:recorder"}
+@pytest.mark.parametrize("removed", [False, True])
+def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, removed: bool):
+    tags = {
+        BATCH.image: "sha256:harness",
+        resources.PROXY_IMAGE: "sha256:proxy",
+        resources.RECORDER_IMAGE: "sha256:recorder",
+    }
+    lookups: list[str] = []
     launched: list[str] = []
 
     def docker(args: list[str], **_kwargs: object):
+        if args[1:3] == ["image", "inspect"]:
+            lookups.append(args[-1])
+            return subprocess.CompletedProcess(args, 0, stdout=tags[args[-1]] + "\n")
         if args[1] == "build":
             return subprocess.CompletedProcess(args, 0, stdout=tags[args[4]] + "\n")
-        if args[1] == "create" and args[3] == resources.proxy_name(PRODUCT):
+        if args[1] == "create":
             launched.append(args[-1])
+            if args[3] == harness_name(PRODUCT):
+                assert "--pull=never" in args
+                if removed and launched.count("sha256:harness") == 2:
+                    return subprocess.CompletedProcess(args, 1, stderr="missing")
         if args[1] == "wait":
             return subprocess.CompletedProcess(args, 0, stdout="0")
         return subprocess.CompletedProcess(args, 0, stdout="")
@@ -42,10 +55,41 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "follow", follow)
-    images = resources.build_images()
+    images = resources.build_images(BATCH.image)
     tags.update(dict.fromkeys(tags, "sha256:other"))
-    cli.run_batch(tmp_path, [PRODUCT], Batch("fixture", (), 1, 5, 2), images)
-    assert launched == ["sha256:proxy", "sha256:recorder"] * 2
+    cli.run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), images)
+    first, second = cli.snapshot(tmp_path).rows
+    assert first.image == second.image == "sha256:harness"
+    assert first.exit_code == 0
+    if removed:
+        assert second.status == Status.ERROR
+        assert "docker create failed" in second.detail
+    else:
+        assert second.exit_code == 0
+    expected = ["sha256:proxy", "sha256:harness", "sha256:recorder"] * 2
+    assert launched == (expected[:-1] if removed else expected)
+    assert lookups == [BATCH.image]
+    assert resources.build_images(BATCH.image).harness == "sha256:other"
+
+
+@pytest.mark.parametrize("failure", ["empty", "missing", "timeout"])
+def test_failed_harness_lookup_precedes_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str):
+    def docker(args: list[str], timeout: float, **_kwargs: object):
+        assert args[1:3] == ["image", "inspect"]
+        assert args[-1] == "fixture"
+        assert 0 < timeout <= 30
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
+        return subprocess.CompletedProcess(args, int(failure == "missing"), stdout="\n", stderr="PRIVATE_ERR")
+
+    monkeypatch.setattr(cli, "RUNS", tmp_path)
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "fixture"])
+    with pytest.raises(SystemExit, match="docker image inspect") as error:
+        cli.main()
+    assert "PRIVATE_" not in str(error.value)
+    assert not list(tmp_path.iterdir())
 
 
 def test_empty_build_id_stops_before_creation(monkeypatch: pytest.MonkeyPatch):
@@ -190,7 +234,7 @@ def test_offline_lifecycle(
     assert (run_dir / PRODUCT.id / "1/model.jsonl").exists()
     # Two internal networks now: the task's edge network and the harness-only model network.
     cleanup = ["ps", "ps", "ps", "network ls", "network ls"] * 2
-    proxy = ["network create", "image", "network create", "create", "network connect", "start", "exec"]
+    proxy = ["network create", "network create", "create", "network connect", "start", "exec"]
     harness = [
         "create",
         "network connect",
@@ -204,7 +248,7 @@ def test_offline_lifecycle(
         "stop",
         "logs",
     ]
-    assert commands == ["build", "build", *cleanup, *proxy, *harness, *cleanup]
+    assert commands == ["image", "build", "build", *cleanup, *proxy, *harness, *cleanup]
 
 
 @pytest.mark.parametrize(

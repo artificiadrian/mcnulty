@@ -50,7 +50,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         tmp_path,
         TASK,
         batch=Batch("fixture", (), 1, 3, 1),
-        images=runner.Images(recorder="recorder-id", proxy="proxy-id"),
+        images=runner.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
         salt="",
         run_dir=tmp_path / "run",
     )
@@ -122,7 +122,7 @@ sys.exit(cli.main())
         path = batch / result["task"] / str(result["attempt"]) / "result.json"
         assert result == json.loads(path.read_text(encoding="utf-8"))
     if not killed:
-        assert second["image"] == "sha256:second"
+        assert second["image"] == first["image"]
         assert (batch / second["task"] / "2/out/partial").read_text(encoding="utf-8") == "saved"
 
 
@@ -132,6 +132,8 @@ REPEATED_CTRL_C = """
 import os, signal, sys, time
 from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
+if sys.argv[1] == "image":
+    print("sha256:fixture")
 if sys.argv[1] == "build":
     print("sha256:build")
 if (state / "cancelled").exists():

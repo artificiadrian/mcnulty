@@ -139,19 +139,6 @@ class Harness:
     timeout: float
 
 
-def resolve_harness(task: Task, run_dir: Path, batch: Batch, recorder: str):
-    image = docker("image", "inspect", "--format", "{{.Id}}", batch.image).strip()
-    return Harness(
-        task=task,
-        run_dir=run_dir,
-        image=image,
-        recorder=recorder,
-        args=batch.args,
-        runtime=batch.runtime or None,
-        timeout=batch.timeout,
-    )
-
-
 def start_harness(harness: Harness, network: str | None, token: str):
     name = harness_name(harness.task)
     if network is None:
@@ -159,7 +146,7 @@ def start_harness(harness: Harness, network: str | None, token: str):
         raise ValueError(message)
     runtime_args = ("--runtime", harness.runtime) if harness.runtime else ()
     docker(
-        "create", "--name", name, *HARNESS_LIMITS, *runtime_args, "--network", network,
+        "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *runtime_args, "--network", network,
         *(arg for pair in proxy_settings(token).items() for arg in ("-e", "=".join(pair))),
         harness.image, *harness.args,
     )  # fmt: skip
@@ -229,7 +216,15 @@ def run_task(
     attempt: int = 1,
 ):
     started = time.monotonic()
-    harness = None
+    harness = Harness(
+        task=task,
+        run_dir=run_dir,
+        image=images.harness,
+        recorder=images.recorder,
+        args=batch.args,
+        runtime=batch.runtime or None,
+        timeout=batch.timeout,
+    )
     ended = None
     grade = None
     usd = None
@@ -241,7 +236,6 @@ def run_task(
     failures = Failures()
     try:
         with task_resources(suite, root, task, salt, run_dir, failures) as challenge:
-            harness = resolve_harness(task, run_dir, batch, images.recorder)
             token = prepare_proxy(task, batch.cents, images.proxy)
             timeline.add(write_task(suite, root, challenge, task_files))
             with watch_services(challenge, timeline):
@@ -277,7 +271,7 @@ def run_task(
         seconds=seconds,
         exit_code=exit_code,
         usd=usd,
-        image=harness.image if harness else None,
+        image=harness.image,
         timed_out=ended.timed_out if ended else False,
         coverage=timeline.coverage,
     )
