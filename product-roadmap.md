@@ -13,13 +13,13 @@ Preserve official grades, eligibility, equal task weights, budgets and isolation
 
 ### 2. Preview the batch before paying
 
-- [ ] Given the same inventory and options, preview and launch select the same ordered attempts. Overlapping selectors count once. Flag unmatched selectors, ineffective exclusions and missing inventory. Show attempts by suite, combined allowances and timeouts.
+- [ ] Given the same inventory and options, preview and launch select the same ordered attempts. Overlapping selectors count once. Flag unmatched selectors, ineffective exclusions and missing inventory. Reject invalid and duplicate selected IDs before setup. Show attempts by suite, combined allowances and timeouts.
 - [ ] Compare against an optional baseline's plan, including unfinished attempts, variants and changed settings. Keep argument values private. Preview works without credentials, Docker, provider calls or writes. Label combined allowances as soft limits. Calls already in flight can exceed them.
 
 ### 3. Show when missing outcomes could reverse a lead
 
 - [ ] For two completed or stopped batches, use shared planned tasks in graded suites, including wholly unscored tasks. Bound each task's rate by treating errors, cancellations and unfinished attempts first as failures and then as passes. Compare candidate low against baseline high and vice versa.
-- [ ] Swapping batches negates and reverses the endpoints. Hide the range without gaps. Report counts alone for unreliable plans or unknown grading rules. Keep hypothetical outcomes separate from standard error and the official comparison.
+- [ ] Swapping batches negates and reverses the endpoints. Hide the range without gaps. Keep the sign of small changes visible. Report counts alone for unreliable plans or unknown grading rules. Keep hypothetical outcomes separate from standard error and the official comparison.
 
 ### 4. Explain proxy refusals
 
@@ -45,6 +45,10 @@ Preserve official grades, eligibility, equal task weights, budgets and isolation
 ## Non-goals and review points
 
 No leaderboard, automatic judge, savings predictions, parallel scheduler or monitoring service. Revisit discovery timing when reporting delay matters, task-family holdouts when a reserved evaluation set is needed, and single-task sensitivity when a reviewer needs to identify a fragile gain.
+
+## First review
+
+Synthetic review found that preview accepted IDs launch could not save, and rounding hid a possible reversal. These cases now belong to the checks above. Continue with 4–6. The comparison already supports more samples, and the runner currently resolves a mutable tag once per attempt. Keep 7–10 conditional.
 
 ## Definition of done
 
