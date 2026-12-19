@@ -137,6 +137,11 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                 trace.request(stream, turn, request)
                 try:
                     reply = respond(request)
+                    if reply.usage:
+                        spent += cost(model.pricing, reply.usage.counts)
+                        tokens += reply.usage.tokens
+                    else:
+                        uncertain = True
                 except QuotaExhausted:
                     reason = StopReason.COST_LIMIT
                     break
@@ -157,11 +162,6 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     # An interrupted request may have settled at the provider.
                     uncertain = True
                     raise
-                if reply.usage:
-                    tokens += reply.usage.tokens
-                    spent += cost(model.pricing, reply.usage.counts)
-                else:
-                    uncertain = True
                 trace.response(stream, turn, reply, tokens, usd())
                 action = next_action(reply.result, turn, limits)
                 if isinstance(action, StopReason):

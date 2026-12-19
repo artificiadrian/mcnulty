@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import httpx2
 import pytest
-from catalog import Tokens, cost
+from catalog import Pricing, Tokens, cost
 from groq import BadRequestError as GroqBadRequestError
 from openai import BadRequestError, OpenAI, RateLimitError
 from pydantic import BaseModel
@@ -445,6 +445,17 @@ def test_interrupted_charge_after_one_settlement(tmp_path: Path, during_call: bo
     else:
         assert finish.usd == 0.00001345
         assert finish.known_usd is None
+
+
+def test_cancel_during_pricing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def interrupted(_pricing: Pricing, _tokens: Tokens) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(agent, "cost", interrupted)
+    with client_for({"output": [MESSAGE]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.CANCELLED
+    last = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+    assert Charge.model_validate_json(last) == Charge(usd=None, known_usd=0)
 
 
 def test_full_context_is_an_outcome(tmp_path: Path):
