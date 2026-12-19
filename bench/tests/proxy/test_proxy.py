@@ -492,6 +492,9 @@ def test_failed_exchange(monkeypatch: pytest.MonkeyPatch, stage: str, capsys: py
     assert isinstance(failure, ResponseRow)
     assert failure.id == first.id
     assert failure.cost == (0 if before_send else None)
+    assert failure.spent == 0
+    assert failure.usage is None
+    assert failure.status == 502
     if not before_send:
         assert len(rows) == 3
         assert isinstance(rows[-1], RefusedRow)
@@ -541,8 +544,12 @@ def test_reflected_keys_never_leave_the_proxy(
     assert not isinstance(row.response, str)
     assert row.response.model_dump(exclude_unset=True) == body
     if status == 200:
-        assert row.cost == RESPONSE_COST
-    elif code is None:
+        assert row.cost == row.spent == RESPONSE_COST
+        assert row.usage is not None
+        return
+    assert row.cost == row.spent == 0
+    assert row.usage is None
+    if code is None:
         assert body["error"]["param"] == "messages"
         assert "reduce the length" in body["error"]["message"]
     else:
@@ -601,7 +608,7 @@ def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: p
 
 @pytest.mark.parametrize("extra", [0, 1])
 def test_response_bound(monkeypatch: pytest.MonkeyPatch, extra: int, capsys: pytest.CaptureFixture[str]):
-    monkeypatch.setattr("bench.proxy.server.MAX_REPLY_BYTES", len(json.dumps(RESPONSE).encode()) - extra)
+    monkeypatch.setattr("bench.proxy.upstream.MAX_REPLY_BYTES", len(json.dumps(RESPONSE).encode()) - extra)
     with proxy(cents=1) as port:
         status, _ = post(port)
         assert status == (502 if extra else 200)

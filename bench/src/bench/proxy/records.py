@@ -41,6 +41,10 @@ type RefusalCode = Literal["bench_proxy", "insufficient_quota"]
 """`insufficient_quota` is OpenAI's code for spent credit, used for a spent budget only."""
 
 
+def error_body(message: str, code: RefusalCode):
+    return ResponseBody(error={"message": message, "type": code, "code": code})
+
+
 ProxyPath = NewType("ProxyPath", str)
 ModelName = NewType("ModelName", str)
 

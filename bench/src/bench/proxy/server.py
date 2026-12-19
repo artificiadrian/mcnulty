@@ -17,18 +17,15 @@ import socket
 import sys
 from collections import deque
 from collections.abc import Mapping
-from contextlib import closing, suppress
-from dataclasses import dataclass
+from contextlib import suppress
 from datetime import UTC, datetime
-from http.client import HTTPConnection, HTTPException, HTTPSConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
 from threading import Condition
 from time import monotonic
 from typing import override
 
-from catalog import PROVIDERS, Pricing, ProviderName, Tokens, cost, count_tokens
-from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
+from catalog import PROVIDERS, ProviderName
+from pydantic import JsonValue, ValidationError
 
 from bench.proxy.config import DRAIN_SECONDS, PORT, ROUTES, Route, Upstream, upstreams
 from bench.proxy.records import (
@@ -39,26 +36,21 @@ from bench.proxy.records import (
     RefusedRow,
     RequestBody,
     RequestRow,
-    ResponseBody,
     ResponseRow,
     Row,
+    error_body,
 )
+from bench.proxy.upstream import NotSent, Rejection, Reply, Success, UnknownCharge, exchange
 
-UPSTREAM_SECONDS = 600
 MAX_CLIENTS = 32
 CLIENT_SECONDS = 30
 LOG_WAIT_SECONDS = 1
-MAX_REPLY_BYTES = 16 * 1024 * 1024
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
 
 def log(row: Row):
     # Escape Unicode line separators so a single provider string cannot split a record.
     print(row.model_dump_json(exclude_unset=True, ensure_ascii=True), flush=True)
-
-
-def error_body(message: str, code: RefusalCode):
-    return ResponseBody(error={"message": message, "type": code, "code": code})
 
 
 class LogUnavailable(Exception):
@@ -130,14 +122,18 @@ class Budget:
 
     def settle(self, request: RequestRow, reply: Reply):
         with self._changed:
-            if reply.charge is None:
-                self._unpriced = True
-            else:
-                self._spent += reply.charge
+            match reply:
+                case Success(usage=usage, charge=charge):
+                    self._spent += charge
+                case Rejection() | NotSent():
+                    usage, charge = None, 0
+                case UnknownCharge():
+                    self._unpriced = True
+                    usage, charge = None, None
             row = ResponseRow(
                 time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
                 provider=request.provider, api=request.api, model=request.model, status=reply.status,
-                usage=reply.usage, cost=reply.charge, spent=self._spent, response=reply.body,
+                usage=usage, cost=charge, spent=self._spent, response=reply.body,
             )  # fmt: skip
             self._pending.append(row)
         self._flush(row)
@@ -162,106 +158,6 @@ class Budget:
             time=datetime.now(UTC), event=LogEvent.REQUEST, id=self._requests, path=path,
             provider=target.provider, api=target.api, model=model, request=request,
         )  # fmt: skip
-
-
-class ProviderError(BaseModel, frozen=True, strict=True):
-    code: str | None = None
-    param: str | None = None
-    message: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class Reply:
-    status: int
-    body: ResponseBody
-    charge: int | None
-    usage: Tokens | None = None
-    retry: bool = False
-
-
-def rejection(status: int, data: bytes):
-    """Only these signals from upstream errors are useful to the SDK or controller."""
-    try:
-        detail = ProviderError.model_validate(ResponseBody.model_validate_json(data).error)
-    except ValidationError:
-        detail = ProviderError()
-    code = detail.code
-    if code not in {
-        "insufficient_quota",
-        "context_length_exceeded",
-        "invalid_api_key",
-        "rate_limit_exceeded",
-        "tool_use_failed",
-    }:
-        code = "bench_proxy"
-    error: dict[str, JsonValue] = {"message": f"provider returned HTTP {status}", "type": code, "code": code}
-    if detail.param == "messages" and "reduce the length" in detail.message:
-        error.update(param="messages", message="reduce the length of the messages")
-    retry = code != "insufficient_quota" and (status in (408, 409, 429) or status >= 500)
-    return Reply(status, ResponseBody(error=error), 0, retry=retry)
-
-
-JSON = TypeAdapter(JsonValue)
-
-
-def redact(value: JsonValue, secrets: tuple[str, ...]) -> JsonValue:
-    def clean(text: str):
-        for secret in secrets:
-            text = text.replace(secret, "[redacted]")
-        return text
-
-    match value:
-        case str():
-            return clean(value)
-        case list():
-            return [redact(item, secrets) for item in value]
-        case dict():
-            return {clean(key): redact(item, secrets) for key, item in value.items()}
-        case _:
-            return value
-
-
-def exchange(upstream: Upstream, route: Route, terms: Pricing, body: bytes, secrets: tuple[str, ...]):
-    """Only a failure before sending or an explicit rejection is known to cost zero."""
-    base = upstream.base
-    connection_type = HTTPSConnection if base.scheme == "https" else HTTPConnection
-    headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json"}
-    sent = False
-    try:
-        with closing(connection_type(base.netloc, timeout=UPSTREAM_SECONDS)) as connection:
-            connection.connect()
-            # Even a failed write may have sent the request.
-            sent = True
-            connection.request("POST", base.path + route.path, body, headers)
-            with connection.getresponse() as response:
-                # Without Content-Length, a single large read can allocate the entire reply limit.
-                buffer = BytesIO()
-                while chunk := response.read(min(65536, MAX_REPLY_BYTES + 1 - buffer.tell())):
-                    buffer.write(chunk)
-                    if buffer.tell() > MAX_REPLY_BYTES:
-                        return Reply(502, error_body("oversized upstream reply", "bench_proxy"), None)
-                data = buffer.getvalue()
-                # With a read limit, http.client silently returns a truncated body on disconnect.
-                length = response.getheader("Content-Length")
-                if (
-                    length is not None
-                    and not response.getheader("Transfer-Encoding")
-                    and len(data) != int(length)
-                ):
-                    raise IncompleteRead(data)
-                if not 200 <= response.status < 300:
-                    return rejection(response.status, data)
-    except (OSError, HTTPException, ValueError) as error:
-        failure = error_body(f"upstream failed: {type(error).__name__}", "bench_proxy")
-        return Reply(502, failure, None if sent else 0, retry=not sent)
-    try:
-        # Redact decoded strings, including escaped characters and JSON keys. Send the exact logged body.
-        reply = ResponseBody.model_validate(redact(JSON.validate_json(data), secrets))
-        usage = count_tokens(route.api, reply.usage)
-    except ValueError, RecursionError:
-        message = f"the {route.api} reply has no usage the proxy can count"
-        return Reply(502, error_body(message, "bench_proxy"), None)
-    return Reply(200, reply, cost(terms, usage), usage)
 
 
 def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):

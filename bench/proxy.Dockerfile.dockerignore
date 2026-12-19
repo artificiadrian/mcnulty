@@ -9,4 +9,5 @@
 !bench/src/bench/proxy/config.py
 !bench/src/bench/proxy/records.py
 !bench/src/bench/proxy/server.py
+!bench/src/bench/proxy/upstream.py
 **/__pycache__/
