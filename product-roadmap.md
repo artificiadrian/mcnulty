@@ -1,6 +1,6 @@
 # Product roadmap
 
-Help researchers decide what to run, what it cost and whether a reported gain holds up. Items 1–6 are the proposed scope. Each can ship independently. Reassess after the first three, which use existing data.
+Help researchers decide what to run, what it cost and whether a reported gain holds up. Items 1–7 are complete on local `main`. Items 8–10 remain conditional.
 
 ## Acceptance
 
@@ -23,25 +23,22 @@ Preserve official grades, eligibility, equal task weights, budgets and isolation
 
 ### 4. Explain proxy refusals
 
-- [ ] Distinguish connections rejected at capacity, log unavailability and budget refusals. Count each decision once. Test a full pool and a stalled log with spare capacity independently. Missing diagnostics stay unknown.
-- [ ] A blocked diagnostics write cannot delay refusal or change forwarding, settlement or shutdown. Capture no new bodies, credentials or client identities. Leave concurrency and retries unchanged.
+- [x] Distinguish connections rejected at capacity, log unavailability and budget refusals. Count each decision once. Test a full pool and a stalled log with spare capacity independently. Missing diagnostics stay unknown.
+- [x] A blocked diagnostics write cannot delay refusal or change forwarding, settlement or shutdown. Capture no new bodies, credentials or client identities. Leave concurrency and retries unchanged.
 
 ### 5. Compare saved answers
 
-- [ ] In flag suites, compare correct submission and pass rates on the same scored attempts with known submission verdicts. A missing or incorrect answer counts against submission. Count unavailable verdicts separately. Verify a case where pass rate rises and correct submissions fall.
-- [ ] Preserve submission among solved runs as a separate measure. Excluded runs affect neither rate, even with a passing output grade. Infer nothing about recognition or explanation quality.
+- [x] In flag suites, compare correct submission and pass rates on the same scored attempts with known submission verdicts. A missing or incorrect answer counts against submission. Count unavailable verdicts separately. Verify a case where pass rate rises and correct submissions fall.
+- [x] Preserve submission among solved runs as a separate measure. Excluded runs affect neither rate, even with a passing output grade. Infer nothing about recognition or explanation quality.
 
 ### 6. Keep one harness build per batch
 
-- [ ] A tag change during a batch affects only later batches. Preserve the requested tag and actual image ID. A failed initial lookup stops before task setup. A disappearing build never triggers a silent switch. Keep mixed-build warnings for historical comparisons.
+- [x] A tag change during a batch affects only later batches. Preserve the requested tag and actual image ID. A failed initial lookup stops before task setup. A disappearing build never triggers a silent switch. Keep mixed-build warnings for historical comparisons.
 
-## Second review
+### 7. Review changed tasks
 
-Moving from a regression to the baseline clears the comparison filter and sort. Include item 7 now and verify browser Back with unequal repeat counts. The review also exposed an exact tie displayed as a tiny gain. Verify ties in both directions and flag gaps in the collapsed comparison even when settings agree.
+- [x] Link each side's attempts from the changed row. Verify unequal repeat counts and preserve filters and sort on return. Skip synchronized transcripts.
 
-## Review workflow
-
-- [ ] **7. Review changed tasks.** Link each side's attempts from the changed row. Verify unequal repeat counts and preserve filters and sort on return. Skip synchronized transcripts.
 ## Later, only when needed
 
 - [ ] **8. Report standalone outcomes.** When a caller needs the stop reason without trace access, expose the existing final facts without private text. Distinguish completion, limits and uncertain cost. Preserve exit codes and keep self-reports outside grading and billing.
@@ -52,11 +49,16 @@ Moving from a regression to the baseline clears the comparison filter and sort. 
 
 No leaderboard, automatic judge, savings predictions, parallel scheduler or monitoring service. Revisit discovery timing when reporting delay matters, task-family holdouts when a reserved evaluation set is needed, and single-task sensitivity when a reviewer needs to identify a fragile gain.
 
-## First review
+## Review decisions and evidence
 
-Verified 1–3 in `4cc2488`, `97609ef`, `dd8d57e`, `a7c2bff`, `fdbf1f0`, `c60443b` and `eddec5a`. All 426 Bench and 92 dashboard tests passed. At both desktop widths, a missing timeline reduced turn coverage to 6/7 and preserved 7/7 charges.
+- **1–3** passed review in `4cc2488`, `97609ef`, `dd8d57e`, `a7c2bff` and `fdbf1f0`. A missing timeline reduced turn coverage to 6/7 and preserved all seven charges. Review caught unsavable plans, rounding that hid a possible reversal, and a tiny false gain on an exact tie. Regression checks passed in `c60443b`, `eddec5a` and `eef430b`.
+- **4** passed review in `78f975e`, `2a475dd` and `3a7ae95`. A full pool and a blocked log produced distinct counts. A full diagnostics pipe did not hold up shutdown. A synthetic Docker run with the local json-file driver returned three explicit zero counts and an empty ledger.
+- **5** passed review in `1f2a5f3`. On assessed attempts, solves rose from 50% to 100% as correct answers fell from 50% to zero. An unassessed task stayed out of both measures.
+- **6** passed review in `36dcd99` and `393ca94`. Tests covered a moving tag, a missing build and a hard stop. The initial plan retains the selected image ID.
+- **7** moved into scope after review showed switching batches cleared the regression filter and change sort. In `1459c1e`, Firefox opened both baseline attempts alongside three current attempts. Back restored the comparison, filter, search and sort.
+- **8–10** still lack a concrete consumer, a recurring unexplained charge difference or evidence of frequent interruptions. Preserve these checks until the need is clear.
 
-Synthetic review found that preview accepted IDs launch could not save, and rounding hid a possible reversal. These cases now belong to the checks above. Continue with 4–6. The comparison already supports more samples, and the runner currently resolves a mutable tag once per attempt. Keep 7–10 conditional.
+Integrated verification passed 441 Bench tests, 92 dashboard tests, three client contract tests and 16 Docker, burst and memory checks. Ruff, formatting, Python and Svelte type checks, dashboard lint and production build passed. Synthetic comparisons and run pages fit at 1024 and 1440 pixels.
 
 ## Definition of done
 
