@@ -3,13 +3,17 @@
 import gc
 import json
 import os
+import socket
 import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
+from io import StringIO
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from pathlib import Path
+from threading import Barrier
 from typing import override
 from urllib.parse import urlsplit
 
@@ -27,7 +31,7 @@ BATCHES = 16
 PADDING = 1024**2
 
 
-def measure_proxy(upstream: int, samples: Connection):
+def measure_proxy(upstream: int, samples: Connection, refused: int):
     target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
     budget = Budget(100_000_000)
     proxy = handler({ProviderName.OPENAI: target}, "run-token", budget)
@@ -35,14 +39,16 @@ def measure_proxy(upstream: int, samples: Connection):
     with (
         Path(os.devnull).open("w", encoding="utf-8") as sink,
         redirect_stdout(sink),
+        redirect_stderr(StringIO()) as errors,
         ProxyServer(("127.0.0.1", 0), proxy) as listener,
     ):
         samples.send(listener.server_port)
         tracemalloc.start()
         for batch in range(1, BATCHES + 1):
-            for _ in range(BATCH_SIZE):
+            for _ in range(BATCH_SIZE + refused):
                 listener.handle_request()
             assert listener.drain(5)
+            assert not errors.getvalue()
             assert budget.spent == batch * BATCH_SIZE * RESPONSE_COST
             live, peak = tracemalloc.get_traced_memory()
             gc.collect()
@@ -51,13 +57,30 @@ def measure_proxy(upstream: int, samples: Connection):
             tracemalloc.reset_peak()
 
 
-@pytest.mark.parametrize("send_length", [True, False])
-def test_large_replies(send_length: bool):
-    body = json.dumps(RESPONSE | {"pad": "a" * PADDING}).encode()
+def raw_request(port: int, body: bytes, length: int, status: int | None):
+    headers = {"Authorization": "Bearer run-token", "Content-Length": str(length)}
+    with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+        client.request("POST", "/openai/v1/responses", body, headers)
+        if status is not None:
+            assert client.sock
+            client.sock.shutdown(socket.SHUT_WR)
+            with client.getresponse() as response:
+                assert response.status == status
+                response.read()
+
+
+@pytest.mark.parametrize(("large_requests", "send_length"), [(False, True), (False, False), (True, True)])
+def test_large_bodies(large_requests: bool, send_length: bool):
+    pad = "a" * PADDING
+    body = json.dumps(RESPONSE if large_requests else RESPONSE | {"pad": pad}).encode()
+    waiting = Barrier(CLIENTS, timeout=5)
 
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            if large_requests:
+                assert len(data) > PADDING
+                waiting.wait()
             self.send_response(200)
             if send_length:
                 self.send_header("Content-Length", str(len(body)))
@@ -69,30 +92,49 @@ def test_large_replies(send_length: bool):
             return
 
     def request(port: int):
-        status, reply = post(port)
+        status, reply = post(port, pad=pad) if large_requests else post(port)
         assert status == 200
-        assert len(reply["pad"]) == PADDING
+        if not large_requests:
+            assert len(reply["pad"]) == PADDING
 
+    valid = json.dumps({"model": "gpt-6-luna", "pad": pad}).encode()
+    unknown = json.dumps({"model": "unknown", "pad": pad}).encode()
+    refused = (
+        [
+            (valid, len(valid) + 1, 400),
+            (valid[:-1], len(valid) - 1, 400),
+            (unknown, len(unknown), 403),
+        ]
+        if large_requests
+        else []
+    )
     context = get_context("spawn")
     reader, writer = context.Pipe(duplex=False)
     with reader, writer, serve(Provider) as upstream, ThreadPoolExecutor(CLIENTS) as clients:
-        process = context.Process(target=measure_proxy, args=(upstream, writer))
+        process = context.Process(target=measure_proxy, args=(upstream, writer, len(refused)))
         process.start()
         try:
             assert reader.poll(10)
             port = reader.recv()
-            print(f"Content-Length={send_length}, {BATCH_SIZE} replies per batch")
+            print(f"{large_requests=}, Content-Length={send_length}, {BATCH_SIZE} calls per batch")
             print("batch live_bytes peak_bytes retained_bytes (threads, descriptors, rss_KiB)")
             sizes: list[int] = []
             for batch in range(1, BATCHES + 1):
-                list(clients.map(request, [port] * BATCH_SIZE))
+                if large_requests:
+                    for data, length, status in refused:
+                        raw_request(port, data, length, status)
+                    # The client closes before the provider replies. Its charge must still settle.
+                    raw_request(port, valid, len(valid), None)
+                    list(clients.map(request, [port] * (CLIENTS - 1)))
+                count = BATCH_SIZE - CLIENTS if large_requests else BATCH_SIZE
+                list(clients.map(request, [port] * count))
                 assert reader.poll(10)
                 live, peak, retained, counts = reader.recv()
                 print(batch, live, peak, retained, counts)
-                # Allow space for parsing and serialization without reserving the reply limit per client.
+                # Allow space for parsing and serialization without reserving the body limit per client.
                 assert peak < 8 * CLIENTS * PADDING
                 sizes.append(retained)
-            # After warmup, even one whole additional response would exceed this allowance.
+            # After warmup, even one whole additional body would exceed this allowance.
             assert max(sizes) - sizes[0] < PADDING
             process.join(5)
             assert process.exitcode == 0

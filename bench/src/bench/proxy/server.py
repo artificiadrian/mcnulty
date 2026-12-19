@@ -227,8 +227,10 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 # The OpenAI SDKs obey this header, so they give up at once.
                 self.send_header("x-should-retry", "false")
             self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            _ = self.wfile.write(body)
+            # A client may leave while its provider call is still settling.
+            with suppress(BrokenPipeError, ConnectionResetError):
+                self.end_headers()
+                _ = self.wfile.write(body)
 
         def denied(self, row: RefusedRow):
             self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
