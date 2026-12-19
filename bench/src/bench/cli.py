@@ -20,6 +20,7 @@ from bench.dashboard import api as dashboard
 from bench.dashboard.report import Library, describe_comparison
 from bench.docker import child_environment
 from bench.execution.resources import (
+    Images,
     build_images,
     build_proxy,
     create_proxy,
@@ -142,11 +143,11 @@ def serve_proxy(network: str, cents: int):
     name = f"bench-proxy-{network}"
     token = secrets.token_urlsafe(32)
     with exclusive(name, wait=False):
-        build_proxy()
+        image = build_proxy()
         label = f"bench.proxy-owner={secrets.token_hex(16)}"
         container = None
         try:
-            container = create_proxy(name, cents, token, label=label)
+            container = create_proxy(name, cents, token, image=image, label=label)
             if not container:
                 message = "docker create returned no proxy ID"
                 raise RuntimeError(message)
@@ -183,16 +184,16 @@ def checkout_revision(name: str):
     return head.stdout.strip() or None
 
 
-def run(tasks: list[Task], batch: Batch):
+def run(tasks: list[Task], batch: Batch, images: Images):
     run_dir = RUNS / datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
     run_dir.mkdir(parents=True)
     print(f"logs in {run_dir}", flush=True)
     write_json(run_dir / "batch.json", asdict(batch))
     with exclusive(batch_lock(run_dir), wait=True):
-        return run_batch(run_dir, tasks, batch)
+        return run_batch(run_dir, tasks, batch, images)
 
 
-def run_batch(run_dir: Path, tasks: list[Task], batch: Batch):
+def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, images: Images):
     # Whole rounds, so a batch that stops early still covers the tasks evenly.
     plan = list(product(range(1, batch.repeat + 1), tasks))
     results = [incomplete(task, attempt, SUITES[task.suite].answer) for attempt, task in plan]
@@ -205,7 +206,7 @@ def run_batch(run_dir: Path, tasks: list[Task], batch: Batch):
             CHECKOUTS / task.suite,
             task,
             batch=batch,
-            runtime=batch.runtime or None,
+            images=images,
             salt=read_salt(SALT_PATH) if suite.answer is Answer.FLAG else "",
             run_dir=run_dir / task.id / str(attempt),
             attempt=attempt,
@@ -361,9 +362,9 @@ def main():
             runtime=args.runtime or "",
             revisions=tuple(Revision(name, checkout_revision(name)) for name in suites),
         )
-        build_images()
+        images = build_images()
         try:
             with cancellation_handler():
-                return run(tasks, batch)
+                return run(tasks, batch, images)
         except KeyboardInterrupt:
             return CANCELLED_EXIT

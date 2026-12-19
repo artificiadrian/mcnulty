@@ -10,6 +10,8 @@ from bench.execution import evidence, resources, runner
 from bench.results import Batch
 from bench.suites.base import Challenge, Status, Task
 
+IMAGES = resources.Images(recorder="recorder-id", proxy="proxy-id")
+
 
 @pytest.mark.parametrize("stage", ["proxy", "harness", "build", "timeout"])
 def test_private_failure(
@@ -35,7 +37,7 @@ def test_private_failure(
     monkeypatch.setattr(subprocess, "run", command)
     folder = tmp_path / "20261218-121212-000000"
     folder.mkdir()
-    assert cli.run_batch(folder, [task], Batch("fixture", (), 1, 5, 1)) == 1
+    assert cli.run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES) == 1
     api = Library(tmp_path).run(folder.name, task.id, 1)
     assert api
     assert api.run.has_flag == (stage == "build")
@@ -77,7 +79,7 @@ def test_partial_results_survive_failure(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(suite, "grade", grade)
     monkeypatch.setattr(runner, "down", cleanup)
     result = runner.run_task(
-        suite, tmp_path, task, batch=Batch("fixture", (), 1, 5, 1), salt="", run_dir=tmp_path
+        suite, tmp_path, task, batch=Batch("fixture", (), 1, 5, 1), images=IMAGES, salt="", run_dir=tmp_path
     )
     assert removed == [task]
     assert result.image == "sha256:fixture"
@@ -130,7 +132,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
 
     monkeypatch.setattr(subprocess, "run", command)
     monkeypatch.setattr(runner, "down", cleanup)
-    assert cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 2)) == 1
+    assert cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 2), IMAGES) == 1
     first, second = cli.snapshot(tmp_path).rows
     assert cleaned == [task, task]
     assert first.status == Status.ERROR
@@ -168,7 +170,7 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
 
     monkeypatch.setattr(subprocess, "run", command)
     repeat = 1 if stage == "multiple" else 2
-    code = cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, repeat))
+    code = cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, repeat), IMAGES)
     assert code == (1 if stage == "multiple" else 130)
     assert seen.count("wait") == 1
     assert seen.count("logs") == 2
@@ -203,7 +205,7 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
         return subprocess.CompletedProcess(args, 0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", command)
-    code = cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1))
+    code = cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES)
     assert code == (130 if cancelled else 1)
     assert transfers == ["cp", "logs", "cp", "logs"]
     [result] = cli.snapshot(tmp_path).rows
@@ -275,7 +277,7 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(subprocess, "run", command)
     task = Task("arithmetic", "product")
-    assert cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1)) == 0
+    assert cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES) == 0
     [saved] = cli.snapshot(tmp_path).rows
     assert "product matches" in saved.detail
     assert ("docker ps timed out" if stall else "docker ps failed") in saved.detail
@@ -324,6 +326,8 @@ def test_manual_proxy_ownership(monkeypatch: pytest.MonkeyPatch):
 
     def command(args: list[str], **_kwargs: object):
         commands.append(list(args))
+        if args[1] == "build":
+            return subprocess.CompletedProcess(args, 0, stdout="sha256:manual")
         if args[1] == "create":
             return subprocess.CompletedProcess(args, 0, stdout=args[3] + "-id")
         if args[1] == "logs" and sum(c[1] == "logs" for c in commands) == 1:
@@ -349,6 +353,7 @@ def test_manual_proxy_cleanup(monkeypatch: pytest.MonkeyPatch, stage: str):
         nonlocal label
         if args[1] == "build":
             assert timeout is None
+            return subprocess.CompletedProcess(args, 0, stdout="sha256:manual")
         if args[1] == "create":
             label = args[args.index("--label") + 1]
             assert label.startswith("bench.proxy-owner=")

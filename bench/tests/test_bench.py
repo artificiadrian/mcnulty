@@ -138,6 +138,8 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
             assert all(value not in arg for value in variables.values() for arg in args)
         else:
             assert variables.keys().isdisjoint(env)
+        if args[1] == "build":
+            return subprocess.CompletedProcess(args, 0, stdout="sha256:manual\n")
         if args[1] == "logs":
             raise KeyboardInterrupt
         return subprocess.CompletedProcess(args, 0, stdout="fixture-id", stderr="")
@@ -156,6 +158,7 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     [create] = [command for command in commands if command[1] == "create"]
     [build] = [command for command in commands if command[1] == "build"]
     assert resources.PROXY_IMAGE in build
+    assert create[-1] == "sha256:manual"
     assert commands.index(build) < commands.index(create)
     assert f"PROXY_TOKEN={match[1]}" in create
     assert [arg for arg in create if arg in variables] == list(variables)

@@ -5,6 +5,7 @@ import secrets
 import subprocess
 import tempfile
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -80,16 +81,28 @@ def recorder_name(task: Task):
     return f"{task.project}-recorder"
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Images:
+    """IDs from this batch's builds. Another checkout can move either tag between attempts."""
+
+    recorder: str
+    proxy: str
+
+
+def build_image(tag: str, *args: str):
+    image = docker("build", "-q", "-t", tag, *args, timeout=None).strip()
+    if not image:
+        message = f"docker build returned no image ID for {tag}"
+        raise DockerError(message)
+    return image
+
+
 def build_images():
-    """Bench's own images: the traffic recorder and the model proxy."""
-    docker("build", "-q", "-t", RECORDER_IMAGE, str(RECORDER_FOLDER), timeout=None)
-    build_proxy()
+    return Images(recorder=build_image(RECORDER_IMAGE, str(RECORDER_FOLDER)), proxy=build_proxy())
 
 
 def build_proxy():
-    docker(
-        "build", "-q", "-t", PROXY_IMAGE, "-f", str(ROOT / "bench/proxy.Dockerfile"), str(ROOT), timeout=None
-    )
+    return build_image(PROXY_IMAGE, "-f", str(ROOT / "bench/proxy.Dockerfile"), str(ROOT))
 
 
 def create_edge(task: Task):
@@ -228,14 +241,14 @@ def proxy_settings(token: str):
     return proxy.harness_variables(f"http://{PROXY_HOST}:{proxy.PORT}", token)
 
 
-def create_proxy(name: str, cents: int, token: str, *, label: str | None = None):
+def create_proxy(name: str, cents: int, token: str, *, image: str, label: str | None = None):
     return docker(
         "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
         *(("--label", label) if label else ()),
         # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
         *(arg for variable in PROVIDER_VARIABLES for arg in ("-e", variable)),
         "-e", f"PROXY_TOKEN={token}",
-        "-e", f"CENTS={cents}", PROXY_IMAGE, env=os.environ.copy(),
+        "-e", f"CENTS={cents}", image, env=os.environ.copy(),
     ).strip()  # fmt: skip
 
 

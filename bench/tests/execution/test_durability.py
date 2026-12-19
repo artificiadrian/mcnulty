@@ -50,6 +50,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         tmp_path,
         TASK,
         batch=Batch("fixture", (), 1, 3, 1),
+        images=runner.Images(recorder="recorder-id", proxy="proxy-id"),
         salt="",
         run_dir=tmp_path / "run",
     )
@@ -65,6 +66,8 @@ import os, sys, time
 from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
 command, args = sys.argv[1], sys.argv[2:]
+if command == "build":
+    print("sha256:build")
 if command == "image" and args[-1] == "fixture":
     print("sha256:second" if (state / "ran").exists() else "sha256:first")
 if command == "wait" and (state / "ran").exists():
@@ -129,6 +132,8 @@ REPEATED_CTRL_C = """
 import os, signal, sys, time
 from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
+if sys.argv[1] == "build":
+    print("sha256:build")
 if (state / "cancelled").exists():
     if sys.argv[1:3] == ["network", "ls"] and not (state / "removed").exists():
         print("sample")

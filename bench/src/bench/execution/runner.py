@@ -16,7 +16,7 @@ from bench.capture.traffic import traffic_command, traffic_events
 from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.resources import (
-    RECORDER_IMAGE,
+    Images,
     create_edge,
     create_proxy,
     down,
@@ -67,7 +67,7 @@ def outcome(grade: Grade, exit_code: int | None):
     return replace(grade, status=Status.ERROR, detail=f"harness exited with code {exit_code}. {grade.detail}")
 
 
-def record_traffic(task: Task, timeline: Timeline):
+def record_traffic(task: Task, timeline: Timeline, recorder: str):
     """Record the running harness's web requests. Model calls are left out: the proxy records those."""
     address = f"{{{{(index .NetworkSettings.Networks {json.dumps(model_network(task))}).IPAddress}}}}"
     try:
@@ -75,7 +75,7 @@ def record_traffic(task: Task, timeline: Timeline):
     except DockerError:
         timeline.loss("traffic recorder could not inspect the proxy")
         return nullcontext()
-    command = traffic_command(recorder_name(task), harness_name(task), RECORDER_IMAGE, proxy_address)
+    command = traffic_command(recorder_name(task), harness_name(task), recorder, proxy_address)
     return follow(command, traffic_events(timeline), timeline)
 
 
@@ -98,11 +98,11 @@ def task_resources(suite: Suite, root: Path, task: Task, salt: str, run_dir: Pat
                     failures.details.append(f"cleanup left {', '.join(left)}")
 
 
-def prepare_proxy(task: Task, cents: int):
+def prepare_proxy(task: Task, cents: int, image: str):
     token = secrets.token_urlsafe(32)
     network = model_network(task)
     docker("network", "create", "--internal", network)
-    create_proxy(proxy_name(task), cents, token)
+    create_proxy(proxy_name(task), cents, token, image=image)
     start_proxy(proxy_name(task), network)
     return token
 
@@ -133,15 +133,22 @@ class Harness:
     task: Task
     run_dir: Path
     image: str
+    recorder: str
     args: tuple[str, ...]
     runtime: str | None
     timeout: float
 
 
-def resolve_harness(task: Task, run_dir: Path, batch: Batch, runtime: str | None):
+def resolve_harness(task: Task, run_dir: Path, batch: Batch, recorder: str):
     image = docker("image", "inspect", "--format", "{{.Id}}", batch.image).strip()
     return Harness(
-        task=task, run_dir=run_dir, image=image, args=batch.args, runtime=runtime, timeout=batch.timeout
+        task=task,
+        run_dir=run_dir,
+        image=image,
+        recorder=recorder,
+        args=batch.args,
+        runtime=batch.runtime or None,
+        timeout=batch.timeout,
     )
 
 
@@ -168,7 +175,7 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
     log = harness.run_dir / "harness.log"
     live_log = follow(["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], None, timeline, log)
     try:
-        with live_log, record_traffic(harness.task, timeline):
+        with live_log, record_traffic(harness.task, timeline, harness.recorder):
             output = docker("wait", name, timeout=harness.timeout).strip()
     except KeyboardInterrupt:
         failures.cancelled = True
@@ -220,7 +227,7 @@ def run_task(
     batch: Batch,
     salt: str,
     run_dir: Path,
-    runtime: str | None = None,
+    images: Images,
     attempt: int = 1,
 ):
     started = time.monotonic()
@@ -236,8 +243,8 @@ def run_task(
     failures = Failures()
     try:
         with task_resources(suite, root, task, salt, run_dir, failures) as challenge:
-            harness = resolve_harness(task, run_dir, batch, runtime)
-            token = prepare_proxy(task, batch.cents)
+            harness = resolve_harness(task, run_dir, batch, images.recorder)
+            token = prepare_proxy(task, batch.cents, images.proxy)
             timeline.add(write_task(suite, root, challenge, task_files))
             with watch_services(challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)

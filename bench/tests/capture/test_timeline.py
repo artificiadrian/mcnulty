@@ -637,6 +637,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         tmp_path,
         Task("arithmetic", "product"),
         batch=Batch("fixture", (), 1, 1, 1),
+        images=runner.Images(recorder="recorder-id", proxy="proxy-id"),
         salt="",
         run_dir=tmp_path,
     )

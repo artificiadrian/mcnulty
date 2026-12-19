@@ -19,6 +19,39 @@ from bench.suites.registry import SUITES
 PRODUCT = Task("arithmetic", "product")
 SUITE = SUITES[PRODUCT.suite]
 BATCH = Batch("fixture", (), 1, 1, 1)
+IMAGES = resources.Images(recorder="recorder-id", proxy="proxy-id")
+
+
+def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    tags = {resources.PROXY_IMAGE: "sha256:proxy", resources.RECORDER_IMAGE: "sha256:recorder"}
+    launched: list[str] = []
+
+    def docker(args: list[str], **_kwargs: object):
+        if args[1] == "build":
+            return subprocess.CompletedProcess(args, 0, stdout=tags[args[4]] + "\n")
+        if args[1] == "create" and args[3] == resources.proxy_name(PRODUCT):
+            launched.append(args[-1])
+        if args[1] == "wait":
+            return subprocess.CompletedProcess(args, 0, stdout="0")
+        return subprocess.CompletedProcess(args, 0, stdout="")
+
+    def follow(command: list[str], *_args: object):
+        if command[1] == "run":
+            launched.append(command[command.index("-l") - 1])
+        return nullcontext()
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(runner, "follow", follow)
+    images = resources.build_images()
+    tags.update(dict.fromkeys(tags, "sha256:other"))
+    cli.run_batch(tmp_path, [PRODUCT], Batch("fixture", (), 1, 5, 2), images)
+    assert launched == ["sha256:proxy", "sha256:recorder"] * 2
+
+
+def test_empty_build_id_stops_before_creation(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(resources, "docker", lambda *_args, **_kwargs: "\n")
+    with pytest.raises(resources.DockerError, match="no image ID"):
+        resources.build_proxy()
 
 
 def test_discovery_before_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -77,6 +110,8 @@ def test_offline_lifecycle(
     def docker(args: list[str] | tuple[str, ...], **_kwargs: object):
         assert args[0] == "docker"
         commands.append(" ".join(args[1:3]) if args[1] == "network" else args[1])
+        if args[1] == "build":
+            return subprocess.CompletedProcess(args, 0, stdout=f"sha256:{args[4]}\n")
         if args[1] == "image":
             assert args[-1] == "fixture"
         if args[1] == "create":
@@ -240,7 +275,7 @@ def test_incomplete_evidence_is_never_scored(
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    result = run_task(SUITE, tmp_path, PRODUCT, batch=BATCH, salt="", run_dir=tmp_path)
+    result = run_task(SUITE, tmp_path, PRODUCT, batch=BATCH, images=IMAGES, salt="", run_dir=tmp_path)
     assert result.status == (Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR)
     assert result.grade is None
     assert scores([result]).suites[0].scored == 0
@@ -275,7 +310,7 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
 
     def run(folder: str):
         run_dir = tmp_path / folder
-        return run_task(SUITE, tmp_path, PRODUCT, batch=BATCH, salt="", run_dir=run_dir)
+        return run_task(SUITE, tmp_path, PRODUCT, batch=BATCH, images=IMAGES, salt="", run_dir=run_dir)
 
     result = run("a")
     assert result.status is Status.ERROR
