@@ -8,8 +8,9 @@ import secrets
 import signal
 import subprocess
 import sys
+from collections import Counter
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from itertools import product
 from pathlib import Path
 from types import FrameType
@@ -17,7 +18,7 @@ from types import FrameType
 from catalog import PROVIDERS
 
 from bench.dashboard import api as dashboard
-from bench.dashboard.report import Library, describe_comparison
+from bench.dashboard.report import Library, describe_comparison, read_settings, settings_changes
 from bench.docker import child_environment
 from bench.execution.resources import (
     Images,
@@ -37,6 +38,7 @@ from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.config import upstreams
 from bench.results import (
     CANCELLED_EXIT,
+    SUMMARY,
     Batch,
     Revision,
     describe_scores,
@@ -91,8 +93,21 @@ def select(tasks: list[Task], patterns: list[str], exclude: list[str] | None = N
     ]
 
 
-def selected(patterns: list[str], exclude: list[str] | None = None):
-    tasks = select(all_tasks(), patterns, exclude)
+def selected(patterns: list[str], exclude: list[str] | None = None, *, preview: bool = False):
+    inventory = all_tasks()
+    if preview:
+        for name in sorted(CHECKOUT_SUITES.keys() - {task.suite for task in inventory}):
+            if any(fnmatch.fnmatchcase(name, pattern.partition("/")[0]) for pattern in patterns):
+                print(f"no inventory for {name}. Run 'bench fetch {name}'", file=sys.stderr)
+        for pattern in patterns:
+            if not select(inventory, [pattern]):
+                print(f"no task matches {pattern!r}", file=sys.stderr)
+    tasks = select(inventory, patterns)
+    for pattern in exclude or ():
+        remaining = select(tasks, ["*"], [pattern])
+        if preview and len(remaining) == len(tasks):
+            print(f"--exclude {pattern!r} removed nothing", file=sys.stderr)
+        tasks = remaining
     if not tasks:
         sys.exit(f"no task matches {' '.join(patterns)}; see `bench list`")
     return tasks
@@ -184,6 +199,52 @@ def checkout_revision(name: str):
     return head.stdout.strip() or None
 
 
+@dataclass(frozen=True, slots=True)
+class Plan:
+    """Store one round, so previewing a large repeat count stays cheap."""
+
+    tasks: tuple[Task, ...]
+    repeat: int
+
+    def __iter__(self):
+        return product(range(1, self.repeat + 1), self.tasks)
+
+    @property
+    def attempts(self):
+        return len(self.tasks) * self.repeat
+
+
+def preview(tasks: list[Task], batch: Batch, against: Path | None):
+    plan = Plan(tuple(tasks), batch.repeat)
+    changes: list[str] = []
+    if against is not None:
+        # The saved summary already contains the entire plan. Recovery would create a lock file.
+        try:
+            rows = SUMMARY.validate_json((against / "summary.json").read_bytes())
+        except OSError, ValueError:
+            message = f"unreadable or invalid summary.json in {against}"
+            raise ValueError(message) from None
+        changes.append(f"Baseline attempts  {len(rows)}")
+        old = {row.task for row in rows}
+        new = {task.id for task in plan.tasks}
+        changes.extend(f"Added {task}" for task in sorted(new - old))
+        changes.extend(f"Removed {task}" for task in sorted(old - new))
+        changes.extend(settings_changes(read_settings(against), batch))
+
+    count = plan.attempts
+    print(f"Attempts  {count}   Tasks  {len(plan.tasks)}   Rounds  {plan.repeat}")
+    for suite, total in Counter(task.suite for task in plan.tasks).items():
+        print(f"Attempts in {suite}  {total * plan.repeat}")
+    dollars, cents = divmod(count * batch.cents, 100)
+    print(f"Combined soft limit ${dollars}.{cents:02} (in-flight calls can exceed it)")
+    print(f"Combined harness timeouts {count * batch.timeout:g}s")
+    for line in changes:
+        print(line if line.isprintable() else ascii(line))
+    print("Order per round")
+    for task in plan.tasks:
+        print(f"  {task.id}")
+
+
 def run(tasks: list[Task], batch: Batch, images: Images):
     run_dir = RUNS / datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
     run_dir.mkdir(parents=True)
@@ -194,8 +255,7 @@ def run(tasks: list[Task], batch: Batch, images: Images):
 
 
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, images: Images):
-    # Whole rounds, so a batch that stops early still covers the tasks evenly.
-    plan = list(product(range(1, batch.repeat + 1), tasks))
+    plan = Plan(tuple(tasks), batch.repeat)
     results = [incomplete(task, attempt, SUITES[task.suite].answer) for attempt, task in plan]
     unique_attempts(tuple(results))
     save_summary(run_dir, results)
@@ -257,23 +317,33 @@ def main():
     down_parser = commands.add_parser("down", help="remove everything that tasks' runs left")
     down_parser.add_argument("patterns", nargs="+")
 
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument("patterns", nargs="+", help="task ids, suite names, or globs")
+    options.add_argument(
+        "--exclude", action="append", default=[], metavar="PATTERN", help="leave these tasks out; repeatable"
+    )
+    options.add_argument("--repeat", type=int, default=1, help="runs per task")
+    options.add_argument("--image", required=True, help="harness Docker image")
+    options.add_argument("--timeout", type=float, default=3600, help="harness seconds per task")
+    options.add_argument("--cents", type=int, default=1000, help="model spending soft limit per attempt")
+    options.add_argument("--runtime", help="Docker runtime for the harness container, such as runsc")
+    options.add_argument("--name", default="", help="what this batch tries, shown in the dashboard")
+
     run_parser = commands.add_parser(
         "run",
+        parents=[options],
         help="run the harness on tasks, one after another",
         epilog="Arguments after -- go to the image's command. The harness reaches the model API "
         f"through Bench's proxy, which sends each model to its provider with {' or '.join(KEY_VARIABLES)} "
         "from this environment.",
     )
-    run_parser.add_argument("patterns", nargs="+", help="task ids, suite names, or globs")
-    run_parser.add_argument(
-        "--exclude", action="append", default=[], metavar="PATTERN", help="leave these tasks out; repeatable"
+    preview_parser = commands.add_parser(
+        "preview",
+        parents=[options],
+        help="show the run plan without launching or writing a batch",
+        description="Example: bench preview arithmetic --image my-harness --repeat 2",
     )
-    run_parser.add_argument("--repeat", type=int, default=1, help="runs per task")
-    run_parser.add_argument("--image", required=True, help="harness Docker image")
-    run_parser.add_argument("--timeout", type=float, default=3600, help="harness seconds per task")
-    run_parser.add_argument("--cents", type=int, default=1000, help="model spending cap per task")
-    run_parser.add_argument("--runtime", help="Docker runtime for the harness container, such as runsc")
-    run_parser.add_argument("--name", default="", help="what this batch tries, shown in the dashboard")
+    preview_parser.add_argument("--against", type=Path, help="compare with a saved batch folder")
 
     compare_parser = commands.add_parser("compare", help="compare two batches on the tasks both scored")
     compare_parser.add_argument("before", type=Path, help="folder under runs/")
@@ -293,7 +363,7 @@ def main():
 
     argv = sys.argv[1:]
     image_args: tuple[str, ...] = ()
-    if argv[:1] == ["run"] and "--" in argv:
+    if argv and argv[0] in ("run", "preview") and "--" in argv:
         split = argv.index("--")
         image_args = tuple(argv[split + 1 :])
         argv = argv[:split]
@@ -342,15 +412,18 @@ def main():
             return 0
         except (BusyError, RuntimeError) as error:
             sys.exit(str(error))
-    elif args.command == "run":
+    elif args.command in ("run", "preview"):
+        planning = args.command == "preview"
+        command = preview_parser if planning else run_parser
         if not math.isfinite(args.timeout) or args.timeout <= 0:
-            run_parser.error("--timeout must be positive and finite")
+            command.error("--timeout must be positive and finite")
         if args.cents <= 0:
-            run_parser.error("--cents must be positive")
+            command.error("--cents must be positive")
         if args.repeat <= 0:
-            run_parser.error("--repeat must be positive")
-        check_upstreams(run_parser)
-        tasks = selected(args.patterns, args.exclude)
+            command.error("--repeat must be positive")
+        if not planning:
+            check_upstreams(run_parser)
+        tasks = selected(args.patterns, args.exclude, preview=planning)
         suites = sorted({task.suite for task in tasks} & CHECKOUT_SUITES.keys())
         batch = Batch(
             args.image,
@@ -362,6 +435,12 @@ def main():
             runtime=args.runtime or "",
             revisions=tuple(Revision(name, checkout_revision(name)) for name in suites),
         )
+        if planning:
+            try:
+                preview(tasks, batch, args.against)
+            except ValueError as error:
+                command.error(str(error))
+            return 0
         images = build_images()
         try:
             with cancellation_handler():

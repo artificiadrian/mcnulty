@@ -61,6 +61,88 @@ def test_empty_list_is_allowed(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert capsys.readouterr().out == ""
 
 
+def test_preview_is_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from dataclasses import asdict
+
+    from bench.results import Batch, incomplete, save_summary, write_json
+
+    old = Batch("agent", ("old-private",), 100, 5, 1)
+    save_summary(tmp_path, [incomplete(task, 1, SUITES[task.suite].answer) for task in (CVE_ZERO, APEX)])
+    write_json(tmp_path / "batch.json", asdict(old))
+    for key in cli.KEY_VARIABLES:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(cli, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
+    monkeypatch.setattr(cli, "check_upstreams", lambda *_: pytest.fail("checked credentials"))
+    monkeypatch.setattr(cli, "build_images", lambda: pytest.fail("built images"))
+    monkeypatch.setattr(cli, "snapshot", lambda *_: pytest.fail("tried to recover a baseline"))
+    argv = [
+        "bench", "preview", "cvebench", "*/one_day", "argus", "nua", "typo",
+        "--exclude", "*/zero_day", "--exclude", CVE_ZERO.id, "--exclude", "xbow",
+        "--image", "agent", "--repeat", "3", "--timeout", "2.5", "--cents", "50",
+        "--against", str(tmp_path), "--", "--arg", "new-private",
+    ]  # fmt: skip
+    monkeypatch.setattr(sys, "argv", argv)
+    assert not cli.main()
+    out, err = capsys.readouterr()
+    assert "private" not in out + err
+    assert "Attempts  6" in out
+    assert "$3.00" in out
+    assert "15s" in out
+    assert "soft" in out
+    assert "Attempts in cvebench  3" in out
+    assert "Attempts in argus  3" in out
+    assert f"Added {CVE_ONE.id}" in out
+    assert f"Removed {CVE_ZERO.id}" in out
+    assert "Repeats 1 → 3" in out
+    assert "Harness arguments differ" in out
+    assert "no inventory for nua" in err
+    assert "typo" in err
+    assert CVE_ZERO.id in err
+    assert "xbow" in err
+    assert [line.strip() for line in out.splitlines() if line.startswith("  ")] == [CVE_ONE.id, APEX.id]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["batch.json", "summary.json"]
+
+
+def test_preview_rejects_bad_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["bench", "preview", "arithmetic", "--image", "agent", "--against", str(tmp_path)]
+    )
+    (tmp_path / "summary.json").write_text('[{"raw":"confidential"}]', encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    out, err = capsys.readouterr()
+    assert error.value.code == 2
+    assert not out
+    assert "summary.json" in err
+    assert "confidential" not in err
+
+
+@pytest.mark.parametrize("repeat", [1, 4])
+def test_preview_matches_run_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], repeat: int
+):
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
+    monkeypatch.setattr(
+        sys, "argv", ["bench", "preview", "argus", "xbow", "--image", "agent", "--repeat", str(repeat)]
+    )
+    assert cli.main() == 0
+    out, err = capsys.readouterr()
+    assert not err
+    order = [line.strip() for line in out.splitlines() if line.startswith("  ")]
+    assert order == [XBEN.id, APEX.id]
+    plan = cli.Plan((XBEN, APEX), repeat)
+    assert f"Attempts  {len(tuple(plan))} " in out
+    assert [task.id for _, task in plan] == order * repeat
+
+
 def test_flag_depends_on_salt_and_task():
     flag = flag_for("salt", XBEN)
     assert flag.startswith("FLAG{")
