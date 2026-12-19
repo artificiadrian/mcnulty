@@ -229,7 +229,7 @@ class SuiteChange(Difference):
 
 
 class Comparison(Model):
-    suites: list[SuiteChange]
+    suites: tuple[SuiteChange, ...]
     usage: Usage | None
     exclusions: tuple[Exclusions, ...]
     conditions: tuple[str, ...]
@@ -335,7 +335,7 @@ def compare(scored: Scores, old: dict[str, Average], new: dict[str, Average], no
         )
 
     return Comparison(
-        suites=[
+        suites=tuple(
             SuiteChange(
                 suite=row.suite,
                 before=row.before,
@@ -348,11 +348,15 @@ def compare(scored: Scores, old: dict[str, Average], new: dict[str, Average], no
                 usage=usage(row.suite),
             )
             for row in scored.differences
-        ],
+        ),
         usage=usage(),
         exclusions=scored.exclusions,
         conditions=notes,
     )
+
+
+def dollars(usd: float):
+    return "<$0.0001" if 0 < usd < 0.0001 else f"${usd:.4f}"
 
 
 def describe_comparison(comparison: Comparison):
@@ -369,7 +373,7 @@ def describe_comparison(comparison: Comparison):
         )
         if usage:
             yield (
-                f"  Per run ${usage.before.usd:.4f} → ${usage.after.usd:.4f}, "
+                f"  Per run {dollars(usage.before.usd)} → {dollars(usage.after.usd)}, "
                 f"{usage.before.turns:.1f} → {usage.after.turns:.1f} turns"
             )
     for skipped in comparison.exclusions:

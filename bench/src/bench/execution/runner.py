@@ -170,27 +170,26 @@ def start_harness(harness: Harness, network: str | None, token: str):
 
 
 def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
-    """Return the exit code printed by Docker, or None on timeout."""
+    """Timestamp completion before observer teardown, which can outlast a model call."""
     name = harness_name(harness.task)
     log = harness.run_dir / "harness.log"
     live_log = follow(["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], None, timeline, log)
     try:
         with live_log, record_traffic(harness.task, timeline, harness.recorder):
             output = docker("wait", name, timeout=harness.timeout).strip()
+            if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
+                message = "docker wait returned an invalid exit code"
+                raise DockerError(message)
+            return HarnessEnded(exit_code=int(output), timed_out=False)
     except KeyboardInterrupt:
         failures.cancelled = True
         with failures.collect("stop harness"):
             docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
-        return CANCELLED_EXIT
+        return HarnessEnded(exit_code=CANCELLED_EXIT, timed_out=False)
     except DockerTimeout:
         # Give the harness time to save its output, as it would get on cancellation.
         docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
-        return None
-
-    if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
-        message = "docker wait returned an invalid exit code"
-        raise DockerError(message)
-    return int(output)
+        return HarnessEnded(exit_code=None, timed_out=True)
 
 
 def run_harness(harness: Harness, network: str | None, token: str, model: ModelStream, failures: Failures):
@@ -200,9 +199,8 @@ def run_harness(harness: Harness, network: str | None, token: str, model: ModelS
     with failures.collect("run harness"), follow(command, model, timeline, harness.run_dir / "model.jsonl"):
         start_harness(harness, network, token)
         timeline.add(HarnessStarted())
-        code = wait_for_harness(harness, timeline, failures)
-        failures.cancelled |= code == CANCELLED_EXIT
-        ended = HarnessEnded(exit_code=code, timed_out=code is None)
+        ended = wait_for_harness(harness, timeline, failures)
+        failures.cancelled |= ended.exit_code == CANCELLED_EXIT
         timeline.add(ended)
     return ended
 

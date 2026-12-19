@@ -132,7 +132,15 @@ def test_missing_time_and_invalid_tokens_are_coverage_losses():
     assert len(story.coverage) == 3
 
 
-@pytest.mark.parametrize("bad", [{"repeat": -1}, {"cents": 0}, {"timeout": float("inf")}])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"repeat": -1},
+        {"cents": 0},
+        {"timeout": float("inf")},
+        {"revisions": [{"suite": "s", "commit": "a"}, {"suite": "s", "commit": "b"}]},
+    ],
+)
 def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[str, object]):
     settings = {"image": "test", "args": [], "cents": 1, "timeout": 1, "repeat": 1}
     for folder in (BATCH, OLDER):
@@ -143,6 +151,18 @@ def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[
     assert old.settings is None
     assert new.scores[0].solved == 1
     assert old.scores[0].solved == 0
+
+
+@pytest.mark.parametrize("field", ["status", "received_bytes", "bytes", "ms"])
+def test_invalid_traffic_keeps_other_turn_detail(field: str):
+    valid = request(2, "/", 200).model_dump_json()
+    before = '"status":200' if field == "status" else '"ms":1.0' if field == "ms" else f'"{field}":0'
+    damaged = valid.replace(before, f'"{field}":-1')
+    lines = [asked(1).model_dump_json(), damaged, valid, replied(3).model_dump_json()]
+    story = tell(report.read_events((line.encode() for line in lines), live=False))
+    assert story.coverage == ("Invalid events.jsonl line 2",)
+    assert len(story.turns[0].requests) == 1
+    assert story.turns[0].usd == 0.5
 
 
 def test_events_become_turns():
@@ -346,7 +366,7 @@ def test_batch_facts_and_comparison(library: Library):
     assert second.status == "incomplete"
     assert batch.comparison is not None
     usage = Usage(shared=1, before=Average(usd=1, turns=2, runs=1), after=Average(usd=1, turns=2, runs=1))
-    assert batch.comparison.suites == [
+    assert batch.comparison.suites == (
         SuiteChange(
             suite="xbow",
             before=0,
@@ -357,8 +377,8 @@ def test_batch_facts_and_comparison(library: Library):
             usage=usage,
             before_runs=1,
             after_runs=1,
-        )
-    ]
+        ),
+    )
     assert batch.comparison.usage == usage
 
 
@@ -472,6 +492,16 @@ def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
     assert batch.comparison is not None
     assert batch.comparison.usage is not None
     assert (batch.comparison.suites[0].shared, batch.comparison.usage.shared) == (2, 1)
+
+
+def test_small_charges_remain_visible_in_both_directions(library: Library):
+    for folder, usd in ((OLDER, 0), (BATCH, 0.00001345)):
+        save_summary(library.root / folder, [result("xbow/a", Status.PASS, usd=usd)])
+    for name, old, label in ((BATCH, OLDER, "$0.0000 → <$0.0001"), (OLDER, BATCH, "<$0.0001 → $0.0000")):
+        batch = library.batch(name, old)
+        assert batch
+        assert batch.comparison
+        assert any(label in line for line in report.describe_comparison(batch.comparison))
 
 
 def test_comparison_names_models_seen_in_the_usage_sample(library: Library):

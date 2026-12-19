@@ -157,7 +157,7 @@ class Sent(Model):
     url: str
     body: str
     """The body's start, or empty for a binary body or after the first few thousand requests."""
-    bytes: int
+    bytes: NonNegativeInt
     """The whole body's size."""
 
 
@@ -167,11 +167,11 @@ class Request(Event):
     kind: Literal[Kind.REQUEST] = Kind.REQUEST
     sent: Sent | None
     """None when the request came before the recorder was ready."""
-    status: int
-    ms: float | None
+    status: NonNegativeInt
+    ms: float | None = Field(ge=0, allow_inf_nan=False)
     type: str
     received: str
-    received_bytes: int
+    received_bytes: NonNegativeInt
 
 
 class State(Event):

@@ -77,6 +77,11 @@ class Batch:
     """Empty for Docker's default. None when the runtime was not recorded."""
     revisions: tuple[Revision, ...] = ()
 
+    def __post_init__(self):
+        if len({row.suite for row in self.revisions}) != len(self.revisions):
+            message = "duplicate suite revision"
+            raise ValueError(message)
+
 
 def incomplete(task: Task, attempt: int, answer: Answer):
     return Result(

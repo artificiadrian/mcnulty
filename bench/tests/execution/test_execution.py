@@ -1,5 +1,6 @@
 import subprocess
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -417,6 +418,31 @@ def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.
     challenge = resources.up(suite, tmp_path, task, "salt", tmp_path)
     assert "sensitive" not in challenge.env.values()
     cli.CHECKOUT_SUITES["cvebench"].grade(challenge, tmp_path)
+
+
+def test_harness_end_precedes_observer_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    cleanup: list[datetime] = []
+
+    @contextmanager
+    def observer(*_args: object):
+        yield
+        cleanup.append(datetime.now(UTC))
+
+    monkeypatch.setattr(runner, "follow", observer)
+    monkeypatch.setattr(runner, "record_traffic", observer)
+    monkeypatch.setattr(runner, "docker", lambda *_args, **_kwargs: "0")
+    harness = runner.Harness(
+        task=Task("s", "task"),
+        run_dir=tmp_path,
+        image="id",
+        recorder="recorder",
+        args=(),
+        runtime=None,
+        timeout=1,
+    )
+    ended = runner.wait_for_harness(harness, runner.Timeline(tmp_path / "events.jsonl"), evidence.Failures())
+    assert ended.exit_code == 0
+    assert ended.time <= cleanup[0]
 
 
 def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
