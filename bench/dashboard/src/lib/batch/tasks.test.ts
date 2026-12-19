@@ -9,6 +9,7 @@ import {
   groupTasks,
   mainRun,
   runSegments,
+  submissions,
   suiteRows,
 } from "./tasks";
 
@@ -59,6 +60,18 @@ test("the saved answer determines submission independently of model replies and 
   const error = makeRun("s/test", 1, "error", { grade: "pass", submitted: false });
   expect(gradeNote(error)).toBe("Grade solved · excluded from score");
   expect(submission(error)).toBe("Not submitted");
+});
+
+test("submission coverage counts assessed, eligible flag solves only", () => {
+  const pass = makeRun("s/test", 1, "pass", { submitted: true });
+  const excluded = [
+    { ...pass, has_flag: false },
+    makeRun("s/test", 2, "error", { grade: "pass", submitted: true }),
+    makeRun("s/test", 3, "fail", { submitted: false }),
+  ];
+  expect(submissions(excluded)).toBeNull();
+  const solved = [pass, { ...pass, submitted: null }, { ...pass, submitted: false }];
+  expect(submissions([...excluded, ...solved])).toEqual({ correct: 1, assessed: 2, unknown: 1 });
 });
 
 const down = { time: 0, service: "web", text: "is unhealthy", bad: true, turn: 1 };

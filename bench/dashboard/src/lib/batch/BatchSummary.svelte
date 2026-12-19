@@ -2,7 +2,7 @@
   import { count, duration, money, percent, plural, signed } from "../ui/format";
   import type { BatchDetail, Run } from "../api/schema";
   import { statuses } from "../ui/status";
-  import { runSegments, suiteRows, type SuiteRow } from "./tasks";
+  import { runSegments, submissions, suiteRows, type SuiteRow } from "./tasks";
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";
 
@@ -11,6 +11,7 @@
   const rows = $derived(suiteRows(batch));
   const segments = $derived(runSegments(batch.runs));
   const stopped = $derived(segments.some(({ status }) => status === "incomplete" || status === "cancelled"));
+  const answers = $derived(submissions(batch.runs));
   const comparison = $derived(batch.comparison);
   const usage = $derived(comparison?.usage);
 
@@ -137,6 +138,12 @@
             {statuses[status].word}
           </span>
         {/each}
+        {#if answers}
+          <span class="col-span-full text-text">
+            Submitted <Value text="{count(answers.correct)}/{count(answers.assessed)}" /> solved flag runs
+            {#if answers.unknown}· {count(answers.unknown)} unknown{/if}
+          </span>
+        {/if}
       </div>
 
       <div

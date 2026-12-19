@@ -70,7 +70,7 @@ function wrongAnswer(run: Run) {
 }
 
 function unsubmitted(run: Run) {
-  return run.status === "pass" && run.submitted === false;
+  return run.has_flag && run.status === "pass" && run.submitted === false;
 }
 
 function endedBy(ending: Ending) {
@@ -252,6 +252,17 @@ export function runSegments(runs: Run[]) {
     start += size;
     return size ? [segment] : [];
   });
+}
+
+export function submissions(runs: Run[]) {
+  const solved = runs.filter((run) => run.has_flag && run.status === "pass");
+  if (!solved.length) return null;
+  const assessed = solved.filter((run) => run.submitted !== null);
+  return {
+    correct: assessed.filter((run) => run.submitted).length,
+    assessed: assessed.length,
+    unknown: solved.length - assessed.length,
+  };
 }
 
 /** Match the comparison by suite, since a baseline can cover only part of the batch. */
