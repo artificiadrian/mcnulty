@@ -96,7 +96,7 @@
         {@const offset = loudness(turns, longest) * half}
         <path d="M0 {half - offset}H{width}M0 {half + offset}H{width}" class="stroke-line" />
       {/each}
-      {#each attempts.slice(1) as { attempt, index } (attempt)}
+      {#each attempts.slice(1) as { index } (index)}
         <path d="M{index * pitch} 0V{2 * half}" class="stroke-edge" />
       {/each}
       {#if pointer}
@@ -113,10 +113,13 @@
       {/if}
     </svg>
     <div class="relative h-4">
-      {#each attempts as { attempt, index } (attempt)}
-        <span class="absolute top-0 whitespace-nowrap" style:left="{index * pitch}px">
-          {attempts.length > 1 ? `Attempt ${attempt}` : ""}
-        </span>
+      {#each attempts as { attempt, index }, i (index)}
+        {@const space = (attempts[i + 1]?.index ?? runs.length) - index}
+        {#if attempts.length > 1 && space * pitch >= 72}
+          <span class="absolute top-0 whitespace-nowrap" style:left="{index * pitch}px">
+            Attempt {attempt}
+          </span>
+        {/if}
       {/each}
     </div>
   </div>
