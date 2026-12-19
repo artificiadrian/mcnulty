@@ -1,18 +1,27 @@
 import json
+import subprocess
+from dataclasses import asdict
 from io import StringIO
 from pathlib import Path
 
 import pytest
 
 from bench import cli
+from bench.dashboard.report import Library, conditions
 from bench.proxy.records import ROW
 from bench.results import (
+    Batch,
+    Exclusions,
     Result,
+    Revision,
     describe_difference,
     describe_scores,
     ledger,
     load_summary,
     save_summary,
+    scores,
+    snapshot,
+    write_json,
 )
 from bench.suites.base import Answer, Status
 
@@ -58,7 +67,35 @@ def test_scores_count_only_pass_and_fail_per_suite():
 
 
 def test_difference_uses_tasks_scored_in_both():
-    assert describe_difference(BEFORE, AFTER) == ["xbow: +50.0 ± 0.0 points over 2 shared tasks"]
+    [difference] = scores(AFTER, BEFORE).differences
+    assert describe_difference(difference) == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared tasks"
+
+
+def test_paired_score_and_exclusions_are_symmetric():
+    before = [
+        *results("s/a", Status.PASS, Status.PASS),
+        *results("s/b", Status.FAIL),
+        *results("s/c", Status.ERROR),
+        *results("s/d", Status.FAIL),
+        *results("s/removed", Status.FAIL),
+    ]
+    after = [
+        *results("s/a", Status.FAIL),
+        *results("s/b", Status.FAIL),
+        *results("s/c", Status.ERROR),
+        *results("s/d", Status.INCOMPLETE),
+        *(results(f"s/new{i}", Status.PASS)[0] for i in range(8)),
+    ]
+    scored = scores(after, before)
+    assert scored.suites[0].solved == 0.8
+    [forward] = scored.differences
+    assert (forward.before, forward.after, forward.change, forward.shared) == (0.5, 0, -0.5, 2)
+    assert (forward.before_runs, forward.after_runs) == (3, 2)
+    assert scored.exclusions == [
+        Exclusions(suite="s", baseline_only=1, batch_only=8, baseline_unscored=1, batch_unscored=2)
+    ]
+    [back] = scores(before, after).differences
+    assert (back.before, back.after, back.change) == (forward.after, forward.before, -forward.change)
 
 
 def test_compare_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
@@ -68,10 +105,69 @@ def test_compare_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
     assert [run.status for run in load_summary(tmp_path / "before")] == [run.status for run in BEFORE]
     monkeypatch.setattr("sys.argv", ["bench", "compare", str(tmp_path / "before"), str(tmp_path / "after")])
     assert not cli.main()
-    assert capsys.readouterr().out == "xbow: +50.0 ± 0.0 points over 2 shared tasks\n"
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared tasks"
+    assert "  Usage on 0 shared tasks, 0/4 → 0/4 scored runs" in lines
+    assert "nua exclusions: 1 baseline only, 0 batch only, shared but unscored 0 baseline, 0 batch" in lines
+    assert "Settings unknown → unknown" in lines
+    assert "Image IDs unknown → unknown" in lines
 
 
-def test_excluded_tasks_are_not_selected():
+@pytest.mark.parametrize("status", [Status.FAIL, Status.PASS])
+def test_duplicate_attempt_is_rejected(tmp_path: Path, status: Status):
+    folder = tmp_path / "20261218-121212-000000"
+    folder.mkdir()
+    save_summary(folder, results("s/a", Status.PASS) + results("s/a", status))
+    with pytest.raises(ValueError, match="duplicate attempt"):
+        load_summary(folder)
+    assert Library(tmp_path).batch(folder.name, None) is None
+
+
+def test_checkout_revision_uses_observed_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    root = tmp_path / "xbow"
+    root.mkdir()
+    assert cli.checkout_revision("xbow") is None
+    (root / ".git").mkdir()
+
+    def git(args: list[str], *, cwd: Path, **_kwargs: object):
+        assert args == ["git", "--git-dir=.git", "rev-parse", "--verify", "HEAD^{commit}"]
+        assert cwd == root
+        return subprocess.CompletedProcess(args, 0, stdout="e" * 40 + "\n")
+
+    monkeypatch.setattr(subprocess, "run", git)
+    assert cli.checkout_revision("xbow") == "e" * 40
+
+
+def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
+    left = Batch("agent", (), 50, 20, 1, runtime="", revisions=(Revision("s", "a" * 40),))
+    right = Batch("agent", ("private",), 100, 30, 2, runtime="runsc", revisions=(Revision("s", "b" * 40),))
+    for name, batch, ids in (("before", left, ["old"]), ("after", right, ["new", "newer"])):
+        folder = tmp_path / name
+        folder.mkdir()
+        write_json(folder / "batch.json", asdict(batch))
+        rows = results("s/a", *([Status.PASS] * len(ids)))
+        save_summary(
+            folder, [row.model_copy(update={"image": image}) for row, image in zip(rows, ids, strict=True)]
+        )
+    before, after = snapshot(tmp_path / "before"), snapshot(tmp_path / "after")
+    batch = Library(tmp_path).describe(after, before)
+    assert batch.settings == right
+    assert batch.comparison
+    assert batch.comparison.conditions == (
+        "Budget in cents 50 → 100",
+        "Timeout in seconds 20.0 → 30.0",
+        "Repeats 1 → 2",
+        "Runtime Docker default → runsc",
+        "Harness arguments differ",
+        f"s commit {'a' * 40} → {'b' * 40}",
+        "Image IDs old → mixed new, newer",
+    )
+    assert list(conditions(after, after, right)) == ["Image IDs mixed new, newer → mixed new, newer"]
+
+
+def test_excluded_tasks_are_not_selected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
     with pytest.raises(SystemExit, match="no task matches"):
         cli.selected(["arithmetic"], ["arithmetic/product"])
 

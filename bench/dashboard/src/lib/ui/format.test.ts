@@ -64,9 +64,8 @@ test("numbers", () => {
 });
 
 test("limits leave out empty minutes", () => {
-  const settings = { image: "", args: [], cents: 1000, repeat: 1, name: "" };
-  expect(limits({ ...settings, timeout: 3600 })).toBe("$10.00, 1h");
-  expect(limits({ ...settings, timeout: 5400 })).toBe("$10.00, 1h 30m");
+  expect(limits({ cents: 1000, timeout: 3600 })).toBe("$10.00, 1h");
+  expect(limits({ cents: 1000, timeout: 5400 })).toBe("$10.00, 1h 30m");
 });
 
 test("cause keeps the first part of a detail", () => {

@@ -173,7 +173,7 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
     assert seen.count("wait") == 1
     assert seen.count("logs") == 2
     assert "output" in seen
-    first = cli.load_summary(tmp_path)[0]
+    first = cli.snapshot(tmp_path).rows[0]
     assert first.grade is None
     if stage == "multiple":
         assert "docker cp" in first.detail
@@ -206,7 +206,7 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
     code = cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1))
     assert code == (130 if cancelled else 1)
     assert transfers == ["cp", "logs", "cp", "logs"]
-    [result] = cli.load_summary(tmp_path)
+    [result] = cli.snapshot(tmp_path).rows
     assert result.grade is None
     assert result.usd is None
     assert result.detail.count("timed out") == 3
@@ -276,7 +276,7 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(subprocess, "run", command)
     task = Task("arithmetic", "product")
     assert cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1)) == 0
-    [saved] = cli.load_summary(tmp_path)
+    [saved] = cli.snapshot(tmp_path).rows
     assert "product matches" in saved.detail
     assert ("docker ps timed out" if stall else "docker ps failed") in saved.detail
     assert "PRIVATE_" not in saved.detail

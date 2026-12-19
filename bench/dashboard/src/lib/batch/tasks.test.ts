@@ -216,14 +216,18 @@ test("countTasks counts each filter", () => {
 
 describe("suiteRows", () => {
   const score = (suite: string) => ({ suite, solved: 0.5, error: null, tasks: 2, scored: 2 });
-  const usage = { shared: 2, before: { usd: 0.3, turns: 9 }, after: { usd: 0.2, turns: 8 } };
+  const usage = {
+    shared: 2,
+    before: { usd: 0.3, turns: 9, runs: 2 },
+    after: { usd: 0.2, turns: 8, runs: 3 },
+  };
   const batch = {
     name: "b",
     live: false,
     settings: null,
     scores: [score("x"), score("y")],
     tasks: {},
-    usage: { x: { usd: 3.5, turns: 4.5 } },
+    usage: { x: { usd: 3.5, turns: 4.5, runs: 3 } },
     runs: [
       makeRun("x/a", 1, "pass", { usd: 1, turns: 2 }),
       makeRun("x/a", 2, "fail", { usd: 3, turns: 4 }),
@@ -232,8 +236,21 @@ describe("suiteRows", () => {
       makeRun("y/a", 1, "ungraded", { started: null }),
     ],
     comparison: {
-      suites: [{ suite: "x", change: 0.1, error: 0.05, shared: 2, usage }],
-
+      suites: [
+        {
+          suite: "x",
+          before: 0.4,
+          after: 0.5,
+          before_runs: 2,
+          after_runs: 3,
+          change: 0.1,
+          error: 0.05,
+          shared: 2,
+          usage,
+        },
+      ],
+      exclusions: [],
+      conditions: [],
       usage,
     },
   };

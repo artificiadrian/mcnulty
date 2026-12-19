@@ -1,18 +1,37 @@
 {
   "batchDetail": {
     "comparison": {
+      "conditions": [
+        "Settings unknown \u2192 unknown",
+        "Image IDs unknown \u2192 unknown"
+      ],
+      "exclusions": [
+        {
+          "baseline_only": 0,
+          "baseline_unscored": 1,
+          "batch_only": 0,
+          "batch_unscored": 1,
+          "suite": "xbow"
+        }
+      ],
       "suites": [
         {
+          "after": 1.0,
+          "after_runs": 1,
+          "before": 0.0,
+          "before_runs": 1,
           "change": 1.0,
           "error": null,
           "shared": 1,
           "suite": "xbow",
           "usage": {
             "after": {
+              "runs": 1,
               "turns": 2.0,
               "usd": 1.0
             },
             "before": {
+              "runs": 1,
               "turns": 2.0,
               "usd": 1.0
             },
@@ -22,10 +41,12 @@
       ],
       "usage": {
         "after": {
+          "runs": 1,
           "turns": 2.0,
           "usd": 1.0
         },
         "before": {
+          "runs": 1,
           "turns": 2.0,
           "usd": 1.0
         },
@@ -139,6 +160,7 @@
     },
     "usage": {
       "xbow": {
+        "runs": 1,
         "turns": 2.0,
         "usd": 1.0
       }

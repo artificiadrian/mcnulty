@@ -17,6 +17,7 @@ from types import FrameType
 from catalog import PROVIDERS
 
 from bench.dashboard import api as dashboard
+from bench.dashboard.report import Library, describe_comparison
 from bench.docker import child_environment
 from bench.execution.resources import (
     build_images,
@@ -36,11 +37,12 @@ from bench.proxy.config import upstreams
 from bench.results import (
     CANCELLED_EXIT,
     Batch,
-    describe_difference,
+    Revision,
     describe_scores,
     incomplete,
-    load_summary,
     save_summary,
+    snapshot,
+    unique_attempts,
     write_json,
 )
 from bench.suites.base import Answer, ComposeSuite, Status, Task
@@ -162,19 +164,39 @@ def serve_proxy(network: str, cents: int):
             remove_manual_proxy(container, label)
 
 
-def run(tasks: list[Task], batch: Batch, runtime: str | None = None):
+def checkout_revision(name: str):
+    root = CHECKOUTS / name
+    # Git would otherwise walk up to the Bench repository.
+    if not (root / ".git").exists():
+        return None
+    try:
+        head = subprocess.run(
+            ["git", "--git-dir=.git", "rev-parse", "--verify", "HEAD^{commit}"],
+            cwd=root,
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=5,
+        )
+    except OSError, subprocess.SubprocessError:
+        return None
+    return head.stdout.strip() or None
+
+
+def run(tasks: list[Task], batch: Batch):
     run_dir = RUNS / datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
     run_dir.mkdir(parents=True)
     print(f"logs in {run_dir}", flush=True)
     write_json(run_dir / "batch.json", asdict(batch))
     with exclusive(batch_lock(run_dir), wait=True):
-        return run_batch(run_dir, tasks, batch, runtime)
+        return run_batch(run_dir, tasks, batch)
 
 
-def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, runtime: str | None = None):
+def run_batch(run_dir: Path, tasks: list[Task], batch: Batch):
     # Whole rounds, so a batch that stops early still covers the tasks evenly.
     plan = list(product(range(1, batch.repeat + 1), tasks))
     results = [incomplete(task, attempt, SUITES[task.suite].answer) for attempt, task in plan]
+    unique_attempts(tuple(results))
     save_summary(run_dir, results)
     for index, (attempt, task) in enumerate(plan):
         suite = SUITES[task.suite]
@@ -183,7 +205,7 @@ def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, runtime: str | Non
             CHECKOUTS / task.suite,
             task,
             batch=batch,
-            runtime=runtime,
+            runtime=batch.runtime or None,
             salt=read_salt(SALT_PATH) if suite.answer is Answer.FLAG else "",
             run_dir=run_dir / task.id / str(attempt),
             attempt=attempt,
@@ -299,8 +321,13 @@ def main():
                 print(f"{task.id}: could not remove {', '.join(left)}", file=sys.stderr)
         return int(failed)
     elif args.command == "compare":
-        lines = describe_difference(load_summary(args.before), load_summary(args.after))
-        print(*(lines or ["no task was scored in both batches"]), sep="\n")
+        try:
+            before, after = snapshot(args.before), snapshot(args.after)
+        except OSError, ValueError:
+            compare_parser.error("unreadable or invalid summary.json. Each task and attempt must be unique.")
+        comparison = Library(args.after.parent).describe(after, before).comparison
+        if comparison:
+            print(*describe_comparison(comparison), sep="\n")
     elif args.command == "watch":
         return dashboard.watch(RUNS, args.port, browser=not args.no_browser)
     elif args.command == "proxy":
@@ -322,11 +349,21 @@ def main():
         if args.repeat <= 0:
             run_parser.error("--repeat must be positive")
         check_upstreams(run_parser)
-        batch = Batch(args.image, image_args, args.cents, args.timeout, args.repeat, args.name)
         tasks = selected(args.patterns, args.exclude)
+        suites = sorted({task.suite for task in tasks} & CHECKOUT_SUITES.keys())
+        batch = Batch(
+            args.image,
+            image_args,
+            args.cents,
+            args.timeout,
+            args.repeat,
+            args.name,
+            runtime=args.runtime or "",
+            revisions=tuple(Revision(name, checkout_revision(name)) for name in suites),
+        )
         build_images()
         try:
             with cancellation_handler():
-                return run(tasks, batch, args.runtime)
+                return run(tasks, batch)
         except KeyboardInterrupt:
             return CANCELLED_EXIT

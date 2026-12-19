@@ -20,11 +20,14 @@ from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
 from bench.results import (
     Batch,
     Difference,
+    Exclusions,
     Result,
     Score,
+    Scores,
     Snapshot,
     TaskScore,
     attempt_folder,
+    describe_difference,
     scored,
     scores,
     snapshot,
@@ -206,6 +209,7 @@ def read_settings(folder: Path):
 class Average(Model):
     usd: float
     turns: float
+    runs: int
 
 
 class Usage(Model):
@@ -221,6 +225,8 @@ class SuiteChange(Difference):
 class Comparison(Model):
     suites: list[SuiteChange]
     usage: Usage | None
+    exclusions: list[Exclusions]
+    conditions: tuple[str, ...]
 
 
 def graded_cost(run: Result | RunRow):
@@ -232,12 +238,16 @@ def task_usage(runs: Iterable[RunRow]):
     grouped: defaultdict[str, list[Average]] = defaultdict(list)
     for run in runs:
         if run.facts.started and not run.facts.coverage and (usd := graded_cost(run)) is not None:
-            grouped[run.task].append(Average(usd=usd, turns=run.facts.turns))
+            grouped[run.task].append(Average(usd=usd, turns=run.facts.turns, runs=1))
     return {task: average(group) for task, group in grouped.items()}
 
 
 def average(values: list[Average]):
-    return Average(usd=mean(item.usd for item in values), turns=mean(item.turns for item in values))
+    return Average(
+        usd=mean(item.usd for item in values),
+        turns=mean(item.turns for item in values),
+        runs=sum(item.runs for item in values),
+    )
 
 
 def suite_usage(tasks: dict[str, Average]):
@@ -247,7 +257,52 @@ def suite_usage(tasks: dict[str, Average]):
     return {suite: average(group) for suite, group in grouped.items()}
 
 
-def compare(differences: list[Difference], old: dict[str, Average], new: dict[str, Average]):
+def image_names(ids: set[str | None]):
+    known = sorted(image for image in ids if image)
+    if not known:
+        return "unknown"
+    label = "mixed " if len(known) > 1 else ""
+    return label + ", ".join(known) + (", unknown" if None in ids else "")
+
+
+def settings_changes(baseline: Batch | None, current: Batch | None):
+    """Report differences and gaps without printing arbitrary harness arguments."""
+    if baseline is None or current is None:
+        old = "unknown" if baseline is None else "recorded"
+        new = "unknown" if current is None else "recorded"
+        yield f"Settings {old} → {new}"
+        return
+    for label, left, right in (
+        ("Budget in cents", baseline.cents, current.cents),
+        ("Timeout in seconds", baseline.timeout, current.timeout),
+        ("Repeats", baseline.repeat, current.repeat),
+        ("Image tag", baseline.image, current.image),
+    ):
+        if left != right:
+            yield f"{label} {left} → {right}"
+    if baseline.runtime != current.runtime or baseline.runtime is None:
+        old = "unknown" if baseline.runtime is None else baseline.runtime or "Docker default"
+        new = "unknown" if current.runtime is None else current.runtime or "Docker default"
+        yield f"Runtime {old} → {new}"
+    if baseline.args != current.args:
+        yield "Harness arguments differ"
+    previous = {row.suite: row.commit for row in baseline.revisions}
+    latest = {row.suite: row.commit for row in current.revisions}
+    for suite in sorted(previous.keys() | latest.keys()):
+        a, b = previous.get(suite), latest.get(suite)
+        if a != b or a is None:
+            yield f"{suite} commit {a or 'unknown'} → {b or 'unknown'}"
+
+
+def conditions(before: Snapshot, after: Snapshot, current: Batch | None):
+    yield from settings_changes(read_settings(before.folder), current)
+    old = {row.image for row in before.rows if row.status != Status.INCOMPLETE}
+    new = {row.image for row in after.rows if row.status != Status.INCOMPLETE}
+    if old != new or len(old) != 1 or None in old:
+        yield f"Image IDs {image_names(old)} → {image_names(new)}"
+
+
+def compare(scored: Scores, old: dict[str, Average], new: dict[str, Average], notes: tuple[str, ...]):
     shared = old.keys() & new.keys()
 
     def usage(suite: str | None = None):
@@ -263,12 +318,49 @@ def compare(differences: list[Difference], old: dict[str, Average], new: dict[st
     return Comparison(
         suites=[
             SuiteChange(
-                suite=row.suite, change=row.change, error=row.error, shared=row.shared, usage=usage(row.suite)
+                suite=row.suite,
+                before=row.before,
+                after=row.after,
+                change=row.change,
+                error=row.error,
+                shared=row.shared,
+                before_runs=row.before_runs,
+                after_runs=row.after_runs,
+                usage=usage(row.suite),
             )
-            for row in differences
+            for row in scored.differences
         ],
         usage=usage(),
+        exclusions=scored.exclusions,
+        conditions=notes,
     )
+
+
+def describe_comparison(comparison: Comparison):
+    if not comparison.suites:
+        yield "no task was scored in both batches"
+    for row in comparison.suites:
+        yield describe_difference(row)
+        usage = row.usage
+        before = usage.before.runs if usage else 0
+        after = usage.after.runs if usage else 0
+        yield (
+            f"  Usage on {usage.shared if usage else 0} shared tasks, "
+            f"{before}/{row.before_runs} → {after}/{row.after_runs} scored runs"
+        )
+        if usage:
+            yield (
+                f"  Per run ${usage.before.usd:.4f} → ${usage.after.usd:.4f}, "
+                f"{usage.before.turns:.1f} → {usage.after.turns:.1f} turns"
+            )
+    for skipped in comparison.exclusions:
+        yield (
+            f"{skipped.suite} exclusions: {skipped.baseline_only} baseline only, "
+            f"{skipped.batch_only} batch only, shared but unscored "
+            f"{skipped.baseline_unscored} baseline, {skipped.batch_unscored} batch"
+        )
+    for line in comparison.conditions:
+        yield line if line.isprintable() else ascii(line)
 
 
 class BatchRow(Model):
@@ -340,7 +432,11 @@ class Library:
         if not (batch := self.find(name)):
             return None
         before = self.find(against) if against else None
-        scored = scores(batch.rows, before.rows if before else ())
+        return self.describe(batch, before)
+
+    def describe(self, batch: Snapshot, before: Snapshot | None):
+        scored = scores(batch.rows, before.rows if before else None)
+        settings = read_settings(batch.folder)
         runs = [self.row(batch, row) for row in batch.rows]
         usage = task_usage(runs)
         comparison = None
@@ -350,11 +446,11 @@ class Library:
                 for row in before.rows
                 if row.task in usage and graded_cost(row) is not None
             )
-            comparison = compare(scored.differences, task_usage(old), usage)
+            comparison = compare(scored, task_usage(old), usage, tuple(conditions(before, batch, settings)))
         return BatchDetail(
-            name=name,
+            name=batch.folder.name,
             live=batch.live,
-            settings=read_settings(batch.folder),
+            settings=settings,
             scores=scored.suites,
             tasks=scored.tasks,
             usage=suite_usage(usage),

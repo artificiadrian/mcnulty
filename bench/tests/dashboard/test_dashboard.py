@@ -236,8 +236,20 @@ def test_batch_facts_and_comparison(library: Library):
     assert (facts.turns, facts.requests, facts.server_errors, facts.spent) == (2, 3, 1, 1)
     assert second.status == "incomplete"
     assert batch.comparison is not None
-    usage = Usage(shared=1, before=Average(usd=1, turns=2), after=Average(usd=1, turns=2))
-    assert batch.comparison.suites == [SuiteChange(suite="xbow", change=1, error=None, shared=1, usage=usage)]
+    usage = Usage(shared=1, before=Average(usd=1, turns=2, runs=1), after=Average(usd=1, turns=2, runs=1))
+    assert batch.comparison.suites == [
+        SuiteChange(
+            suite="xbow",
+            before=0,
+            after=1,
+            change=1,
+            error=None,
+            shared=1,
+            usage=usage,
+            before_runs=1,
+            after_runs=1,
+        )
+    ]
     assert batch.comparison.usage == usage
 
 
@@ -290,7 +302,7 @@ def test_known_zero_and_unknown_charge_have_the_same_rules_on_both_sides(library
     assert batch is not None
     assert batch.comparison is not None
     assert batch.comparison.usage is not None
-    assert batch.comparison.usage.before == batch.comparison.usage.after == Average(usd=0, turns=2)
+    assert batch.comparison.usage.before == batch.comparison.usage.after == Average(usd=0, turns=2, runs=1)
     save_summary(library.root / BATCH, [result("xbow/a", Status.PASS)])
     unknown = library.batch(BATCH, OLDER)
     assert unknown is not None
@@ -317,7 +329,7 @@ def test_dashboard_and_cli_weight_tasks_equally(library: Library):
     assert (score.solved, score.error, score.tasks, score.scored) == (0.25, 0.25, 3, 2)
     assert (change.change, change.error, change.shared) == (-0.25, 0.25, 2)
     assert describe_scores(after) == ["xbow: 25.0 ± 25.0% solved, 2 tasks, 3 runs, 2 runs not scored"]
-    assert describe_difference(before, after) == ["xbow: -25.0 ± 25.0 points over 2 shared tasks"]
+    assert describe_difference(change) == "xbow: 50.0% → 25.0%, -25.0 ± 25.0 points over 2 shared tasks"
 
 
 def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Library):
@@ -351,6 +363,26 @@ def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
     assert batch.comparison is not None
     assert batch.comparison.usage is not None
     assert (batch.comparison.suites[0].shared, batch.comparison.usage.shared) == (2, 1)
+
+
+def test_missing_timeline_shrinks_one_usage_sample(library: Library):
+    rows = [result("xbow/a", Status.PASS, usd=1), result("xbow/a", Status.PASS, 2, usd=9)]
+    for folder in (BATCH, OLDER):
+        save_summary(library.root / folder, rows)
+    second = library.root / OLDER / "xbow/a/2"
+    second.mkdir()
+    (second / "events.jsonl").write_bytes((second.parent / "1/events.jsonl").read_bytes())
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    [change] = batch.comparison.suites
+    assert change.before == change.after == 1
+    assert change.before_runs == change.after_runs == 2
+    assert change.usage == Usage(
+        shared=1, before=Average(usd=5, turns=2, runs=2), after=Average(usd=1, turns=2, runs=1)
+    )
+    assert [row.usd for row in batch.runs] == [1, 9]
+    assert "  Usage on 1 shared tasks, 2/2 → 1/2 scored runs" in report.describe_comparison(batch.comparison)
 
 
 def test_a_task_with_a_variant_has_its_own_address(client: TestClient[Litestar], tmp_path: Path):
@@ -564,7 +596,7 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
     assert batch.runs[0].facts.coverage
     assert batch.runs[1].facts.turns == 2
     assert batch.scores[0].solved == 0.5
-    assert batch.usage["xbow"] == Average(usd=1, turns=2)
+    assert batch.usage["xbow"] == Average(usd=1, turns=2, runs=1)
 
 
 def test_empty_and_partial_first_line(tmp_path: Path):
@@ -608,7 +640,7 @@ def test_read_failure_discards_the_partial_story(
         assert not run.run.facts.coverage
     batch = library.batch(BATCH, None)
     assert batch
-    assert batch.usage["xbow"] == Average(usd=1, turns=2)
+    assert batch.usage["xbow"] == Average(usd=1, turns=2, runs=1)
 
 
 def test_traffic_before_the_first_turn(library: Library):

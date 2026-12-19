@@ -132,6 +132,8 @@ def test_offline_lifecycle(
         "timeout": 2.5,
         "repeat": 1,
         "name": "offline",
+        "runtime": "runsc",
+        "revisions": [],
     }
     task = run_dir / PRODUCT.id / "1/task"
     assert (task / "prompt.md").read_text(encoding="utf-8").endswith(f"\n\n{PERSIST}\n")

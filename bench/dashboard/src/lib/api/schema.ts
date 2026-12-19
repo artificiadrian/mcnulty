@@ -12,6 +12,8 @@ const settings = z.strictObject({
   cents: z.number(),
   timeout: z.number(),
   repeat: count,
+  runtime: z.string().nullable(),
+  revisions: z.array(z.strictObject({ suite: z.string(), commit: z.string().nullable() })),
   /** What the batch tries, from `bench run --name`. Empty when not given. */
   name: z.string(),
 });
@@ -105,14 +107,28 @@ const run = z
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Run = z.infer<typeof run>;
 
-const average = z.strictObject({ usd: z.number(), turns: z.number() });
+const average = z.strictObject({ usd: z.number(), turns: z.number(), runs: count });
 /** Usage needs a scored run with a timeline on both sides, so its task count can be smaller than the score's. */
 const usage = z.strictObject({ shared: count, before: average, after: average }).nullable();
 
 const comparison = z.strictObject({
+  conditions: z.array(z.string()),
+  exclusions: z.array(
+    z.strictObject({
+      suite: z.string(),
+      baseline_only: count,
+      batch_only: count,
+      baseline_unscored: count,
+      batch_unscored: count,
+    }),
+  ),
   suites: z.array(
     z.strictObject({
       suite: z.string(),
+      before: z.number(),
+      after: z.number(),
+      before_runs: count,
+      after_runs: count,
       change: z.number(),
       error: z.number().nullable(),
       shared: count,

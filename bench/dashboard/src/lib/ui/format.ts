@@ -92,7 +92,7 @@ export function timeOfDay(moment: number) {
   return new Date(moment).toLocaleTimeString("en-GB");
 }
 
-export function limits(settings: Settings) {
+export function limits(settings: Pick<Settings, "cents" | "timeout">) {
   return `${money(settings.cents / 100)}, ${duration(settings.timeout).replace(/ 00[ms]$/, "")}`;
 }
 

@@ -78,6 +78,10 @@
           {#if change.error !== null}<span title="Standard error">± {percent(change.error, 1)}</span>{/if}
           pts
         </div>
+        <span title="Paired score, baseline to batch">
+          <span class="sr-only">Paired score, baseline to batch</span>
+          <Value text="{percent(change.before, 1)}% → {percent(change.after, 1)}%" />
+        </span>
         <span>{plural(change.shared, "shared task")}</span>
       {:else if comparison?.suites.length && score.scored}
         <span>No shared tasks</span>
@@ -197,3 +201,50 @@
     </div>
   </div>
 </section>
+
+{#if comparison}
+  <details class="border-b border-line px-6 py-1 text-xs/5 text-dim">
+    <summary class="cursor-pointer text-text">
+      Comparison details · Baseline → Batch
+      {#if comparison.conditions.length}
+        · {plural(comparison.conditions.length, "condition")} to check{/if}
+    </summary>
+    <table aria-label="Score exclusions and usage samples" class="w-full text-right">
+      <thead>
+        <tr class="*:font-normal">
+          <th scope="col" class="text-left">Suite</th>
+          <th scope="col">Baseline only</th>
+          <th scope="col">Batch only</th>
+          <th scope="col">Shared, baseline unscored</th>
+          <th scope="col">Shared, batch unscored</th>
+          <th scope="col">Usage tasks</th>
+          <th scope="col">Usage runs / scored</th>
+        </tr>
+      </thead>
+      <tbody class="text-text">
+        {#each comparison.exclusions as row (row.suite)}
+          {@const pair = comparison.suites.find((item) => item.suite === row.suite)}
+          <tr>
+            <th scope="row" class="text-left">{row.suite}</th>
+            <td>{count(row.baseline_only)}</td>
+            <td>{count(row.batch_only)}</td>
+            <td>{count(row.baseline_unscored)}</td>
+            <td>{count(row.batch_unscored)}</td>
+            <td>{count(pair?.usage?.shared ?? 0)}</td>
+            <td>
+              {#if pair}
+                {count(pair.usage?.before.runs ?? 0)}/{count(pair.before_runs)} →
+                {count(pair.usage?.after.runs ?? 0)}/{count(pair.after_runs)}
+              {:else}
+                —
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+    {#each comparison.conditions as line (line)}
+      <div class="wrap-anywhere">{line}</div>
+    {/each}
+  </details>
+{/if}

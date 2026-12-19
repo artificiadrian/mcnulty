@@ -61,7 +61,9 @@ uv run bench run argus --exclude argus/APEX-001-25 --repeat 3 --image my-harness
 uv run bench compare runs/<before> runs/<after>
 ```
 
-A suite's score is the mean of its tasks' pass rates, with the standard error over tasks. Only `pass` and `fail` count; the line names how many other runs there were. Suites are never added up. `compare` takes the tasks that both batches scored and prints the mean change per task, which is more precise than two separate scores.
+A suite's score is the mean of its tasks' pass rates, with the standard error over tasks. Only `pass` and `fail` count. The line names how many other runs there were. Suites are never added up. `compare` shows both rates and the mean change over the tasks that both batches scored. It lists tasks unique to each batch and counts shared tasks with no score on each side. A task unscored in both contributes to both unscored counts.
+
+The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
 
 Leave out tasks you used to develop the harness. The suites are public, so a model may know them. When you compare with published results, check that the model, the limits and the number of runs match.
 
@@ -101,6 +103,9 @@ The page uses these terms, and only these:
 | Not graded | The output is saved for grading outside Bench. |
 | Score | Solved share of the scored tasks, ± standard error. |
 | Baseline | The batch compared against. Δ is in percentage points and is coloured when it exceeds 2 SE. |
+| Paired score | The baseline and batch rates over the same tasks, each scored in both batches. |
+| Usage runs / scored | Attempts included in the cost and turn means out of the scored attempts on paired tasks. Each task needs a usable attempt on both sides. |
+| Comparison details | Task exclusions, usage samples and conditions to check before interpreting a change. |
 | Improved, Regressed | A task's solved share rose or fell against the baseline. |
 | Flaky | A task that some runs solved and others failed. |
 | Wrong answer | A failed run whose agent ended it with a final reply that lacks the flag. |
