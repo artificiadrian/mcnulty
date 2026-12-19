@@ -475,6 +475,23 @@ def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
     ]
 
 
+def test_ambiguous_outputs_consume_anonymous_call(timeline: Timeline):
+    call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}"}
+    output: JsonObject = {"type": "function_call_output", "output": "unknown"}
+    feed(
+        ModelStream(timeline, FLAG),
+        asked(1, {}),
+        responses_reply(1, call),
+        asked(2, {"input": [output, output]}),
+        asked(3, {"input": [output | {"output": FLAG}]}),
+    )
+    story = read_story(timeline.path.parent)
+    assert story.observation
+    assert story.observation.turn is None
+    assert [len(turn.steps) for turn in story.turns] == [1, 2, 1]
+    assert story.turns[0].steps[0].output is None
+
+
 def test_preview_budget_on_arrival(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("bench.capture.traffic.BODIES", 1)
     handle = traffic_events(timeline)
@@ -539,6 +556,34 @@ def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: 
     assert [row["kind"] for row in rows] == ["asked", "replied", "loss"]
     assert "model.jsonl line 2" in str(rows[-1]["text"])
     assert "PRIVATE_DETAIL" not in str(rows)
+
+
+@pytest.mark.parametrize("cut", range(5))
+def test_uncertain_log_replays_only_after_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: int
+):
+    from bench.execution import evidence
+    from bench.suites.base import Task
+
+    model = ModelStream(Timeline(tmp_path / "events.jsonl"), FLAG)
+    failed = responses_reply(2).model_copy(update={"cost": None, "status": 502, "usage": None, "spent": 0})
+    priced = replied(1, {"output": [], "extra": FLAG}).model_copy(update={"spent": 1_000_000})
+    rows = [asked(1, {}), asked(2, {}), failed, priced]
+    feed(model, *rows[:cut])
+    data = "".join(row.model_dump_json() + "\n" for row in rows)
+    final = tmp_path / "model.final.jsonl"
+    monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
+    final.write_text(data + "invalid\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="validate spending"):
+        evidence.save_proxy_log(Task("s", "a"), tmp_path, model)
+    assert model.lines == cut
+    final.write_text(data, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="unknown cost"):
+        evidence.save_proxy_log(Task("s", "a"), tmp_path, model)
+    assert final.exists()
+    _, _, failure, _, seen = read(model.timeline)
+    assert failure["usd"] is None
+    assert (seen["source"], seen["spent"], seen["uncertain"]) == ("response", 0.001, True)
 
 
 def test_output_across_live_and_final_records(tmp_path: Path):
@@ -629,7 +674,11 @@ def test_early_observer_exit(timeline: Timeline):
     assert "exited early" in read_story(timeline.path.parent).coverage[0]
 
 
-def test_stalled_reader_cannot_change_final_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("interrupt", [True, False])
+def test_stalled_reader_cannot_change_final_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupt: bool
+):
+    from contextlib import nullcontext
     from threading import Event, Thread, current_thread
 
     from bench.execution import evidence
@@ -655,13 +704,22 @@ def test_stalled_reader_cannot_change_final_evidence(tmp_path: Path, monkeypatch
 
     try:
         command = [sys.executable, "-uc", f"print({data!r}, end='')"]
-        with follow(command, delayed, timeline, live):
+        with (
+            pytest.raises(KeyboardInterrupt) if interrupt else nullcontext(),
+            follow(command, delayed, timeline, live),
+        ):
             assert paused.wait(3)
+            if interrupt:
+
+                def interrupted(_timeout: float):
+                    raise KeyboardInterrupt
+
+                monkeypatch.setattr(readers[0], "join", interrupted)
         assert evidence.save_proxy_log(Task("s", "a"), tmp_path, model) == 0.001
         published = read(timeline)
     finally:
         resume.set()
-        readers[0].join(3)
+        Thread.join(readers[0], 3)
     assert not readers[0].is_alive()
     assert live.read_text(encoding="utf-8") == data
     assert model.lines == 2

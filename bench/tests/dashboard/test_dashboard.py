@@ -157,6 +157,20 @@ def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():
     assert (facts.spent, facts.input_tokens, facts.output_tokens) == (0.75, 30, 5)
 
 
+@pytest.mark.parametrize("cut", range(5))
+@pytest.mark.parametrize("charge", [0, None])
+@pytest.mark.parametrize("second", [5, 9])
+def test_exit_position_does_not_change_turns(cut: int, charge: int | None, second: int):
+    failure = event(second, "failed", turn=2, status=502, text="failed", usd=charge)
+    rows = [asked(1), replied(2), asked(3, 2), failure]
+    ended = harness_ended(7, 0)
+    story = tell([*rows[:cut], ended, *rows[cut:]])
+    first, last = story.turns
+    assert first.ended == last.asked
+    assert last.ended == max(ended.time, failure.time)
+    assert last.replied == failure.time
+
+
 def test_late_failure_belongs_to_the_earlier_request():
     story = tell([asked(1), asked(2, 2), replied(3, 2), event(4, "failed", turn=1, status=502, text="late")])
     first, second = story.turns
@@ -438,6 +452,23 @@ def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
     assert batch
     assert batch.comparison
     assert "Observed models in usage sample groq/other → openai/sample" in batch.comparison.conditions
+
+
+def test_mixed_models_survive_equal_aggregate_sets(library: Library):
+    for folder, labels in ((BATCH, ("first", "second", None)), (OLDER, ("second", "first", None))):
+        rows = [result(f"xbow/{i}", Status.PASS, usd=1) for i in range(3)]
+        save_summary(library.root / folder, rows)
+        for row, name in zip(rows, labels, strict=True):
+            path = library.root / folder / row.task / "1"
+            path.mkdir(parents=True)
+            sent = event(2, "asked", turn=1, provider="openai", model=name) if name else asked(2)
+            lines = (e.model_dump_json() for e in [EVENTS[0], sent, replied(3)])
+            (path / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    names = "mixed openai/first, openai/second, unknown"
+    assert f"Observed models in usage sample {names} → {names}" in batch.comparison.conditions
 
 
 def test_missing_timeline_shrinks_one_usage_sample(library: Library):

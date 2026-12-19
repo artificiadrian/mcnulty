@@ -47,10 +47,13 @@ def save_proxy_log(task: Task, run_dir: Path, model: ModelStream):
     except ValueError as error:
         message = f"could not validate spending in {final.name}"
         raise RuntimeError(message) from error
-    final.replace(live)
     if verified.count > verified.projected:
-        with live.open(encoding="utf-8") as lines:
+        with final.open(encoding="utf-8") as lines:
             model.replay(verified.suffix(lines))
+    if verified.usd is None:
+        message = f"unknown cost in {final.name}"
+        raise RuntimeError(message)
+    final.replace(live)
     return verified.usd
 
 

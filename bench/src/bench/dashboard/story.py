@@ -105,7 +105,7 @@ class _Turn:
             number=self.number,
             asked=self.asked,
             ended=self.ended,
-            replied=self.reply.time if self.reply else None,
+            replied=charge.time if charge else None,
             usd=charge.usd if charge else None,
             input_tokens=self.reply.input_tokens if self.reply else 0,
             output_tokens=self.reply.output_tokens if self.reply else 0,
@@ -190,8 +190,6 @@ def tell(timeline: Iterable[TimelineEvent]):
                 harness_started = time
             case events.HarnessEnded():
                 end = event
-                if turn:
-                    turn.ended = time
             case events.FlagSeen():
                 if observation is None:
                     origin = by_id.get(event.turn) if event.turn is not None else None
@@ -236,6 +234,12 @@ def tell(timeline: Iterable[TimelineEvent]):
                     turn.add_output(event)
             case events.Request() | State():
                 traffic.append(event)
+
+    # Replayed model rows may follow the exit event even when they happened before it.
+    if end and turns:
+        last = turns[-1]
+        settlement = last.reply or last.failure
+        last.ended = max(end.time, last.asked, settlement.time if settlement else end.time)
 
     # Model order is authoritative. Only traffic and service events use clocks to approximate a turn.
     ordered = sorted(turns, key=lambda turn: turn.asked)

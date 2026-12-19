@@ -295,7 +295,9 @@ class ModelStream:
                 match = self.calls.get(key)
                 self.calls[key] = None
             else:
-                match = self.calls.pop(key, None) if anonymous == 1 else None
+                match = self.calls.pop(key, None)
+                if anonymous != 1:
+                    match = None
             origin, index = match if match else (row.id, None)
             self.timeline.add(
                 Output(time=row.time, turn=origin, call_id=call_id, call_index=index, text=text)

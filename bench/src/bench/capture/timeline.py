@@ -106,20 +106,22 @@ def follow(command: list[str], handle: Callable[[str], None], timeline: Timeline
     try:
         yield
     finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=FOLLOW_SECONDS)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=FOLLOW_SECONDS)
-                timeline.loss(f"{source} follower did not stop")
-        elif process.returncode or copy is None:
-            timeline.loss(f"{source} follower exited early")
-        thread.join(FOLLOW_SECONDS)
-        if thread.is_alive():
-            timeline.retire(thread)
-            timeline.loss(f"{source} reader stalled")
+        try:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=FOLLOW_SECONDS)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=FOLLOW_SECONDS)
+                    timeline.loss(f"{source} follower did not stop")
+            elif process.returncode or copy is None:
+                timeline.loss(f"{source} follower exited early")
+            thread.join(FOLLOW_SECONDS)
+        finally:
+            if thread.is_alive():
+                timeline.retire(thread)
+                timeline.loss(f"{source} reader stalled")
 
 
 TARGET_ACTIONS = {

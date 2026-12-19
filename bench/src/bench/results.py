@@ -6,9 +6,9 @@ from itertools import islice
 from pathlib import Path
 from statistics import mean, stdev
 from types import MappingProxyType
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import AfterValidator, Field, TypeAdapter
+from pydantic import AfterValidator, Field, TypeAdapter, model_validator
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow
@@ -41,6 +41,19 @@ class Result(Model):
     coverage: tuple[str, ...] = ()
     timed_out: bool = False
     """Bench's timeout stopped the harness. `exit_code` is then None."""
+
+    @model_validator(mode="after")
+    def consistent_verdict(self) -> Self:
+        if self.submitted and self.answer_present is False:
+            message = "a missing answer cannot contain the flag"
+            raise ValueError(message)
+        if self.status in (Status.PASS, Status.FAIL) and self.grade not in (None, self.status):
+            message = "scored result disagrees with grade"
+            raise ValueError(message)
+        if self.submitted and (self.grade == Status.FAIL or self.status == Status.FAIL):
+            message = "a submitted flag cannot fail its grade"
+            raise ValueError(message)
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +89,7 @@ def incomplete(task: Task, attempt: int, answer: Answer):
 class Ledger:
     projected: int
     count: int
-    usd: float
+    usd: float | None
 
     def suffix(self, lines: Iterable[str]):
         """Read only after the entire log has passed validation."""
@@ -87,6 +100,7 @@ class Ledger:
 def ledger(lines: Iterable[str], *, projected: int):
     """Validate all charges without retaining the request or response bodies."""
     total = 0
+    uncertain = False
     expected = 1
     pending: dict[int, ModelKey] = {}
     count = 0
@@ -105,9 +119,9 @@ def ledger(lines: Iterable[str], *, projected: int):
                 message = f"unmatched model response {row.id}"
                 raise ValueError(message)
             if row.cost is None:
-                message = f"unknown cost for model request {row.id}"
-                raise ValueError(message)
-            total += row.cost
+                uncertain = True
+            else:
+                total += row.cost
         if row.spent != total:
             message = "proxy spending disagrees with recorded charges"
             raise ValueError(message)
@@ -117,7 +131,7 @@ def ledger(lines: Iterable[str], *, projected: int):
     if not 0 <= projected <= count:
         message = "projection exceeds verified log"
         raise ValueError(message)
-    return Ledger(projected, count, total / 1e9)
+    return Ledger(projected, count, None if uncertain else total / 1e9)
 
 
 def write_json(path: Path, data: object):

@@ -25,11 +25,26 @@ export function milliseconds(value: number) {
   return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(1)} s`;
 }
 
-/** Runs cost cents, so small amounts keep a third decimal. */
+function lowerBound(digits: number) {
+  return new Intl.NumberFormat("en", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+    roundingMode: "floor",
+    useGrouping: false,
+  });
+}
+
+const cents = lowerBound(2);
+const mills = lowerBound(3);
+
+/** A lower bound must never round up past the settled amount. */
 export function money(usd: number | null, observed = 0) {
   if (usd === null && !observed) return "Unknown";
   const amount = usd ?? observed;
-  return `${usd === null ? "≥" : ""}$${amount.toFixed(amount > 0 && amount < 1 ? 3 : 2)}`;
+  if (amount > 0 && amount < 0.001) return usd === null ? ">$0.00" : "<$0.001";
+  const small = amount > 0 && amount < 1;
+  if (usd === null) return `≥$${(small ? mills : cents).format(amount)}`;
+  return `$${amount.toFixed(small ? 3 : 2)}`;
 }
 
 const compactCount = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });

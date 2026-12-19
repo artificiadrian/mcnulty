@@ -265,7 +265,7 @@ def suite_usage(tasks: dict[str, Average]):
     return {suite: average(group) for suite, group in grouped.items()}
 
 
-def image_names(ids: set[str | None]):
+def identities(ids: set[str | None]):
     known = sorted(image for image in ids if image)
     if not known:
         return "unknown"
@@ -307,17 +307,16 @@ def conditions(before: Snapshot, after: Snapshot, current: Batch | None):
     old = {row.image for row in before.rows if row.status != Status.INCOMPLETE}
     new = {row.image for row in after.rows if row.status != Status.INCOMPLETE}
     if old != new or len(old) != 1 or None in old:
-        yield f"Image IDs {image_names(old)} → {image_names(new)}"
+        yield f"Image IDs {identities(old)} → {identities(new)}"
 
 
 def observed_models(runs: list[RunRow], shared: set[str]):
-    names = {
+    return {
         model
         for row in runs
         if row.task in shared and usage_cost(row) is not None
-        for model in row.facts.models
+        for model in row.facts.models or (None,)
     }
-    return ", ".join(sorted(names)) or "unknown"
 
 
 def compare(scored: Scores, old: dict[str, Average], new: dict[str, Average], notes: tuple[str, ...]):
@@ -470,8 +469,8 @@ class Library:
             if shared := previous.keys() & usage.keys():
                 left = observed_models(old, shared)
                 right = observed_models(runs, shared)
-                if left != right or left == "unknown":
-                    notes.append(f"Observed models in usage sample {left} → {right}")
+                if left != right or len(left) != 1 or None in left:
+                    notes.append(f"Observed models in usage sample {identities(left)} → {identities(right)}")
             comparison = compare(scored, previous, usage, tuple(notes))
         return BatchDetail(
             name=batch.folder.name,

@@ -253,8 +253,7 @@ def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
         assert post(port, no_usage=True)[0] == 502
         assert post(port)[0] == 502
     assert len(seen) == 1
-    with pytest.raises(ValueError, match="unknown cost"):
-        ledger(StringIO(capsys.readouterr().out), projected=0)
+    assert ledger(StringIO(capsys.readouterr().out), projected=0).usd is None
 
 
 def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureFixture[str]):
@@ -269,8 +268,7 @@ def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureF
     assert failure.status == 502
     assert failure.cost is None
     assert len(seen) == 1
-    with pytest.raises(ValueError, match="unknown cost"):
-        ledger(StringIO(log), projected=0)
+    assert ledger(StringIO(log), projected=0).usd is None
 
 
 def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixture[str]):

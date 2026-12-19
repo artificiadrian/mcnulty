@@ -250,6 +250,28 @@ def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):
     assert cli.selected(["s", "s/b"], ["s/a"]) == [tasks[0], tasks[2]]
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"answer_present": False, "submitted": True},
+        {"grade": Status.FAIL},
+        {"status": Status.FAIL, "submitted": True},
+    ],
+)
+def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, object]):
+    [complete] = results("s/a", Status.PASS)
+    invalid = complete.model_copy(update=bad)
+    save_summary(tmp_path, [invalid])
+    with pytest.raises(ValueError, match=r"missing answer|disagrees with grade|submitted flag"):
+        load_summary(tmp_path)
+    waiting = results("s/a", Status.INCOMPLETE)
+    save_summary(tmp_path, waiting)
+    folder = tmp_path / "s/a/1"
+    folder.mkdir(parents=True)
+    write_json(folder / "result.json", invalid.model_dump(mode="json"))
+    assert list(load_summary(tmp_path)) == waiting
+
+
 def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from bench.dashboard.report import Library
     from bench.results import write_json

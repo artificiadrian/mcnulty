@@ -63,6 +63,14 @@ test("numbers", () => {
   expect([signed(0.075), signed(-0.02), signed(0.0001)]).toEqual(["+7.5", "−2.0", "0.0"]);
 });
 
+test("unknown charges never round a lower bound upward or an observed charge to zero", () => {
+  expect(money(null, 1.006)).toBe("≥$1.00");
+  expect(money(null, 1.15)).toBe("≥$1.15");
+  expect(money(null, 0.0099)).toBe("≥$0.009");
+  expect(money(null, 0.00001345)).toBe(">$0.00");
+  expect(money(0.00001345)).toBe("<$0.001");
+});
+
 test("limits leave out empty minutes", () => {
   expect(limits({ cents: 1000, timeout: 3600 })).toBe("$10.00, 1h");
   expect(limits({ cents: 1000, timeout: 5400 })).toBe("$10.00, 1h 30m");
