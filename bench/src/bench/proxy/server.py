@@ -18,13 +18,14 @@ import sys
 from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Condition
 from time import monotonic
 from typing import override
 
-from catalog import PROVIDERS, ProviderName
+from catalog import PROVIDERS, Pricing, ProviderName
 from pydantic import JsonValue, ValidationError
 
 from bench.proxy.config import DRAIN_SECONDS, PORT, ROUTES, Route, Upstream, upstreams
@@ -46,6 +47,60 @@ MAX_CLIENTS = 32
 CLIENT_SECONDS = 30
 LOG_WAIT_SECONDS = 1
 MAX_BODY_BYTES = 64 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    status: int
+    message: str
+    model: JsonValue = None
+
+
+@dataclass(frozen=True, slots=True)
+class RequestHead:
+    route: Route
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class Authorized:
+    model: ModelName
+    request: RequestBody
+    upstream: Upstream
+    terms: Pricing
+
+
+def check_headers(path: ProxyPath, given: bytes, expected: bytes, length: str):
+    if not hmac.compare_digest(given, expected):
+        return Refusal(401, "invalid token")
+    route = ROUTES.get(path)
+    if route is None:
+        return Refusal(404, f"only {', '.join(ROUTES)}")
+    length = length.strip().lstrip("0")
+    if not length.isascii() or not length.isdecimal() or len(length) > len(str(MAX_BODY_BYTES)):
+        return Refusal(400, "invalid or missing Content-Length")
+    size = int(length)
+    if size > MAX_BODY_BYTES:
+        return Refusal(400, "oversized body")
+    return RequestHead(route, size)
+
+
+def parse_request(head: RequestHead, body: bytes, upstream: Upstream | None):
+    if len(body) != head.size:
+        return Refusal(400, "incomplete request body")
+    try:
+        request = RequestBody.model_validate_json(body)
+    except ValidationError:
+        return Refusal(400, "invalid request body")
+    provider = PROVIDERS[head.route.provider]
+    model = request.model
+    if not isinstance(model, str) or model not in provider.models:
+        return Refusal(403, f"model must be one of {', '.join(provider.models)}", model)
+    if upstream is None:
+        return Refusal(403, f"{provider.key_variable} is not set for the proxy", model)
+    if request.stream:
+        return Refusal(400, "streaming is not supported", model)
+    return Authorized(ModelName(model), request, upstream, provider.models[model])
 
 
 def log(row: Row):
@@ -104,10 +159,10 @@ class Budget:
                 self._pending.popleft()
                 self._changed.notify_all()
 
-    def refuse(self, path: ProxyPath, model: JsonValue, status: int, message: str):
+    def refuse(self, path: ProxyPath, refusal: Refusal):
         with self._changed:
             self._wait_for_log()
-            row = self._refusal(path, model, status, message)
+            row = self._refusal(path, refusal.model, refusal.status, refusal.message)
             self._pending.append(row)
         self._flush(row)
         return row
@@ -178,9 +233,6 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
         def denied(self, row: RefusedRow):
             self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
 
-        def refuse(self, status: int, message: str, model: JsonValue = None):
-            self.denied(budget.refuse(ProxyPath(self.path), model, status, message))
-
         @override
         def version_string(self):
             # Drop the Server banner so a port scan cannot fingerprint the proxy as a Python service.
@@ -201,49 +253,23 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 self.reply(503, body.encoded(), retry=error.retry)
 
         def forward(self):
-            given = self.headers.get("Authorization", "").encode()
-            if not hmac.compare_digest(given, authorization):
-                self.refuse(401, "invalid token")
-                return
-            target = ROUTES.get(self.path)
-            if target is None:
-                self.refuse(404, f"only {', '.join(ROUTES)}")
-                return
-            length = self.headers.get("Content-Length", "").strip().lstrip("0")
-            if not length.isascii() or not length.isdecimal() or len(length) > len(str(MAX_BODY_BYTES)):
-                self.refuse(400, "invalid or missing Content-Length")
-                return
-            size = int(length)
-            if size > MAX_BODY_BYTES:
-                self.refuse(400, "oversized body")
-                return
-            body = self.rfile.read(size)
-            if len(body) != size:
-                self.refuse(400, "incomplete request body")
-                return
-            try:
-                request = RequestBody.model_validate_json(body)
-            except ValidationError:
-                self.refuse(400, "invalid request body")
-                return
-            provider = PROVIDERS[target.provider]
-            model = request.model
-            if not isinstance(model, str) or model not in provider.models:
-                self.refuse(403, f"model must be one of {', '.join(provider.models)}", model)
-                return
-            terms = provider.models[model]
-            upstream = upstreams.get(target.provider)
-            if upstream is None:
-                self.refuse(403, f"{provider.key_variable} is not set for the proxy", model)
-                return
-            if request.stream:
-                self.refuse(400, "streaming is not supported", model)
-                return
-            admitted = budget.admit(ProxyPath(self.path), target, ModelName(model), request)
+            path = ProxyPath(self.path)
+            head = check_headers(
+                path,
+                self.headers.get("Authorization", "").encode(),
+                authorization,
+                self.headers.get("Content-Length", ""),
+            )
+            if isinstance(head, Refusal):
+                return self.denied(budget.refuse(path, head))
+            body = self.rfile.read(head.size)
+            call = parse_request(head, body, upstreams.get(head.route.provider))
+            if isinstance(call, Refusal):
+                return self.denied(budget.refuse(path, call))
+            admitted = budget.admit(path, head.route, call.model, call.request)
             if isinstance(admitted, RefusedRow):
-                self.denied(admitted)
-                return
-            reply = exchange(upstream, target, terms, body, secrets)
+                return self.denied(admitted)
+            reply = exchange(call.upstream, head.route, call.terms, body, secrets)
             budget.settle(admitted, reply)
             self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
 

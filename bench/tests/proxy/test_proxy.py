@@ -345,7 +345,7 @@ def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixt
     assert log.usd == len(ids) * RESPONSE_COST / 1e9
 
 
-@pytest.mark.parametrize("length", ["invalid", "123"])
+@pytest.mark.parametrize("length", ["invalid", "123", "0", str(proxy_server.MAX_BODY_BYTES + 1), "9" * 100])
 def test_invalid_or_short_request_is_refused(length: str, capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
         connection = HTTPConnection("127.0.0.1", port, timeout=5)
