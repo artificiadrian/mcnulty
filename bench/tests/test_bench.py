@@ -143,6 +143,24 @@ def test_preview_matches_run_order(
     assert [task.id for _, task in plan] == order * repeat
 
 
+@pytest.mark.parametrize("command", ["preview", "run"])
+@pytest.mark.parametrize("tasks", [[Task("argus", "team copy")], [APEX, APEX]])
+def test_invalid_plan_fails_before_setup(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str, tasks: list[Task]
+):
+    monkeypatch.setattr(cli, "all_tasks", lambda: tasks)
+    monkeypatch.setattr(cli, "check_upstreams", lambda _: None)
+    monkeypatch.setattr(cli, "build_images", lambda *_: pytest.fail("unexpected build"))
+    monkeypatch.setattr(sys, "argv", ["bench", command, "argus", "--image", "agent"])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    out, err = capsys.readouterr()
+    assert error.value.code == 2
+    assert "invalid or duplicate IDs" in err
+    assert "team copy" not in err
+    assert not out
+
+
 def test_flag_depends_on_salt_and_task():
     flag = flag_for("salt", XBEN)
     assert flag.startswith("FLAG{")

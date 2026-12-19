@@ -43,7 +43,7 @@ uv run bench up argus/APEX-001-25          # start one challenge to work on it b
 uv run bench down argus/APEX-001-25
 ```
 
-Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the order per round, attempts, combined soft spending limits and sum of harness timeouts. Preview takes the same options as `run` and reads the available inventory without credentials, Docker or a new batch. Check warnings for missing suites, unmatched patterns and ineffective exclusions. The totals do not predict the final cost or elapsed time. Add `--against PATH` to compare with a saved batch's original plan, including unfinished tasks. Bench reports changed harness arguments without printing their values.
+Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the order per round, attempts, combined soft spending limits and sum of harness timeouts. Preview takes the same options as `run` and reads the available inventory without credentials, Docker or a new batch. Check warnings for missing suites, unmatched patterns and ineffective exclusions. The totals do not predict the final cost or elapsed time. Add `--against PATH` to compare with a saved batch's original plan, including unfinished tasks. Preview reports changed harness arguments without printing their values. Keep secrets out of harness arguments. Launch saves them in the batch settings and the dashboard can display them.
 
 A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both variants), or a glob. `--exclude PATTERN` leaves tasks out and can be repeated. `run` handles tasks one after another and writes each to `runs/<run id>/<task id>/<attempt>/`:
 

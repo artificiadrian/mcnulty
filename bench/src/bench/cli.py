@@ -258,7 +258,6 @@ def run(tasks: list[Task], batch: Batch, images: Images):
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, images: Images):
     plan = Plan(tuple(tasks), batch.repeat)
     results = [incomplete(task, attempt, SUITES[task.suite]) for attempt, task in plan]
-    unique_attempts(tuple(results))
     save_summary(run_dir, results)
     for index, (attempt, task) in enumerate(plan):
         suite = SUITES[task.suite]
@@ -425,6 +424,10 @@ def main():
         if not planning:
             check_upstreams(run_parser)
         tasks = selected(args.patterns, args.exclude, preview=planning)
+        try:
+            unique_attempts(tuple(incomplete(task, 1, SUITES[task.suite]) for task in tasks))
+        except ValueError:
+            command.error("selected tasks have invalid or duplicate IDs")
         suites = sorted({task.suite for task in tasks} & CHECKOUT_SUITES.keys())
         batch = Batch(
             args.image,
