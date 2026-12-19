@@ -32,9 +32,9 @@ class Result(Model):
     answer_present: bool | None = None
     """Whether an answer file was found. None when it could not be checked."""
     detail: str
-    seconds: float
+    seconds: float = Field(ge=0, allow_inf_nan=False)
     exit_code: int | None
-    usd: float | None = None
+    usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     """Model spending through the proxy at standard prices. None when the total is unknown."""
     image: str | None = None
     """The harness image's ID, which names the exact build. None when the run never got that far."""
@@ -68,9 +68,9 @@ class Batch:
 
     image: str
     args: tuple[str, ...]
-    cents: int
-    timeout: float
-    repeat: int
+    cents: Annotated[int, Field(gt=0, strict=True)]
+    timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    repeat: Annotated[int, Field(gt=0, strict=True)]
     name: str = ""
     """What the batch tries, set with `bench run --name`. Older batches have none."""
     runtime: str | None = None

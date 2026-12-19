@@ -53,7 +53,9 @@ def read_events(lines: Iterable[bytes], *, live: bool) -> Iterator[TimelineEvent
                 return
             yield events.Loss(text=f"Invalid events.jsonl line {number}")
             continue
-        if row.time.tzinfo is None:
+        if "time" not in row.model_fields_set:
+            yield events.Loss(text=f"events.jsonl line {number} has no timestamp")
+        elif row.time.tzinfo is None:
             yield events.Loss(text=f"events.jsonl line {number} has no time zone")
         else:
             yield row

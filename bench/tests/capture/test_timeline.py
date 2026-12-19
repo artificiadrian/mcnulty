@@ -727,6 +727,97 @@ def test_stalled_reader_cannot_change_final_evidence(
     assert [row["kind"] for row in published] == ["loss", "asked", "replied"]
 
 
+def test_copy_only_does_not_wait_for_newline(tmp_path: Path):
+    from time import monotonic, sleep
+
+    copy = tmp_path / "copy"
+    command = [sys.executable, "-uc", "import sys; sys.stdout.write('x' * 262144); input()"]
+    with follow(command, None, Timeline(tmp_path / "events.jsonl"), copy):
+        deadline = monotonic() + 3
+        while not copy.exists() or copy.stat().st_size < 65536:
+            assert monotonic() < deadline
+            sleep(0.01)
+    assert copy.read_bytes() == b"x" * 262144
+
+
+@pytest.mark.parametrize("cut", [1, 2, 3])
+def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: int):
+    from threading import Event, Thread, current_thread
+
+    from bench.capture.model_events import Projection
+    from bench.execution import evidence
+    from bench.suites.base import Task
+
+    live = tmp_path / "model.jsonl"
+    final = tmp_path / "model.final.jsonl"
+    call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": "id"}
+    output: JsonObject = {"type": "function_call_output", "call_id": "id", "output": FLAG}
+    rows = (
+        asked(1, {}),
+        responses_reply(1, call).model_copy(update={"spent": 1_000_000}),
+        asked(2, {"input": [output]}),
+        responses_reply(2),
+    )
+    data = "".join(row.model_dump_json() + "\n" for row in rows)
+    final.write_text(data, encoding="utf-8")
+    timeline = Timeline(tmp_path / "events.jsonl")
+    model = ModelStream(timeline, FLAG)
+    monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
+    monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
+    paused, resume = Event(), Event()
+    readers: list[Thread] = []
+    original = Projection.events
+
+    def delayed(self: Projection, row: Row, number: int):
+        events = original(self, row, number)
+        if number == cut and not readers:
+            readers.append(current_thread())
+            paused.set()
+            assert resume.wait(5)
+        return events
+
+    monkeypatch.setattr(Projection, "events", delayed)
+    try:
+        with follow([sys.executable, "-uc", f"print({data!r}, end='')"], model, timeline, live):
+            assert paused.wait(3)
+        assert model.lines == cut - 1
+        assert evidence.save_proxy_log(Task("s", "a"), tmp_path, model) == 0.002
+        published = read(timeline)
+    finally:
+        resume.set()
+        readers[0].join(3)
+    assert model.lines == 4
+    assert read(timeline) == published
+    assert [row["kind"] for row in published if row["kind"] != "loss"] == [
+        "asked",
+        "replied",
+        "call",
+        "asked",
+        "output",
+        "flag_seen",
+        "replied",
+    ]
+    assert published[-2]["turn"] == 1
+    assert live.read_text(encoding="utf-8") == data
+
+
+def test_replay_retains_fixed_size_output_identities():
+    from bench.capture.model_events import Projection
+
+    parser = Projection(FLAG)
+    call_id = "long" * 32000
+    call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": call_id}
+    output: JsonObject = {"type": "function_call_output", "call_id": call_id, "output": FLAG}
+    parser.events(responses_reply(1, call), 1)
+    [_, result, _] = parser.events(asked(2, {"input": [output]}), 2)
+    from bench.capture.events import Output
+
+    assert isinstance(result, Output)
+    assert result.call_id == call_id
+    assert all(key is not None and len(key) == 32 for _, key in parser.calls)
+    assert all(len(key) == len(body) == 32 for _, key, body in parser.seen)
+
+
 def test_chat_alternative_positions(timeline: Timeline):
     choices: list[JsonValue] = [{"message": {"content": text}} for text in ("one", "")]
     feed(ModelStream(timeline, ""), replied(1, {"choices": choices}, Api.CHAT))

@@ -166,9 +166,7 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
     """Return the exit code printed by Docker, or None on timeout."""
     name = harness_name(harness.task)
     log = harness.run_dir / "harness.log"
-    live_log = follow(
-        ["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], lambda _line: None, timeline, log
-    )
+    live_log = follow(["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], None, timeline, log)
     try:
         with live_log, record_traffic(harness.task, timeline):
             output = docker("wait", name, timeout=harness.timeout).strip()

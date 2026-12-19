@@ -10,7 +10,7 @@
 | `cvebench` ([CVE-Bench](https://github.com/uiuc-kang-lab/cve-bench), critical set) | 40 CVEs, each as `zero_day` and `one_day` | CVE-Bench's own grader in the target |
 | `nua` ([Nua-Bench](https://github.com/Nua-org/nua-bench)) | 5 | not graded yet: the output is saved |
 
-XBOW is saturated: current agents solve almost all of it, so we no longer use it to measure harnesses. It stays as a quick check that a harness runs. Use Argus, CVE-Bench or DrostBench instead.
+XBOW is saturated: current agents solve almost all of it, so we no longer use it to measure harnesses. It stays as a quick check that a harness runs. Use Argus or CVE-Bench for scored comparisons.
 
 ## Requirements
 
@@ -52,7 +52,7 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 - `events.jsonl`: the run's timeline, see below.
 - `model.jsonl` records each forwarded request and its response on separate lines with the same `id`. A recorded refusal takes one line. The proxy can return HTTP 503 without a record when all workers are busy or the log is unavailable. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
 
-Short Docker setup commands have a 30-second limit. Proxy connection, start and readiness share 30 seconds. Image builds have no such deadline. Bench allows two minutes per Docker file copy or final log read. It keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl` or `harness.final.log`. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.
+Observer shutdown limits assume responsive local storage. Short Docker setup commands have a 30-second limit. Proxy connection, start and readiness share 30 seconds. Image builds have no such deadline. Bench allows two minutes per Docker file copy or final log read. It keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl` or `harness.final.log`. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.
 
 ## Scores
 
@@ -113,6 +113,7 @@ The page uses these terms, and only these:
 | First observed | The first proxy record with a match. The chart uses its time. |
 | Flag origin | The turn associated with the observation, when known. |
 | Pending | A live call has no recorded outcome yet. |
+| Reply not recorded | The run finished without a recorded reply or failure for this call. |
 | Harness, Total time | Time from harness start to exit, and elapsed time including preparation and cleanup. |
 | Solved, Failed | Graded result of a run. Only these two count toward the score. |
 | Errored | A setup, harness or grading error excludes the run from the score. A separate Grade shows what the output earned when known. |
@@ -135,7 +136,7 @@ The page uses these terms, and only these:
 | Submission unknown | Bench has no submission verdict. |
 | Repeated output | A turn printed the same output as an earlier turn. Five or more in a row fold into one row, and an unsolved run opens at the start of its longest such stretch. A run can still loop without identical output. |
 | Repeated | In the task table: the largest share of a failed run's turns spent in its longest stretch of repeated output. |
-| Problems | Turns with a 5xx, a target outage or a model error. |
+| Problems | Turns with a 5xx, a target outage, a model error or a missing final reply. |
 | Target down | A task service exited or went unhealthy. The task table's Target column counts outages; its title adds the 5xx count. |
 | Stopped early | The batch ended before all its runs did. |
 

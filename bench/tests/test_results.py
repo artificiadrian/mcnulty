@@ -272,6 +272,14 @@ def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, objec
     assert list(load_summary(tmp_path)) == waiting
 
 
+@pytest.mark.parametrize("field", ["seconds", "usd"])
+@pytest.mark.parametrize("bad", [-1, float("inf"), float("nan")])
+def test_invalid_saved_measurements(field: str, bad: float):
+    [complete] = results("s/a", Status.PASS)
+    with pytest.raises(ValueError, match=field):
+        Result.model_validate(complete.model_dump() | {field: bad})
+
+
 def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from bench.dashboard.report import Library
     from bench.results import write_json

@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Lock, Thread, current_thread
+from threading import RLock, Thread, current_thread
 
 from pydantic import Field
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 class Timeline:
     def __init__(self, path: Path):
         self.path = path
-        self.lock = Lock()
+        self.lock = RLock()
         self._retired: set[Thread] = set()
         self.coverage: tuple[str, ...] = ()
         self.first_incident: str | None = None
@@ -43,6 +43,12 @@ class Timeline:
                 return
             if isinstance(event, State) and event.bad and self.first_incident is None:
                 self.first_incident = f"{event.service} {event.text}"
+            self.append(line)
+
+    def append(self, line: str):
+        with self.lock:
+            if self.retired():
+                return
             try:
                 with self.path.open("a", encoding="utf-8") as file:
                     print(line, file=file)
@@ -58,7 +64,9 @@ FOLLOW_SECONDS = 1
 
 
 @contextmanager
-def follow(command: list[str], handle: Callable[[str], None], timeline: Timeline, copy: Path | None = None):
+def follow(
+    command: list[str], handle: Callable[[str], None] | None, timeline: Timeline, copy: Path | None = None
+):
     """Observation must never hold up grading or cleanup."""
     source = copy.name if copy else command[1]
     try:
@@ -81,7 +89,8 @@ def follow(command: list[str], handle: Callable[[str], None], timeline: Timeline
         output = process.stdout
         assert output is not None  # noqa: S101 - PIPE always sets it
         with output:
-            for number, line in enumerate(output, 1):
+            chunks = output if handle else iter(lambda: output.readline(65536), "")
+            for number, line in enumerate(chunks, 1):
                 if copy:
                     try:
                         with copy.open("a", encoding="utf-8") as file:
@@ -95,7 +104,7 @@ def follow(command: list[str], handle: Callable[[str], None], timeline: Timeline
                 # A cut in a live stream can leave a partial record for final reconciliation.
                 if timeline.retired():
                     return
-                if line.endswith("\n"):
+                if handle and line.endswith("\n"):
                     try:
                         handle(line)
                     except Exception:

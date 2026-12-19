@@ -43,7 +43,7 @@ def save_proxy_log(task: Task, run_dir: Path, model: ModelStream):
     final = fetch_log(proxy_name(task), live, include_stderr=False)
     try:
         with final.open(encoding="utf-8") as lines:
-            verified = ledger(lines, projected=model.lines)
+            verified = ledger(lines, projected=model.cursor)
     except ValueError as error:
         message = f"could not validate spending in {final.name}"
         raise RuntimeError(message) from error

@@ -2,6 +2,7 @@ import json
 from collections.abc import Iterable, Iterator
 from datetime import datetime
 from hashlib import sha256
+from itertools import islice
 from typing import Annotated, Literal
 
 from catalog import Api
@@ -14,10 +15,12 @@ from bench.capture.events import (
     Failed,
     FlagSeen,
     FlagSource,
+    Loss,
     Output,
     Refused,
     Replied,
     Thought,
+    TimelineEvent,
 )
 from bench.capture.timeline import Timeline
 from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow, Row
@@ -206,51 +209,68 @@ class ModelStream:
         self.timeline = timeline
         self.flag = flag
         self.lines = 0
-        self._projecting = False
-        self.flag_seen = False
-        self.calls: dict[tuple[Api, str | None], tuple[int, int] | None] = {}
-        self.seen: set[tuple[Api, str, bytes]] = set()
-        self.spent = 0
-        self.uncertain = False
+        self._projection: Projection | None = Projection(flag)
 
     def __call__(self, line: str):
         self.project(ROW.validate_json(line))
 
+    @property
+    def cursor(self):
+        # A retired reader may still own the parser. Rebuild its state from the verified prefix.
+        return self.lines if self._projection is not None else 0
+
     def replay(self, rows: Iterable[Row]):
-        with self.timeline.lock:
-            # The retired reader already reported a loss. Its call map may be incomplete.
-            if self._projecting:
-                return
-        for row in rows:
+        remaining = iter(rows)
+        if self._projection is None:
+            self._projection = Projection(self.flag)
+            for number, row in enumerate(islice(remaining, self.lines), 1):
+                self._projection.events(row, number)
+        for row in remaining:
             self.project(row)
 
     def project(self, row: Row):
         with self.timeline.lock:
+            if self.timeline.retired() or self._projection is None:
+                return
+            parser, self._projection = self._projection, None
+            number = self.lines + 1
+        events = parser.events(row, number)
+        text = "\n".join(event.model_dump_json() for event in events)
+        with self.timeline.lock:
             if self.timeline.retired():
                 return
-            self._projecting = True
-            self.lines += 1
-        try:
-            self.emit(row)
-        finally:
-            with self.timeline.lock:
-                self._projecting = False
+            self.timeline.append(text)
+            self.lines = number
+            self._projection = parser
 
-    def emit(self, row: Row):
+
+class Projection:
+    """One reader's call associations and first observation, updated a whole row at a time."""
+
+    def __init__(self, flag: str):
+        self.flag = flag
+        self.flag_seen = False
+        self.calls: dict[tuple[Api, bytes | None], tuple[int, int] | None] = {}
+        self.seen: set[tuple[Api, bytes, bytes]] = set()
+        self.spent = 0
+        self.uncertain = False
+
+    def events(self, row: Row, number: int):
+        events: list[TimelineEvent] = []
         source: FlagSource
         origin: int | None
         match row:
             case RefusedRow():
                 source, origin = "refusal", None
                 self.spent = row.spent
-                self.timeline.add(Refused(time=row.time, status=row.status, code=row.code, text=row.refused))
+                events.append(Refused(time=row.time, status=row.status, code=row.code, text=row.refused))
             case RequestRow():
                 source, origin = "request", row.id
-                self.timeline.add(Asked(time=row.time, turn=row.id, provider=row.provider, model=row.model))
+                events.append(Asked(time=row.time, turn=row.id, provider=row.provider, model=row.model))
                 try:
-                    origins = self.outputs(row)
+                    origins = self.outputs(row, events)
                 except ValidationError:
-                    self.unsupported()
+                    events.append(Loss(text=f"model.jsonl line {number} has unsupported detail"))
                 else:
                     if origins:
                         source = "output"
@@ -260,14 +280,14 @@ class ModelStream:
                 self.spent = row.spent
                 self.uncertain |= row.cost is None
                 try:
-                    self.reply(row)
+                    self.reply(row, events)
                 except ValidationError:
-                    self.unsupported()
+                    events.append(Loss(text=f"model.jsonl line {number} has unsupported detail"))
 
         # The grade uses the full proxy record, including fields the timeline cannot display.
         if self.flag and not self.flag_seen and self.flag in row.model_dump_json(exclude_unset=True):
             self.flag_seen = True
-            self.timeline.add(
+            events.append(
                 FlagSeen(
                     time=row.time,
                     turn=origin,
@@ -277,18 +297,18 @@ class ModelStream:
                 )
             )
 
-    def unsupported(self):
-        self.timeline.loss(f"model.jsonl line {self.lines} has unsupported detail")
+        return events
 
-    def outputs(self, row: RequestRow):
+    def outputs(self, row: RequestRow, events: list[TimelineEvent]):
         request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
         outputs = list(request.outputs())
         anonymous = sum(not key for key, _ in outputs)
         origins: set[int | None] = set()
         for call_id, text in outputs:
-            key = (row.api, call_id or None)
-            if call_id:
-                observation = (row.api, call_id, sha256(text.encode()).digest())
+            identity = sha256(call_id.encode()).digest() if call_id else None
+            key = (row.api, identity)
+            if identity:
+                observation = (row.api, identity, sha256(text.encode()).digest())
                 if observation in self.seen:
                     continue
                 self.seen.add(observation)
@@ -299,25 +319,23 @@ class ModelStream:
                 if anonymous != 1:
                     match = None
             origin, index = match if match else (row.id, None)
-            self.timeline.add(
-                Output(time=row.time, turn=origin, call_id=call_id, call_index=index, text=text)
-            )
+            events.append(Output(time=row.time, turn=origin, call_id=call_id, call_index=index, text=text))
             if self.flag and not self.flag_seen and self.flag in text:
                 origins.add(origin if match else None)
         return origins
 
-    def reply(self, row: ResponseRow):
+    def reply(self, row: ResponseRow, events: list[TimelineEvent]):
         if row.usage is None or row.cost is None:
             body = row.response
             text = body if isinstance(body, str) else body.model_dump_json(exclude_unset=True)
-            self.timeline.add(
+            events.append(
                 Failed(
                     time=row.time, turn=row.id, status=row.status, text=text, usd=0 if row.cost == 0 else None
                 )
             )
             return
 
-        self.timeline.add(
+        events.append(
             Replied(
                 time=row.time, turn=row.id, usd=row.cost / 1e9, total_usd=row.spent / 1e9,
                 input_tokens=row.usage.inputs, output_tokens=row.usage.outputs,
@@ -327,7 +345,7 @@ class ModelStream:
         index = 0
         for part in reply.parts(row.time, row.id):
             if isinstance(part, Call):
-                key = (row.api, part.call_id or None)
+                key = (row.api, sha256(part.call_id.encode()).digest() if part.call_id else None)
                 self.calls[key] = None if key in self.calls else (row.id, index)
                 index += 1
-            self.timeline.add(part)
+            events.append(part)

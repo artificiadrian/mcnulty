@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import Annotated, Literal
 
 from catalog import ProviderName
-from pydantic import Field, TypeAdapter, field_serializer
+from pydantic import Field, NonNegativeInt, TypeAdapter, field_serializer
 
 from bench.proxy.records import RefusalCode
 from bench.suites.base import Model, Status
@@ -88,7 +88,7 @@ class FlagSeen(Event):
     turn: int | None = None
     """The originating request ID when known. Its time can precede the observation."""
     source: FlagSource | None = None
-    spent: float | None = None
+    spent: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     """Settled USD at observation. A lower bound while charges are uncertain."""
     uncertain: bool = False
 
@@ -101,10 +101,10 @@ class Asked(TurnEvent):
 
 class Replied(TurnEvent):
     kind: Literal[Kind.REPLIED] = Kind.REPLIED
-    usd: float
-    total_usd: float
-    input_tokens: int
-    output_tokens: int
+    usd: float = Field(ge=0, allow_inf_nan=False)
+    total_usd: float = Field(ge=0, allow_inf_nan=False)
+    input_tokens: NonNegativeInt
+    output_tokens: NonNegativeInt
 
 
 class Thought(TurnEvent):

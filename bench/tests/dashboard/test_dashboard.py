@@ -114,6 +114,37 @@ def library(tmp_path: Path):
     return Library(tmp_path)
 
 
+def test_missing_time_and_invalid_tokens_are_coverage_losses():
+    seen = event(4, "flag_seen", turn=1, source="response")
+    rows = [
+        b'{"kind":"harness_started"}',
+        asked(1).model_dump_json().encode(),
+        b'{"kind":"flag_seen"}',
+        replied(2).model_copy(update={"input_tokens": -1}).model_dump_json().encode(),
+        replied(3).model_dump_json().encode(),
+        seen.model_dump_json().encode(),
+    ]
+    story = tell(report.read_events(rows, live=False))
+    assert story.harness_started is None
+    assert story.observation
+    assert story.observation.time == seen.time
+    assert story.facts.input_tokens == 10
+    assert len(story.coverage) == 3
+
+
+@pytest.mark.parametrize("bad", [{"repeat": -1}, {"cents": 0}, {"timeout": float("inf")}])
+def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[str, object]):
+    settings = {"image": "test", "args": [], "cents": 1, "timeout": 1, "repeat": 1}
+    for folder in (BATCH, OLDER):
+        data = settings | bad if folder == OLDER else settings
+        (library.root / folder / "batch.json").write_text(json.dumps(data), encoding="utf-8")
+    new, old = library.batches()
+    assert new.settings
+    assert old.settings is None
+    assert new.scores[0].solved == 1
+    assert old.scores[0].solved == 0
+
+
 def test_events_become_turns():
     story = tell(EVENTS)
     first, second = story.turns
