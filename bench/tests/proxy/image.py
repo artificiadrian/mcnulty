@@ -18,7 +18,7 @@ from importlib.util import find_spec
 from threading import Thread
 
 from bench.proxy.config import PORT
-from bench.proxy.records import ROW, RequestRow, ResponseRow
+from bench.proxy.records import ROW, ProxyDiagnostics, RequestRow, ResponseRow, read_diagnostics
 
 assert sys.flags.isolated
 assert "bench.proxy.server" not in sys.modules
@@ -39,7 +39,7 @@ with HTTPServer(("127.0.0.1", 0), Provider) as provider:
     thread.start()
     env = dict(os.environ, OPENAI_BASE_URL=f"http://127.0.0.1:{provider.server_port}/v1",
                OPENAI_API_KEY="synthetic-provider", PROXY_TOKEN="synthetic-token", CENTS="1")
-    with subprocess.Popen(sys.argv[1:], env=env, stdout=subprocess.PIPE) as proxy:
+    with subprocess.Popen(sys.argv[1:], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proxy:
         try:
             client = HTTPConnection("127.0.0.1", PORT, timeout=5)
             for _ in range(100):
@@ -56,8 +56,11 @@ with HTTPServer(("127.0.0.1", 0), Provider) as provider:
             client.close()
         finally:
             proxy.terminate()
-            output, _ = proxy.communicate(timeout=10)
+            output, diagnostics = proxy.communicate(timeout=10)
         assert proxy.returncode == 0
+        report = read_diagnostics(diagnostics.decode())
+        assert report == ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0)
+        assert b"synthetic-" not in diagnostics
     thread.join(2)
     assert not thread.is_alive()
     first, second = [ROW.validate_json(line) for line in output.splitlines()]

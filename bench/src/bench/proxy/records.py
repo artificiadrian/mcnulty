@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+from io import StringIO
 from typing import Annotated, Literal, NewType, Self
 
 from catalog import Api, ProviderName, Tokens
@@ -13,8 +14,33 @@ from pydantic import (
     NonNegativeInt,
     PositiveInt,
     TypeAdapter,
+    ValidationError,
     model_validator,
 )
+
+DIAGNOSTICS_PREFIX = "bench.proxy.diagnostics "
+
+
+class ProxyDiagnostics(BaseModel, frozen=True, strict=True, extra="forbid"):
+    """Local refusal counts from a drained proxy, including retried connections."""
+
+    capacity: NonNegativeInt
+    log_unavailable: NonNegativeInt
+    budget: NonNegativeInt
+
+
+def read_diagnostics(stderr: str) -> ProxyDiagnostics | None:
+    report = None
+    for line in StringIO(stderr):
+        if not line.startswith(DIAGNOSTICS_PREFIX):
+            continue
+        if report is not None or not line.endswith("\n"):
+            return None
+        try:
+            report = ProxyDiagnostics.model_validate_json(line.removeprefix(DIAGNOSTICS_PREFIX))
+        except ValidationError:
+            return None
+    return report
 
 
 # Keep provider fields that the proxy only forwards. The log omits defaults absent from the wire.

@@ -23,7 +23,7 @@ from catalog import ProviderName
 from test_proxy import RESPONSE, RESPONSE_COST, post, serve
 
 from bench.proxy.config import Upstream
-from bench.proxy.server import Budget, ProxyServer, handler
+from bench.proxy.server import Budget, ProxyServer
 
 CLIENTS = 4
 BATCH_SIZE = 8 * CLIENTS
@@ -34,13 +34,12 @@ PADDING = 1024**2
 def measure_proxy(upstream: int, samples: Connection, refused: int):
     target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
     budget = Budget(100_000_000)
-    proxy = handler({ProviderName.OPENAI: target}, "run-token", budget)
     # Exercise serialization and flushing without retaining the log in the measured process.
     with (
         Path(os.devnull).open("w", encoding="utf-8") as sink,
         redirect_stdout(sink),
         redirect_stderr(StringIO()) as errors,
-        ProxyServer(("127.0.0.1", 0), proxy) as listener,
+        ProxyServer(("127.0.0.1", 0), {ProviderName.OPENAI: target}, "run-token", budget) as listener,
     ):
         samples.send(listener.server_port)
         tracemalloc.start()

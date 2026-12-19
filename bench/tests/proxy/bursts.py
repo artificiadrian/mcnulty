@@ -77,8 +77,8 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
     with serve(Provider) as upstream, redirect_stdout(stream):
         target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
         budget = server.Budget(100_000_000)
-        handler = server.handler({ProviderName.OPENAI: target}, "run-token", budget)
-        with server.ProxyServer(("127.0.0.1", 0), handler) as listener:
+        providers = {ProviderName.OPENAI: target}
+        with server.ProxyServer(("127.0.0.1", 0), providers, "run-token", budget) as listener:
             port = listener.server_port
             thread = Thread(target=listener.serve_forever, args=(0.01,))
             thread.start()

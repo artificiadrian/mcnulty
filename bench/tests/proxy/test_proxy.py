@@ -1,8 +1,11 @@
 import json
+import os
 import socket
+import subprocess
+import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stdout, suppress
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO, TextIOWrapper
@@ -19,8 +22,17 @@ from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
 from bench.proxy import server as proxy_server
 from bench.proxy.config import Upstream, harness_variables, upstreams
-from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow, Row
-from bench.proxy.server import Budget, ProxyServer, handler, main
+from bench.proxy.records import (
+    DIAGNOSTICS_PREFIX,
+    ROW,
+    ProxyDiagnostics,
+    RefusedRow,
+    RequestRow,
+    ResponseRow,
+    Row,
+    read_diagnostics,
+)
+from bench.proxy.server import Budget, ProxyServer, main
 from bench.results import ledger
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
@@ -32,6 +44,40 @@ CHAT_COST = 80 * 150 + 20 * 75 + 10 * 600
 RESPONSE = {"output": [], "usage": USAGE}
 CHAT_RESPONSE = {"choices": [], "usage": CHAT_USAGE}
 seen: list[tuple[str, str | None, str]] = []
+NO_REFUSALS = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0)
+
+
+def test_diagnostics_need_one_complete_marked_record():
+    report = ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3)
+    line = f"{DIAGNOSTICS_PREFIX}{report.model_dump_json()}\n"
+    assert read_diagnostics(f"private\n{line}other\n") == report
+    invalid = DIAGNOSTICS_PREFIX + "bad\n"
+    missing = DIAGNOSTICS_PREFIX + "{}\n"
+    for text in ("", "noise " + line, line.rstrip(), line * 2, line + invalid, invalid, missing):
+        assert read_diagnostics(text) is None
+    for fields in ({"capacity": -1}, {"log_unavailable": "1"}, {"budget": True}, {"other": 1}):
+        body = json.dumps(report.model_dump() | fields)
+        assert read_diagnostics(f"{DIAGNOSTICS_PREFIX}{body}\n") is None
+
+
+@pytest.mark.parametrize("broken", [True, False])
+def test_diagnostics_do_not_wait_for_stderr(broken: bool):
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as sink, os.fdopen(writer, "wb") as stream:
+        if broken:
+            sink.close()
+        else:
+            os.set_blocking(writer, False)
+            with suppress(BlockingIOError):
+                while True:
+                    os.write(writer, b"x" * 4096)
+            os.set_blocking(writer, True)
+        code = (
+            "from bench.proxy.records import ProxyDiagnostics\n"
+            "from bench.proxy.server import emit_diagnostics\n"
+            "emit_diagnostics(ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3))"
+        )
+        subprocess.run([sys.executable, "-c", code], stderr=stream, timeout=5, check=True, text=True)
 
 
 class FakeUpstream(BaseHTTPRequestHandler):
@@ -52,11 +98,13 @@ class FakeUpstream(BaseHTTPRequestHandler):
         _ = self.wfile.write(data)
 
 
+def serve(handler_class: type[BaseHTTPRequestHandler]):
+    return running(ThreadingHTTPServer(("127.0.0.1", 0), handler_class))
+
+
 @contextmanager
-def serve(
-    handler_class: type[BaseHTTPRequestHandler], server_type: type[ThreadingHTTPServer] = ThreadingHTTPServer
-) -> Iterator[int]:
-    with server_type(("127.0.0.1", 0), handler_class) as server:
+def running(server: ThreadingHTTPServer, expected: ProxyDiagnostics = NO_REFUSALS) -> Iterator[int]:
+    with server:
         thread = Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
         try:
@@ -64,6 +112,9 @@ def serve(
         finally:
             server.shutdown()
             thread.join()
+        if isinstance(server, ProxyServer):
+            assert server.drain(2)
+            assert server.diagnostics == expected
 
 
 @contextmanager
@@ -71,6 +122,7 @@ def proxy(
     cents: int,
     providers: tuple[ProviderName, ...] = tuple(ProviderName),
     upstream_handler: type[BaseHTTPRequestHandler] = FakeUpstream,
+    expected: ProxyDiagnostics = NO_REFUSALS,
 ) -> Iterator[int]:
     """A proxy with a key for each of `providers`, all served by one fake upstream."""
     seen.clear()
@@ -82,7 +134,8 @@ def proxy(
             name: Upstream(urlsplit(f"http://127.0.0.1:{upstream}{base[name]}"), f"{name}-key")
             for name in providers
         }
-        with serve(handler(upstreams, "run-token", budget), ProxyServer) as port:
+        server = ProxyServer(("127.0.0.1", 0), upstreams, "run-token", budget)
+        with running(server, expected) as port:
             yield port
 
 
@@ -198,7 +251,7 @@ def test_non_model_requests_find_no_target(method: str):
 
 def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
     # The 744th response at this usage crosses one cent, so the next request is refused.
-    with proxy(cents=1) as port:
+    with proxy(cents=1, expected=ProxyDiagnostics(capacity=0, log_unavailable=0, budget=1)) as port:
         replies = [post(port) for _ in range(745)]
     assert [status for status, _ in replies] == [200] * 744 + [429]
     assert replies[-1][1]["error"]["code"] == "insufficient_quota"
@@ -573,7 +626,11 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
             self.end_headers()
             self.wfile.write(b'{"usage":{"input_tokens":100,"output_tokens":20000}}')
 
-    with proxy(cents=1, upstream_handler=Expensive) as port, ThreadPoolExecutor(max_workers=3) as clients:
+    expected = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=3)
+    with (
+        proxy(cents=1, upstream_handler=Expensive, expected=expected) as port,
+        ThreadPoolExecutor(max_workers=3) as clients,
+    ):
         calls = []
         for i in range(3):
             calls.append(clients.submit(post, port, index=i))
@@ -598,11 +655,16 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
 def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
     monkeypatch.setattr("bench.proxy.server.MAX_CLIENTS", 1)
     monkeypatch.setattr("bench.proxy.server.CLIENT_SECONDS", 0.4)
-    with proxy(cents=1) as port, socket.create_connection(("127.0.0.1", port), timeout=2) as idle:
+    expected = ProxyDiagnostics(capacity=3, log_unavailable=0, budget=0)
+    with (
+        proxy(cents=1, expected=expected) as port,
+        socket.create_connection(("127.0.0.1", port), timeout=2) as idle,
+    ):
         idle.sendall(b"POST / HTTP/1.1\r\n")
-        status, body = post(port, retry=True)
-        assert status == 503
-        assert body["error"]["code"] == "bench_proxy"
+        for _ in range(3):
+            status, body = post(port, retry=True)
+            assert status == 503
+            assert body["error"]["code"] == "bench_proxy"
         idle.recv(512)
         assert post(port)[0] == 200
     assert len(seen) == 1
@@ -634,9 +696,8 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
     budget = Budget(10_000_000)
     with serve(Held) as upstream:
         target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
-        proxy_handler = handler({ProviderName.OPENAI: target}, "run-token", budget)
         with (
-            ProxyServer(("127.0.0.1", 0), proxy_handler) as server,
+            ProxyServer(("127.0.0.1", 0), {ProviderName.OPENAI: target}, "run-token", budget) as server,
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
             thread = Thread(target=server.serve_forever, args=(0.01,))
@@ -663,6 +724,7 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
                 thread.join()
             assert call.result() == (200, RESPONSE)
             assert server.drain(2)
+            assert server.diagnostics == NO_REFUSALS
     if reply_in_time:
         assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == RESPONSE_COST / 1e9
 
@@ -691,8 +753,9 @@ def test_stalled_log_allows_settlement_but_limits_admission(
     budget = Budget(10_000_000)
     with serve(Together) as upstream:
         target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
-        proxy_handler = handler({ProviderName.OPENAI: target}, "run-token", budget)
-        with serve(proxy_handler, ProxyServer) as port, ThreadPoolExecutor(max_workers=4) as clients:
+        server = ProxyServer(("127.0.0.1", 0), {ProviderName.OPENAI: target}, "run-token", budget)
+        expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0)
+        with running(server, expected) as port, ThreadPoolExecutor(max_workers=4) as clients:
             calls = [clients.submit(post, port) for _ in range(2)]
             try:
                 assert blocked.wait(5)
@@ -709,10 +772,13 @@ def test_stalled_log_allows_settlement_but_limits_admission(
     assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == 3 * RESPONSE_COST / 1e9
 
 
-@pytest.mark.parametrize("fail_on", [RequestRow, ResponseRow, RefusedRow])
+@pytest.mark.parametrize(
+    ("fail_on", "cents"), [(RequestRow, 1), (ResponseRow, 1), (RefusedRow, 1), (RefusedRow, 0)]
+)
 def test_broken_log_stops_forwarding(
     monkeypatch: pytest.MonkeyPatch,
     fail_on: type[RequestRow | ResponseRow | RefusedRow],
+    cents: int,
     capsys: pytest.CaptureFixture[str],
 ):
     log = proxy_server.log
@@ -723,8 +789,10 @@ def test_broken_log_stops_forwarding(
         log(row)
 
     monkeypatch.setattr(proxy_server, "log", broken)
-    with proxy(cents=1) as port:
-        assert post(port, auth="guess" if fail_on is RefusedRow else "run-token")[0] == 503
+    expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0)
+    with proxy(cents=cents, expected=expected) as port:
+        auth = "guess" if fail_on is RefusedRow and cents else "run-token"
+        assert post(port, auth=auth)[0] == 503
         assert post(port)[0] == 503
     assert len(seen) == int(fail_on is ResponseRow)
     text = capsys.readouterr().out

@@ -12,8 +12,10 @@ logged to stdout as JSON when it arrives and when it is answered, with both bodi
 
 import hmac
 import os
+import select
 import signal
 import socket
+import stat
 import sys
 from collections import deque
 from collections.abc import Mapping
@@ -30,8 +32,10 @@ from pydantic import JsonValue, ValidationError
 
 from bench.proxy.config import DRAIN_SECONDS, PORT, ROUTES, Route, Upstream, upstreams
 from bench.proxy.records import (
+    DIAGNOSTICS_PREFIX,
     LogEvent,
     ModelName,
+    ProxyDiagnostics,
     ProxyPath,
     RefusalCode,
     RefusedRow,
@@ -106,6 +110,19 @@ def parse_request(head: RequestHead, body: bytes, upstream: Upstream | None):
 def log(row: Row):
     # Escape Unicode line separators so a single provider string cannot split a record.
     print(row.model_dump_json(exclude_unset=True, ensure_ascii=True), flush=True)
+
+
+def emit_diagnostics(report: ProxyDiagnostics):
+    # One atomic write to Docker's stderr pipe. A stalled reader must never delay shutdown.
+    data = f"{DIAGNOSTICS_PREFIX}{report.model_dump_json()}\n".encode()
+    with suppress(OSError):
+        if len(data) <= select.PIPE_BUF and stat.S_ISFIFO(os.fstat(2).st_mode):
+            blocking = os.get_blocking(2)
+            os.set_blocking(2, False)
+            try:
+                os.write(2, data)
+            finally:
+                os.set_blocking(2, blocking)
 
 
 class LogUnavailable(Exception):
@@ -215,7 +232,7 @@ class Budget:
         )  # fmt: skip
 
 
-def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):
+def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):
     authorization = f"Bearer {token}".encode()
     secrets = (token, *(upstream.key for upstream in upstreams.values()))
 
@@ -233,6 +250,8 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
                 _ = self.wfile.write(body)
 
         def denied(self, row: RefusedRow):
+            if row.code == "insufficient_quota":
+                server.budget_exhausted()
             self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
 
         @override
@@ -251,6 +270,7 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             try:
                 self.forward()
             except LogUnavailable as error:
+                server.log_unavailable()
                 body = error_body("proxy log unavailable", "bench_proxy")
                 self.reply(503, body.encoded(), retry=error.retry)
 
@@ -289,10 +309,30 @@ type Connection = socket.socket | tuple[bytes, socket.socket]
 class ProxyServer(ThreadingHTTPServer):
     """Refuse excess connections before allocating a worker or reading a body."""
 
-    def __init__(self, address: tuple[str, int], proxy: type[BaseHTTPRequestHandler]):
-        super().__init__(address, proxy)
+    def __init__(
+        self, address: tuple[str, int], upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget
+    ):
+        super().__init__(address, _handler(self, upstreams, token, budget))
         self.active: dict[socket.socket, float] = {}
         self.changed = Condition()
+        self._capacity = 0
+        self._log_unavailable = 0
+        self._budget = 0
+
+    def budget_exhausted(self):
+        with self.changed:
+            self._budget += 1
+
+    def log_unavailable(self):
+        with self.changed:
+            self._log_unavailable += 1
+
+    @property
+    def diagnostics(self):
+        with self.changed:
+            return ProxyDiagnostics(
+                capacity=self._capacity, log_unavailable=self._log_unavailable, budget=self._budget
+            )
 
     @override
     def verify_request(self, request: Connection, client_address: tuple[str, int]):
@@ -303,6 +343,7 @@ class ProxyServer(ThreadingHTTPServer):
                 request.settimeout(CLIENT_SECONDS)
                 self.active[request] = monotonic() + CLIENT_SECONDS
                 return True
+            self._capacity += 1
         # The log may be why workers are full. An unadmitted connection must not wait on it.
         body = error_body("proxy busy", "bench_proxy").encoded()
         request.settimeout(0.1)
@@ -350,14 +391,13 @@ def main():
     if not cents.isdigit() or int(cents) <= 0:
         sys.exit("CENTS must be a positive integer")
     budget = Budget(int(cents) * 10_000_000)
-    proxy = handler(upstreams(os.environ), token, budget)
 
     def stop(_signal: int, _frame: object):
         budget.stopping = True
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    with ProxyServer(("", PORT), proxy) as server:
+    with ProxyServer(("", PORT), upstreams(os.environ), token, budget) as server:
         server.timeout = 0.1
         while not budget.stopping:
             server.handle_request()
@@ -365,6 +405,7 @@ def main():
     # Workers run independently. A missing reply stays unmatched in the final ledger.
     if not server.drain(DRAIN_SECONDS):
         sys.exit("proxy drain timed out")
+    emit_diagnostics(server.diagnostics)
 
 
 if __name__ == "__main__":
