@@ -294,6 +294,7 @@ describe("suiteRows", () => {
           shared: 2,
           cost,
           turns,
+          submissions: null,
         },
       ],
       exclusions: [],

@@ -382,7 +382,9 @@ class Library:
                 if left != right or len(left) != 1 or None in left:
                     notes.append(f"Observed models in turn sample {identities(left)} → {identities(right)}")
             comparison = Comparison(
-                suites=suite_changes(scored, old_cost, cost, previous, turns),
+                suites=suite_changes(
+                    scored, before.rows, batch.rows, cost=(old_cost, cost), turns=(previous, turns)
+                ),
                 cost=paired(old_cost, cost),
                 turns=paired(previous, turns),
                 spending=spending_changes(before.rows, batch.rows),

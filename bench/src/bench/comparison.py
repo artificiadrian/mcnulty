@@ -10,11 +10,12 @@ from bench.results import (
     Result,
     Scores,
     Sensitivity,
+    by_suite,
     describe_difference,
     points,
     scored,
 )
-from bench.suites.base import Model, Status
+from bench.suites.base import Answer, Model, Status
 
 
 class Average(Model):
@@ -29,7 +30,14 @@ class Pair(Model):
     after: Average
 
 
+class Submissions(Model):
+    sample: Pair | None
+    before_unknown: int
+    after_unknown: int
+
+
 class SuiteChange(Difference):
+    submissions: Submissions | None
     cost: Pair | None
     turns: Pair | None
 
@@ -119,13 +127,42 @@ def spending_changes(before: Iterable[Result], after: Iterable[Result]):
     )
 
 
+def submission_rates(rows: list[Result]):
+    return task_means(
+        (row.task, row.status == Status.PASS, row.submitted) for row in rows if row.submitted is not None
+    )
+
+
+def compare_submissions(before: list[Result], after: list[Result]):
+    if any(row.answer != Answer.FLAG for row in before + after):
+        return None
+    return Submissions(
+        sample=paired(submission_rates(before), submission_rates(after)),
+        before_unknown=sum(row.submitted is None for row in before),
+        after_unknown=sum(row.submitted is None for row in after),
+    )
+
+
+def shared_runs(rows: Iterable[Result], scores: Scores):
+    return by_suite(
+        row
+        for row in rows
+        if scored(row.status) and row.task in scores.tasks and scores.tasks[row.task].change is not None
+    )
+
+
+type Means = dict[str, Average]
+
+
 def suite_changes(
     scores: Scores,
-    old_cost: dict[str, Average],
-    new_cost: dict[str, Average],
-    old_turns: dict[str, Average],
-    new_turns: dict[str, Average],
+    before: Iterable[Result],
+    after: Iterable[Result],
+    *,
+    cost: tuple[Means, Means],
+    turns: tuple[Means, Means],
 ):
+    old, new = shared_runs(before, scores), shared_runs(after, scores)
     return tuple(
         SuiteChange(
             suite=row.suite,
@@ -136,8 +173,9 @@ def suite_changes(
             shared=row.shared,
             before_runs=row.before_runs,
             after_runs=row.after_runs,
-            cost=paired(old_cost, new_cost, row.suite),
-            turns=paired(old_turns, new_turns, row.suite),
+            cost=paired(*cost, row.suite),
+            turns=paired(*turns, row.suite),
+            submissions=compare_submissions(old[row.suite], new[row.suite]),
         )
         for row in scores.differences
     )
@@ -171,6 +209,10 @@ def describe_comparison(comparison: Comparison):
         yield describe_difference(row)
         yield sample("Cost", row.cost, row, dollars)
         yield sample("Turns", row.turns, row, lambda n: f"{n:.1f}")
+        if submissions := row.submissions:
+            yield sample("Correct answers", submissions.sample, row, lambda n: f"{n:.1%}")
+            if submissions.before_unknown or submissions.after_unknown:
+                yield f"  Unknown verdicts {submissions.before_unknown} → {submissions.after_unknown}"
     for item in comparison.sensitivity:
         line = (
             f"{item.suite} gaps on {item.shared} shared planned tasks: "

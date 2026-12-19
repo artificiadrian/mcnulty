@@ -69,6 +69,8 @@ A suite's score is the mean of its tasks' pass rates, with the standard error ov
 
 Cost uses scored attempts with a known final charge, including zero. Turns use the subset with a complete timeline. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
 
+For flag suites, correct answers and the pass rate beside them use the same scored attempts with a known submission verdict. A missing file or wrong answer counts against submission. Unknown verdicts are counted on shared scored tasks before pairing the assessed attempts. The dashboard also shows how many solved runs submitted correctly. Neither measure judges the explanation.
+
 The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
 
 When both batches have stopped, gaps count errors, cancellations and unfinished attempts on shared planned tasks. This includes tasks with no score on one side. For graded suites with reliable plans, the possible change ranges from every missing candidate attempt failing and every missing baseline attempt passing to the opposite outcome. These are hypothetical extremes. The official change and its standard error still use only shared scored tasks. Older summaries without a grading policy show gap counts alone.

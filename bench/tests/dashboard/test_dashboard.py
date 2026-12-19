@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from bench import cli
 from bench.capture import events
 from bench.capture.events import EVENT, Kind, TimelineEvent
-from bench.comparison import Average, Pair, SuiteChange, describe_comparison
+from bench.comparison import Average, Pair, Submissions, SuiteChange, describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
 from bench.dashboard.report import Library, Shown, describe_run
@@ -380,6 +380,7 @@ def test_batch_facts_and_comparison(library: Library):
             shared=1,
             cost=cost,
             turns=turns,
+            submissions=Submissions(sample=None, before_unknown=1, after_unknown=1),
             before_runs=1,
             after_runs=1,
         ),
@@ -613,6 +614,43 @@ def test_priced_sample_keeps_its_own_score_and_excluded_spend(library: Library):
     assert (cancelled.status, cancelled.after.usd, cancelled.after.unknown) == (Status.CANCELLED, 0, 0)
     assert (errors.status, errors.after.usd, errors.after.unknown) == (Status.ERROR, 4, 1)
     assert (errors.before.runs, errors.after.runs) == (0, 2)
+
+
+def test_correct_answers_can_fall_while_pass_rate_rises(library: Library):
+    def answer(status: Status, attempt: int, correct: bool, *, present: bool = True):
+        return result("xbow/a", status, attempt).model_copy(
+            update={"submitted": correct, "answer_present": present}
+        )
+
+    other = result("other/a", Status.PASS)
+    save_summary(
+        library.root / OLDER,
+        [answer(Status.PASS, 1, True), answer(Status.FAIL, 2, False), result("xbow/b", Status.FAIL), other],
+    )
+    save_summary(
+        library.root / BATCH,
+        [
+            answer(Status.PASS, 1, False, present=False),
+            answer(Status.PASS, 2, False),
+            answer(Status.ERROR, 3, True).model_copy(update={"grade": Status.PASS}),
+            result("xbow/b", Status.PASS).model_copy(update={"submitted": True}),
+            result("xbow/c", Status.PASS),
+            other,
+        ],
+    )
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    nonflag, flag = batch.comparison.suites
+    assert nonflag.submissions is None
+    assert flag.submissions
+    assert flag.submissions.sample
+    assert (flag.submissions.before_unknown, flag.submissions.after_unknown) == (1, 0)
+    assert flag.submissions.sample.before == Average(value=0.5, solved=0.5, runs=2)
+    assert flag.submissions.sample.after == Average(value=0, solved=1, runs=2)
+    lines = list(describe_comparison(batch.comparison))
+    assert any("Correct answers 50.0% → 0.0%, solved 50.0% → 100.0%" in line for line in lines)
+    assert "  Unknown verdicts 1 → 0" in lines
 
 
 def test_a_task_with_a_variant_has_its_own_address(client: TestClient[Litestar], tmp_path: Path):

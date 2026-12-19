@@ -61,6 +61,11 @@
           },
           "error": null,
           "shared": 1,
+          "submissions": {
+            "after_unknown": 1,
+            "before_unknown": 1,
+            "sample": null
+          },
           "suite": "xbow",
           "turns": {
             "after": {

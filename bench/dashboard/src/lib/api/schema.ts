@@ -165,6 +165,7 @@ const comparison = z.strictObject({
       change: z.number(),
       error: z.number().nullable(),
       shared: count,
+      submissions: z.strictObject({ sample: pair, before_unknown: count, after_unknown: count }).nullable(),
       cost: pair,
       turns: pair,
     }),

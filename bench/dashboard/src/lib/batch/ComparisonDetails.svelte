@@ -55,6 +55,23 @@
         {#each comparison.suites as row (row.suite)}
           {@render sample(row, "Cost", row.cost, money)}
           {@render sample(row, "Turns", row.turns, (value) => value.toFixed(1))}
+          {#if row.submissions}
+            {@render sample(
+              row,
+              "Correct answers",
+              row.submissions.sample,
+              (value) => percent(value, 1) + "%",
+            )}
+            {#if row.submissions.before_unknown || row.submissions.after_unknown}
+              <tr class="text-dim">
+                <td colspan="5" class="text-left">
+                  Unknown verdicts on shared scored tasks · {count(row.submissions.before_unknown)} → {count(
+                    row.submissions.after_unknown,
+                  )}
+                </td>
+              </tr>
+            {/if}
+          {/if}
         {/each}
       </tbody>
     </table>
