@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Comparison } from "../api/schema";
-  import { count, money, percent, plural } from "../ui/format";
+  import { count, money, percent, plural, signed } from "../ui/format";
   import { statuses } from "../ui/status";
   import Value from "../ui/Value.svelte";
 
@@ -59,6 +59,17 @@
       </tbody>
     </table>
   {/if}
+  {#each comparison.sensitivity as item (item.suite)}
+    <div>
+      {item.suite} · Gaps on {plural(item.shared, "shared planned task")} ·
+      {count(item.before_gaps)}/{count(item.before_runs)} → {count(item.after_gaps)}/{count(item.after_runs)}
+      {#if item.bounds}
+        · Possible change <Value text={signed(item.bounds.low)} /> to <Value
+          text={signed(item.bounds.high)}
+        /> pts
+      {/if}
+    </div>
+  {/each}
   {#each comparison.spending as row (`${row.suite}/${row.status}`)}
     <div>{row.suite} · {statuses[row.status].word} · {spend(row.before)} → {spend(row.after)}</div>
   {/each}

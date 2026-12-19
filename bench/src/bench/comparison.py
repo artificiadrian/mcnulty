@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from statistics import mean
 
-from bench.results import Difference, Exclusions, Result, Scores, describe_difference, scored
+from bench.results import Difference, Exclusions, Result, Scores, Sensitivity, describe_difference, scored
 from bench.suites.base import Model, Status
 
 
@@ -43,6 +43,7 @@ class Comparison(Model):
     cost: Pair | None
     turns: Pair | None
     spending: tuple[ExcludedSpend, ...]
+    sensitivity: tuple[Sensitivity, ...]
     exclusions: tuple[Exclusions, ...]
     conditions: tuple[str, ...]
 
@@ -161,6 +162,14 @@ def describe_comparison(comparison: Comparison):
         yield describe_difference(row)
         yield sample("Cost", row.cost, row, dollars)
         yield sample("Turns", row.turns, row, lambda n: f"{n:.1f}")
+    for item in comparison.sensitivity:
+        line = (
+            f"{item.suite} gaps on {item.shared} shared planned tasks: "
+            f"{item.before_gaps}/{item.before_runs} → {item.after_gaps}/{item.after_runs}"
+        )
+        if bounds := item.bounds:
+            line += f", possible change {bounds.low * 100:+.1f} to {bounds.high * 100:+.1f} points"
+        yield line
     for spend in comparison.spending:
         yield (
             f"{spend.suite} {spend.status} spending: "

@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from bench import cli
 from bench.capture import events
 from bench.capture.events import EVENT, Kind, TimelineEvent
-from bench.comparison import Average, Pair, SuiteChange
+from bench.comparison import Average, Pair, SuiteChange, describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
 from bench.dashboard.report import Library, Shown, describe_run
@@ -388,6 +388,30 @@ def test_batch_facts_and_comparison(library: Library):
     assert batch.comparison.turns == turns
 
 
+def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Library):
+    for folder, outcomes in [(OLDER, "PPF"), (BATCH, "PEE")]:
+        rows = [
+            result("xbow/a", {"P": Status.PASS, "E": Status.ERROR, "F": Status.FAIL}[code], index).model_copy(
+                update={"has_grader": True}
+            )
+            for index, code in enumerate(outcomes, 1)
+        ]
+        save_summary(library.root / folder, rows)
+        settings = {"image": "test", "args": [], "cents": 10, "timeout": 1, "repeat": 3}
+        (library.root / folder / "batch.json").write_text(json.dumps(settings), encoding="utf-8")
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    [gap] = batch.comparison.sensitivity
+    assert gap.bounds
+    assert gap.bounds.low == pytest.approx(-1 / 3)
+    assert batch.comparison.suites[0].change == pytest.approx(1 / 3)
+    assert any(
+        "0/3 → 2/3, possible change -33.3 to +33.3 points" in line
+        for line in describe_comparison(batch.comparison)
+    )
+
+
 def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():
     facts = digest(tell(EVENTS))
     failed = result("xbow/a", Status.ERROR)
@@ -510,7 +534,7 @@ def test_small_charges_remain_visible_in_both_directions(library: Library):
         batch = library.batch(name, old)
         assert batch
         assert batch.comparison
-        assert any(label in line for line in report.describe_comparison(batch.comparison))
+        assert any(label in line for line in describe_comparison(batch.comparison))
 
 
 def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
@@ -559,7 +583,7 @@ def test_missing_timeline_shrinks_one_usage_sample(library: Library):
     assert change.turns is not None
     assert (change.turns.before.runs, change.turns.after.runs) == (2, 1)
     assert [row.usd for row in batch.runs] == [1, 9]
-    lines = list(report.describe_comparison(batch.comparison))
+    lines = list(describe_comparison(batch.comparison))
     assert any("Cost $5.0000 → $5.0000" in line and "2/2 → 2/2" in line for line in lines)
     assert any("Turns" in line and "2/2 → 1/2" in line for line in lines)
 

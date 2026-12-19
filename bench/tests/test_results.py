@@ -259,7 +259,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
         f"s commit {'a' * 40} → {'b' * 40}",
         "Image IDs old → mixed new, newer",
     )
-    assert list(conditions(after, after, right)) == ["Image IDs mixed new, newer → mixed new, newer"]
+    assert list(conditions(after, after, right, right)) == ["Image IDs mixed new, newer → mixed new, newer"]
 
 
 def test_excluded_tasks_are_not_selected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

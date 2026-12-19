@@ -43,6 +43,8 @@ uv run bench up argus/APEX-001-25          # start one challenge to work on it b
 uv run bench down argus/APEX-001-25
 ```
 
+Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the order per round, attempts, combined soft spending limits and sum of harness timeouts. Preview takes the same options as `run` and reads the available inventory without credentials, Docker or a new batch. Check warnings for missing suites, unmatched patterns and ineffective exclusions. The totals do not predict the final cost or elapsed time. Add `--against PATH` to compare with a saved batch's original plan, including unfinished tasks. Bench reports changed harness arguments without printing their values.
+
 A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both variants), or a glob. `--exclude PATTERN` leaves tasks out and can be repeated. `run` handles tasks one after another and writes each to `runs/<run id>/<task id>/<attempt>/`:
 
 - `result.json` records the status, the grade the output earned, whether `answer.txt` was present (`answer_present`) and contained the flag (`submitted`), the detail, the harness exit code, the elapsed seconds, the model spending in US dollars (`usd`) and the harness image's ID (`image`).
@@ -68,6 +70,8 @@ A suite's score is the mean of its tasks' pass rates, with the standard error ov
 Cost uses scored attempts with a known final charge, including zero. Turns use the subset with a complete timeline. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
 
 The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
+
+When both batches have stopped, gaps count errors, cancellations and unfinished attempts on shared planned tasks. This includes tasks with no score on one side. For graded suites with reliable plans, the possible change ranges from every missing candidate attempt failing and every missing baseline attempt passing to the opposite outcome. These are hypothetical extremes. The official change and its standard error still use only shared scored tasks. Older summaries without a grading policy show gap counts alone.
 
 Leave out tasks you used to develop the harness. The suites are public, so a model may know them. When you compare with published results, check that the model, the limits and the number of runs match.
 
@@ -155,7 +159,7 @@ The server only reads, and it listens on this machine only.
 
 ## Results and interruption
 
-Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After the batch stops, both `compare` and the dashboard recover completed attempts from matching `result.json` files in plan order. They leave the summary unchanged. Each row records the suite's answer kind when planned, so the dashboard can read it even if the suite is later removed.
+Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After the batch stops, both `compare` and the dashboard recover completed attempts from matching `result.json` files in plan order. They leave the summary unchanged. Each row records the suite's answer kind and whether it has a pass/fail grader (`has_grader`) when planned, so the dashboard can read it even if the suite is later removed.
 
 Ctrl+C or SIGTERM gives a running harness up to 30 seconds to save its output. Bench records `cancelled`, stops the batch and exits with code 130. A second Ctrl+C neither cuts this short nor skips cleanup, because Bench runs its Docker commands in their own session, out of the terminal's reach. Harness exit code 130 also requests cancellation. Bench's `--timeout` gives the harness the same 30 seconds. A hard kill cannot run cleanup. Existing files are retained, but the task's containers keep running until its next run or `bench down` removes them.
 
@@ -222,7 +226,7 @@ The harness reaches the targets by service name and port. It cannot reach a chal
 
 ## Add a suite
 
-Write `src/bench/suites/<name>.py` and register the suite in `src/bench/suites/registry.py`. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a checkout with services, subclass `ComposeSuite`, set `name` and `pin`, and implement `tasks`, `task_dir`, `prompt` and `grade`. A flag suite can use `grade_flag(run_dir, challenge.flag)` for the shared grade and submission check. Mark each override with `@override` so the type checker reports a misspelled method.
+Write `src/bench/suites/<name>.py` and register the suite in `src/bench/suites/registry.py`. Set `has_grader = False` for suites that leave grading to a separate evaluation. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a checkout with services, subclass `ComposeSuite`, set `name` and `pin`, and implement `tasks`, `task_dir`, `prompt` and `grade`. A flag suite can use `grade_flag(run_dir, challenge.flag)` for the shared grade and submission check. Mark each override with `@override` so the type checker reports a misspelled method.
 
 ## Development
 

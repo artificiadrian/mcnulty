@@ -126,6 +126,17 @@ const pair = z.strictObject({ shared: count, before: average, after: average }).
 const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
 
 const comparison = z.strictObject({
+  sensitivity: z.array(
+    z.strictObject({
+      suite: z.string(),
+      shared: count,
+      before_gaps: count,
+      before_runs: count,
+      after_gaps: count,
+      after_runs: count,
+      bounds: z.strictObject({ low: z.number(), high: z.number() }).nullable(),
+    }),
+  ),
   spending: z.array(
     z.strictObject({
       suite: z.string(),

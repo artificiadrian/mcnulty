@@ -25,7 +25,6 @@ from bench.comparison import (
     suite_means,
     task_means,
 )
-from bench.comparison import describe_comparison as describe_comparison
 from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
 from bench.results import (
     Batch,
@@ -36,6 +35,7 @@ from bench.results import (
     attempt_folder,
     scored,
     scores,
+    sensitivity,
     snapshot,
 )
 from bench.suites.base import Answer, Model, Status
@@ -269,8 +269,8 @@ def settings_changes(baseline: Batch | None, current: Batch | None):
             yield f"{suite} commit {a or 'unknown'} → {b or 'unknown'}"
 
 
-def conditions(before: Snapshot, after: Snapshot, current: Batch | None):
-    yield from settings_changes(read_settings(before.folder), current)
+def conditions(before: Snapshot, after: Snapshot, previous: Batch | None, current: Batch | None):
+    yield from settings_changes(previous, current)
     old = {row.image for row in before.rows if row.status != Status.INCOMPLETE}
     new = {row.image for row in after.rows if row.status != Status.INCOMPLETE}
     if old != new or len(old) != 1 or None in old:
@@ -374,7 +374,8 @@ class Library:
             ]
             previous = turn_counts(old)
             old_cost = costs(before.rows)
-            notes = list(conditions(before, batch, settings))
+            baseline = read_settings(before.folder)
+            notes = list(conditions(before, batch, baseline, settings))
             if shared := previous.keys() & turns.keys():
                 left = observed_models(old, shared)
                 right = observed_models(runs, shared)
@@ -385,6 +386,7 @@ class Library:
                 cost=paired(old_cost, cost),
                 turns=paired(previous, turns),
                 spending=spending_changes(before.rows, batch.rows),
+                sensitivity=sensitivity(before, batch, baseline, settings),
                 exclusions=scored.exclusions,
                 conditions=tuple(notes),
             )

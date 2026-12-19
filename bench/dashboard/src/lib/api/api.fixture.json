@@ -27,6 +27,17 @@
           "suite": "xbow"
         }
       ],
+      "sensitivity": [
+        {
+          "after_gaps": 1,
+          "after_runs": 2,
+          "before_gaps": 1,
+          "before_runs": 2,
+          "bounds": null,
+          "shared": 2,
+          "suite": "xbow"
+        }
+      ],
       "spending": [],
       "suites": [
         {

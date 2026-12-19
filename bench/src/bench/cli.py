@@ -17,8 +17,9 @@ from types import FrameType
 
 from catalog import PROVIDERS
 
+from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
-from bench.dashboard.report import Library, describe_comparison, read_settings, settings_changes
+from bench.dashboard.report import Library, read_settings, settings_changes
 from bench.docker import child_environment
 from bench.execution.resources import (
     Images,
