@@ -80,6 +80,20 @@ def test_difference_uses_tasks_scored_in_both():
     assert describe_difference(difference) == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared tasks"
 
 
+def test_balanced_gains_and_losses_are_a_tie():
+    mixed = [row for task in "abc" for row in results(f"s/{task}", Status.PASS, Status.FAIL, Status.FAIL)]
+    split = [
+        row
+        for task in "abc"
+        for row in results(f"s/{task}", *([Status.PASS if task == "a" else Status.FAIL] * 3))
+    ]
+    for left, right in ((mixed, split), (split, mixed)):
+        [difference] = scores(left, right).differences
+        assert difference.before == difference.after == 1 / 3
+        assert difference.change == 0
+        assert difference.error == pytest.approx(1 / 3)
+
+
 def test_paired_score_and_exclusions_are_symmetric():
     before = [
         *results("s/a", Status.PASS, Status.PASS),

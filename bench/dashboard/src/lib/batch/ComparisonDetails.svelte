@@ -37,6 +37,9 @@
 <details class="border-b border-line px-6 py-1 text-xs/5 text-dim">
   <summary class="cursor-pointer text-text">
     Comparison details · Baseline → Batch
+    {#if comparison.sensitivity.length}
+      · Gaps in {plural(comparison.sensitivity.length, "suite")}
+    {/if}
     {#if comparison.conditions.length}
       · {plural(comparison.conditions.length, "condition")} to check{/if}
   </summary>

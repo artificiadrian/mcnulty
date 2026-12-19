@@ -339,13 +339,15 @@ def scores(results: Iterable[Result], baseline: Iterable[Result] | None = None):
             )
         )  # fmt: skip
         if paired:
-            changes = [after - before for before, after in paired.values()]
+            baseline_rate = mean(left for left, _ in paired.values())
+            batch_rate = mean(right for _, right in paired.values())
+            changes = [right - left for left, right in paired.values()]
             differences.append(
                 Difference(
                     suite=suite,
-                    before=mean(left for left, _ in paired.values()),
-                    after=mean(right for _, right in paired.values()),
-                    change=mean(changes),
+                    before=baseline_rate,
+                    after=batch_rate,
+                    change=batch_rate - baseline_rate,
                     error=standard_error(changes),
                     shared=len(changes),
                     before_runs=sum(len(old[task]) for task in paired),
