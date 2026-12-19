@@ -6,6 +6,7 @@
   import { duration } from "../../ui/format";
   import type { RunDetail } from "../../api/schema";
   import { groupSeconds, toggleFold, topItem, type TurnGroup } from "../timeline";
+  import Value from "../../ui/Value.svelte";
   import TurnPanel from "./TurnPanel.svelte";
 
   /** Every turn of a run in one scroll. Stretches of repeated output fold, as in the list beside it. */
@@ -168,7 +169,7 @@
           </span>
           <span class="shrink-0 text-dim">{part.turns.length} turns</span>
           <span class="min-w-11 shrink-0 text-right text-dim">
-            {duration(groupSeconds(part, live ? now : null))}
+            <Value text={duration(groupSeconds(part, live ? now : null))} />
           </span>
         </button>
       {/if}
@@ -181,7 +182,8 @@
             {start}
             {now}
             {live}
-            answer={run.has_flag && turn.number === run.answer_turn}
+            harnessEnd={run.harness_ended}
+            answer={run.has_flag && turn.number === run.observation?.turn}
             onjump={(number: number) => void jump(number)}
           />
         {/each}

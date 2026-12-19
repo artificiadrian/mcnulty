@@ -18,15 +18,24 @@ function stepFor(length: number, parts: number) {
 /** The time the run's chart covers. While it runs, the end is rounded up, so marks stay in place between updates. */
 export function coverage(run: RunDetail, now: number): Span {
   const last = run.timeline.at(-1);
-  const start = run.started ?? last?.asked ?? now;
+  const start = run.started ?? run.timeline[0]?.asked ?? now;
+  // A concurrent reply can settle after harness exit and out of turn order.
+  const latest = run.timeline.reduce(
+    (time, turn) => Math.max(time, turn.asked, turn.replied ?? turn.asked, turn.ended ?? turn.asked),
+    run.observation?.time ?? start,
+  );
   if (run.status === "running") {
-    const length = Math.max(now - start, 20 * second);
+    const length = Math.max(now - start, latest - start, 20 * second);
     const step = stepFor(length, 6);
     return { start, end: start + Math.ceil(length / step) * step };
   }
   const end =
     run.harness_ended ?? last?.ended ?? last?.replied ?? last?.asked ?? start + run.seconds * second;
-  return { start, end: Math.max(end, start + second) };
+  return { start, end: Math.max(end, latest, start + second) };
+}
+
+export function elapsed(start: number | null, end: number | null) {
+  return start !== null && end !== null && end >= start ? (end - start) / second : null;
 }
 
 /** Round moments from the start, as milliseconds after it. */
@@ -136,8 +145,8 @@ export function loopLength(stretch: Stretch | null) {
 }
 
 /** The turn to open first: where a solved run first saw the flag, the one before an unsolved run's loop, else the newest. */
-export function firstTurn(run: Pick<Run, "status" | "longest_repeat" | "turns" | "answer_turn">) {
-  if (run.status === "pass" && run.answer_turn) return run.answer_turn;
+export function firstTurn(run: Pick<Run, "status" | "longest_repeat" | "turns" | "observation">) {
+  if (run.status === "pass" && run.observation?.turn) return run.observation.turn;
   const loop = lost(run) && loopLength(run.longest_repeat) ? run.longest_repeat : null;
   return loop ? Math.max(1, loop.first - 1) : run.turns;
 }
@@ -179,7 +188,7 @@ export function summarize(turn: Turn): { kind: "failure" | "words" | "code" | "s
   const words = turn.thought.split("\n").find((line) => line.trim());
   if (words) return { kind: "words", text: words.trim().replace(/^\*\*(.+)\*\*$/, "$1") };
   if (turn.first_line) return { kind: "code", text: turn.first_line };
-  if (turn.answered) return { kind: "state", text: "Final reply" };
+  if (turn.answered) return { kind: "state", text: "Model reply" };
   return { kind: "state", text: turn.replied ? "Reply without text or code" : "Waiting for the model" };
 }
 

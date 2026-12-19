@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { gradeNote, submission } from "../ui/status";
 import type { Run, Status } from "../api/schema";
 import {
   arrange,
@@ -22,7 +23,9 @@ function makeRun(task: string, attempt: number, status: Status, facts: Partial<R
     has_flag: true,
     image: null,
     started: 0,
-    answer_turn: null,
+    observation: null,
+    grade: null,
+    answer_present: null,
     submitted: null,
     ending: null,
     repeated: 0,
@@ -41,27 +44,50 @@ function makeRun(task: string, attempt: number, status: Status, facts: Partial<R
   };
 }
 
+test("the saved answer determines submission independently of model replies and flag observations", () => {
+  const run = makeRun("s/test", 1, "fail", { grade: "fail", ending: "reply" });
+  expect(endingOf(run)).toBe("Model reply");
+  expect(submission(run)).toBe("Submission unknown");
+  const missing = { ...run, submitted: false, answer_present: false };
+  expect(endingOf(missing)).toBe("Model reply");
+  expect(submission(missing)).toBe("Not submitted · No answer file");
+  const wrong = { ...missing, answer_present: true };
+  expect(submission(wrong)).toBe("Not submitted · Incorrect answer");
+  expect(endingOf(wrong)).toBe("Wrong answer");
+  expect(submission({ ...wrong, submitted: true })).toBe("Submitted");
+  expect(submission({ ...wrong, has_flag: false })).toBeNull();
+  const error = makeRun("s/test", 1, "error", { grade: "pass", submitted: false });
+  expect(gradeNote(error)).toBe("Grade solved · excluded from score");
+  expect(submission(error)).toBe("Not submitted");
+});
+
 const down = { time: 0, service: "web", text: "is unhealthy", bad: true, turn: 1 };
 
 const runs = [
-  makeRun("s/solved", 1, "pass", { answer_turn: 3, submitted: false }),
+  makeRun("s/solved", 1, "pass", { submitted: false }),
   makeRun("s/failed", 1, "fail", {
     detail: "timed out. no answer submitted",
     turns: 10,
     ending: "time",
     longest_repeat: { first: 2, last: 9 },
   }),
-  makeRun("s/mixed", 1, "pass", { answer_turn: 2 }),
+  makeRun("s/mixed", 1, "pass"),
   makeRun("s/error", 1, "error", { detail: "harness exited with code 1. no answer submitted" }),
   makeRun("s/waiting", 1, "waiting"),
-  makeRun("s/solved", 2, "pass", { answer_turn: 5 }),
+  makeRun("s/solved", 2, "pass"),
   makeRun("s/failed", 2, "fail", {
     detail: "timed out. answer is wrong",
     turns: 20,
     ending: "time",
     incidents: [down],
   }),
-  makeRun("s/mixed", 2, "fail", { detail: "answer is wrong", ending: "reply" }),
+  makeRun("s/mixed", 2, "fail", {
+    detail: "answer is wrong",
+    ending: "reply",
+    grade: "fail",
+    submitted: false,
+    answer_present: true,
+  }),
 ];
 const tasks = groupTasks({
   runs,

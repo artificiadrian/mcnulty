@@ -1,7 +1,7 @@
 <script lang="ts">
   import { cause, count, duration, money, plural, sentence, splitTask } from "../ui/format";
   import type { Run } from "../api/schema";
-  import { endings, statuses } from "../ui/status";
+  import { endings, gradeNote, statuses, submission } from "../ui/status";
   import { loopLength, outages } from "../run/timeline";
   import AnswerMark from "../ui/AnswerMark.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
@@ -22,18 +22,18 @@
   Attempt {run.attempt}, {statuses[run.status].word.toLowerCase()}{#if run.ending && run.status !== "pass"},
     {endings[run.ending].word.toLowerCase()}{/if}
 </p>
+{#if gradeNote(run)}<p>{gradeNote(run)}</p>{/if}
+{#if submission(run)}<p>{submission(run)}</p>{/if}
+{#if run.observation}
+  <p class="flex items-center gap-2">
+    <AnswerMark /> Flag first observed{run.observation.turn ? `, turn ${run.observation.turn}` : ""}
+  </p>
+{/if}
 {#if run.detail && run.status !== "pass" && (!run.has_flag || run.status === "error")}
   <p>{cause(run.detail)}</p>
 {/if}
 {#if run.coverage.length}<p class="text-trouble">{run.coverage.join(" · ")}</p>{/if}
-{#if run.turns}
-  {#if run.answer_turn !== null}
-    <p class="flex items-center gap-2">
-      <AnswerMark /> Flag first seen in turn {run.answer_turn}{run.submitted === false
-        ? ", not submitted"
-        : ""}
-    </p>
-  {/if}
+{#if run.turns || run.seconds || run.usd !== null}
   {#if loop && run.longest_repeat}
     <p>Repeated output, turns {run.longest_repeat.first} to {run.longest_repeat.last}</p>
   {/if}

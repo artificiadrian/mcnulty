@@ -31,6 +31,7 @@
     pointed: string | null;
   } = $props();
 
+  const tipId = $props.id();
   let pointer = $state.raw<{ task: string; attempt: number; x: number; y: number } | null>(null);
   const hovered = $derived(
     pointer &&
@@ -52,6 +53,11 @@
     void setView({ sort, direction: sort === current ? turned : sorts[sort].first });
   }
 
+  function direction(sort: Sort) {
+    if (here.view.sort !== sort) return undefined;
+    return here.view.direction === "up" ? "ascending" : "descending";
+  }
+
   function hover(event: PointerEvent, run: Run) {
     if (event.pointerType === "mouse")
       pointer = { task: run.task, attempt: run.attempt, x: event.clientX, y: event.clientY };
@@ -62,11 +68,7 @@
 
 {#snippet head(sort: Sort, label: string, place: string, right = false)}
   {@const active = here.view.sort === sort}
-  <th
-    scope="col"
-    aria-sort={active ? (here.view.direction === "up" ? "ascending" : "descending") : undefined}
-    class={["font-normal", place]}
-  >
+  <th scope="col" aria-sort={direction(sort)} class={["font-normal", place]}>
     <button
       type="button"
       onclick={() => sortBy(sort)}
@@ -97,6 +99,15 @@
       aria-label="{task.name}, attempt {run.attempt}, {statuses[run.status].word.toLowerCase()}{ending
         ? `, ${ending.toLowerCase()}`
         : ''}"
+      aria-describedby={hovered === run ? tipId : undefined}
+      onfocus={(event) => {
+        const { left, bottom } = event.currentTarget.getBoundingClientRect();
+        pointer = { task: run.task, attempt: run.attempt, x: left, y: bottom };
+      }}
+      onblur={() => (pointer = null)}
+      onkeydown={(event) => {
+        if (event.key === "Escape") pointer = null;
+      }}
       onpointermove={(event) => hover(event, run)}
       onpointerleave={() => (pointer = null)}
       class="relative z-10 flex h-6 items-center gap-2 rounded-sm px-1 hover:bg-edge/70"
@@ -121,6 +132,7 @@
       <!-- The width holds a mark, a strip and an ending for each attempt. -->
       <th
         scope="col"
+        aria-sort={direction("result")}
         style:--marks={repeat}
         class={[
           "p-0 font-normal",
@@ -230,7 +242,7 @@
           {#if compared}
             <td class="py-0 pr-6 pl-2 text-right whitespace-nowrap">
               {#if moved}
-                <span class="text-dim">{percent(task.before ?? 0)}</span>
+                <span class="text-dim"><Value text={percent(task.before ?? 0)} /></span>
                 {#if moved > 0}<ArrowUpRight
                     class="inline size-3 text-solved"
                     strokeWidth={2.5}
@@ -248,5 +260,5 @@
 </table>
 
 {#if pointer && hovered}
-  <Tip x={pointer.x} y={pointer.y}><RunFacts run={hovered} /></Tip>
+  <Tip id={tipId} x={pointer.x} y={pointer.y}><RunFacts run={hovered} /></Tip>
 {/if}

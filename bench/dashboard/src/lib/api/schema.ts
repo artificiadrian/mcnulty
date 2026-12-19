@@ -58,7 +58,7 @@ const incident = z.strictObject({
 });
 export type Incident = z.infer<typeof incident>;
 
-/** What ended a run, as Bench saw it. `stopped` means the harness exited normally without a final reply. */
+/** What ended a run, as Bench saw it. `reply` describes model text alone. */
 export const ending = z.enum(["reply", "stopped", "time", "budget", "model", "harness"]);
 export type Ending = z.infer<typeof ending>;
 
@@ -71,7 +71,15 @@ export type StripPart = z.infer<typeof stripPart>;
 const runFacts = z.strictObject({
   started: time.nullable(),
   coverage: z.array(z.string()),
-  answer_turn: count.nullable(),
+  observation: z
+    .strictObject({
+      time,
+      turn: count.nullable(),
+      source: z.enum(["request", "response", "output", "refusal"]).nullable(),
+      spent: z.number().nullable(),
+      uncertain: z.boolean(),
+    })
+    .nullable(),
   /** Null while the run goes on, after a cancellation, and without a timeline. */
   ending: ending.nullable(),
   /** The number of turns that printed only what an earlier turn had printed. */
@@ -100,7 +108,9 @@ const run = z
     has_flag: z.boolean(),
     /** The harness image's ID. Null when the run never got that far. */
     image: z.string().nullable(),
-    /** Whether the final reply holds the flag. Null when the suite has no flags or grading never ran. */
+    grade: savedStatus.nullable(),
+    answer_present: z.boolean().nullable(),
+    /** Whether the saved answer contains the flag. Null when unavailable or inapplicable. */
     submitted: z.boolean().nullable(),
     facts: runFacts,
   })
@@ -161,7 +171,7 @@ const turnFacts = z.strictObject({
   asked: time,
   replied: time.nullable(),
   ended: time.nullable(),
-  usd: z.number(),
+  usd: z.number().nullable(),
   input_tokens: count,
   output_tokens: count,
   thought: z.string(),
@@ -188,6 +198,7 @@ export type Turn = z.infer<typeof turn>;
 export const runDetail = z
   .strictObject({
     run,
+    models: z.array(z.string()),
     harness_started: time.nullable(),
     harness_ended: time.nullable(),
     exit_code: z.number().nullable(),

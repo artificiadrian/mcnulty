@@ -462,7 +462,8 @@ def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
     output(6, "unique", "one")
     output(7, "unique", "two")
     story = read_story(timeline.path.parent)
-    assert next(row for row in read(timeline) if row["kind"] == "flag_seen")["turn"] is None
+    assert story.observation
+    assert story.observation.turn is None
     assert [turn.steps[0].output if turn.steps else None for turn in story.turns] == [
         None,
         None,

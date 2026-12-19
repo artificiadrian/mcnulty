@@ -106,9 +106,9 @@
           <span class={["w-6 shrink-0 text-right", marked ? "text-ink" : "text-dim"]}>{turn.number}</span>
           <span
             class="flex w-3 shrink-0"
-            title={turn.number === run.answer_turn ? "Flag first seen here" : undefined}
+            title={turn.number === run.observation?.turn ? "Origin of first flag observation" : undefined}
           >
-            {#if run.has_flag && turn.number === run.answer_turn}<AnswerMark />{/if}
+            {#if run.has_flag && turn.number === run.observation?.turn}<AnswerMark />{/if}
           </span>
           <span
             class={[
@@ -156,7 +156,7 @@
               </span>
               <span class="shrink-0 text-dim">{part.turns.length} turns</span>
               <span class="min-w-11 shrink-0 text-right whitespace-nowrap text-dim">
-                {duration(groupSeconds(part, live ? now : null))}
+                <Value text={duration(groupSeconds(part, live ? now : null))} />
               </span>
             </button>
           </li>

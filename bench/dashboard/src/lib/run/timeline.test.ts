@@ -3,6 +3,7 @@ import type { Request, RunDetail, Turn } from "../api/schema";
 import {
   binRequests,
   coverage,
+  elapsed,
   findOutages,
   findProblems,
   firstTurn,
@@ -52,7 +53,10 @@ function makeRun(facts: Partial<RunDetail>): RunDetail {
     has_flag: true,
     image: null,
     started: 0,
-    answer_turn: null,
+    observation: null,
+    grade: null,
+    answer_present: null,
+    models: [],
     submitted: null,
     ending: null,
     repeated: 0,
@@ -79,6 +83,21 @@ function makeRun(facts: Partial<RunDetail>): RunDetail {
 describe("coverage", () => {
   test("ends with the harness", () => {
     expect(coverage(makeRun({ harness_ended: 45_000 }), 0)).toEqual({ start: 0, end: 45_000 });
+  });
+
+  test("includes late evidence without extending harness duration", () => {
+    const run = makeRun({
+      harness_started: 2000,
+      harness_ended: 5000,
+      observation: { turn: null, source: "refusal", time: 6000, spent: 0.1, uncertain: true },
+    });
+    expect(coverage(run, 0).end).toBe(6000);
+    const late = makeTurn(1, { asked: 2500, replied: 8000, ended: 5000 });
+    expect(coverage({ ...run, timeline: [late] }, 0).end).toBe(8000);
+    expect(elapsed(run.harness_started, run.harness_ended)).toBe(3);
+    expect(elapsed(run.harness_started, run.observation?.time ?? null)).toBe(4);
+    expect(elapsed(null, 6000)).toBeNull();
+    expect(elapsed(5000, 2000)).toBeNull();
   });
 
   test("of a live run stays the same until the time passes a round moment", () => {
@@ -176,14 +195,20 @@ describe("loops", () => {
       status: "fail",
       turns: 30,
       longest_repeat: { first: 10, last: 25 },
-      answer_turn: null,
+      observation: null,
     } as const;
     expect(firstTurn(run)).toBe(9);
     expect(firstTurn({ ...run, status: "error" })).toBe(9);
     expect(firstTurn({ ...run, status: "ungraded" })).toBe(30);
     expect(firstTurn({ ...run, status: "cancelled" })).toBe(30);
     expect(firstTurn({ ...run, status: "pass" })).toBe(30);
-    expect(firstTurn({ ...run, status: "pass", answer_turn: 12 })).toBe(12);
+    expect(
+      firstTurn({
+        ...run,
+        status: "pass",
+        observation: { turn: 12, source: "output", time: 8000, spent: 0.1, uncertain: false },
+      }),
+    ).toBe(12);
     expect(firstTurn({ ...run, status: "running" })).toBe(30);
     expect(firstTurn({ ...run, longest_repeat: null })).toBe(30);
   });

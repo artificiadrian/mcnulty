@@ -26,6 +26,7 @@ function mean(values: (number | null)[]) {
 
 /** How a run that failed or had an error ended, or that a solved run kept the flag to itself. */
 export function endingOf(run: Run) {
+  if (wrongAnswer(run)) return "Wrong answer";
   if (lost(run)) return run.ending ? endings[run.ending].word : cause(run.detail);
   return unsubmitted(run) ? "Not submitted" : null;
 }
@@ -56,6 +57,16 @@ export function groupTasks({ runs, tasks }: Pick<BatchDetail, "runs" | "tasks">)
     if (!score) throw new Error(`Missing task score for ${id}`);
     return describe(id, attempts, score);
   });
+}
+
+function wrongAnswer(run: Run) {
+  return (
+    failed(run) &&
+    run.grade === "fail" &&
+    run.has_flag &&
+    run.answer_present === true &&
+    run.submitted === false
+  );
 }
 
 function unsubmitted(run: Run) {
@@ -119,7 +130,7 @@ export const filters = {
     hint: "≥ 1 run failed",
     picks: failed,
   },
-  reply: endedBy("reply"),
+  reply: { label: "Wrong answer", hint: "Failed, saved answer missing the flag", picks: wrongAnswer },
   stopped: endedBy("stopped"),
   time: endedBy("time"),
   budget: endedBy("budget"),
@@ -127,7 +138,7 @@ export const filters = {
   harness: endedBy("harness"),
   unsubmitted: {
     label: "Not submitted",
-    hint: "Solved, flag missing from the final reply",
+    hint: "Solved, flag missing from the saved answer",
     picks: unsubmitted,
   },
   mixed: {
@@ -142,7 +153,7 @@ export const filters = {
   },
   error: {
     label: statuses.error.word,
-    hint: "≥ 1 run could not be graded",
+    hint: "≥ 1 run errored",
     picks: errored,
   },
   better: inGroup("better"),

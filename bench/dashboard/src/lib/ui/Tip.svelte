@@ -2,7 +2,7 @@
   import type { Snippet } from "svelte";
 
   /** A box beside a point of the window. It turns to the side that has room. */
-  let { x, y, children }: { x: number; y: number; children: Snippet } = $props();
+  let { id, x, y, children }: { id?: string; x: number; y: number; children: Snippet } = $props();
 
   let width = $state(0);
   let height = $state(0);
@@ -18,6 +18,7 @@
 <div
   bind:offsetWidth={width}
   bind:offsetHeight={height}
+  {id}
   role="tooltip"
   style:--x="{left}px"
   style:--y="{Math.max(8, top)}px"

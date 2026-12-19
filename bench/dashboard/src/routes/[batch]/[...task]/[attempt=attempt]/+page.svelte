@@ -13,8 +13,8 @@
   import TurnList from "#lib/run/TurnList.svelte";
   import Value from "#lib/ui/Value.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
-  import { endings, statuses } from "#lib/ui/status.ts";
-  import { firstTurn, foldRepeats, loopLength, outages } from "#lib/run/timeline.ts";
+  import { endings, gradeNote, statuses, submission } from "#lib/ui/status.ts";
+  import { elapsed, firstTurn, foldRepeats, loopLength, outages } from "#lib/run/timeline.ts";
   import type { Show } from "#lib/navigation/view.ts";
   import { beforeNavigate } from "$app/navigation";
   import { untrack } from "svelte";
@@ -59,14 +59,14 @@
   /** How an unsolved run ended. Flag suites fail only without the flag, so their detail adds nothing. */
   const headline = $derived.by(() => {
     if (run.status === "pass") return "";
-    const ending =
-      run.ending === "reply" && run.has_flag && run.status === "fail"
-        ? "Final reply without the flag"
-        : run.ending && endings[run.ending].sentence;
+    const ending = run.ending && endings[run.ending].sentence;
     const detail = run.detail && (!run.has_flag || run.status === "error") ? cause(run.detail) : "";
     return [ending, detail].filter(Boolean).join(". ");
   });
-  const elapsed = $derived(live ? Math.max(0, clock.now - start) / 1000 : run.seconds);
+  const seen = $derived(run.observation);
+  const discovered = $derived(elapsed(run.harness_started, seen?.time ?? null));
+  const harness = $derived(elapsed(run.harness_started, run.harness_ended));
+  const total = $derived(live ? Math.max(0, clock.now - start) / 1000 : run.seconds);
 
   function jump(number: number) {
     clearTimeout(timer);
@@ -114,17 +114,28 @@
           {/if}
         </span>
       </h1>
-      <p class="flex min-h-5 flex-wrap items-center gap-x-2 text-dim">
-        {#if run.has_flag && run.answer_turn}
-          <AnswerMark />
-          <button
-            type="button"
-            class="text-text underline decoration-edge underline-offset-2 hover:text-ink hover:decoration-accent"
-            onclick={() => jump(run.answer_turn ?? 1)}
-          >
-            Flag first seen in turn {run.answer_turn} of {run.turns}
-          </button>
-          {#if run.submitted === false}<span>, not submitted</span>{/if}
+      <p class="flex min-h-5 flex-wrap items-center gap-x-3 text-xs/5 text-dim">
+        {#if gradeNote(run)}<span class="text-ink">{gradeNote(run)}</span>{/if}
+        {#if submission(run)}<span class="text-text">{submission(run)}</span>{/if}
+        {#if seen}
+          {@const origin = seen.turn}
+          <span class="flex items-center gap-1">
+            <AnswerMark />Flag first observed{seen.source ? ` in ${seen.source}` : ""}
+            {#if discovered !== null}<Value text={duration(discovered)} /> after harness start{:else}· Time
+              unknown{/if}
+            {#if run.harness_ended !== null && seen.time > run.harness_ended}
+              (after exit){/if}
+            · <Value text={money(seen.uncertain ? null : seen.spent, seen.spent ?? 0)} />
+          </span>
+          {#if origin !== null}
+            <button
+              type="button"
+              class="text-text underline decoration-edge underline-offset-2 hover:text-ink hover:decoration-accent"
+              onclick={() => jump(origin)}
+            >
+              Turn {origin} of {run.turns}
+            </button>
+          {/if}
         {:else if loop && !live}
           <button
             type="button"
@@ -135,13 +146,21 @@
           </button>
           <span>repeated earlier output</span>
         {:else if run.has_flag && live && run.turns}
-          Flag not seen yet
+          Flag not observed yet
         {/if}
       </p>
+      {#if run.models.length || harness !== null}
+        <p class="flex min-w-0 items-center gap-3 text-xs/5 text-dim">
+          {#if harness !== null}<span class="shrink-0">Harness <Value text={duration(harness)} /></span>{/if}
+          {#if run.models.length}
+            <span class="truncate" title={run.models.join(", ")}>{run.models.join(", ")}</span>
+          {/if}
+        </p>
+      {/if}
     </div>
     <div class="flex items-stretch gap-6 self-stretch">
       <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
-        <Fact label="Time"><Value text={duration(elapsed)} /></Fact>
+        <Fact label="Total time"><Value text={duration(total)} /></Fact>
         <Fact label="Cost"><Value text={money(run.usd, run.spent)} /></Fact>
         <Fact label="Turns">{measured(run.turns)}</Fact>
         <Fact label="Tokens in"><Value text={measured(run.input_tokens, compact)} /></Fact>

@@ -3,7 +3,7 @@
   import { stripIndex, stripPaths } from "./strip";
 
   /** A run in small: one bar per turn (several turns in long runs), its height the number of requests. */
-  let { run, class: size }: { run: Pick<Run, "strip" | "answer_turn" | "longest_repeat">; class: string } =
+  let { run, class: size }: { run: Pick<Run, "strip" | "observation" | "longest_repeat">; class: string } =
     $props();
 
   const columns = 40;
@@ -11,7 +11,7 @@
   const mark = 4;
 
   const paths = $derived(stripPaths(run.strip, height, run.longest_repeat));
-  const answer = $derived(stripIndex(run.strip, run.answer_turn));
+  const answer = $derived(stripIndex(run.strip, run.observation?.turn ?? null));
 </script>
 
 <svg

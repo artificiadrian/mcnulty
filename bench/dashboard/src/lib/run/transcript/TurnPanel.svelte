@@ -5,6 +5,7 @@
   import type { Turn, TurnDetail } from "../../api/schema";
   import { seconds, turnSpans } from "../timeline";
   import AnswerMark from "../../ui/AnswerMark.svelte";
+  import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
   import RequestList from "./RequestList.svelte";
   import TextBlock from "./TextBlock.svelte";
@@ -17,6 +18,7 @@
     start,
     now,
     live,
+    harnessEnd,
     answer,
     onjump,
   }: {
@@ -27,14 +29,17 @@
     start: number;
     now: number;
     live: boolean;
-    /** Whether the flag first appeared in this turn. */
+    harnessEnd: number | null;
+    /** Whether this turn produced the first observed flag. */
     answer: boolean;
     onjump: (turn: number) => void;
   } = $props();
 
   let near = $state(false);
-  let result = $state.raw<{ data: TurnDetail; revision: string } | string | null>(null);
-  const detail = $derived(typeof result === "string" ? null : result?.data);
+  const revision = $derived(turn.revision);
+  let result = $state.raw<{ revision: string; value: TurnDetail | string }>();
+  const current = $derived(result?.revision === revision ? result.value : undefined);
+  const detail = $derived(typeof current === "string" ? undefined : current);
   let retry = $state(0);
 
   function watch(element: HTMLElement) {
@@ -50,7 +55,6 @@
     return () => observer.disconnect();
   }
 
-  const revision = $derived(turn.revision);
   $effect(() => {
     if (!near) return;
     void retry;
@@ -58,10 +62,14 @@
     let gone = false;
     askTurn(fetch, paths.detail(address, requested)).then(
       (data) => {
-        if (!gone) result = { data, revision: requested };
+        if (!gone) result = { value: data, revision: requested };
       },
       (error: unknown) => {
-        if (!gone) result = isHttpError(error, 404) ? "Turn not found" : "Turn unavailable";
+        if (!gone)
+          result = {
+            revision: requested,
+            value: isHttpError(error, 404) ? "Turn not found" : "Turn unavailable",
+          };
       },
     );
     return () => {
@@ -83,7 +91,9 @@
       .filter(Boolean)
       .map((text) => ({ title: /^\*\*(.+)\*\*$/.exec(text)?.[1], text })),
   );
-  const pending = $derived(result === null && (turn.first_line !== "" || turn.answered));
+  const pending = $derived(
+    current === undefined && (turn.first_line !== "" || turn.answered || turn.output_count > 0),
+  );
   const empty = $derived(
     detail &&
       !turn.thought &&
@@ -103,7 +113,7 @@
   <header class="sticky top-0 z-10 flex h-8 items-center gap-3 border-b border-line bg-raised px-4 text-xs">
     <h2 class="font-semibold text-ink">Turn {turn.number}</h2>
     {#if answer}
-      <p class="flex items-center gap-2 text-ink"><AnswerMark />Flag first seen here</p>
+      <p class="flex items-center gap-2 text-ink"><AnswerMark />Flag origin</p>
     {/if}
     {#if turn.repeats !== null}
       {@const first = turn.repeats}
@@ -112,12 +122,16 @@
       </button>
     {/if}
     <p
-      class="ml-auto text-dim"
+      class="ml-auto flex shrink-0 gap-3 text-dim"
       title="At {clock(turn.asked - start)}. Model {duration(seconds(spans.model))}, code {duration(
         seconds(spans.code),
-      )}. {money(turn.usd)}, {compact(turn.input_tokens)} in, {compact(turn.output_tokens)} out."
+      )}. {compact(turn.input_tokens)} in, {compact(turn.output_tokens)} out."
     >
-      {duration(seconds(spans.model) + seconds(spans.code))}
+      {#if harnessEnd !== null && turn.replied !== null && turn.replied > harnessEnd}
+        <span>Reply after exit</span>
+      {/if}
+      <Value text={live && !turn.failure && turn.usd === null ? "Pending" : money(turn.usd)} />
+      <Value text={duration(seconds(spans.model) + seconds(spans.code))} />
     </p>
   </header>
 
@@ -158,7 +172,7 @@
               {#if output}
                 No output
               {:else if open}
-                Running for {duration(seconds(spans.code))}
+                Running for <Value text={duration(seconds(spans.code))} />
               {:else}
                 Output not recorded
               {/if}
@@ -167,17 +181,17 @@
         </div>
       </section>
     {/each}
-    {#if detail && turn.answered}<TextBlock label="Final reply" text={detail.answer} strong />{/if}
-    {#if detail?.requests.length && typeof result !== "string" && result?.revision === revision}
+    {#if detail && turn.answered}<TextBlock label="Model reply" text={detail.answer} strong />{/if}
+    {#if detail?.requests.length}
       {#key revision}<RequestList requests={detail.requests} start={turn.asked} {address} {revision} />{/key}
     {/if}
-    {#if typeof result === "string"}
+    {#if typeof current === "string"}
       <p class="text-dim">
-        {result}
+        {current}
         <button type="button" class="ml-2 text-text underline" onclick={() => retry++}>Retry</button>
       </p>
     {:else if open && turn.replied === null && !turn.failure}
-      <p class="text-dim">Waiting for the model, {duration(seconds(spans.model))}</p>
+      <p class="text-dim">Waiting for the model, <Value text={duration(seconds(spans.model))} /></p>
     {:else if empty}
       <p class="text-dim">Nothing recorded</p>
     {/if}

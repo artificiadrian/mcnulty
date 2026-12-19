@@ -13,6 +13,7 @@
     turnAt,
     turnSpans,
   } from "./timeline";
+  import Value from "../ui/Value.svelte";
   import Tip from "../ui/Tip.svelte";
 
   /** The whole run on one time axis. A click selects the turn at that time. */
@@ -38,12 +39,12 @@
   const marks = $derived(ticks(span, width / 110));
   const turns = $derived(run.timeline);
   // An open turn of a run that stopped has no end, so it lasts as long as the run.
-  const until = $derived(run.status === "running" ? now : span.end);
+  const until = $derived(run.harness_ended ?? (run.status === "running" ? now : span.end));
   const spans = $derived(turns.map((turn) => ({ number: turn.number, ...turnSpans(turn, until) })));
   const outages = $derived(findOutages(run.incidents, until));
   const bins = $derived(width ? binRequests(turns, span, Math.ceil(width / slice)) : []);
   const busiest = $derived(Math.max(10, ...bins.map((bin) => bin.requests)));
-  const answer = $derived(spans.find((turn) => turn.number === run.answer_turn));
+  const answer = $derived(run.observation && run.observation.time >= span.start ? run.observation : null);
   const loop = $derived.by(() => {
     const stretch = loopLength(run.longest_repeat) ? run.longest_repeat : null;
     const first = spans.find((turn) => turn.number === stretch?.first);
@@ -160,8 +161,8 @@
         />
       {/each}
       {#if answer}
-        {@const x = at(answer.model.start)}
-        {@const left = x > width - 150}
+        {@const x = at(answer.time)}
+        {@const left = x > width - 190}
         <path d="M{x} {lanes.answer + 10}V{height}" class="stroke-solved" />
         <path d="M{x - 5} {lanes.answer + 3}h10l-5 7z" class="fill-solved" />
         <text
@@ -170,7 +171,7 @@
           text-anchor={left ? "end" : "start"}
           class="fill-ink text-xs"
         >
-          Flag, turn {answer.number}
+          Flag observed{answer.turn ? `, turn ${answer.turn}` : ""}
         </text>
       {/if}
     </svg>
@@ -178,7 +179,7 @@
       {#each marks as mark, index (mark)}
         {#if mark * scale < width - 24}
           <span class={["absolute", index > 0 && "-translate-x-1/2"]} style:left="{mark * scale}px">
-            {clock(mark)}
+            <Value text={clock(mark)} />
           </span>
         {/if}
       {/each}
@@ -193,11 +194,11 @@
     <p class="font-medium text-ink">Turn {hovered.number}</p>
     <dl class="grid grid-cols-[auto_auto] gap-x-4">
       <dt class="text-dim">Start</dt>
-      <dd class="text-right">{clock(hovered.asked - span.start)}</dd>
+      <dd class="text-right"><Value text={clock(hovered.asked - span.start)} /></dd>
       <dt class="text-dim">Model</dt>
-      <dd class="text-right">{duration(seconds(model))}</dd>
+      <dd class="text-right"><Value text={duration(seconds(model))} /></dd>
       <dt class="text-dim">Code</dt>
-      <dd class="text-right">{duration(seconds(code))}</dd>
+      <dd class="text-right"><Value text={duration(seconds(code))} /></dd>
       <dt class="text-dim">Requests</dt>
       <dd class="text-right">{hovered.requests.length}</dd>
     </dl>

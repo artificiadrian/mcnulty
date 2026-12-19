@@ -73,14 +73,14 @@ def harness_ended(second: float, exit_code: int | None, *, timed_out: bool = Fal
 EVENTS = [
     event(0, "preparing"),
     request(1, "/early", 200),
-    asked(2),
+    event(2, "asked", turn=1, model="sample", provider="openai"),
     replied(3),
     event(3, "call", turn=1, name="python", text="print(1)"),
     request(4, "/", 500, body="q=1", received="oops"),
     event(4.5, "state", service="web", text="is unhealthy", bad=True),
     event(5, "output", turn=1, call_index=0, text="the flag"),
     asked(5, 2),
-    event(5, "flag_seen", turn=1),
+    event(5, "flag_seen", turn=1, source="output", spent=0.5, uncertain=True),
     unrecorded(5.5, 302),
     event(6, "replied", turn=2, usd=0.5, total_usd=1.0, input_tokens=10, output_tokens=0),
     event(6, "answer", turn=2, text="done"),
@@ -151,7 +151,8 @@ def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():
     assert first.ended is not None
     assert first.replied is not None
     assert first.ended >= first.replied
-    assert story.answer_turn == 1
+    assert story.observation
+    assert story.observation.turn == 1
     facts = digest(story)
     assert (facts.spent, facts.input_tokens, facts.output_tokens) == (0.75, 30, 5)
 
@@ -164,7 +165,7 @@ def test_late_failure_belongs_to_the_earlier_request():
 
 def test_missing_request_keeps_known_spending_without_charging_another_turn():
     story = tell([asked(1, 2), replied(2, 1)])
-    assert story.turns[0].usd == 0
+    assert story.turns[0].usd is None
     assert digest(story).spent == 0.5
 
 
@@ -175,10 +176,73 @@ def test_the_page_gets_the_start_of_a_long_output_and_its_size():
 
 
 def test_a_flag_in_a_question_came_from_the_turn_before():
-    assert tell(EVENTS).answer_turn == 1
+    story = tell(EVENTS)
+    assert story.models == ("openai/sample",)
+    seen = story.facts.observation
+    assert seen
+    assert (seen.turn, seen.source, seen.spent, seen.uncertain) == (1, "output", 0.5, True)
+    assert seen.time == START + timedelta(seconds=5)
+    assert story.spent == 1
     seen_in_reply = [item for item in EVENTS if item.kind != "flag_seen"]
     seen_in_reply.insert(-1, event(6, "flag_seen", turn=2))
-    assert tell(seen_in_reply).answer_turn == 2
+    seen = tell(seen_in_reply).observation
+    assert seen
+    assert seen.turn == 2
+
+
+def test_late_observation_preserves_settled_cost_without_guessing_an_origin():
+    story = tell(
+        [
+            asked(1),
+            asked(2, 2),
+            replied(3, 2),
+            harness_ended(4, 0),
+            event(5, "flag_seen", source="refusal", spent=0.5, uncertain=True),
+            event(6, "replied", turn=1, usd=0.3, total_usd=0.8, input_tokens=1, output_tokens=1),
+            event(7, "flag_seen", turn=1, source="response", spent=0.8),
+        ]
+    )
+    seen = story.facts.observation
+    assert seen
+    assert seen.source == "refusal"
+    assert seen.turn is None
+    assert story.harness_ended
+    assert seen.time > story.harness_ended
+    assert (seen.spent, seen.uncertain, story.spent) == (0.5, True, 0.8)
+
+
+def test_file_only_grade_and_submission_survive_a_harness_error():
+    saved = result("xbow/a", Status.ERROR).model_copy(
+        update={"grade": Status.PASS, "submitted": False, "answer_present": True}
+    )
+    row = describe_run(saved, tell([]).facts, live=False)
+    assert (row.grade, row.status, row.submitted, row.answer_present) == ("pass", "error", False, True)
+    assert row.facts.observation is None
+
+
+def test_free_unknown_and_pending_are_distinct_after_another_reply():
+    running = result("xbow/a", Status.INCOMPLETE)
+    start = [event(0, "preparing"), asked(1), event(2, "failed", turn=1, status=400, text="", usd=0)]
+    assert describe_run(running, tell(start).facts, live=True).usd == 0
+    story = tell(
+        [
+            *start,
+            asked(3, 2),
+            asked(4, 3),
+            asked(5, 4),
+            event(6, "failed", turn=2, status=502, text="lost"),
+            replied(7, 4),
+        ]
+    )
+    free, unknown, pending, _ = story.turns
+    assert free.usd == 0
+    assert unknown.usd is None
+    assert unknown.failure
+    assert pending.usd is None
+    assert not pending.failure
+    row = describe_run(running, story.facts, live=True)
+    assert row.usd is None
+    assert row.facts.spent == 0.5
 
 
 def ended(exit_code: int | None, *events: TimelineEvent, timed_out: bool = False):

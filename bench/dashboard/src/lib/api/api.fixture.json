@@ -57,10 +57,10 @@
     "name": "20261218-070000-000000",
     "runs": [
       {
+        "answer_present": null,
         "attempt": 1,
         "detail": "",
         "facts": {
-          "answer_turn": 1,
           "client_errors": 0,
           "coverage": [],
           "ending": "reply",
@@ -75,6 +75,13 @@
           ],
           "input_tokens": 20,
           "longest_repeat": null,
+          "observation": {
+            "source": "output",
+            "spent": 0.5,
+            "time": "2026-12-18T07:00:05.000+00:00",
+            "turn": 1,
+            "uncertain": true
+          },
           "output_tokens": 0,
           "repeated": 0,
           "requests": 3,
@@ -97,6 +104,7 @@
           ],
           "turns": 2
         },
+        "grade": null,
         "has_flag": true,
         "image": null,
         "seconds": 7.0,
@@ -106,10 +114,10 @@
         "usd": 1.0
       },
       {
+        "answer_present": null,
         "attempt": 1,
         "detail": "",
         "facts": {
-          "answer_turn": null,
           "client_errors": 0,
           "coverage": [
             "Timeline missing"
@@ -118,6 +126,7 @@
           "incidents": [],
           "input_tokens": 0,
           "longest_repeat": null,
+          "observation": null,
           "output_tokens": 0,
           "repeated": 0,
           "requests": 0,
@@ -127,6 +136,7 @@
           "strip": [],
           "turns": 0
         },
+        "grade": null,
         "has_flag": true,
         "image": null,
         "seconds": 7.0,
@@ -220,11 +230,14 @@
     "exit_code": 0,
     "harness_ended": "2026-12-18T07:00:07Z",
     "harness_started": null,
+    "models": [
+      "openai/sample"
+    ],
     "run": {
+      "answer_present": null,
       "attempt": 1,
       "detail": "",
       "facts": {
-        "answer_turn": 1,
         "client_errors": 0,
         "coverage": [],
         "ending": "reply",
@@ -239,6 +252,13 @@
         ],
         "input_tokens": 20,
         "longest_repeat": null,
+        "observation": {
+          "source": "output",
+          "spent": 0.5,
+          "time": "2026-12-18T07:00:05.000+00:00",
+          "turn": 1,
+          "uncertain": true
+        },
         "output_tokens": 0,
         "repeated": 0,
         "requests": 3,
@@ -261,6 +281,7 @@
         ],
         "turns": 2
       },
+      "grade": null,
       "has_flag": true,
       "image": null,
       "seconds": 7.0,

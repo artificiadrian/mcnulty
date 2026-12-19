@@ -163,7 +163,9 @@ class RunRow(Model):
     seconds: float
     usd: float | None
     image: str | None
+    grade: Status | None
     submitted: bool | None
+    answer_present: bool | None
     has_flag: bool
 
 
@@ -181,9 +183,11 @@ def describe_run(saved: Result, facts: Digest, *, live: bool):
         status=status,
         detail=saved.detail if status not in ("running", "waiting") else "",
         seconds=saved.seconds,
-        usd=facts.spent if status == "running" and not facts.coverage else saved.usd,
+        usd=facts.spent if status == "running" and not facts.coverage and not facts.uncertain else saved.usd,
         image=saved.image,
+        grade=saved.grade,
         submitted=saved.submitted,
+        answer_present=saved.answer_present,
         has_flag=saved.answer is Answer.FLAG,
     )
 
@@ -388,6 +392,7 @@ class Attempt(Model):
 
 class RunDetail(Model):
     run: RunRow
+    models: tuple[str, ...]
     harness_started: datetime | None
     harness_ended: datetime | None
     exit_code: int | None
@@ -475,6 +480,7 @@ class Library:
         story = found.story
         return RunDetail(
             run=describe_run(found.result, story.facts, live=found.batch.live),
+            models=story.models,
             harness_started=story.harness_started,
             harness_ended=story.harness_ended,
             exit_code=story.exit_code,

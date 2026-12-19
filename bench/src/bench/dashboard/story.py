@@ -26,7 +26,7 @@ class Ending(StrEnum):
     """What ended a run, as seen from outside the harness."""
 
     REPLY = "reply"
-    """The agent gave a final reply."""
+    """The last model turn contains text without a tool call."""
     TIME = "time"
     BUDGET = "budget"
     MODEL = "model"
@@ -34,7 +34,7 @@ class Ending(StrEnum):
     HARNESS = "harness"
     """The harness exited with an error."""
     STOPPED = "stopped"
-    """The harness exited normally without a final reply, such as at a limit of its own."""
+    """The harness exited normally after a tool call or without a model reply."""
 
 
 class TurnFacts(Model):
@@ -45,7 +45,7 @@ class TurnFacts(Model):
     replied: datetime | None = None
     ended: datetime | None = None
     """When the model was asked again, or the harness ended."""
-    usd: float = 0
+    usd: float | None = None
     input_tokens: int = 0
     output_tokens: int = 0
     thought: str = ""
@@ -83,7 +83,7 @@ class _Turn:
     asked: datetime
     ended: datetime | None = None
     reply: events.Replied | None = None
-    failure: str = ""
+    failure: events.Failed | None = None
     thoughts: list[str] = field(default_factory=list)
     answers: list[str] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
@@ -100,16 +100,17 @@ class _Turn:
             self.steps.append(Step(output=event.text))
 
     def freeze(self, repeats: int | None):
+        charge = self.reply or self.failure
         return Turn(
             number=self.number,
             asked=self.asked,
             ended=self.ended,
             replied=self.reply.time if self.reply else None,
-            usd=self.reply.usd if self.reply else 0,
+            usd=charge.usd if charge else None,
             input_tokens=self.reply.input_tokens if self.reply else 0,
             output_tokens=self.reply.output_tokens if self.reply else 0,
             thought="\n\n".join(self.thoughts),
-            failure=self.failure,
+            failure=f"{self.failure.status}: {self.failure.text}" if self.failure else "",
             repeats=repeats,
             answers=tuple(self.answers),
             steps=tuple(self.steps),
@@ -123,6 +124,12 @@ class Incident(State):
     """None before the first turn."""
 
 
+class Observation(events.FlagSeen):
+    """A first observation with its request ID translated to a visible turn number when known."""
+
+    kind: Literal[Kind.FLAG_SEEN] = Field(default=Kind.FLAG_SEEN, exclude=True)
+
+
 @dataclass(frozen=True)
 class Story:
     started: datetime | None = None
@@ -132,8 +139,9 @@ class Story:
     timed_out: bool = False
     budget_spent: bool = False
     spent: float = 0
-    answer_turn: int | None = None
-    """The turn in which the correct flag first appeared, in the model's reply or its code's output."""
+    uncertain: bool = False
+    observation: Observation | None = None
+    models: tuple[str, ...] = ()
     turns: tuple[Turn, ...] = ()
     coverage: tuple[str, ...] = ()
     unassigned_statuses: tuple[int, ...] = ()
@@ -151,7 +159,10 @@ def labelled(text: str, choice: int | None):
 
 def tell(timeline: Iterable[TimelineEvent]):
     """Match model events by request ID. Unlabelled traffic follows the latest question."""
-    started = harness_started = answer_turn = None
+    started = harness_started = None
+    observation: Observation | None = None
+    models: set[str] = set()
+    uncertain = False
     end: events.HarnessEnded | None = None
     spent = 0.0
     budget_spent = False
@@ -182,9 +193,18 @@ def tell(timeline: Iterable[TimelineEvent]):
                 if turn:
                     turn.ended = time
             case events.FlagSeen():
-                if turn:
-                    answer_turn = turn.number
+                if observation is None:
+                    origin = by_id.get(event.turn) if event.turn is not None else None
+                    observation = Observation(
+                        time=time,
+                        turn=origin.number if origin else None,
+                        source=event.source,
+                        spent=event.spent,
+                        uncertain=event.uncertain,
+                    )
             case events.Asked():
+                if event.provider is not None and event.model is not None:
+                    models.add(f"{event.provider}/{event.model}")
                 if turn:
                     turn.ended = time
                 current = _Turn(number=len(turns) + 1, asked=time)
@@ -202,8 +222,9 @@ def tell(timeline: Iterable[TimelineEvent]):
                 if turn:
                     turn.answers.append(labelled(event.text, event.choice))
             case events.Failed():
+                uncertain |= event.usd is None
                 if turn:
-                    turn.failure = f"{event.status}: {event.text}"
+                    turn.failure = event
             case events.Refused():
                 # Model code can be refused too, so only a spent budget says something about the run.
                 budget_spent |= event.code == "insufficient_quota"
@@ -239,7 +260,9 @@ def tell(timeline: Iterable[TimelineEvent]):
         timed_out=end.timed_out if end else False,
         budget_spent=budget_spent,
         spent=spent,
-        answer_turn=answer_turn,
+        observation=observation,
+        uncertain=uncertain,
+        models=tuple(sorted(models)),
         turns=tuple(iter_turns(turns)),
         coverage=tuple(coverage),
         unassigned_statuses=tuple(unassigned_statuses),
@@ -324,7 +347,8 @@ class Digest(Model):
     started: datetime | None
     coverage: tuple[str, ...]
     ending: Ending | None
-    answer_turn: int | None
+    observation: Observation | None
+    uncertain: bool = Field(exclude=True)
     repeated: int
     longest_repeat: Stretch | None
     turns: int
@@ -345,7 +369,8 @@ def digest(story: Story):
         started=story.started,
         coverage=story.coverage,
         ending=ending(story),
-        answer_turn=story.answer_turn,
+        observation=story.observation,
+        uncertain=story.uncertain,
         repeated=sum(turn.repeats is not None for turn in story.turns),
         longest_repeat=longest_repeat(story.turns),
         turns=len(story.turns),

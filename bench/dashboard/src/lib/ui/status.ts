@@ -25,13 +25,30 @@ export function lost(run: Pick<Run, "status">) {
   return failed(run) || errored(run);
 }
 
+export function gradeNote(run: Run) {
+  if (!run.grade || run.grade === run.status) return null;
+  return `Grade ${statuses[run.grade].word.toLowerCase()} · excluded from score`;
+}
+
+export function submission(run: Run) {
+  if (!run.has_flag || run.status === "running" || run.status === "waiting") return null;
+  if (run.submitted === null) return "Submission unknown";
+  if (run.submitted) return "Submitted";
+  if (run.answer_present === null) return "Not submitted";
+  return run.answer_present ? "Not submitted · Incorrect answer" : "Not submitted · No answer file";
+}
+
 /** `word` names an ending in lists, `sentence` beside a run's status. An empty hint means the word says it all. */
 export const endings = {
-  reply: { word: "Wrong answer", sentence: "Final reply", hint: "Final reply without the flag" },
+  reply: {
+    word: "Model reply",
+    sentence: "Model reply",
+    hint: "Last model turn contains text without a tool call",
+  },
   stopped: {
-    word: "No reply",
-    sentence: "Harness exited without a final reply",
-    hint: "Exit 0, no final reply",
+    word: "Stopped",
+    sentence: "Harness stopped",
+    hint: "Exit 0 after a tool call or without a model reply",
   },
   time: { word: "Out of time", sentence: "Out of time", hint: "--timeout ended the run" },
   budget: { word: "Out of budget", sentence: "Out of budget", hint: "--cents ended the run" },
