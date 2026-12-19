@@ -400,14 +400,16 @@ def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixt
     assert log.usd == len(ids) * RESPONSE_COST / 1e9
 
 
-@pytest.mark.parametrize("length", ["invalid", "123", "0", str(proxy_server.MAX_BODY_BYTES + 1), "9" * 100])
-def test_invalid_or_short_request_is_refused(length: str, capsys: pytest.CaptureFixture[str]):
+@pytest.mark.parametrize("length", ["invalid", None, "0", str(proxy_server.MAX_BODY_BYTES + 1), "9" * 100])
+def test_invalid_or_short_request_is_refused(length: str | None, capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
         connection = HTTPConnection("127.0.0.1", port, timeout=5)
         try:
-            headers = {"Authorization": "Bearer run-token", "Content-Length": length}
-            connection.request("POST", "/openai/v1/responses", b'{"model":"gpt-6-luna"}', headers)
-            if length.isdecimal():
+            body = b'{"model":"gpt-6-luna"}'
+            headers = {"Authorization": "Bearer run-token", "Content-Length": length or str(len(body) + 1)}
+            connection.request("POST", "/openai/v1/responses", body, headers)
+            # Only the short body needs EOF. Invalid headers may already have closed the socket.
+            if length is None:
                 assert connection.sock is not None
                 connection.sock.shutdown(socket.SHUT_WR)
             with connection.getresponse() as response:
