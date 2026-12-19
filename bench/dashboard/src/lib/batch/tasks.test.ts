@@ -70,6 +70,7 @@ test("submission coverage counts assessed, eligible flag solves only", () => {
     makeRun("s/test", 3, "fail", { submitted: false }),
   ];
   expect(submissions(excluded)).toBeNull();
+  expect(submissions([{ ...pass, submitted: null }])).toEqual({ correct: 0, assessed: 0, unknown: 1 });
   const solved = [pass, { ...pass, submitted: null }, { ...pass, submitted: false }];
   expect(submissions([...excluded, ...solved])).toEqual({ correct: 1, assessed: 2, unknown: 1 });
 });

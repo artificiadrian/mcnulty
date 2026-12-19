@@ -8,6 +8,8 @@ import {
   findProblems,
   firstTurn,
   foldRepeats,
+  groupSeconds,
+  groupSpan,
   loopLength,
   pickRequests,
   requestKind,
@@ -210,6 +212,12 @@ test("findProblems", () => {
 });
 
 describe("loops", () => {
+  test("folded time includes the latest settlement without counting overlapping calls twice", () => {
+    const turns = [makeTurn(1, { replied: 35_000 }), makeTurn(2)];
+    expect(groupSpan(turns, null)).toEqual({ start: 10_000, end: 35_000 });
+    expect(groupSeconds({ first: 1, last: 2, turns, loop: true }, null)).toBe(25);
+  });
+
   test("a few repeated turns are not a loop", () => {
     expect([null, { first: 3, last: 6 }, { first: 3, last: 7 }].map(loopLength)).toEqual([0, 0, 5]);
   });

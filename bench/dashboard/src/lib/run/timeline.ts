@@ -179,8 +179,21 @@ export function foldRepeats(turns: Turn[]) {
   return groups;
 }
 
+/** An earlier call may still be running when the last one settles. Count overlaps only once. */
+export function groupSpan(turns: Turn[], now: number | null): Span | null {
+  if (!turns.length) return null;
+  let start = Infinity;
+  let end = -Infinity;
+  for (const turn of turns) {
+    start = Math.min(start, turn.asked);
+    end = Math.max(end, turnSpans(turn, now).code.end);
+  }
+  return { start, end };
+}
+
 export function groupSeconds(group: TurnGroup, now: number | null) {
-  return group.turns.reduce((sum, turn) => sum + turnSeconds(turn, now), 0);
+  const span = groupSpan(group.turns, now);
+  return span ? seconds(span) : 0;
 }
 
 export function toggleFold(folds: Set<number>, first: number) {

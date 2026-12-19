@@ -139,9 +139,13 @@
           </span>
         {/each}
         {#if answers}
-          <span class="col-span-full text-text">
-            Submitted <Value text="{count(answers.correct)}/{count(answers.assessed)}" /> solved flag runs
-            {#if answers.unknown}· {count(answers.unknown)} unknown{/if}
+          <span class="col-span-full flex items-center gap-1 text-text">
+            {#if answers.assessed}
+              Submitted <Value text="{count(answers.correct)}/{count(answers.assessed)}" /> solved flag runs
+              {#if answers.unknown}<span>· {count(answers.unknown)} unknown</span>{/if}
+            {:else}
+              Submission unknown · {plural(answers.unknown, "solved flag run")}
+            {/if}
           </span>
         {/if}
       </div>

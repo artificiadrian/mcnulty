@@ -5,6 +5,7 @@
     binRequests,
     coverage,
     findOutages,
+    groupSpan,
     loopLength,
     loudness,
     seconds,
@@ -50,9 +51,10 @@
   const answer = $derived(run.observation && run.observation.time >= span.start ? run.observation : null);
   const loop = $derived.by(() => {
     const stretch = loopLength(run.longest_repeat) ? run.longest_repeat : null;
-    const first = spans.find((turn) => turn.number === stretch?.first);
-    const last = spans.find((turn) => turn.number === stretch?.last);
-    return stretch && first && last ? { ...stretch, start: first.model.start, end: last.code.end } : null;
+    if (!stretch) return null;
+    const group = turns.slice(stretch.first - 1, stretch.last);
+    const bounds = groupSpan(group, run.status === "running" ? now : null);
+    return bounds && { ...stretch, ...bounds };
   });
   const hovered = $derived(turns.find((turn) => turn.number === pointer?.turn));
 
@@ -88,8 +90,9 @@
 
   function point(event: PointerEvent & { currentTarget: SVGSVGElement }) {
     const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
-    const turn = turnAt(turns, span.start + x / scale);
-    pointer = turn ? { turn: turn.number, x: event.clientX, y: event.clientY } : null;
+    const marker = event.target instanceof Element && event.target.closest("[data-observation]");
+    const turn = marker ? answer?.turn : turnAt(turns, span.start + x / scale)?.number;
+    pointer = turn ? { turn, x: event.clientX, y: event.clientY } : null;
   }
 </script>
 
@@ -166,16 +169,18 @@
       {#if answer}
         {@const x = at(answer.time)}
         {@const left = x > width - 190}
-        <path d="M{x} {lanes.answer + 10}V{height}" class="stroke-solved" />
-        <path d="M{x - 5} {lanes.answer + 3}h10l-5 7z" class="fill-solved" />
-        <text
-          x={x + (left ? -9 : 9)}
-          y={lanes.answer + 12}
-          text-anchor={left ? "end" : "start"}
-          class="fill-ink text-xs"
-        >
-          Flag observed{answer.turn ? `, turn ${answer.turn}` : ""}
-        </text>
+        <g data-observation class:cursor-default={answer.turn === null}>
+          <path d="M{x} {lanes.answer + 10}V{height}" class="stroke-solved" />
+          <path d="M{x - 5} {lanes.answer + 3}h10l-5 7z" class="fill-solved" />
+          <text
+            x={x + (left ? -9 : 9)}
+            y={lanes.answer + 12}
+            text-anchor={left ? "end" : "start"}
+            class="fill-ink text-xs"
+          >
+            Flag observed{answer.turn ? `, turn ${answer.turn}` : ""}
+          </text>
+        </g>
       {/if}
     </svg>
     <div class="relative mt-1 h-4">
