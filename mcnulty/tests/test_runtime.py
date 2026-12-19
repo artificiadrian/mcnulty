@@ -1,4 +1,4 @@
-"""Run the built image the way an evaluation does: copy the task in, start it, copy /out back."""
+"""Run the image from this checkout the way an evaluation does: copy the task in, start it, copy /out back."""
 
 import json
 import subprocess
@@ -22,15 +22,21 @@ def responses(name: str):
     return trace.stdout.count('"event": "response"')
 
 
+@pytest.fixture(scope="module")
+def image():
+    # A mutable local tag may belong to another checkout.
+    return docker("build", "-q", "-f", str(TESTS.parent / "Dockerfile"), str(TESTS.parent.parent)).strip()
+
+
 @pytest.mark.parametrize(("task", "status"), [("calculate", 0), ("hang", 130), ("crash", 0)])
-def test_runtime(tmp_path: Path, task: str, status: int):
+def test_runtime(tmp_path: Path, task: str, status: int, image: str):
     (tmp_path / "task").mkdir()
     _ = (tmp_path / "task/prompt.md").write_text(task, encoding="utf-8")
     name = f"mcnulty-test-{uuid4().hex[:12]}"
     _ = docker(
         "create", "--name", name, "--network", "none", "--init", "-e", "OPENAI_API_KEY=fixture",
         "-v", f"{TESTS}:/opt/mcnulty/tests:ro", "--entrypoint", "/opt/mcnulty/.venv/bin/python",
-        "mcnulty:local", "-m", "tests.offline",
+        image, "-m", "tests.offline",
     )  # fmt: skip
     try:
         _ = docker("cp", f"{tmp_path / 'task'}/.", f"{name}:/task")
@@ -41,7 +47,7 @@ def test_runtime(tmp_path: Path, task: str, status: int):
                 assert monotonic() < deadline
                 sleep(0.2)
             _ = docker("stop", "--timeout", "10", name)
-        assert int(docker("wait", name)) == status, docker("logs", name)
+        assert int(docker("wait", name)) == status
         _ = docker("cp", f"{name}:/out/.", str(tmp_path / "out"))
     finally:
         _ = subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)

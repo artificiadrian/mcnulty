@@ -12,6 +12,7 @@ Make the saved evidence, score and dashboard agree. Preserve the current exact-m
 - [ ] Reject duplicate attempts. Report paired rates, exclusions and usage sample sizes. Identify differing settings, runtime, mixed images and verified suite revisions. Use observed model identities only. Keep equal task weights and existing denominators.
 - [ ] Short Docker setup calls have deadlines. Manual cleanup checks ownership and reports failures. Measure scaled concurrent request memory before deciding on a byte budget.
 - [ ] Check shared immutable data, guidance and stale documentation. Avoid speculative abstractions. Record choices and any remaining limits.
+- [ ] Runtime tests exercise this checkout with an isolated image ID so another branch’s local tag cannot change the result.
 - [ ] Review and fix round one, focused on correctness and data integrity.
 - [ ] Review and fix round two, focused on concurrency, resource use and boundary cases.
 - [ ] Review and fix round three, focused on usability, simplicity and regressions.

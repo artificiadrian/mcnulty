@@ -71,7 +71,7 @@ SIGINT or SIGTERM during a run stops the controller, kills the interpreter and i
 
 ## Checks
 
-The tests use simulated responses. The image tests need the image built first.
+The tests use simulated responses. The runtime tests build this checkout once with Docker and use its image ID. They leave the `mcnulty:local` tag alone.
 
 ```sh
 uv run ruff check
