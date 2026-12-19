@@ -1,10 +1,11 @@
 import json
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 from statistics import mean, stdev
+from types import MappingProxyType
 from typing import Annotated
 
 from pydantic import AfterValidator, Field, TypeAdapter
@@ -224,11 +225,12 @@ class Exclusions(Model):
     batch_unscored: int
 
 
-class Scores(Model):
-    tasks: dict[str, TaskScore]
-    suites: list[Score]
-    differences: list[Difference]
-    exclusions: list[Exclusions]
+@dataclass(frozen=True, slots=True)
+class Scores:
+    tasks: Mapping[str, TaskScore]
+    suites: tuple[Score, ...]
+    differences: tuple[Difference, ...]
+    exclusions: tuple[Exclusions, ...]
 
 
 def scored(status: str):
@@ -318,10 +320,10 @@ def scores(results: Iterable[Result], baseline: Iterable[Result] | None = None):
                 )
             )
     return Scores(
-        tasks=tasks,
-        suites=suites,
-        differences=sorted(differences, key=lambda row: row.suite),
-        exclusions=exclusions,
+        tasks=MappingProxyType(tasks),
+        suites=tuple(suites),
+        differences=tuple(sorted(differences, key=lambda row: row.suite)),
+        exclusions=tuple(exclusions),
     )
 
 

@@ -229,7 +229,7 @@ class SuiteChange(Difference):
 class Comparison(Model):
     suites: list[SuiteChange]
     usage: Usage | None
-    exclusions: list[Exclusions]
+    exclusions: tuple[Exclusions, ...]
     conditions: tuple[str, ...]
 
 
@@ -237,11 +237,15 @@ def graded_cost(run: Result | RunRow):
     return run.usd if scored(run.status) else None
 
 
+def usage_cost(run: RunRow):
+    return graded_cost(run) if run.facts.started and not run.facts.coverage else None
+
+
 def task_usage(runs: Iterable[RunRow]):
     """Average known charges and turns over graded attempts with a timeline."""
     grouped: defaultdict[str, list[Average]] = defaultdict(list)
     for run in runs:
-        if run.facts.started and not run.facts.coverage and (usd := graded_cost(run)) is not None:
+        if (usd := usage_cost(run)) is not None:
             grouped[run.task].append(Average(usd=usd, turns=run.facts.turns, runs=1))
     return {task: average(group) for task, group in grouped.items()}
 
@@ -304,6 +308,16 @@ def conditions(before: Snapshot, after: Snapshot, current: Batch | None):
     new = {row.image for row in after.rows if row.status != Status.INCOMPLETE}
     if old != new or len(old) != 1 or None in old:
         yield f"Image IDs {image_names(old)} → {image_names(new)}"
+
+
+def observed_models(runs: list[RunRow], shared: set[str]):
+    names = {
+        model
+        for row in runs
+        if row.task in shared and usage_cost(row) is not None
+        for model in row.facts.models
+    }
+    return ", ".join(sorted(names)) or "unknown"
 
 
 def compare(scored: Scores, old: dict[str, Average], new: dict[str, Average], notes: tuple[str, ...]):
@@ -371,7 +385,7 @@ class BatchRow(Model):
     name: str
     live: bool
     settings: Batch | None
-    scores: list[Score]
+    scores: tuple[Score, ...]
 
 
 class BatchSummary(BatchRow):
@@ -446,18 +460,25 @@ class Library:
         usage = task_usage(runs)
         comparison = None
         if before:
-            old = (
+            old = [
                 self.row(before, row)
                 for row in before.rows
                 if row.task in usage and graded_cost(row) is not None
-            )
-            comparison = compare(scored, task_usage(old), usage, tuple(conditions(before, batch, settings)))
+            ]
+            previous = task_usage(old)
+            notes = list(conditions(before, batch, settings))
+            if shared := previous.keys() & usage.keys():
+                left = observed_models(old, shared)
+                right = observed_models(runs, shared)
+                if left != right or left == "unknown":
+                    notes.append(f"Observed models in usage sample {left} → {right}")
+            comparison = compare(scored, previous, usage, tuple(notes))
         return BatchDetail(
             name=batch.folder.name,
             live=batch.live,
             settings=settings,
             scores=scored.suites,
-            tasks=scored.tasks,
+            tasks=dict(scored.tasks),
             usage=suite_usage(usage),
             runs=runs,
             comparison=comparison,

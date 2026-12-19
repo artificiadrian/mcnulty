@@ -91,9 +91,9 @@ def test_paired_score_and_exclusions_are_symmetric():
     [forward] = scored.differences
     assert (forward.before, forward.after, forward.change, forward.shared) == (0.5, 0, -0.5, 2)
     assert (forward.before_runs, forward.after_runs) == (3, 2)
-    assert scored.exclusions == [
-        Exclusions(suite="s", baseline_only=1, batch_only=8, baseline_unscored=1, batch_unscored=2)
-    ]
+    assert scored.exclusions == (
+        Exclusions(suite="s", baseline_only=1, batch_only=8, baseline_unscored=1, batch_unscored=2),
+    )
     [back] = scores(before, after).differences
     assert (back.before, back.after, back.change) == (forward.after, forward.before, -forward.change)
 

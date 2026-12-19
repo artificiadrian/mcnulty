@@ -131,7 +131,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
     monkeypatch.setattr(subprocess, "run", command)
     monkeypatch.setattr(runner, "down", cleanup)
     assert cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 2)) == 1
-    first, second = cli.load_summary(tmp_path)
+    first, second = cli.snapshot(tmp_path).rows
     assert cleaned == [task, task]
     assert first.status == Status.ERROR
     assert first.image == (None if stage in {"network create", "image inspect"} else "sha256:fixture")

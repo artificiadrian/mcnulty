@@ -349,6 +349,7 @@ class Digest(Model):
     ending: Ending | None
     observation: Observation | None
     uncertain: bool = Field(exclude=True)
+    models: tuple[str, ...] = Field(exclude=True)
     repeated: int
     longest_repeat: Stretch | None
     turns: int
@@ -371,6 +372,7 @@ def digest(story: Story):
         ending=ending(story),
         observation=story.observation,
         uncertain=story.uncertain,
+        models=story.models,
         repeated=sum(turn.repeats is not None for turn in story.turns),
         longest_repeat=longest_repeat(story.turns),
         turns=len(story.turns),

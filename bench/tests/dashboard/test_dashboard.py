@@ -429,6 +429,17 @@ def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
     assert (batch.comparison.suites[0].shared, batch.comparison.usage.shared) == (2, 1)
 
 
+def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
+    path = library.root / OLDER / "xbow/a/1/events.jsonl"
+    baseline = event(2, "asked", turn=1, provider="groq", model="other")
+    lines = (e.model_dump_json() for e in [EVENTS[0], baseline, replied(3)])
+    path.write_text("\n".join(lines), encoding="utf-8")
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    assert "Observed models in usage sample groq/other → openai/sample" in batch.comparison.conditions
+
+
 def test_missing_timeline_shrinks_one_usage_sample(library: Library):
     rows = [result("xbow/a", Status.PASS, usd=1), result("xbow/a", Status.PASS, 2, usd=9)]
     for folder in (BATCH, OLDER):
