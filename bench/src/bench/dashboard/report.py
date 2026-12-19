@@ -3,10 +3,11 @@
 import logging
 import re
 from collections import OrderedDict, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from stat import S_ISREG
 from statistics import mean
 from threading import Lock
 from typing import Literal
@@ -15,7 +16,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
-from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, digest, tell
+from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
 from bench.results import (
     Batch,
     Difference,
@@ -59,8 +60,12 @@ def read_events(lines: Iterable[bytes], *, live: bool) -> Iterator[TimelineEvent
 
 def read_story(run_dir: Path, *, live: bool = False):
     path = run_dir / "events.jsonl"
-    if not path.is_file(follow_symlinks=False):
-        return Story(coverage=["Timeline missing"])
+    try:
+        regular = S_ISREG(path.lstat().st_mode)
+    except FileNotFoundError:
+        regular = False
+    if not regular:
+        return Story(coverage=("Timeline missing",))
     with path.open("rb") as file:
         return tell(read_events(file, live=live))
 
@@ -74,68 +79,76 @@ def identity(path: Path, *, live: bool) -> Source:
 
 
 @dataclass(frozen=True, slots=True)
-class Summary:
+class Version:
     source: Source
     facts: Digest
 
 
-@dataclass(frozen=True, slots=True)
-class Timeline:
-    facts: Digest
-    story: Story | None
+type Save[T] = Callable[[Path, Version, Story], T]
+SUMMARY_LIMIT = 4096
+STORY_LIMIT = 8
 
 
 class Timelines:
-    """Retain a single version per file. A batch scan never displaces a full story."""
+    """One version per path. Only detail reads affect which stories stay open."""
 
     def __init__(self):
         self.lock = Lock()
-        self.summaries: OrderedDict[Path, Summary] = OrderedDict()
+        self.summaries: OrderedDict[Path, Version] = OrderedDict()
         self.stories: OrderedDict[Path, Story] = OrderedDict()
 
-    def read(self, batch: Snapshot, row: Result, *, detail: bool):
+    def summary(self, batch: Snapshot, row: Result) -> Digest:
+        return self._read(batch, row, self.summaries, self._summarize).facts
+
+    def detail(self, batch: Snapshot, row: Result) -> Story:
+        return self._read(batch, row, self.stories, self._retain)
+
+    def _cached[T](self, path: Path, stamp: Source, cache: OrderedDict[Path, T]) -> T | None:
+        version = self.summaries.get(path)
+        if version and version.source == stamp and (saved := cache.get(path)):
+            cache.move_to_end(path)
+            return saved
+        return None
+
+    def _read[T](self, batch: Snapshot, row: Result, cache: OrderedDict[Path, T], save: Save[T]) -> T | Story:
         live = batch.live and row.status == Status.INCOMPLETE
         try:
-            try:
-                run_dir = attempt_folder(batch.folder, row)
-                path = run_dir / "events.jsonl"
-                stamp = identity(path, live=live)
-            except FileNotFoundError:
-                story = Story(coverage=[] if live else ["Timeline missing"])
-                return Timeline(digest(story), story)
-            with self.lock:
-                saved = self.summaries.get(path)
-                if saved and saved.source == stamp:
-                    self.summaries.move_to_end(path)
-                    if path in self.stories:
-                        self.stories.move_to_end(path)
-                        return Timeline(saved.facts, self.stories[path])
-                    if not detail:
-                        return Timeline(saved.facts, None)
-            story = read_story(run_dir, live=live)
+            run_dir = attempt_folder(batch.folder, row)
+            path = run_dir / "events.jsonl"
+            for _ in range(2):
+                with self.lock:
+                    stamp = identity(path, live=live)
+                    if saved := self._cached(path, stamp, cache):
+                        return saved
+                story = read_story(run_dir, live=live)
+                version = Version(stamp, story.facts)
+                with self.lock:
+                    if identity(path, live=live) != stamp:
+                        continue
+                    return self._cached(path, stamp, cache) or save(path, version, story)
+        except FileNotFoundError:
+            return Story(coverage=() if live else ("Timeline missing",))
         except ValueError, OSError:
-            story = Story(coverage=["Timeline unreadable"])
-            return Timeline(digest(story), story)
-        timeline = Timeline(digest(story), story)
-        with self.lock:
-            try:
-                if identity(path, live=live) != stamp:
-                    return timeline
-            except OSError:
-                return timeline
-            saved = self.summaries.get(path)
-            if not saved or saved.source != stamp:
-                self.stories.pop(path, None)
-                self.summaries[path] = Summary(stamp, timeline.facts)
-                self.summaries.move_to_end(path)
-                if len(self.summaries) > 4096:
-                    removed, _ = self.summaries.popitem(last=False)
-                    self.stories.pop(removed, None)
-            if detail:
-                self.stories[path] = story
-                if len(self.stories) > 8:
-                    self.stories.popitem(last=False)
-        return timeline
+            return Story(coverage=("Timeline unreadable",))
+        return Story(coverage=("Timeline unreadable",))
+
+    def _summarize(self, path: Path, version: Version, _story: Story):
+        if (old := self.summaries.get(path)) and old.source != version.source:
+            self.stories.pop(path, None)
+        self.summaries[path] = version
+        self.summaries.move_to_end(path)
+        if len(self.summaries) > SUMMARY_LIMIT:
+            oldest = next(key for key in self.summaries if key not in self.stories)
+            del self.summaries[oldest]
+        return version
+
+    def _retain(self, path: Path, version: Version, story: Story):
+        self._summarize(path, version, story)
+        self.stories[path] = story
+        self.stories.move_to_end(path)
+        if len(self.stories) > STORY_LIMIT:
+            self.stories.popitem(last=False)
+        return story
 
 
 class RunRow(Model):
@@ -153,7 +166,7 @@ class RunRow(Model):
 
 def describe_run(saved: Result, facts: Digest, *, live: bool):
     if saved.coverage:
-        facts = facts.model_copy(update={"coverage": [*facts.coverage, *saved.coverage]})
+        facts = facts.model_copy(update={"coverage": facts.coverage + saved.coverage})
     status: Shown = saved.status
     if status == Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
@@ -294,7 +307,6 @@ class RunDetail(Model):
 class SavedRun:
     batch: Snapshot
     result: Result
-    facts: Digest
     story: Story
 
 
@@ -351,18 +363,14 @@ class Library:
         )
 
     def row(self, batch: Snapshot, row: Result):
-        timeline = self.timelines.read(batch, row, detail=False)
-        return describe_run(row, timeline.facts, live=batch.live)
+        return describe_run(row, self.timelines.summary(batch, row), live=batch.live)
 
     def attempt(self, name: str, task: str, attempt: int):
         if not (batch := self.find(name)):
             return None
         for result in batch.rows:
             if (result.task, result.attempt) == (task, attempt):
-                timeline = self.timelines.read(batch, result, detail=True)
-                if timeline.story is None:
-                    return None
-                return SavedRun(batch, result, timeline.facts, timeline.story)
+                return SavedRun(batch, result, self.timelines.detail(batch, result))
         return None
 
     def run(self, name: str, task: str, attempt: int):
@@ -370,7 +378,7 @@ class Library:
             return None
         story = found.story
         return RunDetail(
-            run=describe_run(found.result, found.facts, live=found.batch.live),
+            run=describe_run(found.result, story.facts, live=found.batch.live),
             harness_started=story.harness_started,
             harness_ended=story.harness_ended,
             exit_code=story.exit_code,

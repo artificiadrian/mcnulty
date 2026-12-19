@@ -2,7 +2,6 @@
 
 import hashlib
 from bisect import bisect_right
-from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -11,7 +10,7 @@ from functools import cached_property
 from itertools import groupby
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from bench.capture import events
 from bench.capture.events import Kind, State, TimelineEvent
@@ -38,8 +37,8 @@ class Ending(StrEnum):
     """The harness exited normally without a final reply, such as at a limit of its own."""
 
 
-class TurnFacts(BaseModel):
-    """What the timeline shows before a turn opens. Mutable, because `tell` fills turns as events come."""
+class TurnFacts(Model):
+    """What the timeline shows before a turn opens."""
 
     number: int
     asked: datetime
@@ -56,15 +55,15 @@ class TurnFacts(BaseModel):
     """The first turn with the same output. None for new or empty output."""
 
 
-class Step(BaseModel):
+class Step(Model):
     call: events.Call | None = None
     output: str | None = None
 
 
 class Turn(TurnFacts):
-    answers: list[str] = []
-    steps: list[Step] = []
-    requests: list[events.Request] = []
+    answers: tuple[str, ...]
+    steps: tuple[Step, ...]
+    requests: tuple[events.Request, ...]
 
     @property
     def answer(self):
@@ -75,14 +74,47 @@ class Turn(TurnFacts):
         data = self.model_dump_json(include={"answers", "steps", "requests"})
         return hashlib.sha256(data.encode()).hexdigest()
 
+
+@dataclass(slots=True)
+class _Turn:
+    """Collect out-of-order events until the timeline is complete."""
+
+    number: int
+    asked: datetime
+    ended: datetime | None = None
+    reply: events.Replied | None = None
+    failure: str = ""
+    thoughts: list[str] = field(default_factory=list)
+    answers: list[str] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
+    requests: list[events.Request] = field(default_factory=list)
+
     def add_output(self, event: events.Output):
-        calls = [step for step in self.steps if step.call]
+        calls = [index for index, step in enumerate(self.steps) if step.call]
         index = event.call_index
-        if index is not None and 0 <= index < len(calls) and calls[index].output is None:
-            calls[index].output = event.text
+        if index is not None and 0 <= index < len(calls) and self.steps[calls[index]].output is None:
+            slot = calls[index]
+            self.steps[slot] = Step(call=self.steps[slot].call, output=event.text)
         else:
             # Keep ambiguous outputs separate. Their arrival order does not identify a call.
             self.steps.append(Step(output=event.text))
+
+    def freeze(self, repeats: int | None):
+        return Turn(
+            number=self.number,
+            asked=self.asked,
+            ended=self.ended,
+            replied=self.reply.time if self.reply else None,
+            usd=self.reply.usd if self.reply else 0,
+            input_tokens=self.reply.input_tokens if self.reply else 0,
+            output_tokens=self.reply.output_tokens if self.reply else 0,
+            thought="\n\n".join(self.thoughts),
+            failure=self.failure,
+            repeats=repeats,
+            answers=tuple(self.answers),
+            steps=tuple(self.steps),
+            requests=tuple(self.requests),
+        )
 
 
 class Incident(State):
@@ -91,7 +123,7 @@ class Incident(State):
     """None before the first turn."""
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True)
 class Story:
     started: datetime | None = None
     harness_started: datetime | None = None
@@ -102,11 +134,15 @@ class Story:
     spent: float = 0
     answer_turn: int | None = None
     """The turn in which the correct flag first appeared, in the model's reply or its code's output."""
-    turns: list[Turn] = field(default_factory=list)
-    coverage: list[str] = field(default_factory=list)
-    unassigned_statuses: list[int] = field(default_factory=list)
-    incidents: list[Incident] = field(default_factory=list)
+    turns: tuple[Turn, ...] = ()
+    coverage: tuple[str, ...] = ()
+    unassigned_statuses: tuple[int, ...] = ()
+    incidents: tuple[Incident, ...] = ()
     """Every change of a target service, good or bad."""
+
+    @cached_property
+    def facts(self):
+        return digest(self)
 
 
 def labelled(text: str, choice: int | None):
@@ -115,10 +151,14 @@ def labelled(text: str, choice: int | None):
 
 def tell(timeline: Iterable[TimelineEvent]):
     """Match model events by request ID. Unlabelled traffic follows the latest question."""
-    story = Story()
+    started = harness_started = answer_turn = None
+    end: events.HarnessEnded | None = None
+    spent = 0.0
+    budget_spent = False
+    coverage: list[str] = []
     traffic: list[events.Request | State] = []
-    by_id: dict[int, Turn] = {}
-    thoughts: defaultdict[int, list[str]] = defaultdict(list)
+    turns: list[_Turn] = []
+    by_id: dict[int, _Turn] = {}
     for event in timeline:
         time = event.time
         if isinstance(event, events.TurnEvent) and not isinstance(event, events.Asked):
@@ -127,38 +167,37 @@ def tell(timeline: Iterable[TimelineEvent]):
                 # A concurrent reply or its output can arrive after the next question.
                 turn.ended = time
         else:
-            turn = story.turns[-1] if story.turns else None
+            turn = turns[-1] if turns else None
         match event:
             case events.Loss():
-                story.coverage.append(event.text)
+                coverage.append(event.text)
             case events.Preparing():
-                story.started = time
+                started = time
             case events.ServicesReady() | events.Finished():
                 pass
             case events.HarnessStarted():
-                story.harness_started = time
+                harness_started = time
             case events.HarnessEnded():
-                story.harness_ended, story.exit_code, story.timed_out = time, event.exit_code, event.timed_out
+                end = event
                 if turn:
                     turn.ended = time
             case events.FlagSeen():
                 if turn:
-                    story.answer_turn = turn.number
+                    answer_turn = turn.number
             case events.Asked():
                 if turn:
                     turn.ended = time
-                current = Turn(number=len(story.turns) + 1, asked=time)
+                current = _Turn(number=len(turns) + 1, asked=time)
                 by_id[event.turn] = current
-                story.turns.append(current)
+                turns.append(current)
             case events.Replied():
                 # The proxy includes known charges even if the recorder missed a request.
-                story.spent = event.total_usd
+                spent = event.total_usd
                 if turn:
-                    turn.replied, turn.usd = time, event.usd
-                    turn.input_tokens, turn.output_tokens = event.input_tokens, event.output_tokens
+                    turn.reply = event
             case events.Thought():
                 if turn:
-                    thoughts[turn.number].append(labelled(event.text, event.choice))
+                    turn.thoughts.append(labelled(event.text, event.choice))
             case events.Answer():
                 if turn:
                     turn.answers.append(labelled(event.text, event.choice))
@@ -167,7 +206,7 @@ def tell(timeline: Iterable[TimelineEvent]):
                     turn.failure = f"{event.status}: {event.text}"
             case events.Refused():
                 # Model code can be refused too, so only a spent budget says something about the run.
-                story.budget_spent |= event.code == "insufficient_quota"
+                budget_spent |= event.code == "insufficient_quota"
             case events.Call():
                 if turn:
                     turn.steps.append(Step(call=event))
@@ -178,30 +217,42 @@ def tell(timeline: Iterable[TimelineEvent]):
                 traffic.append(event)
 
     # Model order is authoritative. Only traffic and service events use clocks to approximate a turn.
-    ordered = sorted(story.turns, key=lambda turn: turn.asked)
-    for turn in ordered:
-        turn.thought = "\n\n".join(thoughts[turn.number])
+    ordered = sorted(turns, key=lambda turn: turn.asked)
+    incidents: list[Incident] = []
+    unassigned_statuses: list[int] = []
     for item in sorted(traffic, key=lambda item: item.time):
         index = bisect_right(ordered, item.time, key=lambda turn: turn.asked) - 1
         if isinstance(item, State):
             number = ordered[index].number if index >= 0 else None
-            story.incidents.append(
+            incidents.append(
                 Incident(time=item.time, service=item.service, text=item.text, bad=item.bad, turn=number)
             )
         elif ordered:
             ordered[max(index, 0)].requests.append(item)
         else:
-            story.unassigned_statuses.append(item.status)
-    mark_repeats(story.turns)
-    return story
+            unassigned_statuses.append(item.status)
+    return Story(
+        started=started,
+        harness_started=harness_started,
+        harness_ended=end.time if end else None,
+        exit_code=end.exit_code if end else None,
+        timed_out=end.timed_out if end else False,
+        budget_spent=budget_spent,
+        spent=spent,
+        answer_turn=answer_turn,
+        turns=tuple(iter_turns(turns)),
+        coverage=tuple(coverage),
+        unassigned_statuses=tuple(unassigned_statuses),
+        incidents=tuple(incidents),
+    )
 
 
-def mark_repeats(turns: list[Turn]):
+def iter_turns(turns: list[_Turn]):
     first: dict[tuple[str, ...], int] = {}
     for turn in turns:
         output = tuple(step.output.strip() for step in turn.steps if step.output is not None)
-        if any(output) and (number := first.setdefault(output, turn.number)) != turn.number:
-            turn.repeats = number
+        number = first.setdefault(output, turn.number) if any(output) else None
+        yield turn.freeze(number if number != turn.number else None)
 
 
 class Stretch(Model):
@@ -209,7 +260,7 @@ class Stretch(Model):
     last: int
 
 
-def longest_repeat(turns: list[Turn]):
+def longest_repeat(turns: tuple[Turn, ...]):
     """The longest stretch of turns that each printed only what an earlier turn had printed."""
     stretches = [
         list(group) for repeated, group in groupby(turns, lambda turn: bool(turn.repeats)) if repeated
@@ -252,7 +303,7 @@ class StripPart(Model):
     failed: int
 
 
-def strip(turns: list[Turn]):
+def strip(turns: tuple[Turn, ...]):
     """The run at a glance: requests and server errors per turn, with neighbours added up in long runs."""
     size = -(-len(turns) // STRIP_COLUMNS) or 1
     groups = [turns[start : start + size] for start in range(0, len(turns), size)]
@@ -271,7 +322,7 @@ class Digest(Model):
     """A run's facts from its timeline, without any of its text."""
 
     started: datetime | None
-    coverage: list[str]
+    coverage: tuple[str, ...]
     ending: Ending | None
     answer_turn: int | None
     repeated: int
@@ -283,8 +334,8 @@ class Digest(Model):
     requests: int
     client_errors: int
     server_errors: int
-    incidents: list[Incident]
-    strip: list[StripPart]
+    incidents: tuple[Incident, ...]
+    strip: tuple[StripPart, ...]
 
 
 def digest(story: Story):
@@ -305,7 +356,7 @@ def digest(story: Story):
         client_errors=sum(400 <= code < 500 for code in codes),
         server_errors=sum(code >= 500 for code in codes),
         incidents=story.incidents,
-        strip=strip(story.turns),
+        strip=tuple(strip(story.turns)),
     )
 
 

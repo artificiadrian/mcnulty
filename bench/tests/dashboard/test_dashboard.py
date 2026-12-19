@@ -3,13 +3,16 @@ import json
 import subprocess
 import sys
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
 from typing import get_args
 
 import pytest
 from litestar import Litestar
 from litestar.testing import TestClient
+from pydantic import ValidationError
 
 from bench import cli
 from bench.capture import events
@@ -567,11 +570,11 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
 def test_empty_and_partial_first_line(tmp_path: Path):
     path = tmp_path / "events.jsonl"
     path.touch()
-    assert report.read_story(tmp_path).coverage == ["Timeline empty"]
-    assert report.read_story(tmp_path, live=True).coverage == []
+    assert report.read_story(tmp_path).coverage == ("Timeline empty",)
+    assert report.read_story(tmp_path, live=True).coverage == ()
     path.write_bytes(b'{"time":')
-    assert report.read_story(tmp_path).coverage == ["Invalid events.jsonl line 1"]
-    assert report.read_story(tmp_path, live=True).coverage == []
+    assert report.read_story(tmp_path).coverage == ("Invalid events.jsonl line 1",)
+    assert report.read_story(tmp_path, live=True).coverage == ()
 
 
 @pytest.mark.parametrize("detail", [False, True])
@@ -594,7 +597,7 @@ def test_read_failure_discards_the_partial_story(
             assert scanned
             assert not scanned.usage
             facts = scanned.runs[0].facts
-        assert facts.coverage == ["Timeline unreadable"]
+        assert facts.coverage == ("Timeline unreadable",)
         assert facts.turns == 0
 
     # A successful read and a cache hit must agree without the file changing.
@@ -625,7 +628,7 @@ def test_traffic_before_the_first_turn(library: Library):
         assert (facts.requests, facts.client_errors, facts.server_errors) == (3, 1, 1)
     turn = library.find_turn(BATCH, "xbow/a", 1, 1)
     assert turn
-    assert turn.requests == rows
+    assert turn.requests == tuple(rows)
 
 
 def test_live_fragment_only_while_writing(library: Library):
@@ -640,7 +643,7 @@ def test_live_fragment_only_while_writing(library: Library):
         assert not live.run.facts.coverage
     stopped = library.run(BATCH, "xbow/a", 1)
     assert stopped
-    assert stopped.run.facts.coverage == ["Invalid events.jsonl line 15"]
+    assert stopped.run.facts.coverage == ("Invalid events.jsonl line 15",)
     with path.open("ab") as file:
         file.write(b"\n")
     with exclusive(batch_lock(folder), wait=True):
@@ -658,7 +661,10 @@ def test_recorded_loss_excludes_usage(library: Library):
         print(event(8, "loss", text="model line 2").model_dump_json(), file=file)
     batch = library.batch(BATCH, OLDER)
     assert batch
-    assert batch.runs[0].facts.coverage == ["model line 2", "append failed"]
+    assert batch.runs[0].facts.coverage == (
+        "model line 2",
+        "append failed",
+    )
     assert not batch.usage
     assert batch.comparison
     assert batch.comparison.usage is None
@@ -754,6 +760,94 @@ def test_summary_refresh_invalidates_a_cached_story(library: Library):
     assert batch
     assert batch.runs[0].facts.turns == 1
     assert library.find_turn(BATCH, "xbow/a", 1, 2) is None
+
+
+def test_scan_eviction_preserves_open_stories(library: Library, monkeypatch: pytest.MonkeyPatch):
+    assert report.SUMMARY_LIMIT == 4096
+    monkeypatch.setattr(report, "SUMMARY_LIMIT", 3)
+    snapshot = library.find(BATCH)
+    assert snapshot
+    row = snapshot.rows[0]
+    cache = library.timelines
+    story = cache.detail(snapshot, row)
+    for i in range(5):
+        other = result(f"xbow/a{i}", Status.PASS)
+        folder = attempt_folder(snapshot.folder, other)
+        folder.mkdir(parents=True)
+        (folder / "events.jsonl").write_text(asked(1).model_dump_json(), encoding="utf-8")
+        assert cache.summary(snapshot, other).turns == 1
+    assert len(cache.summaries) == 3
+    assert len(cache.stories) == 1
+    assert cache.detail(snapshot, row) is story
+    assert cache.summary(snapshot, row) is story.facts
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_slow_scan_uses_the_concurrent_detail_digest(
+    library: Library, monkeypatch: pytest.MonkeyPatch, *, replace: bool
+):
+    snapshot = library.find(BATCH)
+    assert snapshot
+    row = snapshot.rows[0]
+    cache = library.timelines
+    read = report.read_story
+    parsed, resume = Event(), Event()
+
+    def delayed(folder: Path, *, live: bool):
+        story = read(folder, live=live)
+        if not parsed.is_set():
+            parsed.set()
+            assert resume.wait(5)
+        return story
+
+    monkeypatch.setattr(report, "read_story", delayed)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        scan = pool.submit(cache.summary, snapshot, row)
+        try:
+            assert parsed.wait(5)
+            if replace:
+                path = attempt_folder(snapshot.folder, row) / "events.jsonl"
+                path.write_text(asked(1).model_dump_json(), encoding="utf-8")
+            current = cache.detail(snapshot, row)
+        finally:
+            resume.set()
+        assert scan.result() is current.facts
+    assert len(current.turns) == current.facts.turns == (1 if replace else 2)
+    assert cache.summary(snapshot, row) is current.facts
+
+
+def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pytest.MonkeyPatch):
+    snapshot = library.find(BATCH)
+    assert snapshot
+    row = snapshot.rows[0]
+    read = report.read_story
+
+    def changing(folder: Path, *, live: bool):
+        story = read(folder, live=live)
+        with (folder / "events.jsonl").open("a", encoding="utf-8") as file:
+            print(asked(9).model_dump_json(), file=file)
+        return story
+
+    cache = library.timelines
+    with monkeypatch.context() as patch:
+        patch.setattr(report, "read_story", changing)
+        assert cache.summary(snapshot, row).coverage == ("Timeline unreadable",)
+        assert not cache.summaries
+        assert not cache.stories
+    story = cache.detail(snapshot, row)
+    assert len(story.turns) == story.facts.turns == 4
+
+
+def test_cached_turns_are_immutable(library: Library):
+    saved = library.attempt(BATCH, "xbow/a", 1)
+    assert saved
+    story = saved.story
+    turn = story.turns[0]
+    assert isinstance(story.turns, tuple)
+    assert isinstance(turn.steps, tuple)
+    assert isinstance(story.facts.coverage, tuple)
+    with pytest.raises(ValidationError, match="frozen"):
+        turn.steps[0].output = "changed"
 
 
 FIXTURE = Path(__file__).parents[2] / "dashboard/src/lib/api/api.fixture.json"
