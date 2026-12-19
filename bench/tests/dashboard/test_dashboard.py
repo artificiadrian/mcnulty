@@ -17,9 +17,10 @@ from pydantic import ValidationError
 from bench import cli
 from bench.capture import events
 from bench.capture.events import EVENT, Kind, TimelineEvent
+from bench.comparison import Average, Pair, SuiteChange
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
-from bench.dashboard.report import Average, Library, Shown, SuiteChange, Usage, describe_run
+from bench.dashboard.report import Library, Shown, describe_run
 from bench.dashboard.story import (
     SHOWN_CHARS,
     Digest,
@@ -365,7 +366,10 @@ def test_batch_facts_and_comparison(library: Library):
     assert (facts.turns, facts.requests, facts.server_errors, facts.spent) == (2, 3, 1, 1)
     assert second.status == "incomplete"
     assert batch.comparison is not None
-    usage = Usage(shared=1, before=Average(usd=1, turns=2, runs=1), after=Average(usd=1, turns=2, runs=1))
+    cost = Pair(shared=1, before=Average(value=1, solved=0, runs=1), after=Average(value=1, solved=1, runs=1))
+    turns = Pair(
+        shared=1, before=Average(value=2, solved=0, runs=1), after=Average(value=2, solved=1, runs=1)
+    )
     assert batch.comparison.suites == (
         SuiteChange(
             suite="xbow",
@@ -374,12 +378,14 @@ def test_batch_facts_and_comparison(library: Library):
             change=1,
             error=None,
             shared=1,
-            usage=usage,
+            cost=cost,
+            turns=turns,
             before_runs=1,
             after_runs=1,
         ),
     )
-    assert batch.comparison.usage == usage
+    assert batch.comparison.cost == cost
+    assert batch.comparison.turns == turns
 
 
 def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():
@@ -420,8 +426,8 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(
     batch = library.batch(BATCH, OLDER)
     assert batch is not None
     assert batch.comparison is not None
-    assert batch.comparison.usage is not None
-    assert batch.comparison.usage.shared == 1
+    assert batch.comparison.turns is not None
+    assert batch.comparison.turns.shared == 1
 
 
 def test_known_zero_and_unknown_charge_have_the_same_rules_on_both_sides(library: Library):
@@ -430,14 +436,17 @@ def test_known_zero_and_unknown_charge_have_the_same_rules_on_both_sides(library
     batch = library.batch(BATCH, OLDER)
     assert batch is not None
     assert batch.comparison is not None
-    assert batch.comparison.usage is not None
-    assert batch.comparison.usage.before == batch.comparison.usage.after == Average(usd=0, turns=2, runs=1)
+    assert batch.comparison.turns is not None
+    assert batch.comparison.turns.before == batch.comparison.turns.after == Average(value=2, solved=1, runs=1)
+    assert batch.comparison.cost
+    assert batch.comparison.cost.after.value == 0
     save_summary(library.root / BATCH, [result("xbow/a", Status.PASS)])
     unknown = library.batch(BATCH, OLDER)
     assert unknown is not None
     assert unknown.comparison is not None
-    assert unknown.comparison.usage is None
-    assert not unknown.usage
+    assert unknown.comparison.turns is None
+    assert unknown.comparison.cost is None
+    assert not unknown.cost
 
 
 def test_dashboard_and_cli_weight_tasks_equally(library: Library):
@@ -479,7 +488,7 @@ def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Librar
     save_summary(library.root / BATCH, results)
     batch = library.batch(BATCH, None)
     assert batch is not None
-    assert batch.usage["xbow"].usd == 3.5
+    assert batch.cost["xbow"].value == 3.5
 
 
 def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
@@ -490,8 +499,8 @@ def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
     batch = library.batch(BATCH, OLDER)
     assert batch is not None
     assert batch.comparison is not None
-    assert batch.comparison.usage is not None
-    assert (batch.comparison.suites[0].shared, batch.comparison.usage.shared) == (2, 1)
+    assert batch.comparison.turns is not None
+    assert (batch.comparison.suites[0].shared, batch.comparison.turns.shared) == (2, 1)
 
 
 def test_small_charges_remain_visible_in_both_directions(library: Library):
@@ -545,11 +554,41 @@ def test_missing_timeline_shrinks_one_usage_sample(library: Library):
     [change] = batch.comparison.suites
     assert change.before == change.after == 1
     assert change.before_runs == change.after_runs == 2
-    assert change.usage == Usage(
-        shared=1, before=Average(usd=5, turns=2, runs=2), after=Average(usd=1, turns=2, runs=1)
-    )
+    assert change.cost is not None
+    assert change.cost.before == change.cost.after == Average(value=5, solved=1, runs=2)
+    assert change.turns is not None
+    assert (change.turns.before.runs, change.turns.after.runs) == (2, 1)
     assert [row.usd for row in batch.runs] == [1, 9]
-    assert "  Usage on 1 shared tasks, 2/2 → 1/2 scored runs" in report.describe_comparison(batch.comparison)
+    lines = list(report.describe_comparison(batch.comparison))
+    assert any("Cost $5.0000 → $5.0000" in line and "2/2 → 2/2" in line for line in lines)
+    assert any("Turns" in line and "2/2 → 1/2" in line for line in lines)
+
+
+def test_priced_sample_keeps_its_own_score_and_excluded_spend(library: Library):
+    rows = [result("xbow/a", Status.PASS, usd=1), result("xbow/a", Status.FAIL, 2, usd=9)]
+    save_summary(library.root / OLDER, rows)
+    save_summary(
+        library.root / BATCH,
+        [
+            rows[0],
+            result("xbow/a", Status.FAIL, 2),
+            result("xbow/a", Status.ERROR, 3, usd=4),
+            result("xbow/a", Status.ERROR, 4),
+            result("xbow/b", Status.CANCELLED, usd=0),
+        ],
+    )
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    [change] = batch.comparison.suites
+    assert change.before == change.after == 0.5
+    assert change.cost
+    assert change.cost.after == Average(value=1, solved=1, runs=1)
+    assert change.cost.before == Average(value=5, solved=0.5, runs=2)
+    cancelled, errors = batch.comparison.spending
+    assert (cancelled.status, cancelled.after.usd, cancelled.after.unknown) == (Status.CANCELLED, 0, 0)
+    assert (errors.status, errors.after.usd, errors.after.unknown) == (Status.ERROR, 4, 1)
+    assert (errors.before.runs, errors.after.runs) == (0, 2)
 
 
 def test_a_task_with_a_variant_has_its_own_address(client: TestClient[Litestar], tmp_path: Path):
@@ -764,7 +803,7 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
     assert batch.runs[0].facts.coverage
     assert batch.runs[1].facts.turns == 2
     assert batch.scores[0].solved == 0.5
-    assert batch.usage["xbow"] == Average(usd=1, turns=2, runs=1)
+    assert batch.turns["xbow"] == Average(value=2, solved=1, runs=1)
 
 
 def test_empty_and_partial_first_line(tmp_path: Path):
@@ -795,7 +834,7 @@ def test_read_failure_discards_the_partial_story(
         else:
             scanned = library.batch(BATCH, None)
             assert scanned
-            assert not scanned.usage
+            assert not scanned.turns
             facts = scanned.runs[0].facts
         assert facts.coverage == ("Timeline unreadable",)
         assert facts.turns == 0
@@ -808,7 +847,7 @@ def test_read_failure_discards_the_partial_story(
         assert not run.run.facts.coverage
     batch = library.batch(BATCH, None)
     assert batch
-    assert batch.usage["xbow"] == Average(usd=1, turns=2, runs=1)
+    assert batch.turns["xbow"] == Average(value=2, solved=1, runs=1)
 
 
 def test_traffic_before_the_first_turn(library: Library):
@@ -865,9 +904,10 @@ def test_recorded_loss_excludes_usage(library: Library):
         "model line 2",
         "append failed",
     )
-    assert not batch.usage
+    assert not batch.turns
+    assert batch.cost["xbow"].value == 1
     assert batch.comparison
-    assert batch.comparison.usage is None
+    assert batch.comparison.turns is None
     assert batch.scores[0].solved == 1
 
 

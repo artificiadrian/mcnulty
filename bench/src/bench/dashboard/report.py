@@ -2,13 +2,12 @@
 
 import logging
 import re
-from collections import OrderedDict, defaultdict
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from stat import S_ISREG
-from statistics import mean
 from threading import Lock
 from typing import Literal
 
@@ -16,18 +15,25 @@ from pydantic import TypeAdapter, ValidationError
 
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
+from bench.comparison import (
+    Average,
+    Comparison,
+    costs,
+    paired,
+    spending_changes,
+    suite_changes,
+    suite_means,
+    task_means,
+)
+from bench.comparison import describe_comparison as describe_comparison
 from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
 from bench.results import (
     Batch,
-    Difference,
-    Exclusions,
     Result,
     Score,
-    Scores,
     Snapshot,
     TaskScore,
     attempt_folder,
-    describe_difference,
     scored,
     scores,
     snapshot,
@@ -212,29 +218,6 @@ def read_settings(folder: Path):
         return None
 
 
-class Average(Model):
-    usd: float
-    turns: float
-    runs: int
-
-
-class Usage(Model):
-    shared: int
-    before: Average
-    after: Average
-
-
-class SuiteChange(Difference):
-    usage: Usage | None
-
-
-class Comparison(Model):
-    suites: tuple[SuiteChange, ...]
-    usage: Usage | None
-    exclusions: tuple[Exclusions, ...]
-    conditions: tuple[str, ...]
-
-
 def graded_cost(run: Result | RunRow):
     return run.usd if scored(run.status) else None
 
@@ -243,28 +226,10 @@ def usage_cost(run: RunRow):
     return graded_cost(run) if run.facts.started and not run.facts.coverage else None
 
 
-def task_usage(runs: Iterable[RunRow]):
-    """Average known charges and turns over graded attempts with a timeline."""
-    grouped: defaultdict[str, list[Average]] = defaultdict(list)
-    for run in runs:
-        if (usd := usage_cost(run)) is not None:
-            grouped[run.task].append(Average(usd=usd, turns=run.facts.turns, runs=1))
-    return {task: average(group) for task, group in grouped.items()}
-
-
-def average(values: list[Average]):
-    return Average(
-        usd=mean(item.usd for item in values),
-        turns=mean(item.turns for item in values),
-        runs=sum(item.runs for item in values),
+def turn_counts(runs: Iterable[RunRow]):
+    return task_means(
+        (row.task, row.status == Status.PASS, row.facts.turns) for row in runs if usage_cost(row) is not None
     )
-
-
-def suite_usage(tasks: dict[str, Average]):
-    grouped: defaultdict[str, list[Average]] = defaultdict(list)
-    for task, value in tasks.items():
-        grouped[task.partition("/")[0]].append(value)
-    return {suite: average(group) for suite, group in grouped.items()}
 
 
 def identities(ids: set[str | None]):
@@ -321,71 +286,6 @@ def observed_models(runs: list[RunRow], shared: set[str]):
     }
 
 
-def compare(scored: Scores, old: dict[str, Average], new: dict[str, Average], notes: tuple[str, ...]):
-    shared = old.keys() & new.keys()
-
-    def usage(suite: str | None = None):
-        tasks = [task for task in shared if suite is None or task.startswith(f"{suite}/")]
-        if not tasks:
-            return None
-        return Usage(
-            shared=len(tasks),
-            before=average([old[task] for task in tasks]),
-            after=average([new[task] for task in tasks]),
-        )
-
-    return Comparison(
-        suites=tuple(
-            SuiteChange(
-                suite=row.suite,
-                before=row.before,
-                after=row.after,
-                change=row.change,
-                error=row.error,
-                shared=row.shared,
-                before_runs=row.before_runs,
-                after_runs=row.after_runs,
-                usage=usage(row.suite),
-            )
-            for row in scored.differences
-        ),
-        usage=usage(),
-        exclusions=scored.exclusions,
-        conditions=notes,
-    )
-
-
-def dollars(usd: float):
-    return "<$0.0001" if 0 < usd < 0.0001 else f"${usd:.4f}"
-
-
-def describe_comparison(comparison: Comparison):
-    if not comparison.suites:
-        yield "no task was scored in both batches"
-    for row in comparison.suites:
-        yield describe_difference(row)
-        usage = row.usage
-        before = usage.before.runs if usage else 0
-        after = usage.after.runs if usage else 0
-        yield (
-            f"  Usage on {usage.shared if usage else 0} shared tasks, "
-            f"{before}/{row.before_runs} → {after}/{row.after_runs} scored runs"
-        )
-        if usage:
-            yield (
-                f"  Per run {dollars(usage.before.usd)} → {dollars(usage.after.usd)}, "
-                f"{usage.before.turns:.1f} → {usage.after.turns:.1f} turns"
-            )
-    for skipped in comparison.exclusions:
-        yield (
-            f"{skipped.suite} exclusions: {skipped.baseline_only} baseline only, "
-            f"{skipped.batch_only} batch only, shared but unscored "
-            f"{skipped.baseline_unscored} baseline, {skipped.batch_unscored} batch"
-        )
-    for line in comparison.conditions:
-        yield line if line.isprintable() else ascii(line)
-
-
 class BatchRow(Model):
     name: str
     live: bool
@@ -399,7 +299,8 @@ class BatchSummary(BatchRow):
 
 class BatchDetail(BatchRow):
     tasks: dict[str, TaskScore]
-    usage: dict[str, Average]
+    cost: dict[str, Average]
+    turns: dict[str, Average]
     runs: list[RunRow]
     comparison: Comparison | None
 
@@ -462,29 +363,39 @@ class Library:
         scored = scores(batch.rows, before.rows if before else None)
         settings = read_settings(batch.folder)
         runs = [self.row(batch, row) for row in batch.rows]
-        usage = task_usage(runs)
+        cost = costs(batch.rows)
+        turns = turn_counts(runs)
         comparison = None
         if before:
             old = [
                 self.row(before, row)
                 for row in before.rows
-                if row.task in usage and graded_cost(row) is not None
+                if row.task in turns and graded_cost(row) is not None
             ]
-            previous = task_usage(old)
+            previous = turn_counts(old)
+            old_cost = costs(before.rows)
             notes = list(conditions(before, batch, settings))
-            if shared := previous.keys() & usage.keys():
+            if shared := previous.keys() & turns.keys():
                 left = observed_models(old, shared)
                 right = observed_models(runs, shared)
                 if left != right or len(left) != 1 or None in left:
                     notes.append(f"Observed models in usage sample {identities(left)} → {identities(right)}")
-            comparison = compare(scored, previous, usage, tuple(notes))
+            comparison = Comparison(
+                suites=suite_changes(scored, old_cost, cost, previous, turns),
+                cost=paired(old_cost, cost),
+                turns=paired(previous, turns),
+                spending=spending_changes(before.rows, batch.rows),
+                exclusions=scored.exclusions,
+                conditions=tuple(notes),
+            )
         return BatchDetail(
             name=batch.folder.name,
             live=batch.live,
             settings=settings,
             scores=scored.suites,
             tasks=dict(scored.tasks),
-            usage=suite_usage(usage),
+            cost=suite_means(cost),
+            turns=suite_means(turns),
             runs=runs,
             comparison=comparison,
         )

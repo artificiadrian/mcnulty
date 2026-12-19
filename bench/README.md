@@ -65,6 +65,8 @@ uv run bench compare runs/<before> runs/<after>
 
 A suite's score is the mean of its tasks' pass rates, with the standard error over tasks. Only `pass` and `fail` count. The line names how many other runs there were. Suites are never added up. `compare` shows both rates and the mean change over the tasks that both batches scored. It lists tasks unique to each batch and counts shared tasks with no score on each side. A task unscored in both contributes to both unscored counts.
 
+Cost uses scored attempts with a known final charge, including zero. Turns use the subset with a complete timeline. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
+
 The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
 
 Leave out tasks you used to develop the harness. The suites are public, so a model may know them. When you compare with published results, check that the model, the limits and the number of runs match.
@@ -81,7 +83,7 @@ For a separate reporting evaluation, explicitly request a public explanation. Ma
 
 ## Timeline
 
-`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/capture/events.py`. Bench collects the timeline outside the harness. The proxy cannot observe tool output that the harness never sends. Missing detail is reported separately from the grade. Usage comparisons exclude runs with incomplete timelines.
+`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/capture/events.py`. Bench collects the timeline outside the harness. The proxy cannot observe tool output that the harness never sends. Missing detail is reported separately from the grade. Missing timeline detail excludes a run from the turn comparison. A verified charge still counts toward the cost comparison.
 
 | From | Events | Seen through |
 |---|---|---|
@@ -97,7 +99,7 @@ The recorder starts beside the harness and misses its first second or two, so an
 
 ## Dashboard
 
-`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. It counts each shared task once and needs a scored run with a known cost and a timeline in both batches. Below the chart, tasks are grouped into regressed, improved and unchanged. A run shows each turn with its reasoning, code, output and web requests on one timeline.
+`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. The count beside each measure gives the number of shared tasks in that sample. Below the chart, tasks are grouped into regressed, improved and unchanged. A run shows each turn with its reasoning, code, output and web requests on one timeline.
 
 The page uses these terms, and only these:
 
@@ -121,7 +123,8 @@ The page uses these terms, and only these:
 | Score | Solved share of the scored tasks, ± standard error. |
 | Baseline | The batch compared against. Δ is in percentage points and is coloured when it exceeds 2 SE. |
 | Paired score | The baseline and batch rates over the same tasks, each scored in both batches. |
-| Usage runs / scored | Attempts included in the cost and turn means out of the scored attempts on paired tasks. Each task needs a usable attempt on both sides. |
+| Runs / scored | Included attempts out of scored attempts on paired tasks. |
+| Solved in sample | Pass rate on the same attempts used for that measure, with each task weighted equally. |
 | Comparison details | Task exclusions, usage samples and conditions to check before interpreting a change. |
 | Improved, Regressed | A task's solved share rose or fell against the baseline. |
 | Flaky | A task that some runs solved and others failed. |

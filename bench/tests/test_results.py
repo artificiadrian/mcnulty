@@ -107,7 +107,8 @@ def test_compare_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
     assert not cli.main()
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared tasks"
-    assert "  Usage on 0 shared tasks, 0/4 → 0/4 scored runs" in lines
+    assert "  Cost unavailable on 2 shared tasks (0/4 → 0/4)" in lines
+    assert "  Turns unavailable on 2 shared tasks (0/4 → 0/4)" in lines
     assert "nua exclusions: 1 baseline only, 0 batch only, shared but unscored 0 baseline, 0 batch" in lines
     assert "Settings unknown → unknown" in lines
     assert "Image IDs unknown → unknown" in lines

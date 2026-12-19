@@ -5,6 +5,19 @@
         "Settings unknown \u2192 unknown",
         "Image IDs unknown \u2192 unknown"
       ],
+      "cost": {
+        "after": {
+          "runs": 1,
+          "solved": 1.0,
+          "value": 1.0
+        },
+        "before": {
+          "runs": 1,
+          "solved": 0.0,
+          "value": 1.0
+        },
+        "shared": 1
+      },
       "exclusions": [
         {
           "baseline_only": 0,
@@ -14,6 +27,7 @@
           "suite": "xbow"
         }
       ],
+      "spending": [],
       "suites": [
         {
           "after": 1.0,
@@ -21,36 +35,56 @@
           "before": 0.0,
           "before_runs": 1,
           "change": 1.0,
-          "error": null,
-          "shared": 1,
-          "suite": "xbow",
-          "usage": {
+          "cost": {
             "after": {
               "runs": 1,
-              "turns": 2.0,
-              "usd": 1.0
+              "solved": 1.0,
+              "value": 1.0
             },
             "before": {
               "runs": 1,
-              "turns": 2.0,
-              "usd": 1.0
+              "solved": 0.0,
+              "value": 1.0
+            },
+            "shared": 1
+          },
+          "error": null,
+          "shared": 1,
+          "suite": "xbow",
+          "turns": {
+            "after": {
+              "runs": 1,
+              "solved": 1.0,
+              "value": 2.0
+            },
+            "before": {
+              "runs": 1,
+              "solved": 0.0,
+              "value": 2.0
             },
             "shared": 1
           }
         }
       ],
-      "usage": {
+      "turns": {
         "after": {
           "runs": 1,
-          "turns": 2.0,
-          "usd": 1.0
+          "solved": 1.0,
+          "value": 2.0
         },
         "before": {
           "runs": 1,
-          "turns": 2.0,
-          "usd": 1.0
+          "solved": 0.0,
+          "value": 2.0
         },
         "shared": 1
+      }
+    },
+    "cost": {
+      "xbow": {
+        "runs": 1,
+        "solved": 1.0,
+        "value": 1.0
       }
     },
     "live": false,
@@ -168,11 +202,11 @@
         "rate": null
       }
     },
-    "usage": {
+    "turns": {
       "xbow": {
         "runs": 1,
-        "turns": 2.0,
-        "usd": 1.0
+        "solved": 1.0,
+        "value": 2.0
       }
     }
   },

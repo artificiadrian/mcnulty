@@ -256,10 +256,15 @@ test("countTasks counts each filter", () => {
 
 describe("suiteRows", () => {
   const score = (suite: string) => ({ suite, solved: 0.5, error: null, tasks: 2, scored: 2 });
-  const usage = {
+  const cost = {
     shared: 2,
-    before: { usd: 0.3, turns: 9, runs: 2 },
-    after: { usd: 0.2, turns: 8, runs: 3 },
+    before: { value: 0.3, solved: 0.4, runs: 2 },
+    after: { value: 0.2, solved: 0.5, runs: 3 },
+  };
+  const turns = {
+    shared: 1,
+    before: { value: 9, solved: 1, runs: 1 },
+    after: { value: 8, solved: 0, runs: 1 },
   };
   const batch = {
     name: "b",
@@ -267,7 +272,8 @@ describe("suiteRows", () => {
     settings: null,
     scores: [score("x"), score("y")],
     tasks: {},
-    usage: { x: { usd: 3.5, turns: 4.5, runs: 3 } },
+    cost: { x: { value: 3.5, solved: 0.5, runs: 3 } },
+    turns: { x: { value: 4.5, solved: 0.5, runs: 3 } },
     runs: [
       makeRun("x/a", 1, "pass", { usd: 1, turns: 2 }),
       makeRun("x/a", 2, "fail", { usd: 3, turns: 4 }),
@@ -286,25 +292,39 @@ describe("suiteRows", () => {
           change: 0.1,
           error: 0.05,
           shared: 2,
-          usage,
+          cost,
+          turns,
         },
       ],
       exclusions: [],
       conditions: [],
-      usage,
+      cost,
+      turns,
+      spending: [],
     },
   };
 
   test("a suite with tasks in both compares over them", () => {
     const [x] = suiteRows(batch);
-    expect(x).toMatchObject({ score: { suite: "x" }, average: usage.after, baseline: usage.before });
+    expect(x).toMatchObject({
+      score: { suite: "x" },
+      cost: cost.after,
+      turns: turns.after,
+      change: { cost, turns },
+    });
     expect(x?.ungraded).toBe(false);
   });
 
   test("without a baseline, each task's runs count once and unscored runs not at all", () => {
     const [x, y] = suiteRows({ ...batch, comparison: null });
-    expect(x).toMatchObject({ average: { usd: (2 + 5) / 2, turns: (3 + 6) / 2 }, baseline: undefined });
-    expect(y).toMatchObject({ score: { suite: "y" }, average: undefined, change: undefined, ungraded: true });
+    expect(x).toMatchObject({ cost: { value: (2 + 5) / 2 }, turns: { value: (3 + 6) / 2 } });
+    expect(y).toMatchObject({
+      score: { suite: "y" },
+      cost: undefined,
+      turns: undefined,
+      change: undefined,
+      ungraded: true,
+    });
   });
 
   test("only suites scored in both batches have a change", () => {

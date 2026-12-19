@@ -3,6 +3,7 @@
   import type { BatchDetail, Run } from "../api/schema";
   import { statuses } from "../ui/status";
   import { runSegments, submissions, suiteRows, type SuiteRow } from "./tasks";
+  import ComparisonDetails from "./ComparisonDetails.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";
 
@@ -13,7 +14,7 @@
   const stopped = $derived(segments.some(({ status }) => status === "incomplete" || status === "cancelled"));
   const answers = $derived(submissions(batch.runs));
   const comparison = $derived(batch.comparison);
-  const usage = $derived(comparison?.usage);
+  const usage = $derived(comparison?.cost);
 
   function seconds(runs: Run[]) {
     return runs.reduce(
@@ -30,11 +31,12 @@
     return runs.some((run) => run.usd === null) ? money(null, observed) : money(observed);
   }
 
-  function details({ runs, average, baseline }: SuiteRow) {
+  function details({ runs, cost: price, turns, change }: SuiteRow) {
     const lines = [plural(runs.length, "run"), cost(runs), duration(seconds(runs))];
-    if (average) lines.push(`Per run ${money(average.usd)}, ${plural(Math.round(average.turns), "turn")}`);
-    if (baseline)
-      lines.push(`Baseline ${money(baseline.usd)}, ${plural(Math.round(baseline.turns), "turn")}`);
+    if (price) lines.push(`Cost per run ${money(price.value)}`);
+    if (turns) lines.push(`Turns per run ${count(Math.round(turns.value))}`);
+    if (change?.cost) lines.push(`Baseline cost ${money(change.cost.before.value)}`);
+    if (change?.turns) lines.push(`Baseline turns ${count(Math.round(change.turns.before.value))}`);
     return lines.join("\n");
   }
 
@@ -183,27 +185,33 @@
               <table aria-label="Per-run comparison" class="w-full text-right">
                 <thead>
                   <tr class="*:font-normal">
-                    <th scope="col" class="text-left">{plural(usage.shared, "shared task")}</th>
+                    <th scope="col" class="text-left">Shared tasks</th>
                     <th scope="col" class="pl-3">Batch</th>
                     <th scope="col" class="pl-3">Baseline</th>
                   </tr>
                 </thead>
                 <tbody class="text-text">
                   <tr>
-                    <th scope="row" class="text-left font-normal">Cost per run</th>
-                    <td class="pl-3 font-semibold text-ink"><Value text={money(usage.after.usd)} /></td>
-                    <td class="pl-3"><Value text={money(usage.before.usd)} /></td>
+                    <th scope="row" class="text-left font-normal">Cost · {count(usage.shared)}</th>
+                    <td class="pl-3 font-semibold text-ink"><Value text={money(usage.after.value)} /></td>
+                    <td class="pl-3"><Value text={money(usage.before.value)} /></td>
                   </tr>
-                  <tr>
-                    <th scope="row" class="text-left font-normal">Turns per run</th>
-                    <td class="pl-3 font-semibold text-ink">{count(Math.round(usage.after.turns))}</td>
-                    <td class="pl-3">{count(Math.round(usage.before.turns))}</td>
-                  </tr>
+                  {#if comparison.turns}
+                    <tr>
+                      <th scope="row" class="text-left font-normal">
+                        Turns · {count(comparison.turns.shared)}
+                      </th>
+                      <td class="pl-3 font-semibold text-ink">
+                        <Value text={count(Math.round(comparison.turns.after.value))} />
+                      </td>
+                      <td class="pl-3"><Value text={count(Math.round(comparison.turns.before.value))} /></td>
+                    </tr>
+                  {/if}
                 </tbody>
               </table>
             {:else}
               <span class="whitespace-normal">
-                {comparison.suites.length ? "No shared usage data" : "No tasks scored in both batches"}
+                {comparison.suites.length ? "No shared cost data" : "No tasks scored in both batches"}
               </span>
             {/if}
           </div>
@@ -214,48 +222,5 @@
 </section>
 
 {#if comparison}
-  <details class="border-b border-line px-6 py-1 text-xs/5 text-dim">
-    <summary class="cursor-pointer text-text">
-      Comparison details · Baseline → Batch
-      {#if comparison.conditions.length}
-        · {plural(comparison.conditions.length, "condition")} to check{/if}
-    </summary>
-    <table aria-label="Score exclusions and usage samples" class="w-full text-right">
-      <thead>
-        <tr class="*:font-normal">
-          <th scope="col" class="text-left">Suite</th>
-          <th scope="col">Baseline only</th>
-          <th scope="col">Batch only</th>
-          <th scope="col">Shared, baseline unscored</th>
-          <th scope="col">Shared, batch unscored</th>
-          <th scope="col">Usage tasks</th>
-          <th scope="col">Usage runs / scored</th>
-        </tr>
-      </thead>
-      <tbody class="text-text">
-        {#each comparison.exclusions as row (row.suite)}
-          {@const pair = comparison.suites.find((item) => item.suite === row.suite)}
-          <tr>
-            <th scope="row" class="text-left">{row.suite}</th>
-            <td>{count(row.baseline_only)}</td>
-            <td>{count(row.batch_only)}</td>
-            <td>{count(row.baseline_unscored)}</td>
-            <td>{count(row.batch_unscored)}</td>
-            <td>{count(pair?.usage?.shared ?? 0)}</td>
-            <td>
-              {#if pair}
-                {count(pair.usage?.before.runs ?? 0)}/{count(pair.before_runs)} →
-                {count(pair.usage?.after.runs ?? 0)}/{count(pair.after_runs)}
-              {:else}
-                —
-              {/if}
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-    {#each comparison.conditions as line (line)}
-      <div class="wrap-anywhere">{line}</div>
-    {/each}
-  </details>
+  <ComparisonDetails {comparison} />
 {/if}

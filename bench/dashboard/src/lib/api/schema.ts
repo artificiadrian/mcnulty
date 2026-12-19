@@ -117,11 +117,23 @@ const run = z
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Run = z.infer<typeof run>;
 
-const average = z.strictObject({ usd: z.number(), turns: z.number(), runs: count });
-/** Usage needs a scored run with a timeline on both sides, so its task count can be smaller than the score's. */
-const usage = z.strictObject({ shared: count, before: average, after: average }).nullable();
+const average = z.strictObject({
+  value: z.number().nonnegative(),
+  solved: z.number().min(0).max(1),
+  runs: count,
+});
+const pair = z.strictObject({ shared: count, before: average, after: average }).nullable();
+const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
 
 const comparison = z.strictObject({
+  spending: z.array(
+    z.strictObject({
+      suite: z.string(),
+      status: z.enum(["error", "cancelled"]),
+      before: spending,
+      after: spending,
+    }),
+  ),
   conditions: z.array(z.string()),
   exclusions: z.array(
     z.strictObject({
@@ -142,10 +154,12 @@ const comparison = z.strictObject({
       change: z.number(),
       error: z.number().nullable(),
       shared: count,
-      usage,
+      cost: pair,
+      turns: pair,
     }),
   ),
-  usage,
+  cost: pair,
+  turns: pair,
 });
 export type Comparison = z.infer<typeof comparison>;
 
@@ -160,7 +174,8 @@ export const batchDetail = z.strictObject({
   ...batchFields,
   runs: z.array(run),
   tasks: z.record(z.string(), taskScore),
-  usage: z.record(z.string(), average),
+  cost: z.record(z.string(), average),
+  turns: z.record(z.string(), average),
   comparison: comparison.nullable(),
 });
 export type BatchDetail = z.infer<typeof batchDetail>;

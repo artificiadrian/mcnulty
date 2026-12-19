@@ -266,19 +266,18 @@ export function submissions(runs: Run[]) {
 }
 
 /** Match the comparison by suite, since a baseline can cover only part of the batch. */
-export function suiteRows({ scores, runs, comparison, usage: averages }: BatchDetail) {
+export function suiteRows({ scores, runs, comparison, cost, turns }: BatchDetail) {
   const groups = Map.groupBy(runs, (run) => splitTask(run.task).suite);
   return scores.map((score) => {
     const change = comparison?.suites.find((other) => other.suite === score.suite);
     const own = groups.get(score.suite) ?? [];
-    const usage = change?.usage;
     return {
       score,
       change,
       runs: own,
       ungraded: own.some((run) => run.status === "ungraded"),
-      average: usage?.after ?? averages[score.suite],
-      baseline: usage?.before,
+      cost: change ? change.cost?.after : cost[score.suite],
+      turns: change ? change.turns?.after : turns[score.suite],
     };
   });
 }
