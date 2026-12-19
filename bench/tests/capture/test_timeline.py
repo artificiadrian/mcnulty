@@ -500,8 +500,7 @@ def test_output_across_live_and_final_records(tmp_path: Path):
     for line in lines[:2]:
         split(line)
     verified = ledger(lines, projected=split.lines)
-    for row in verified.suffix:
-        split.project(row)
+    split.replay(verified.suffix(lines))
     assert verified.usd == 0.002
     assert split.lines == live.lines == 4
     assert read(split.timeline) == read(live.timeline)
@@ -568,6 +567,46 @@ def test_early_observer_exit(timeline: Timeline):
     with follow([sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
         time.sleep(0.3)
     assert "exited early" in read_story(timeline.path.parent).coverage[0]
+
+
+def test_stalled_reader_cannot_change_final_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from threading import Event, Thread, current_thread
+
+    from bench.execution import evidence
+    from bench.suites.base import Task
+
+    monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
+    timeline = Timeline(tmp_path / "events.jsonl")
+    model = ModelStream(timeline, "")
+    paused, resume = Event(), Event()
+    readers: list[Thread] = []
+    reply = responses_reply(1).model_copy(update={"spent": 1_000_000})
+    data = asked(1, {}).model_dump_json() + "\n" + reply.model_dump_json() + "\n"
+    final = tmp_path / "model.final.jsonl"
+    final.write_text(data, encoding="utf-8")
+    live = tmp_path / "model.jsonl"
+    monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
+
+    def delayed(line: str):
+        readers.append(current_thread())
+        paused.set()
+        assert resume.wait(5)
+        model(line)
+
+    try:
+        command = [sys.executable, "-uc", f"print({data!r}, end='')"]
+        with follow(command, delayed, timeline, live):
+            assert paused.wait(3)
+        assert evidence.save_proxy_log(Task("s", "a"), tmp_path, model) == 0.001
+        published = read(timeline)
+    finally:
+        resume.set()
+        readers[0].join(3)
+    assert not readers[0].is_alive()
+    assert live.read_text(encoding="utf-8") == data
+    assert model.lines == 2
+    assert read(timeline) == published
+    assert [row["kind"] for row in published] == ["loss", "asked", "replied"]
 
 
 def test_chat_alternative_positions(timeline: Timeline):

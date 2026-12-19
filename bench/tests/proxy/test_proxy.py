@@ -138,8 +138,9 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
         assert post(port) == (200, RESPONSE)
     assert seen == [("/v1/responses", "Bearer openai-key", "gpt-6-luna")]
-    log = ledger(StringIO(capsys.readouterr().out), projected=0)
-    request, response = log.suffix
+    lines = capsys.readouterr().out.splitlines()
+    log = ledger(lines, projected=0)
+    request, response = log.suffix(lines)
     assert isinstance(request, RequestRow)
     assert isinstance(response, ResponseRow)
     assert request.id == response.id == 1
@@ -201,9 +202,10 @@ def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
         replies = [post(port) for _ in range(745)]
     assert [status for status, _ in replies] == [200] * 744 + [429]
     assert replies[-1][1]["error"]["code"] == "insufficient_quota"
-    log = ledger(StringIO(capsys.readouterr().out), projected=0)
+    lines = capsys.readouterr().out.splitlines()
+    log = ledger(lines, projected=0)
     assert log.usd == 744 * RESPONSE_COST / 1e9
-    last = log.suffix[-1]
+    last = ROW.validate_json(lines[-1])
     assert isinstance(last, RefusedRow)
     assert last.status == 429
 
@@ -213,8 +215,9 @@ def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
         reply = post(port, "/groq/openai/v1/chat/completions", model="openai/gpt-oss-120b")
     assert reply == (200, CHAT_RESPONSE)
     assert seen == [("/openai/v1/chat/completions", "Bearer groq-key", "openai/gpt-oss-120b")]
-    log = ledger(StringIO(capsys.readouterr().out), projected=0)
-    request, response = log.suffix
+    lines = capsys.readouterr().out.splitlines()
+    log = ledger(lines, projected=0)
+    request, response = log.suffix(lines)
     assert isinstance(request, RequestRow)
     assert isinstance(response, ResponseRow)
     assert (response.id, response.path, response.provider, response.api, response.model) == (
@@ -299,9 +302,9 @@ def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
         ]
         statuses = [request.result()[0] for request in requests]
     assert statuses == [401, 200, 200, 200] * 20
-    with path.open(encoding="utf-8") as lines:
-        log = ledger(lines, projected=0)
-    rows = log.suffix
+    lines = path.read_text(encoding="utf-8").splitlines()
+    log = ledger(lines, projected=0)
+    rows = list(log.suffix(lines))
     assert len(rows) == 140
     assert [row.id for row in rows if isinstance(row, RequestRow)] == list(range(1, 61))
     replies = [row for row in rows if isinstance(row, ResponseRow)]
@@ -335,8 +338,9 @@ def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixt
         finally:
             release.set()
         assert first.result() == (200, RESPONSE)
-    log = ledger(StringIO(capsys.readouterr().out), projected=0)
-    rows = log.suffix
+    lines = capsys.readouterr().out.splitlines()
+    log = ledger(lines, projected=0)
+    rows = list(log.suffix(lines))
     ids = list(range(1, burst.parties + 2))
     assert [row.id for row in rows if isinstance(row, RequestRow)] == ids
     replies = [row.id for row in rows if isinstance(row, ResponseRow)]
@@ -580,8 +584,9 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
             release[i].set()
             assert calls[i].result()[0] == 200
             assert post(port)[0] == 429
-    log = ledger(StringIO(capsys.readouterr().out), projected=0)
-    rows = log.suffix
+    lines = capsys.readouterr().out.splitlines()
+    log = ledger(lines, projected=0)
+    rows = list(log.suffix(lines))
     assert [row.id for row in rows if isinstance(row, RequestRow)] == [1, 2, 3]
     assert [row.id for row in rows if isinstance(row, ResponseRow)] == [3, 2, 1]
     totals = [10_010_000, 20_020_000, 30_030_000]

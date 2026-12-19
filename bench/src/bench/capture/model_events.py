@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -204,6 +204,7 @@ class ModelStream:
         self.timeline = timeline
         self.flag = flag
         self.lines = 0
+        self._projecting = False
         self.flag_seen = False
         self.calls: dict[tuple[Api, str | None], tuple[int, int] | None] = {}
         self.seen: set[tuple[Api, str, str]] = set()
@@ -211,12 +212,27 @@ class ModelStream:
     def __call__(self, line: str):
         self.project(ROW.validate_json(line))
 
+    def replay(self, rows: Iterable[Row]):
+        with self.timeline.lock:
+            # The retired reader already reported a loss. Its call map may be incomplete.
+            if self._projecting:
+                return
+        for row in rows:
+            self.project(row)
+
     def project(self, row: Row):
-        self.lines += 1
+        with self.timeline.lock:
+            if self.timeline.retired():
+                return
+            self._projecting = True
+            self.lines += 1
         try:
             self.emit(row)
         except ValidationError:
             self.timeline.loss(f"model.jsonl line {self.lines} has unsupported detail")
+        finally:
+            with self.timeline.lock:
+                self._projecting = False
 
     def emit(self, row: Row):
         time = row.time

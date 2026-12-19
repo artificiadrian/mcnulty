@@ -2,13 +2,14 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from statistics import mean, stdev
 
 from pydantic import Field, TypeAdapter
 
 from bench.locks import BusyError, batch_lock, exclusive
-from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow, Row
+from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow
 from bench.suites.base import Answer, Model, Status, Task
 
 CANCELLED_EXIT = 130
@@ -60,20 +61,25 @@ def incomplete(task: Task, attempt: int, answer: Answer):
 
 @dataclass(frozen=True, slots=True)
 class Ledger:
-    suffix: tuple[Row, ...]
+    projected: int
+    count: int
     usd: float
+
+    def suffix(self, lines: Iterable[str]):
+        """Read only after the entire log has passed validation."""
+        for line in islice(lines, self.projected, self.count):
+            yield ROW.validate_json(line)
 
 
 def ledger(lines: Iterable[str], *, projected: int):
-    """Validate all charges and keep only rows needed for replay after validation."""
+    """Validate all charges without retaining the request or response bodies."""
     total = 0
     expected = 1
     pending: dict[int, ModelKey] = {}
-    suffix: list[Row] = []
-    for number, line in enumerate(lines, start=1):
+    count = 0
+    for line in lines:
+        count += 1
         row = ROW.validate_json(line)
-        if number > projected:
-            suffix.append(row)
         if isinstance(row, RequestRow):
             if row.id != expected:
                 message = f"expected model request {expected}, got {row.id}"
@@ -95,7 +101,10 @@ def ledger(lines: Iterable[str], *, projected: int):
     if pending:
         message = f"missing response for model request {next(iter(pending))}"
         raise ValueError(message)
-    return Ledger(tuple(suffix), total / 1e9)
+    if not 0 <= projected <= count:
+        message = "projection exceeds verified log"
+        raise ValueError(message)
+    return Ledger(projected, count, total / 1e9)
 
 
 def write_json(path: Path, data: object):

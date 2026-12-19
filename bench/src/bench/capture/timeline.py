@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Lock, Thread, current_thread
 
 from pydantic import Field
 
@@ -25,16 +25,29 @@ class Timeline:
     def __init__(self, path: Path):
         self.path = path
         self.lock = Lock()
+        self._retired: set[Thread] = set()
         self.coverage: tuple[str, ...] = ()
         self.first_incident: str | None = None
 
+    def retire(self, reader: Thread):
+        with self.lock:
+            self._retired.add(reader)
+
+    def retired(self):
+        return current_thread() in self._retired
+
     def add(self, event: TimelineEvent):
         line = event.model_dump_json()
-        try:
-            with self.lock, self.path.open("a", encoding="utf-8") as file:
-                print(line, file=file)
-        except OSError:
-            self.coverage = ("events.jsonl append failed",)
+        with self.lock:
+            if self.retired():
+                return
+            if isinstance(event, State) and event.bad and self.first_incident is None:
+                self.first_incident = f"{event.service} {event.text}"
+            try:
+                with self.path.open("a", encoding="utf-8") as file:
+                    print(line, file=file)
+            except OSError:
+                self.coverage = ("events.jsonl append failed",)
 
     def loss(self, text: str):
         logger.warning("%s", text)
@@ -72,10 +85,16 @@ def follow(command: list[str], handle: Callable[[str], None], timeline: Timeline
                 if copy:
                     try:
                         with copy.open("a", encoding="utf-8") as file:
+                            # After opening, a replacement leaves the handle on the old file.
+                            with timeline.lock:
+                                if timeline.retired():
+                                    return
                             file.write(line)
                     except OSError:
                         timeline.loss(f"{source} line {number} copy failed")
                 # A cut in a live stream can leave a partial record for final reconciliation.
+                if timeline.retired():
+                    return
                 if line.endswith("\n"):
                     try:
                         handle(line)
@@ -99,6 +118,7 @@ def follow(command: list[str], handle: Callable[[str], None], timeline: Timeline
             timeline.loss(f"{source} follower exited early")
         thread.join(FOLLOW_SECONDS)
         if thread.is_alive():
+            timeline.retire(thread)
             timeline.loss(f"{source} reader stalled")
 
 
@@ -143,8 +163,6 @@ def target_events(timeline: Timeline):
             return
         text, bad = action
         state = text.format(code=attributes.get("exitCode"))
-        if bad and timeline.first_incident is None:
-            timeline.first_incident = f"{service} {state}"
         timeline.add(
             State(time=datetime.fromtimestamp(row.time_nano / 1e9, UTC), service=service, text=state, bad=bad)
         )

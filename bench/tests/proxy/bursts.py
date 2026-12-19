@@ -126,7 +126,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
     events = timeline.path.read_text(encoding="utf-8").splitlines() if rows else []
     turns = Counter(json.loads(event)["kind"] for event in events)
     assert turns["asked"] == turns["replied"] == outcomes["200"]
-    assert ledger(rows, projected=project.lines).suffix == ()
+    assert ledger(rows, projected=project.lines).count == project.lines
     if case != "slow-client":
         assert outcomes["200"] + outcomes["503"] == count
     print(

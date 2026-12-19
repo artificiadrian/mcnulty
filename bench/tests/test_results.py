@@ -112,7 +112,23 @@ def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
     for cut in range(len(lines) + 1):
         verified = ledger(lines, projected=cut)
         assert verified.usd == 14e-9
-        assert verified.suffix == tuple(ROW.validate_json(line) for line in lines[cut:])
+        assert tuple(verified.suffix(lines)) == tuple(ROW.validate_json(line) for line in lines[cut:])
+
+
+def test_ledger_memory_is_independent_of_missed_body_count():
+    import tracemalloc
+
+    fields = dict(path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    request = dict(fields, event="request", request={"model": "m", "text": "a" * 32768})
+    reply = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
+    lines = (json.dumps(dict(row, id=i)) for i in range(1, 257) for row in (request, reply))
+    tracemalloc.start()
+    try:
+        assert ledger(lines, projected=0).count == 512
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * 1024**2
 
 
 def test_unicode_in_proxy_records():
@@ -126,7 +142,7 @@ def test_unicode_in_proxy_records():
     assert ledger(StringIO(log), projected=0).usd == 7e-9
     verified = ledger(StringIO(log), projected=1)
     assert verified.usd == 7e-9
-    assert [row.event for row in verified.suffix] == ["response"]
+    assert [row.event for row in verified.suffix(StringIO(log))] == ["response"]
 
 
 def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):
