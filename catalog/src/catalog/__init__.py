@@ -14,10 +14,12 @@ class Api(StrEnum):
     CHAT = "chat"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Pricing:
-    prices: tuple[int, int, int, int]
-    """Billionths of a USD per token: input, cached input, cache write, output."""
+    fresh: int
+    cached: int
+    written: int
+    output: int
     long_context: int | None = None
     """Input tokens above which input costs 2x and output 1.5x."""
 
@@ -48,7 +50,7 @@ PROVIDERS = {
         url_variable="OPENAI_BASE_URL",
         paths={"/responses": Api.RESPONSES},
         # Cache writes at the default 30-minute retention. McNulty does not ask for longer.
-        models={"gpt-6-luna": Pricing((100, 10, 125, 500), long_context=272_000)},
+        models={"gpt-6-luna": Pricing(fresh=100, cached=10, written=125, output=500, long_context=272_000)},
     ),
     ProviderName.GROQ: Provider(
         base_url="https://api.groq.com/openai/v1",
@@ -56,7 +58,7 @@ PROVIDERS = {
         url_variable="GROQ_BASE_URL",
         paths={"/chat/completions": Api.CHAT},
         # No cache writes, so the write price equals the input price.
-        models={"openai/gpt-oss-120b": Pricing((150, 75, 150, 600))},
+        models={"openai/gpt-oss-120b": Pricing(fresh=150, cached=75, written=150, output=600)},
     ),
 }
 
@@ -123,9 +125,8 @@ def count_tokens(api: Api, usage: object):
 
 def cost(terms: Pricing, tokens: Tokens):
     """Billionths of a USD."""
-    input_rate, cached_rate, write_rate, output_rate = terms.prices
     fresh = tokens.inputs - tokens.cached - tokens.written
-    input_cost = input_rate * fresh + cached_rate * tokens.cached + write_rate * tokens.written
+    input_cost = terms.fresh * fresh + terms.cached * tokens.cached + terms.written * tokens.written
     if terms.long_context is not None and tokens.inputs > terms.long_context:
-        return 2 * input_cost + tokens.outputs * output_rate * 3 // 2
-    return input_cost + tokens.outputs * output_rate
+        return 2 * input_cost + tokens.outputs * terms.output * 3 // 2
+    return input_cost + tokens.outputs * terms.output

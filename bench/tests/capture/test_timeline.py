@@ -356,6 +356,65 @@ def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
     assert copy.read_text(encoding="utf-8") == "one\nbad\ntwo\n"
 
 
+def test_unsupported_detail_still_records_first_observation(timeline: Timeline):
+    handle = ModelStream(timeline, FLAG)
+    feed(
+        handle, asked(1, {}), responses_reply(1, {"type": "future", "text": FLAG}), asked(2, {"input": FLAG})
+    )
+    asked_event, _, loss, seen, _ = read(timeline)
+    assert (asked_event["provider"], asked_event["model"]) == ("openai", "gpt-6-luna")
+    assert loss["kind"] == "loss"
+    assert seen == dict(kind="flag_seen", turn=1, time=TIME, source="response", spent=0.002, uncertain=False)
+
+
+def test_refusal_observation_has_no_turn(timeline: Timeline):
+    feed(
+        ModelStream(timeline, FLAG),
+        RefusedRow(
+            event=LogEvent.REFUSED,
+            time=datetime.fromisoformat(TIME),
+            path=ProxyPath("/openai/v1/responses"),
+            model="fixture",
+            status=429,
+            code="insufficient_quota",
+            refused=FLAG,
+            spent=0,
+        ),
+    )
+    _, seen = read(timeline)
+    assert seen["source"] == "refusal"
+    assert seen["turn"] is None
+    assert seen["spent"] == 0
+
+
+@pytest.mark.parametrize("cut", range(6))
+@pytest.mark.parametrize("charge", [None, 0])
+def test_observation_after_reverse_settlements(timeline: Timeline, cut: int, charge: int | None):
+    failed = responses_reply(2).model_copy(update={"cost": charge, "status": 502, "usage": None, "spent": 0})
+    priced = responses_reply(1).model_copy(update={"spent": 1_000_000})
+    rows = (asked(1, {}), asked(2, {}), failed, priced, asked(3, {"input": FLAG}))
+    stream = ModelStream(timeline, FLAG)
+    feed(stream, *rows[:cut])
+    stream.replay(rows[cut:])
+    _, _, failure, _, _, seen = read(timeline)
+    assert failure["usd"] == charge
+    assert (seen["spent"], seen["uncertain"]) == (0.001, charge is None)
+    assert (seen["source"], seen["turn"]) == ("request", 3)
+
+
+def test_simultaneous_outputs_have_no_unique_origin(timeline: Timeline):
+    stream = ModelStream(timeline, FLAG)
+    outputs: list[JsonValue] = []
+    for turn in (1, 2):
+        call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": str(turn)}
+        feed(stream, asked(turn, {}), responses_reply(turn, call))
+        outputs.append({"type": "function_call_output", "call_id": str(turn), "output": FLAG})
+    feed(stream, asked(3, {"input": outputs}))
+    seen = read(timeline)[-1]
+    assert seen["source"] == "output"
+    assert seen["turn"] is None
+
+
 def test_unknown_reply_items_fail(timeline: Timeline):
     handle = ModelStream(timeline, FLAG)
     feed(handle, responses_reply(1, {"type": "web_search_call"}))
@@ -403,7 +462,7 @@ def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
     output(6, "unique", "one")
     output(7, "unique", "two")
     story = read_story(timeline.path.parent)
-    assert story.answer_turn == 3
+    assert next(row for row in read(timeline) if row["kind"] == "flag_seen")["turn"] is None
     assert [turn.steps[0].output if turn.steps else None for turn in story.turns] == [
         None,
         None,

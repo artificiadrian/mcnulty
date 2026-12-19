@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterable, Iterator
 from datetime import datetime
+from hashlib import sha256
 from typing import Annotated, Literal
 
 from catalog import Api
@@ -12,13 +13,14 @@ from bench.capture.events import (
     Call,
     Failed,
     FlagSeen,
+    FlagSource,
     Output,
     Refused,
     Replied,
     Thought,
 )
 from bench.capture.timeline import Timeline
-from bench.proxy.records import ROW, RefusedRow, RequestRow, Row
+from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow, Row
 from bench.suites.base import Model
 
 # The parts of provider bodies the timeline reads. Other fields are ignored.
@@ -207,7 +209,9 @@ class ModelStream:
         self._projecting = False
         self.flag_seen = False
         self.calls: dict[tuple[Api, str | None], tuple[int, int] | None] = {}
-        self.seen: set[tuple[Api, str, str]] = set()
+        self.seen: set[tuple[Api, str, bytes]] = set()
+        self.spent = 0
+        self.uncertain = False
 
     def __call__(self, line: str):
         self.project(ROW.validate_json(line))
@@ -228,59 +232,100 @@ class ModelStream:
             self.lines += 1
         try:
             self.emit(row)
-        except ValidationError:
-            self.timeline.loss(f"model.jsonl line {self.lines} has unsupported detail")
         finally:
             with self.timeline.lock:
                 self._projecting = False
 
     def emit(self, row: Row):
-        time = row.time
-        if isinstance(row, RefusedRow):
-            self.timeline.add(Refused(time=time, status=row.status, code=row.code, text=row.refused))
-            return
-        flag_turn = row.id
-        if isinstance(row, RequestRow):
-            self.timeline.add(Asked(time=time, turn=row.id))
-            request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
-            outputs = list(request.outputs())
-            anonymous = sum(not key for key, _ in outputs)
-            for call_id, text in outputs:
-                key = (row.api, call_id or None)
-                if call_id:
-                    observation = (row.api, call_id, text)
-                    if observation in self.seen:
-                        continue
-                    self.seen.add(observation)
-                    match = self.calls.get(key)
-                    self.calls[key] = None
+        source: FlagSource
+        origin: int | None
+        match row:
+            case RefusedRow():
+                source, origin = "refusal", None
+                self.spent = row.spent
+                self.timeline.add(Refused(time=row.time, status=row.status, code=row.code, text=row.refused))
+            case RequestRow():
+                source, origin = "request", row.id
+                self.timeline.add(Asked(time=row.time, turn=row.id, provider=row.provider, model=row.model))
+                try:
+                    origins = self.outputs(row)
+                except ValidationError:
+                    self.unsupported()
                 else:
-                    match = self.calls.pop(key, None) if anonymous == 1 else None
-                origin, index = match if match else (row.id, None)
-                self.timeline.add(
-                    Output(time=time, turn=origin, call_id=call_id, call_index=index, text=text)
+                    if origins:
+                        source = "output"
+                        origin = origins.pop() if len(origins) == 1 else None
+            case ResponseRow():
+                source, origin = "response", row.id
+                self.spent = row.spent
+                self.uncertain |= row.cost is None
+                try:
+                    self.reply(row)
+                except ValidationError:
+                    self.unsupported()
+
+        # The grade uses the full proxy record, including fields the timeline cannot display.
+        if self.flag and not self.flag_seen and self.flag in row.model_dump_json(exclude_unset=True):
+            self.flag_seen = True
+            self.timeline.add(
+                FlagSeen(
+                    time=row.time,
+                    turn=origin,
+                    source=source,
+                    spent=self.spent / 1e9,
+                    uncertain=self.uncertain,
                 )
-                if self.flag and self.flag in text:
-                    flag_turn = origin
-        elif row.usage is None or row.cost is None:
+            )
+
+    def unsupported(self):
+        self.timeline.loss(f"model.jsonl line {self.lines} has unsupported detail")
+
+    def outputs(self, row: RequestRow):
+        request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
+        outputs = list(request.outputs())
+        anonymous = sum(not key for key, _ in outputs)
+        origins: set[int | None] = set()
+        for call_id, text in outputs:
+            key = (row.api, call_id or None)
+            if call_id:
+                observation = (row.api, call_id, sha256(text.encode()).digest())
+                if observation in self.seen:
+                    continue
+                self.seen.add(observation)
+                match = self.calls.get(key)
+                self.calls[key] = None
+            else:
+                match = self.calls.pop(key, None) if anonymous == 1 else None
+            origin, index = match if match else (row.id, None)
+            self.timeline.add(
+                Output(time=row.time, turn=origin, call_id=call_id, call_index=index, text=text)
+            )
+            if self.flag and not self.flag_seen and self.flag in text:
+                origins.add(origin if match else None)
+        return origins
+
+    def reply(self, row: ResponseRow):
+        if row.usage is None or row.cost is None:
             body = row.response
             text = body if isinstance(body, str) else body.model_dump_json(exclude_unset=True)
-            self.timeline.add(Failed(time=time, turn=row.id, status=row.status, text=text))
-        else:
             self.timeline.add(
-                Replied(
-                    time=time, turn=row.id, usd=row.cost / 1e9, total_usd=row.spent / 1e9,
-                    input_tokens=row.usage.inputs, output_tokens=row.usage.outputs,
+                Failed(
+                    time=row.time, turn=row.id, status=row.status, text=text, usd=0 if row.cost == 0 else None
                 )
-            )  # fmt: skip
-            reply = REPLIES[row.api].model_validate(row.response, from_attributes=True)
-            index = 0
-            for part in reply.parts(time, row.id):
-                if isinstance(part, Call):
-                    key = (row.api, part.call_id or None)
-                    self.calls[key] = None if key in self.calls else (row.id, index)
-                    index += 1
-                self.timeline.add(part)
-        if self.flag and not self.flag_seen and self.flag in row.model_dump_json():
-            self.flag_seen = True
-            self.timeline.add(FlagSeen(time=time, turn=flag_turn))
+            )
+            return
+
+        self.timeline.add(
+            Replied(
+                time=row.time, turn=row.id, usd=row.cost / 1e9, total_usd=row.spent / 1e9,
+                input_tokens=row.usage.inputs, output_tokens=row.usage.outputs,
+            )
+        )  # fmt: skip
+        reply = REPLIES[row.api].model_validate(row.response, from_attributes=True)
+        index = 0
+        for part in reply.parts(row.time, row.id):
+            if isinstance(part, Call):
+                key = (row.api, part.call_id or None)
+                self.calls[key] = None if key in self.calls else (row.id, index)
+                index += 1
+            self.timeline.add(part)
