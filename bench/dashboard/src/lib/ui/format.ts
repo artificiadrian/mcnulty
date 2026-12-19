@@ -88,7 +88,9 @@ export function percent(share: number, digits = 0) {
 
 export function signed(share: number) {
   const text = percent(Math.abs(share), 1);
-  return text === "0.0" ? text : `${share < 0 ? "−" : "+"}${text}`;
+  if (share === 0) return text;
+  const magnitude = text === "0.0" ? (100 * Math.abs(share)).toPrecision(1) : text;
+  return `${share < 0 ? "−" : "+"}${magnitude}`;
 }
 
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });

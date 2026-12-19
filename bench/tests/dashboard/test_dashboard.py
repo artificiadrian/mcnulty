@@ -545,7 +545,7 @@ def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
-    assert "Observed models in usage sample groq/other → openai/sample" in batch.comparison.conditions
+    assert "Observed models in turn sample groq/other → openai/sample" in batch.comparison.conditions
 
 
 def test_mixed_models_survive_equal_aggregate_sets(library: Library):
@@ -562,7 +562,7 @@ def test_mixed_models_survive_equal_aggregate_sets(library: Library):
     assert batch
     assert batch.comparison
     names = "mixed openai/first, openai/second, unknown"
-    assert f"Observed models in usage sample {names} → {names}" in batch.comparison.conditions
+    assert f"Observed models in turn sample {names} → {names}" in batch.comparison.conditions
 
 
 def test_missing_timeline_shrinks_one_usage_sample(library: Library):

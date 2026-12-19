@@ -46,6 +46,9 @@ class Result(Model):
 
     @model_validator(mode="after")
     def consistent_verdict(self) -> Self:
+        if self.has_grader is False and (scored(self.status) or self.grade in (Status.PASS, Status.FAIL)):
+            message = "an ungraded suite cannot have a pass or fail verdict"
+            raise ValueError(message)
         if self.submitted and self.answer_present is False:
             message = "a missing answer cannot contain the flag"
             raise ValueError(message)
@@ -427,7 +430,8 @@ def sensitivity(
 
 
 def points(value: float, error: float | None, sign: str = ""):
-    return f"{100 * value:{sign}.1f}" + ("" if error is None else f" ± {100 * error:.1f}")
+    precision = ".1g" if 0 < abs(value) < 0.0005 else ".1f"
+    return f"{100 * value:{sign}{precision}}" + ("" if error is None else f" ± {100 * error:.1f}")
 
 
 def describe_scores(results: list[Result]):

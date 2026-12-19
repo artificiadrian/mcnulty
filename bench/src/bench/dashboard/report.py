@@ -380,7 +380,7 @@ class Library:
                 left = observed_models(old, shared)
                 right = observed_models(runs, shared)
                 if left != right or len(left) != 1 or None in left:
-                    notes.append(f"Observed models in usage sample {identities(left)} → {identities(right)}")
+                    notes.append(f"Observed models in turn sample {identities(left)} → {identities(right)}")
             comparison = Comparison(
                 suites=suite_changes(scored, old_cost, cost, previous, turns),
                 cost=paired(old_cost, cost),

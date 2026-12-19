@@ -20,6 +20,7 @@ from bench.results import (
     incomplete,
     ledger,
     load_summary,
+    points,
     save_summary,
     scores,
     sensitivity,
@@ -60,6 +61,10 @@ AFTER = [
     *results("xbow/only-here", Status.PASS),
     *results("argus/c", Status.ERROR),
 ]
+
+
+def test_points_preserve_small_changes():
+    assert [points(n, None, "+") for n in (-1 / 2400, 0, 1 / 2400)] == ["-0.04", "+0.0", "+0.04"]
 
 
 def test_scores_count_only_pass_and_fail_per_suite():
@@ -351,6 +356,8 @@ def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):
     [
         {"answer_present": False, "submitted": True},
         {"grade": Status.FAIL},
+        {"has_grader": False},
+        {"has_grader": False, "status": Status.ERROR, "grade": Status.PASS},
         {"status": Status.FAIL, "submitted": True},
     ],
 )
@@ -358,7 +365,7 @@ def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, objec
     [complete] = results("s/a", Status.PASS)
     invalid = complete.model_copy(update=bad)
     save_summary(tmp_path, [invalid])
-    with pytest.raises(ValueError, match=r"missing answer|disagrees with grade|submitted flag"):
+    with pytest.raises(ValueError, match=r"missing answer|ungraded suite|disagrees|submitted flag"):
         load_summary(tmp_path)
     waiting = results("s/a", Status.INCOMPLETE)
     save_summary(tmp_path, waiting)

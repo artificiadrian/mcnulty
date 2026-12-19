@@ -4,7 +4,16 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from statistics import mean
 
-from bench.results import Difference, Exclusions, Result, Scores, Sensitivity, describe_difference, scored
+from bench.results import (
+    Difference,
+    Exclusions,
+    Result,
+    Scores,
+    Sensitivity,
+    describe_difference,
+    points,
+    scored,
+)
 from bench.suites.base import Model, Status
 
 
@@ -168,7 +177,8 @@ def describe_comparison(comparison: Comparison):
             f"{item.before_gaps}/{item.before_runs} → {item.after_gaps}/{item.after_runs}"
         )
         if bounds := item.bounds:
-            line += f", possible change {bounds.low * 100:+.1f} to {bounds.high * 100:+.1f} points"
+            low, high = points(bounds.low, None, "+"), points(bounds.high, None, "+")
+            line += f", possible change {low} to {high} points"
         yield line
     for spend in comparison.spending:
         yield (

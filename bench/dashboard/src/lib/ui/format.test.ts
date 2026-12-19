@@ -60,7 +60,8 @@ test("numbers", () => {
   expect([money(0), money(0.0312), money(14.2)]).toEqual(["$0.00", "$0.031", "$14.20"]);
   expect([milliseconds(7.4), milliseconds(1250)]).toEqual(["7 ms", "1.3 s"]);
   expect([count(1210), plural(1, "turn"), plural(1200, "turn")]).toEqual(["1,210", "1 turn", "1,200 turns"]);
-  expect([signed(0.075), signed(-0.02), signed(0.0001)]).toEqual(["+7.5", "−2.0", "0.0"]);
+  expect([signed(0.075), signed(-0.02), signed(0)]).toEqual(["+7.5", "−2.0", "0.0"]);
+  expect([signed(-1 / 2400), signed(1 / 2400)]).toEqual(["−0.04", "+0.04"]);
 });
 
 test("unknown charges never round a lower bound upward or an observed charge to zero", () => {
