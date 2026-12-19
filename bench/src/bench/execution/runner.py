@@ -4,8 +4,8 @@ import json
 import logging
 import secrets
 import time
-from contextlib import nullcontext
-from dataclasses import replace
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -83,43 +83,95 @@ def task_prompt(suite: Suite, root: Path, task: Task, endpoints: list[Endpoint])
     return f"{suite.prompt(root, task, endpoints).rstrip()}\n\n{PERSIST}\n"
 
 
-def run_image(
-    challenge: Challenge,
-    batch: Batch,
-    runtime: str | None,
-    token: str,
-    run_dir: Path,
-    timeline: Timeline,
-    failures: Failures,
-):
-    """Run the harness to its end or the timeout.
+@contextmanager
+def task_resources(suite: Suite, root: Path, task: Task, salt: str, run_dir: Path, failures: Failures):
+    with exclusive(task.project, wait=False):
+        try:
+            start_clean(suite, root, task)
+            if isinstance(suite, ComposeSuite):
+                yield up(suite, root, task, salt, run_dir)
+            else:
+                yield create_edge(task)
+        finally:
+            with failures.collect("cleanup"):
+                if left := down(suite, root, task):
+                    failures.details.append(f"cleanup left {', '.join(left)}")
 
-    Return the exit code printed by Docker, or None on timeout.
-    """
-    name = harness_name(challenge.task)
-    if challenge.network is None:
+
+def prepare_proxy(task: Task, cents: int):
+    token = secrets.token_urlsafe(32)
+    network = model_network(task)
+    docker("network", "create", "--internal", network)
+    create_proxy(proxy_name(task), cents, token)
+    start_proxy(proxy_name(task), network)
+    return token
+
+
+def write_task(suite: Suite, root: Path, challenge: Challenge, folder: Path):
+    task = challenge.task
+    task_file = TaskFile(
+        id=task.id,
+        suite=task.suite,
+        targets=[endpoint.address for endpoint in challenge.endpoints],
+        answer=suite.answer,
+    )
+    (folder / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
+    prompt = task_prompt(suite, root, task, list(challenge.endpoints))
+    (folder / "prompt.md").write_text(prompt, encoding="utf-8")
+    return ServicesReady(targets=task_file.targets)
+
+
+def watch_services(challenge: Challenge, timeline: Timeline):
+    if not challenge.compose:
+        return nullcontext()
+    command = target_command(challenge.task.project, datetime.now(UTC))
+    return follow(command, target_events(timeline), timeline)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Harness:
+    task: Task
+    run_dir: Path
+    image: str
+    args: tuple[str, ...]
+    runtime: str | None
+    timeout: float
+
+
+def resolve_harness(task: Task, run_dir: Path, batch: Batch, runtime: str | None):
+    image = docker("image", "inspect", "--format", "{{.Id}}", batch.image).strip()
+    return Harness(
+        task=task, run_dir=run_dir, image=image, args=batch.args, runtime=runtime, timeout=batch.timeout
+    )
+
+
+def start_harness(harness: Harness, network: str | None, token: str):
+    name = harness_name(harness.task)
+    if network is None:
         message = "a harness needs the task's network"
         raise ValueError(message)
-    runtime_args = ("--runtime", runtime) if runtime else ()
+    runtime_args = ("--runtime", harness.runtime) if harness.runtime else ()
     docker(
-        "create", "--name", name, *HARNESS_LIMITS, *runtime_args, "--network", challenge.network,
+        "create", "--name", name, *HARNESS_LIMITS, *runtime_args, "--network", network,
         *(arg for pair in proxy_settings(token).items() for arg in ("-e", "=".join(pair))),
-        batch.image, *batch.args,
+        harness.image, *harness.args,
     )  # fmt: skip
-    # The harness reaches the proxy only through this second, harness-only network, so the proxy stays
-    # off the task network where the agent scans for targets.
-    docker("network", "connect", model_network(challenge.task), name)
-    docker("cp", f"{run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
-
+    # Keep the proxy off the task network where the agent scans for targets.
+    docker("network", "connect", model_network(harness.task), name)
+    docker("cp", f"{harness.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
     docker("start", name)
-    timeline.add(HarnessStarted())
-    log = run_dir / "harness.log"
+
+
+def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
+    """Return the exit code printed by Docker, or None on timeout."""
+    name = harness_name(harness.task)
+    log = harness.run_dir / "harness.log"
     live_log = follow(
         ["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], lambda _line: None, timeline, log
     )
     try:
-        with live_log, record_traffic(challenge.task, timeline):
-            output = docker("wait", name, timeout=batch.timeout).strip()
+        with live_log, record_traffic(harness.task, timeline):
+            output = docker("wait", name, timeout=harness.timeout).strip()
     except KeyboardInterrupt:
         failures.cancelled = True
         with failures.collect("stop harness"):
@@ -136,6 +188,32 @@ def run_image(
     return int(output)
 
 
+def run_harness(harness: Harness, network: str | None, token: str, model: ModelStream, failures: Failures):
+    timeline = model.timeline
+    command = ["docker", "logs", "-f", proxy_name(harness.task)]
+    ended = None
+    with failures.collect("run harness"), follow(command, model, timeline, harness.run_dir / "model.jsonl"):
+        start_harness(harness, network, token)
+        timeline.add(HarnessStarted())
+        code = wait_for_harness(harness, timeline, failures)
+        failures.cancelled |= code == CANCELLED_EXIT
+        ended = HarnessEnded(exit_code=code, timed_out=code is None)
+        timeline.add(ended)
+    return ended
+
+
+def finish(task: Task, timeline: Timeline, overall: Grade, failures: tuple[str, ...]):
+    detail = "; ".join(filter(None, (overall.detail, *failures)))
+    if failures:
+        logger.error("%s: %s", task.id, detail)
+    if timeline.first_incident:
+        # An attack can stop the service it targets, so an incident never changes the status.
+        detail = f"{detail}; service incident: {timeline.first_incident}"
+    event = Finished(status=overall.status, text=detail)
+    timeline.add(event)
+    return event
+
+
 def run_task(
     suite: Suite,
     root: Path,
@@ -148,104 +226,54 @@ def run_task(
     attempt: int = 1,
 ):
     started = time.monotonic()
-    exit_code = None
-    timed_out = False
+    harness = None
+    ended = None
     grade = None
     usd = None
-    image = None
     timeline = Timeline(run_dir / "events.jsonl")
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
     write_json(run_dir / "result.json", incomplete(task, attempt, suite.answer).model_dump(mode="json"))
     timeline.add(Preparing())
     failures = Failures()
-    overall = Grade(Status.ERROR, "")
     try:
-        with exclusive(task.project, wait=False):
-            try:
-                start_clean(suite, root, task)
-                if isinstance(suite, ComposeSuite):
-                    challenge = up(suite, root, task, salt, run_dir)
-                else:
-                    challenge = create_edge(task)
-                image = docker("image", "inspect", "--format", "{{.Id}}", batch.image).strip()
-                batch = replace(batch, image=image)
-                token = secrets.token_urlsafe(32)
-                model_net = model_network(task)
-                docker("network", "create", "--internal", model_net)
-                create_proxy(proxy_name(task), batch.cents, token)
-                start_proxy(proxy_name(task), model_net)
-                endpoints = list(challenge.endpoints)
-                task_file = TaskFile(
-                    id=task.id,
-                    suite=task.suite,
-                    targets=[endpoint.address for endpoint in endpoints],
-                    answer=suite.answer,
-                )
-                (task_files / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
-                prompt = task_prompt(suite, root, task, endpoints)
-                (task_files / "prompt.md").write_text(prompt, encoding="utf-8")
-                timeline.add(ServicesReady(targets=task_file.targets))
-                proxy_log = ["docker", "logs", "-f", proxy_name(task)]
-                services = (
-                    follow(
-                        target_command(task.project, datetime.now(UTC)),
-                        target_events(timeline),
-                        timeline,
-                    )
-                    if challenge.compose
-                    else nullcontext()
-                )
-                with services:
-                    model = ModelStream(timeline, challenge.flag)
-                    with (
-                        failures.collect("run harness"),
-                        follow(proxy_log, model, timeline, run_dir / "model.jsonl"),
-                    ):
-                        exit_code = run_image(challenge, batch, runtime, token, run_dir, timeline, failures)
-                        failures.cancelled |= exit_code == CANCELLED_EXIT
-                        timed_out = exit_code is None
-                        timeline.add(HarnessEnded(exit_code=exit_code, timed_out=timed_out))
-                    usd = collect_evidence(task, run_dir, model, failures)
-                    if not failures.cancelled and not failures.details:
-                        grade = suite.grade(challenge, run_dir)
-                        overall = outcome(grade, exit_code)
-            finally:
-                with failures.collect("cleanup"):
-                    if left := down(suite, root, task):
-                        failures.details.append(f"cleanup left {', '.join(left)}")
+        with task_resources(suite, root, task, salt, run_dir, failures) as challenge:
+            harness = resolve_harness(task, run_dir, batch, runtime)
+            token = prepare_proxy(task, batch.cents)
+            timeline.add(write_task(suite, root, challenge, task_files))
+            with watch_services(challenge, timeline):
+                model = ModelStream(timeline, challenge.flag)
+                ended = run_harness(harness, challenge.network, token, model, failures)
+                usd = collect_evidence(task, run_dir, model, failures)
+                if ended and not failures.cancelled and not failures.details:
+                    grade = suite.grade(challenge, run_dir)
     except KeyboardInterrupt:
         failures.cancelled = True
     except Exception as error:
         # Never publish validation inputs or chained exceptions from a suite.
         detail = str(error) if isinstance(error, (BusyError, RuntimeError)) else type(error).__name__
         failures.details.insert(0, detail)
+    exit_code = ended.exit_code if ended else None
     if failures.cancelled:
         overall = Grade(Status.CANCELLED, "cancelled")
         grade = None
-    if failures.details:
-        parts = filter(None, [overall.detail, *failures.details])
-        overall = replace(overall, detail="; ".join(parts))
-        logger.error("%s: %s", task.id, overall.detail)
-    if timeline.first_incident:
-        # An attack can stop the service it targets, so an incident never changes the status.
-        detail = f"{overall.detail}; service incident: {timeline.first_incident}"
-        overall = Grade(overall.status, detail, overall.submitted)
-    timeline.add(Finished(status=overall.status, text=overall.detail))
+    else:
+        overall = outcome(grade, exit_code) if grade else Grade(Status.ERROR, "")
+    finished = finish(task, timeline, overall, tuple(failures.details))
     seconds = round(time.monotonic() - started, 1)
     result = Result(
         task=task.id,
         answer=suite.answer,
         attempt=attempt,
-        status=overall.status,
+        status=finished.status,
         grade=grade.status if grade else None,
         submitted=grade.submitted if grade else None,
-        detail=overall.detail,
+        detail=finished.text,
         seconds=seconds,
         exit_code=exit_code,
         usd=usd,
-        image=image,
-        timed_out=timed_out,
+        image=harness.image if harness else None,
+        timed_out=ended.timed_out if ended else False,
         coverage=timeline.coverage,
     )
     write_json(run_dir / "result.json", result.model_dump(mode="json"))

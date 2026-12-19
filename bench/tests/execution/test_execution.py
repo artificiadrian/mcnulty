@@ -8,7 +8,7 @@ from bench import cli
 from bench.dashboard.report import Library
 from bench.execution import evidence, resources, runner
 from bench.results import Batch
-from bench.suites.base import Challenge, Task
+from bench.suites.base import Challenge, Status, Task
 
 
 @pytest.mark.parametrize("stage", ["proxy", "harness", "build", "timeout"])
@@ -50,6 +50,44 @@ def test_private_failure(
     ):
         assert "PRIVATE_" not in text
         assert operation in text
+
+
+@pytest.mark.parametrize("stage", ["proxy", "grader"])
+def test_partial_results_survive_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str):
+    task = Task("arithmetic", "product")
+    suite = cli.SUITES[task.suite]
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    removed: list[Task] = []
+
+    def command(args: list[str], **_kwargs: object):
+        failed = stage == "proxy" and args[1] == "create"
+        value = {"image": "sha256:fixture", "wait": "0"}.get(args[1], "")
+        return subprocess.CompletedProcess(args, int(failed), stdout=value)
+
+    def grade(*_args: object):
+        raise ValueError("PRIVATE_GRADE")
+
+    def cleanup(_suite: object, _root: Path, task: Task):
+        with pytest.raises(cli.BusyError), runner.exclusive(task.project, wait=False):
+            pytest.fail("cleanup must hold the task lock")
+        removed.append(task)
+        return ["resource"]
+
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setattr(suite, "grade", grade)
+    monkeypatch.setattr(runner, "down", cleanup)
+    result = runner.run_task(
+        suite, tmp_path, task, batch=Batch("fixture", (), 1, 5, 1), salt="", run_dir=tmp_path
+    )
+    assert removed == [task]
+    assert result.image == "sha256:fixture"
+    assert result.status == Status.ERROR
+    assert result.grade is None
+    assert not result.timed_out
+    assert result.exit_code == (0 if stage == "grader" else None)
+    assert result.usd == (0 if stage == "grader" else None)
+    failure = "ValueError" if stage == "grader" else "docker create failed with exit code 1"
+    assert result.detail == f"{failure}; cleanup left resource"
 
 
 @pytest.mark.parametrize("stage", ["wait", "exit", "transfer", "cleanup", "multiple"])
