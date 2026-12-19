@@ -682,12 +682,13 @@ def test_stalled_log_allows_settlement_but_limits_admission(
     with serve(Together) as upstream:
         target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
         proxy_handler = handler({ProviderName.OPENAI: target}, "run-token", budget)
-        with serve(proxy_handler, ProxyServer) as port, ThreadPoolExecutor(max_workers=3) as clients:
+        with serve(proxy_handler, ProxyServer) as port, ThreadPoolExecutor(max_workers=4) as clients:
             calls = [clients.submit(post, port) for _ in range(2)]
             try:
                 assert blocked.wait(5)
                 busy = clients.submit(post, port, retry=True)
-                assert busy.result(timeout=3)[0] == 503
+                refused = clients.submit(post, port, auth="guess", retry=True)
+                assert busy.result(timeout=3)[0] == refused.result(timeout=3)[0] == 503
                 assert budget.spent == 2 * RESPONSE_COST
                 assert budget.requests == 2
                 assert all(not call.done() for call in calls)
@@ -698,10 +699,10 @@ def test_stalled_log_allows_settlement_but_limits_admission(
     assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == 3 * RESPONSE_COST / 1e9
 
 
-@pytest.mark.parametrize("fail_on", [RequestRow, ResponseRow])
+@pytest.mark.parametrize("fail_on", [RequestRow, ResponseRow, RefusedRow])
 def test_broken_log_stops_forwarding(
     monkeypatch: pytest.MonkeyPatch,
-    fail_on: type[RequestRow | ResponseRow],
+    fail_on: type[RequestRow | ResponseRow | RefusedRow],
     capsys: pytest.CaptureFixture[str],
 ):
     log = proxy_server.log
@@ -713,7 +714,7 @@ def test_broken_log_stops_forwarding(
 
     monkeypatch.setattr(proxy_server, "log", broken)
     with proxy(cents=1) as port:
-        assert post(port)[0] == 503
+        assert post(port, auth="guess" if fail_on is RefusedRow else "run-token")[0] == 503
         assert post(port)[0] == 503
     assert len(seen) == int(fail_on is ResponseRow)
     text = capsys.readouterr().out

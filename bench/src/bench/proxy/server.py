@@ -16,9 +16,9 @@ import signal
 import socket
 import sys
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from contextlib import closing, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException, HTTPSConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -64,80 +64,103 @@ def error_body(message: str, code: RefusalCode):
 class LogUnavailable(Exception):
     """The proxy cannot safely forward another request."""
 
+    def __init__(self, *, retry: bool):
+        self.retry = retry
 
-@dataclass(slots=True)
-class OrderedLog:
-    """Decide and enqueue under one lock, then flush in order without holding it."""
 
-    broken: bool = False
-    changed: Condition = field(default_factory=Condition)
-    pending: deque[Row] = field(default_factory=deque)
+class Budget:
+    """Order decisions and their log writes. Only replies already in flight may queue."""
 
-    def write[T: Row](self, decide: Callable[[], T], *, settling: bool = False) -> T:
-        with self.changed:
-            # Only admitted replies can queue behind a slow write. The worker limit bounds this queue.
-            if not settling:
-                ready = self.changed.wait_for(lambda: not self.pending or self.broken, LOG_WAIT_SECONDS)
-                if not ready or self.broken:
-                    raise LogUnavailable
-            row = decide()
-            self.pending.append(row)
-            self.changed.wait_for(lambda: self.pending[0] is row)
+    def __init__(self, limit: int):
+        self._limit = limit
+        self._spent = 0
+        self._requests = 0
+        self._unpriced = False
+        self.stopping = False
+        self._changed = Condition()
+        self._pending: deque[Row] = deque()
+        self._broken = False
+
+    @property
+    def spent(self):
+        with self._changed:
+            return self._spent
+
+    @property
+    def requests(self):
+        with self._changed:
+            return self._requests
+
+    def _wait_for_log(self):
+        ready = self._changed.wait_for(lambda: not self._pending or self._broken, LOG_WAIT_SECONDS)
+        if not ready or self._broken:
+            raise LogUnavailable(retry=not self._broken)
+
+    def _flush(self, row: Row):
+        with self._changed:
+            self._changed.wait_for(lambda: self._pending[0] is row)
         try:
-            if self.broken:
-                raise LogUnavailable
+            if self._broken:
+                raise LogUnavailable(retry=False)
             log(row)
         except OSError, ValueError:
-            with self.changed:
-                self.broken = True
-            raise LogUnavailable from None
+            with self._changed:
+                self._broken = True
+            raise LogUnavailable(retry=False) from None
         finally:
-            with self.changed:
-                self.pending.popleft()
-                self.changed.notify_all()
+            with self._changed:
+                self._pending.popleft()
+                self._changed.notify_all()
+
+    def refuse(self, path: ProxyPath, model: JsonValue, status: int, message: str):
+        with self._changed:
+            self._wait_for_log()
+            row = self._refusal(path, model, status, message)
+            self._pending.append(row)
+        self._flush(row)
         return row
 
-
-@dataclass(slots=True)
-class Budget:
-    """Known charges in billionths of a dollar."""
-
-    limit: int
-    spent: int = 0
-    unpriced: bool = False
-    requests: int = 0
-    stopping: bool = False
-
-    def refuse(
-        self, path: str, model: JsonValue, status: int, message: str, code: RefusalCode = "bench_proxy"
-    ):
-        return RefusedRow(
-            time=datetime.now(UTC), event=LogEvent.REFUSED, path=ProxyPath(path), model=model,
-            status=status, code=code, refused=message, spent=self.spent,
-        )  # fmt: skip
-
-    def admit(self, path: str, target: Route, model: str, request: RequestBody):
-        if self.stopping:
-            return self.refuse(path, model, 503, "the proxy is stopping")
-        if self.unpriced:
-            return self.refuse(path, model, 502, "the cost of an earlier reply is unknown")
-        if self.spent >= self.limit:
-            return self.refuse(path, model, 429, "the run's budget is spent", "insufficient_quota")
-        self.requests += 1
-        return RequestRow(
-            time=datetime.now(UTC), event=LogEvent.REQUEST, id=self.requests, path=ProxyPath(path),
-            provider=target.provider, api=target.api, model=ModelName(model), request=request,
-        )  # fmt: skip
+    def admit(self, path: ProxyPath, target: Route, model: ModelName, request: RequestBody):
+        with self._changed:
+            self._wait_for_log()
+            row = self._decide(path, target, model, request)
+            self._pending.append(row)
+        self._flush(row)
+        return row
 
     def settle(self, request: RequestRow, reply: Reply):
-        if reply.charge is None:
-            self.unpriced = True
-        else:
-            self.spent += reply.charge
-        return ResponseRow(
-            time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
-            provider=request.provider, api=request.api, model=request.model, status=reply.status,
-            usage=reply.usage, cost=reply.charge, spent=self.spent, response=reply.body,
+        with self._changed:
+            if reply.charge is None:
+                self._unpriced = True
+            else:
+                self._spent += reply.charge
+            row = ResponseRow(
+                time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
+                provider=request.provider, api=request.api, model=request.model, status=reply.status,
+                usage=reply.usage, cost=reply.charge, spent=self._spent, response=reply.body,
+            )  # fmt: skip
+            self._pending.append(row)
+        self._flush(row)
+
+    def _refusal(
+        self, path: ProxyPath, model: JsonValue, status: int, message: str, code: RefusalCode = "bench_proxy"
+    ):
+        return RefusedRow(
+            time=datetime.now(UTC), event=LogEvent.REFUSED, path=path, model=model,
+            status=status, code=code, refused=message, spent=self._spent,
+        )  # fmt: skip
+
+    def _decide(self, path: ProxyPath, target: Route, model: ModelName, request: RequestBody):
+        if self.stopping:
+            return self._refusal(path, model, 503, "the proxy is stopping")
+        if self._unpriced:
+            return self._refusal(path, model, 502, "the cost of an earlier reply is unknown")
+        if self._spent >= self._limit:
+            return self._refusal(path, model, 429, "the run's budget is spent", "insufficient_quota")
+        self._requests += 1
+        return RequestRow(
+            time=datetime.now(UTC), event=LogEvent.REQUEST, id=self._requests, path=path,
+            provider=target.provider, api=target.api, model=model, request=request,
         )  # fmt: skip
 
 
@@ -242,7 +265,6 @@ def exchange(upstream: Upstream, route: Route, terms: Pricing, body: bytes, secr
 
 
 def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):
-    journal = OrderedLog()
     authorization = f"Bearer {token}".encode()
     secrets = (token, *(upstream.key for upstream in upstreams.values()))
 
@@ -261,7 +283,7 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
 
         def refuse(self, status: int, message: str, model: JsonValue = None):
-            self.denied(journal.write(lambda: budget.refuse(self.path, model, status, message)))
+            self.denied(budget.refuse(ProxyPath(self.path), model, status, message))
 
         @override
         def version_string(self):
@@ -278,9 +300,9 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
         def do_POST(self):
             try:
                 self.forward()
-            except LogUnavailable:
+            except LogUnavailable as error:
                 body = error_body("proxy log unavailable", "bench_proxy")
-                self.reply(503, body.encoded(), retry=not journal.broken)
+                self.reply(503, body.encoded(), retry=error.retry)
 
         def forward(self):
             given = self.headers.get("Authorization", "").encode()
@@ -321,12 +343,12 @@ def handler(upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budg
             if request.stream:
                 self.refuse(400, "streaming is not supported", model)
                 return
-            admitted = journal.write(lambda: budget.admit(self.path, target, model, request))
+            admitted = budget.admit(ProxyPath(self.path), target, ModelName(model), request)
             if isinstance(admitted, RefusedRow):
                 self.denied(admitted)
                 return
             reply = exchange(upstream, target, terms, body, secrets)
-            journal.write(lambda: budget.settle(admitted, reply), settling=True)
+            budget.settle(admitted, reply)
             self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
 
         @override
