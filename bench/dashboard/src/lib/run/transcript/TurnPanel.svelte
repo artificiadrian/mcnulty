@@ -1,9 +1,9 @@
 <script lang="ts">
   import { isHttpError } from "@sveltejs/kit";
   import { askTurn, paths } from "../../api/client";
-  import { clock, compact, duration, money } from "../../ui/format";
+  import { clock, compact, duration } from "../../ui/format";
   import type { Turn, TurnDetail } from "../../api/schema";
-  import { seconds, turnSpans } from "../timeline";
+  import { missingReply, seconds, turnCost, turnSpans } from "../timeline";
   import AnswerMark from "../../ui/AnswerMark.svelte";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
@@ -82,7 +82,7 @@
   function cutOf({ text, chars }: { text: string; chars: number }) {
     return chars > text.length ? `${compact(text.length)} of ${compact(chars)} characters` : undefined;
   }
-  const spans = $derived(turnSpans(turn, open ? now : null));
+  const spans = $derived(turnSpans(turn, live ? now : null));
   /** Models start a summary with a title in two pairs of asterisks. */
   const thoughts = $derived(
     turn.thought
@@ -130,7 +130,7 @@
       {#if harnessEnd !== null && turn.replied !== null && turn.replied > harnessEnd}
         <span>Reply after exit</span>
       {/if}
-      <Value text={live && !turn.failure && turn.usd === null ? "Pending" : money(turn.usd)} />
+      <Value text={turnCost(turn, live)} />
       <Value text={duration(seconds(spans.model) + seconds(spans.code))} />
     </p>
   </header>
@@ -190,8 +190,10 @@
         {current}
         <button type="button" class="ml-2 text-text underline" onclick={() => retry++}>Retry</button>
       </p>
-    {:else if open && turn.replied === null && !turn.failure}
-      <p class="text-dim">Waiting for the model, <Value text={duration(seconds(spans.model))} /></p>
+    {:else if turn.replied === null}
+      <p class="text-dim">
+        {missingReply(live)}{#if live}, <Value text={duration(seconds(spans.model))} />{/if}
+      </p>
     {:else if empty}
       <p class="text-dim">Nothing recorded</p>
     {/if}

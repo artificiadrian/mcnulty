@@ -16,6 +16,7 @@ import {
   ticks,
   topItem,
   turnAt,
+  turnCost,
   turnSeconds,
   turnSpans,
 } from "./timeline";
@@ -125,6 +126,29 @@ test("a stopped turn without an end stops at its reply or question unless the ch
   expect(turnSeconds({ asked: -1000, replied: null, ended: null }, 0)).toBe(1);
 });
 
+test("overlapping calls keep their model clocks until each settles", () => {
+  const first = makeTurn(1, { replied: null, usd: null });
+  const second = makeTurn(2, { replied: null, ended: null, usd: null });
+  const timeline = [first, second];
+  expect(timeline.map((turn) => turnSeconds(turn, 25_000))).toEqual([15, 5]);
+  expect(turnSpans(first, 28_000).model.end).toBe(28_000);
+  expect(findProblems({ status: "running", timeline, incidents: [] }).size).toBe(0);
+  expect(summarize(first, true).text).toBe("Waiting for the model");
+  expect(turnCost(first, true)).toBe("Pending");
+  const failed = { ...first, replied: 29_000, failure: "502: lost" };
+  expect(turnSeconds(failed, 31_000)).toBe(19);
+  expect(turnCost(failed, true)).toBe("Unknown");
+  expect(turnCost({ ...failed, usd: 0 }, true)).toBe("$0.00");
+});
+
+test("a missing reply in a finished run is a problem with an unknown charge", () => {
+  const turn = makeTurn(1, { replied: null, usd: null });
+  expect(summarize(turn, false).text).toBe("Reply not recorded");
+  expect(turnCost(turn, false)).toBe("Unknown");
+  expect(findProblems({ status: "error", timeline: [turn], incidents: [] }).has(1)).toBe(true);
+  expect(turnSeconds(turn, null)).toBe(10);
+});
+
 test("a reply after the next request cannot leave a negative span", () => {
   const turn = makeTurn(1, { replied: 25_000, ended: 20_000 });
   expect(turnSpans(turn, 50_000).code).toEqual({ start: 25_000, end: 25_000 });
@@ -177,7 +201,7 @@ test("findProblems", () => {
     bad: true,
     turn,
   }));
-  expect([...findProblems({ timeline, incidents })]).toEqual([
+  expect([...findProblems({ status: "pass", timeline, incidents })]).toEqual([
     [2, { errors: 0, down: false }],
     [3, { errors: 1, down: false }],
     [5, { errors: 0, down: true }],
@@ -243,10 +267,10 @@ test("turnSeconds counts an open turn until now", () => {
 
 test("summarize prefers a failure, then words, then code", () => {
   const turn = makeTurn(1, { failure: "f", thought: "\n**Look around**\n\nmore", first_line: "ls" });
-  expect(summarize(turn)).toEqual({ kind: "failure", text: "f" });
-  expect(summarize({ ...turn, failure: "" })).toEqual({ kind: "words", text: "Look around" });
-  expect(summarize({ ...turn, failure: "", thought: "" })).toEqual({ kind: "code", text: "ls" });
-  expect(summarize(makeTurn(1, { replied: null })).text).toBe("Waiting for the model");
+  expect(summarize(turn, false)).toEqual({ kind: "failure", text: "f" });
+  expect(summarize({ ...turn, failure: "" }, false)).toEqual({ kind: "words", text: "Look around" });
+  expect(summarize({ ...turn, failure: "", thought: "" }, false)).toEqual({ kind: "code", text: "ls" });
+  expect(summarize(makeTurn(1, { replied: 0 }), false).text).toBe("Reply without text or code");
 });
 
 test("the filter keeps each error's position and only server errors count as problems", () => {

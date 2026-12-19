@@ -1,6 +1,6 @@
 <script lang="ts">
   import { clock, count, duration } from "../ui/format";
-  import type { RunDetail } from "../api/schema";
+  import type { RunDetail, Turn } from "../api/schema";
   import {
     binRequests,
     coverage,
@@ -40,7 +40,10 @@
   const turns = $derived(run.timeline);
   // An open turn of a run that stopped has no end, so it lasts as long as the run.
   const until = $derived(run.harness_ended ?? (run.status === "running" ? now : span.end));
-  const spans = $derived(turns.map((turn) => ({ number: turn.number, ...turnSpans(turn, until) })));
+  function spanOf(turn: Turn) {
+    return turnSpans(turn, run.status === "running" ? now : (turn.ended ?? until));
+  }
+  const spans = $derived(turns.map((turn) => ({ number: turn.number, ...spanOf(turn) })));
   const outages = $derived(findOutages(run.incidents, until));
   const bins = $derived(width ? binRequests(turns, span, Math.ceil(width / slice)) : []);
   const busiest = $derived(Math.max(10, ...bins.map((bin) => bin.requests)));
@@ -188,7 +191,7 @@
 </div>
 
 {#if pointer && hovered}
-  {@const { model, code } = turnSpans(hovered, until)}
+  {@const { model, code } = spanOf(hovered)}
   {@const errors = serverErrors(hovered)}
   <Tip x={pointer.x} y={pointer.y}>
     <p class="font-medium text-ink">Turn {hovered.number}</p>

@@ -1,4 +1,5 @@
 import type { Incident, Request, Run, RunDetail, Stretch, Turn } from "../api/schema";
+import { money } from "../ui/format";
 import { lost } from "../ui/status";
 
 export interface Span {
@@ -46,9 +47,9 @@ export function ticks({ start, end }: Span, parts: number) {
 
 /** Without a clock or a recorded end, a turn stops at its last known event. */
 export function turnSpans(turn: Pick<Turn, "asked" | "replied" | "ended">, now: number | null) {
-  const until = now ?? turn.replied ?? turn.asked;
-  const replied = Math.max(turn.asked, turn.replied ?? turn.ended ?? until);
-  const end = Math.max(replied, turn.ended ?? until);
+  // A later question can close a turn while its model call is still pending.
+  const replied = Math.max(turn.asked, turn.replied ?? now ?? turn.ended ?? turn.asked);
+  const end = Math.max(replied, turn.ended ?? now ?? replied);
   return { model: { start: turn.asked, end: replied }, code: { start: replied, end } };
 }
 
@@ -124,13 +125,18 @@ export function serverErrors(turn: Turn) {
 }
 
 /** The turns with a missing reply, a server error, or a service that went down. */
-export function findProblems({ timeline, incidents }: Pick<RunDetail, "timeline" | "incidents">) {
+export function findProblems({
+  timeline,
+  incidents,
+  status,
+}: Pick<RunDetail, "timeline" | "incidents" | "status">) {
   const outages = new Set(incidents.filter((incident) => incident.bad).map((incident) => incident.turn));
   const problems = new Map<number, { errors: number; down: boolean }>();
   for (const turn of timeline) {
     const errors = serverErrors(turn);
     const down = outages.has(turn.number);
-    if (turn.failure || errors || down) problems.set(turn.number, { errors, down });
+    const missing = status !== "running" && turn.replied === null;
+    if (turn.failure || missing || errors || down) problems.set(turn.number, { errors, down });
   }
   return problems;
 }
@@ -182,14 +188,25 @@ export function toggleFold(folds: Set<number>, first: number) {
   else folds.add(first);
 }
 
+export function turnCost(turn: Turn, live: boolean) {
+  return live && turn.replied === null ? "Pending" : money(turn.usd);
+}
+
+export function missingReply(live: boolean) {
+  return live ? "Waiting for the model" : "Reply not recorded";
+}
+
 /** One line on what a turn did: the model's own words, else its code. */
-export function summarize(turn: Turn): { kind: "failure" | "words" | "code" | "state"; text: string } {
+export function summarize(
+  turn: Turn,
+  live: boolean,
+): { kind: "failure" | "words" | "code" | "state"; text: string } {
   if (turn.failure) return { kind: "failure", text: turn.failure };
   const words = turn.thought.split("\n").find((line) => line.trim());
   if (words) return { kind: "words", text: words.trim().replace(/^\*\*(.+)\*\*$/, "$1") };
   if (turn.first_line) return { kind: "code", text: turn.first_line };
   if (turn.answered) return { kind: "state", text: "Model reply" };
-  return { kind: "state", text: turn.replied ? "Reply without text or code" : "Waiting for the model" };
+  return { kind: "state", text: turn.replied === null ? missingReply(live) : "Reply without text or code" };
 }
 
 /** A bar's height from 0 to 1. Square roots keep one request visible beside a scan of hundreds. */

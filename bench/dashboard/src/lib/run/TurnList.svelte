@@ -87,7 +87,7 @@
 <div bind:this={list} class="relative min-h-0 flex-1 scroll-stable overflow-y-auto text-xs">
   <ol class="min-h-full border-r border-line">
     {#snippet row(turn: Turn, inLoop: boolean)}
-      {@const summary = summarize(turn)}
+      {@const summary = summarize(turn, live)}
       {@const seconds = turnSeconds(turn, live ? now : null)}
       {@const marked = turn.number === current}
       {@const problem = problems.get(turn.number)}
