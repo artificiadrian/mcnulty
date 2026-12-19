@@ -93,14 +93,14 @@ class Upstream(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serve(handler_class: type[BaseHTTPRequestHandler]) -> Iterator[int]:
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler_class) as server:
-        thread = Thread(target=server.serve_forever)
+def serve(listener: ThreadingHTTPServer) -> Iterator[int]:
+    with listener:
+        thread = Thread(target=listener.serve_forever)
         thread.start()
         try:
-            yield server.server_address[1]
+            yield listener.server_address[1]
         finally:
-            server.shutdown()
+            listener.shutdown()
             thread.join()
 
 
@@ -108,7 +108,7 @@ def serve(handler_class: type[BaseHTTPRequestHandler]) -> Iterator[int]:
 def proxied(cents: int) -> Iterator[int]:
     """A proxy with every provider's key, set up from Bench's environment as `bench run` does."""
     Upstream.seen.clear()
-    with serve(Upstream) as upstream_port:
+    with serve(ThreadingHTTPServer(("127.0.0.1", 0), Upstream)) as upstream_port:
         environment: dict[str, str] = {}
         for provider in catalog.PROVIDERS.values():
             environment[provider.key_variable] = KEY
@@ -117,9 +117,8 @@ def proxied(cents: int) -> Iterator[int]:
                 f"http://127.0.0.1:{upstream_port}{base_path}"
             )
         upstreams = config.upstreams(environment)
-        with serve(
-            server.handler(upstreams, TOKEN, server.Budget(cents * 10_000_000))
-        ) as port:
+        budget = server.Budget(cents * 10_000_000)
+        with serve(server.ProxyServer(("127.0.0.1", 0), upstreams, TOKEN, budget)) as port:
             yield port
 
 
