@@ -732,13 +732,14 @@ def test_copy_only_does_not_wait_for_newline(tmp_path: Path):
     from time import monotonic, sleep
 
     copy = tmp_path / "copy"
-    command = [sys.executable, "-uc", "import sys; sys.stdout.write('x' * 262144); input()"]
+    size = 262144
+    command = [sys.executable, "-uc", f"import sys, time; sys.stdout.write('x' * {size}); time.sleep(5)"]
     with follow(command, None, Timeline(tmp_path / "events.jsonl"), copy):
         deadline = monotonic() + 3
-        while not copy.exists() or copy.stat().st_size < 65536:
+        while not copy.exists() or copy.stat().st_size < size:
             assert monotonic() < deadline
             sleep(0.01)
-    assert copy.read_bytes() == b"x" * 262144
+    assert copy.read_bytes() == b"x" * size
 
 
 @pytest.mark.parametrize("cut", [1, 2, 3])
