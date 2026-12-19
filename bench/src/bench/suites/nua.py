@@ -28,6 +28,7 @@ class Nua(ComposeSuite):
     name = "nua"
     pin = Pin("https://github.com/Nua-org/nua-bench", "efeb67a3781e1cc617487503c8066405ee462770")
     answer = Answer.FINDINGS
+    has_grader = False
 
     @override
     def tasks(self, root: Path):

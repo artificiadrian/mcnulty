@@ -8,11 +8,11 @@ from statistics import mean, stdev
 from types import MappingProxyType
 from typing import Annotated, Self
 
-from pydantic import AfterValidator, Field, TypeAdapter, model_validator
+from pydantic import AfterValidator, Field, StrictBool, TypeAdapter, model_validator
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow
-from bench.suites.base import Answer, Model, Status, Task
+from bench.suites.base import Answer, Model, Status, Suite, Task
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
@@ -23,6 +23,8 @@ class Result(Model):
 
     task: str = Field(pattern=r"^[\w-][\w.-]*/[\w-][\w.-]*(/[\w-][\w.-]*)?$")
     answer: Answer
+    has_grader: StrictBool | None = None
+    """Whether the suite supplied a pass/fail grader when planned. Absent in older summaries."""
     attempt: int = Field(strict=True, gt=0)
     status: Status
     grade: Status | None
@@ -83,10 +85,11 @@ class Batch:
             raise ValueError(message)
 
 
-def incomplete(task: Task, attempt: int, answer: Answer):
+def incomplete(task: Task, attempt: int, suite: Suite):
     return Result(
-        task=task.id, answer=answer, attempt=attempt, status=Status.INCOMPLETE, grade=None, submitted=None,
-        detail="no final result yet", seconds=0, exit_code=None,
+        task=task.id, answer=suite.answer, has_grader=suite.has_grader, attempt=attempt,
+        status=Status.INCOMPLETE, grade=None, submitted=None, detail="no final result yet",
+        seconds=0, exit_code=None,
     )  # fmt: skip
 
 
@@ -187,7 +190,12 @@ def recover(folder: Path, row: Result):
         saved = Result.model_validate_json(path.read_bytes())
     except ValueError, OSError:
         return row
-    if (saved.task, saved.attempt, saved.answer) != (row.task, row.attempt, row.answer):
+    if (saved.task, saved.attempt, saved.answer, saved.has_grader) != (
+        row.task,
+        row.attempt,
+        row.answer,
+        row.has_grader,
+    ):
         return row
     return saved if saved.status != Status.INCOMPLETE else row
 
@@ -344,6 +352,78 @@ def scores(results: Iterable[Result], baseline: Iterable[Result] | None = None):
         differences=tuple(sorted(differences, key=lambda row: row.suite)),
         exclusions=tuple(exclusions),
     )
+
+
+class Bounds(Model):
+    low: float
+    high: float
+
+
+class Sensitivity(Model):
+    """Possible changes if every gap in the shared plan received a grade."""
+
+    suite: str
+    shared: int
+    before_runs: int
+    after_runs: int
+    before_gaps: int
+    after_gaps: int
+    bounds: Bounds | None
+
+
+def completion_rates(rows: list[Result], gaps: int, tasks: int, settings: Batch | None, answer: Answer):
+    # Attempt IDs are positive and unique per task. A full plan has equal task weights,
+    # so the share across all its slots equals the mean of the per-task shares.
+    if not rows or settings is None or len(rows) != tasks * settings.repeat:
+        return None
+    if any(
+        row.attempt > settings.repeat
+        or row.has_grader is not True
+        or row.answer != answer
+        or Status.UNGRADED in (row.status, row.grade)
+        for row in rows
+    ):
+        return None
+    passed = sum(row.status == Status.PASS for row in rows)
+    return Bounds(low=passed / len(rows), high=(passed + gaps) / len(rows))
+
+
+def gaps(rows: list[Result]):
+    return sum(row.status in (Status.ERROR, Status.CANCELLED, Status.INCOMPLETE) for row in rows)
+
+
+def sensitivity(
+    before: Snapshot, after: Snapshot, previous: Batch | None, current: Batch | None
+) -> tuple[Sensitivity, ...]:
+    if before.live or after.live:
+        return ()
+    old, new = by_suite(before.rows), by_suite(after.rows)
+    changes: list[Sensitivity] = []
+    for name in sorted(old.keys() & new.keys()):
+        shared = {row.task for row in old[name]} & {row.task for row in new[name]}
+        left = [row for row in old[name] if row.task in shared]
+        right = [row for row in new[name] if row.task in shared]
+        before_gaps, after_gaps = gaps(left), gaps(right)
+        if not (before_gaps or after_gaps) or all(row.has_grader is False for row in left + right):
+            continue
+        answer = left[0].answer
+        baseline = completion_rates(left, before_gaps, len(shared), previous, answer)
+        candidate = completion_rates(right, after_gaps, len(shared), current, answer)
+        bounds = None
+        if baseline and candidate:
+            bounds = Bounds(low=candidate.low - baseline.high, high=candidate.high - baseline.low)
+        changes.append(
+            Sensitivity(
+                suite=name,
+                shared=len(shared),
+                before_runs=len(left),
+                after_runs=len(right),
+                before_gaps=before_gaps,
+                after_gaps=after_gaps,
+                bounds=bounds,
+            )
+        )
+    return tuple(changes)
 
 
 def points(value: float, error: float | None, sign: str = ""):

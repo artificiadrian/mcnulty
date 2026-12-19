@@ -236,7 +236,7 @@ def run_task(
     timeline = Timeline(run_dir / "events.jsonl")
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
-    write_json(run_dir / "result.json", incomplete(task, attempt, suite.answer).model_dump(mode="json"))
+    write_json(run_dir / "result.json", incomplete(task, attempt, suite).model_dump(mode="json"))
     timeline.add(Preparing())
     failures = Failures()
     try:
@@ -267,6 +267,7 @@ def run_task(
     result = Result(
         task=task.id,
         answer=suite.answer,
+        has_grader=suite.has_grader,
         attempt=attempt,
         status=finished.status,
         grade=grade.status if grade else None,

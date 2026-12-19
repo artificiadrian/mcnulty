@@ -69,7 +69,7 @@ def test_preview_is_read_only(
     from bench.results import Batch, incomplete, save_summary, write_json
 
     old = Batch("agent", ("old-private",), 100, 5, 1)
-    save_summary(tmp_path, [incomplete(task, 1, SUITES[task.suite].answer) for task in (CVE_ZERO, APEX)])
+    save_summary(tmp_path, [incomplete(task, 1, SUITES[task.suite]) for task in (CVE_ZERO, APEX)])
     write_json(tmp_path / "batch.json", asdict(old))
     for key in cli.KEY_VARIABLES:
         monkeypatch.delenv(key, raising=False)

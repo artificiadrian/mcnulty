@@ -256,7 +256,7 @@ def run(tasks: list[Task], batch: Batch, images: Images):
 
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, images: Images):
     plan = Plan(tuple(tasks), batch.repeat)
-    results = [incomplete(task, attempt, SUITES[task.suite].answer) for attempt, task in plan]
+    results = [incomplete(task, attempt, SUITES[task.suite]) for attempt, task in plan]
     unique_attempts(tuple(results))
     save_summary(run_dir, results)
     for index, (attempt, task) in enumerate(plan):

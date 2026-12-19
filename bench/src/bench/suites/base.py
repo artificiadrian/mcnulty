@@ -198,6 +198,7 @@ def published_endpoints(config: ComposeConfig):
 class Suite(ABC):
     name: ClassVar[str]
     answer: ClassVar[Answer]
+    has_grader: ClassVar[bool] = True
 
     @abstractmethod
     def tasks(self, root: Path) -> list[Task]:
