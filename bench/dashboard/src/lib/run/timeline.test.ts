@@ -61,6 +61,7 @@ function makeRun(facts: Partial<RunDetail>): RunDetail {
     answer_present: null,
     models: [],
     submitted: null,
+    proxy: null,
     ending: null,
     repeated: 0,
     longest_repeat: null,

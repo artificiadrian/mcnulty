@@ -11,7 +11,7 @@ from typing import Annotated, Self
 from pydantic import AfterValidator, Field, StrictBool, TypeAdapter, model_validator
 
 from bench.locks import BusyError, batch_lock, exclusive
-from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow
+from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
 from bench.suites.base import Answer, Model, Status, Suite, Task
 
 CANCELLED_EXIT = 130
@@ -38,8 +38,9 @@ class Result(Model):
     exit_code: int | None
     usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     """Model spending through the proxy at standard prices. None when the total is unknown."""
+    proxy: ProxyDiagnostics | None = None
     image: str | None = None
-    """The harness image's ID, which names the exact build. None when the run never got that far."""
+    """The harness image's ID, which names the exact build. None when the build is unknown."""
     coverage: tuple[str, ...] = ()
     timed_out: bool = False
     """Bench's timeout stopped the harness. `exit_code` is then None."""

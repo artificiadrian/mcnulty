@@ -7,6 +7,7 @@ from bench.capture.model_events import ModelStream
 from bench.docker import DockerError, docker, run_docker
 from bench.execution.resources import harness_name, proxy_name
 from bench.proxy import config as proxy
+from bench.proxy.records import read_diagnostics
 from bench.results import ledger
 from bench.suites.base import Task
 
@@ -27,6 +28,10 @@ def fetch_log(name: str, live: Path, *, include_stderr: bool):
     if result.returncode:
         message = f"docker logs failed with exit code {result.returncode} for {final.name}"
         raise DockerError(message)
+    return final, read_diagnostics(result.stderr or "") if not include_stderr else None
+
+
+def verify_prefix(live: Path, final: Path):
     if live.exists():
         # Compare as text because the live reader normalizes newlines and replaces invalid UTF-8.
         with live.open(encoding="utf-8") as before, final.open(encoding="utf-8", errors="replace") as after:
@@ -34,13 +39,11 @@ def fetch_log(name: str, live: Path, *, include_stderr: bool):
                 if after.read(len(chunk)) != chunk:
                     message = f"{final.name} does not contain the live log"
                     raise RuntimeError(message)
-    return final
 
 
-def save_proxy_log(task: Task, run_dir: Path, model: ModelStream):
+def save_proxy_log(final: Path, live: Path, model: ModelStream):
     """Save the proxy's request log and return the run's spending in US dollars."""
-    live = run_dir / "model.jsonl"
-    final = fetch_log(proxy_name(task), live, include_stderr=False)
+    verify_prefix(live, final)
     try:
         with final.open(encoding="utf-8") as lines:
             verified = ledger(lines, projected=model.cursor)
@@ -80,10 +83,13 @@ class Failures:
 
 def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Failures):
     usd = None
+    diagnostics = None
     name = harness_name(task)
     live = run_dir / "harness.log"
     with failures.collect("save harness log"):
-        fetch_log(name, live, include_stderr=True).replace(live)
+        final, _ = fetch_log(name, live, include_stderr=True)
+        verify_prefix(live, final)
+        final.replace(live)
     with failures.collect("copy harness output"):
         docker("cp", f"{name}:/out/.", str(run_dir / "out"), timeout=TRANSFER_SECONDS)
     drained = False
@@ -92,9 +98,11 @@ def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Fa
         docker("stop", "--timeout", str(grace), proxy_name(task), timeout=grace + 5)
         drained = True
     with failures.collect("save proxy log"):
-        charge = save_proxy_log(task, run_dir, model)
+        live = run_dir / "model.jsonl"
+        final, diagnostics = fetch_log(proxy_name(task), live, include_stderr=False)
+        charge = save_proxy_log(final, live, model)
         if drained:
             usd = charge
     if usd is None:
         model.timeline.loss("model.jsonl final record unavailable")
-    return usd
+    return usd, diagnostics

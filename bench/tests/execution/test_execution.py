@@ -8,6 +8,7 @@ import pytest
 from bench import cli
 from bench.dashboard.report import Library
 from bench.execution import evidence, resources, runner
+from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.results import Batch
 from bench.suites.base import Challenge, Status, Task
 
@@ -53,6 +54,39 @@ def test_private_failure(
     ):
         assert "PRIVATE_" not in text
         assert operation in text
+
+
+@pytest.mark.parametrize("valid_ledger", [True, False])
+@pytest.mark.parametrize("valid_report", [True, False])
+def test_proxy_report_is_independent_of_grading_and_charges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, valid_ledger: bool, valid_report: bool
+):
+    task = Task("arithmetic", "product")
+    counts = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0)
+    report = counts.model_dump_json() if valid_report else "PRIVATE"
+    folder = tmp_path / "20261218-121212-000000"
+    run_dir = folder / task.id / "1"
+
+    def command(args: list[str], **_kwargs: object):
+        stderr = ""
+        if args[1] == "logs" and args[2] == resources.proxy_name(task):
+            stderr = f"PRIVATE\n{DIAGNOSTICS_PREFIX}{report}\n"
+            if not valid_ledger:
+                (run_dir / "model.final.jsonl").write_text("invalid\n", encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0, stdout="0" if args[1] == "wait" else "", stderr=stderr)
+
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    folder.mkdir()
+    cli.run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES)
+    api = Library(tmp_path).run(folder.name, task.id, 1)
+    assert api
+    assert api.run.proxy == (counts if valid_report else None)
+    assert api.run.status == (Status.FAIL if valid_ledger else Status.ERROR)
+    assert api.run.usd == (0 if valid_ledger else None)
+    assert "PRIVATE" not in api.model_dump_json()
+    assert "PRIVATE" not in (run_dir / "result.json").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("stage", ["proxy", "grader"])

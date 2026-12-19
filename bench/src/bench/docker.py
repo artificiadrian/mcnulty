@@ -40,6 +40,7 @@ def run_docker(
         stdout=stdout,
         stderr=stderr,
         text=True,
+        errors="replace" if args[0] == "logs" else "strict",
         check=False,
         start_new_session=True,
     )

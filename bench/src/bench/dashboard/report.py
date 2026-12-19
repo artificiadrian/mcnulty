@@ -26,6 +26,7 @@ from bench.comparison import (
     task_means,
 )
 from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
+from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
     Batch,
     Result,
@@ -170,6 +171,7 @@ class RunRow(Model):
     detail: str
     seconds: float
     usd: float | None
+    proxy: ProxyDiagnostics | None
     image: str | None
     grade: Status | None
     submitted: bool | None
@@ -192,6 +194,7 @@ def describe_run(saved: Result, facts: Digest, *, live: bool):
         detail=saved.detail if status not in ("running", "waiting") else "",
         seconds=saved.seconds,
         usd=facts.spent if status == "running" and not facts.coverage and not facts.uncertain else saved.usd,
+        proxy=saved.proxy,
         image=saved.image,
         grade=saved.grade,
         submitted=saved.submitted,

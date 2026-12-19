@@ -105,8 +105,9 @@ const run = z
     detail: z.string(),
     seconds: z.number(),
     usd: z.number().nullable(),
+    proxy: z.strictObject({ capacity: count, log_unavailable: count, budget: count }).nullable(),
     has_flag: z.boolean(),
-    /** The harness image's ID. Null when the run never got that far. */
+    /** The harness image's ID. Null when the build is unknown. */
     image: z.string().nullable(),
     grade: savedStatus.nullable(),
     answer_present: z.boolean().nullable(),

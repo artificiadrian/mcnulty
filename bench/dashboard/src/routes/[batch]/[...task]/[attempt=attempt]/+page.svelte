@@ -149,6 +149,14 @@
           Flag not observed yet
         {/if}
       </p>
+      {#if run.proxy}
+        <p class="text-xs/5 text-dim">
+          Proxy refusals · {count(run.proxy.capacity)} at capacity · {count(run.proxy.log_unavailable)} log unavailable
+          · {count(run.proxy.budget)} over budget
+        </p>
+      {:else if !live && run.status !== "waiting"}
+        <p class="text-xs/5 text-dim">Proxy refusals unknown</p>
+      {/if}
       {#if run.models.length || harness !== null}
         <p class="flex min-w-0 items-center gap-3 text-xs/5 text-dim">
           {#if harness !== null}<span class="shrink-0">Harness <Value text={duration(harness)} /></span>{/if}

@@ -529,9 +529,8 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize("cut", [0, 1, 2, 3])
-def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: int):
+def test_final_suffix(timeline: Timeline, cut: int):
     from bench.execution import evidence
-    from bench.suites.base import Task
 
     lines = [
         asked(1, {}).model_dump_json() + "\n",
@@ -546,12 +545,11 @@ def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: 
     final.write_text(data, encoding="utf-8")
     live = data[: [0, len(lines[0]), len(lines[0]) + 5, len(data)][cut]]
     (run_dir / "model.jsonl").write_text(live, encoding="utf-8")
-    monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
     model = ModelStream(timeline, "")
     for line in live.splitlines(keepends=True):
         if line.endswith("\n"):
             model(line)
-    assert evidence.save_proxy_log(Task("s", "a"), run_dir, model) == 0.001
+    assert evidence.save_proxy_log(final, run_dir / "model.jsonl", model) == 0.001
     rows = read(timeline)
     assert [row["kind"] for row in rows] == ["asked", "replied", "loss"]
     assert "model.jsonl line 2" in str(rows[-1]["text"])
@@ -559,11 +557,8 @@ def test_final_suffix(timeline: Timeline, monkeypatch: pytest.MonkeyPatch, cut: 
 
 
 @pytest.mark.parametrize("cut", range(5))
-def test_uncertain_log_replays_only_after_validation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: int
-):
+def test_uncertain_log_replays_only_after_validation(tmp_path: Path, cut: int):
     from bench.execution import evidence
-    from bench.suites.base import Task
 
     model = ModelStream(Timeline(tmp_path / "events.jsonl"), FLAG)
     failed = responses_reply(2).model_copy(update={"cost": None, "status": 502, "usage": None, "spent": 0})
@@ -572,14 +567,13 @@ def test_uncertain_log_replays_only_after_validation(
     feed(model, *rows[:cut])
     data = "".join(row.model_dump_json() + "\n" for row in rows)
     final = tmp_path / "model.final.jsonl"
-    monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
     final.write_text(data + "invalid\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="validate spending"):
-        evidence.save_proxy_log(Task("s", "a"), tmp_path, model)
+        evidence.save_proxy_log(final, tmp_path / "model.jsonl", model)
     assert model.lines == cut
     final.write_text(data, encoding="utf-8")
     with pytest.raises(RuntimeError, match="unknown cost"):
-        evidence.save_proxy_log(Task("s", "a"), tmp_path, model)
+        evidence.save_proxy_log(final, tmp_path / "model.jsonl", model)
     assert final.exists()
     _, _, failure, _, seen = read(model.timeline)
     assert failure["usd"] is None
@@ -683,7 +677,6 @@ def test_stalled_reader_cannot_change_final_evidence(
     from threading import Event, Thread, current_thread
 
     from bench.execution import evidence
-    from bench.suites.base import Task
 
     monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
     timeline = Timeline(tmp_path / "events.jsonl")
@@ -695,7 +688,6 @@ def test_stalled_reader_cannot_change_final_evidence(
     final = tmp_path / "model.final.jsonl"
     final.write_text(data, encoding="utf-8")
     live = tmp_path / "model.jsonl"
-    monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
 
     def delayed(line: str):
         readers.append(current_thread())
@@ -716,7 +708,7 @@ def test_stalled_reader_cannot_change_final_evidence(
                     raise KeyboardInterrupt
 
                 monkeypatch.setattr(readers[0], "join", interrupted)
-        assert evidence.save_proxy_log(Task("s", "a"), tmp_path, model) == 0.001
+        assert evidence.save_proxy_log(final, tmp_path / "model.jsonl", model) == 0.001
         published = read(timeline)
     finally:
         resume.set()
@@ -748,7 +740,6 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
 
     from bench.capture.model_events import Projection
     from bench.execution import evidence
-    from bench.suites.base import Task
 
     live = tmp_path / "model.jsonl"
     final = tmp_path / "model.final.jsonl"
@@ -764,7 +755,6 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
     final.write_text(data, encoding="utf-8")
     timeline = Timeline(tmp_path / "events.jsonl")
     model = ModelStream(timeline, FLAG)
-    monkeypatch.setattr(evidence, "fetch_log", lambda *_args, **_kwargs: final)
     monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
     paused, resume = Event(), Event()
     readers: list[Thread] = []
@@ -783,7 +773,7 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
         with follow([sys.executable, "-uc", f"print({data!r}, end='')"], model, timeline, live):
             assert paused.wait(3)
         assert model.lines == cut - 1
-        assert evidence.save_proxy_log(Task("s", "a"), tmp_path, model) == 0.002
+        assert evidence.save_proxy_log(final, tmp_path / "model.jsonl", model) == 0.002
         published = read(timeline)
     finally:
         resume.set()

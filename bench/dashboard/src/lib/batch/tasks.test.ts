@@ -28,6 +28,7 @@ function makeRun(task: string, attempt: number, status: Status, facts: Partial<R
     grade: null,
     answer_present: null,
     submitted: null,
+    proxy: null,
     ending: null,
     repeated: 0,
     longest_repeat: null,

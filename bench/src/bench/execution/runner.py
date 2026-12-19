@@ -228,6 +228,7 @@ def run_task(
     ended = None
     grade = None
     usd = None
+    diagnostics = None
     timeline = Timeline(run_dir / "events.jsonl")
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
@@ -241,7 +242,7 @@ def run_task(
             with watch_services(challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)
                 ended = run_harness(harness, challenge.network, token, model, failures)
-                usd = collect_evidence(task, run_dir, model, failures)
+                usd, diagnostics = collect_evidence(task, run_dir, model, failures)
                 if ended and not failures.cancelled and not failures.details:
                     grade = suite.grade(challenge, run_dir)
     except KeyboardInterrupt:
@@ -271,6 +272,7 @@ def run_task(
         seconds=seconds,
         exit_code=exit_code,
         usd=usd,
+        proxy=diagnostics,
         image=harness.image,
         timed_out=ended.timed_out if ended else False,
         coverage=timeline.coverage,
