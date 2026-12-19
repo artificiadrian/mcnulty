@@ -405,6 +405,7 @@ def test_spent_quota_is_a_cost_limit(tmp_path: Path):
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
     assert events[-1]["reason"] == "cost_limit"
+    assert events[-1]["usd"] == 0
 
 
 def test_other_rate_limits_are_errors(tmp_path: Path):
@@ -413,6 +414,37 @@ def test_other_rate_limits_are_errors(tmp_path: Path):
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
     assert events[-1]["reason"] == "error"
+    assert events[-1]["usd"] is None
+
+
+class Charge(BaseModel, frozen=True):
+    usd: float | None
+    known_usd: float | None = None
+
+
+@pytest.mark.parametrize("during_call", [True, False])
+def test_interrupted_charge_after_one_settlement(tmp_path: Path, during_call: bool):
+    with client_for({"output": [CALL]}) as respond:
+
+        def interrupted(request: Request):
+            if len(request.conversation) > 1:
+                raise KeyboardInterrupt
+            return respond(request)
+
+        def worker(_script: Script):
+            if not during_call:
+                raise KeyboardInterrupt
+            return Execution("ok")
+
+        assert run(interrupted, MODEL, "test", tmp_path, Limits(), worker) is StopReason.CANCELLED
+    last = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+    finish = Charge.model_validate_json(last)
+    if during_call:
+        assert finish.usd is None
+        assert finish.known_usd == 0.00001345
+    else:
+        assert finish.usd == 0.00001345
+        assert finish.known_usd is None
 
 
 def test_full_context_is_an_outcome(tmp_path: Path):

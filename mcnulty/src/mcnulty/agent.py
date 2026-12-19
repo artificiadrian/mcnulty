@@ -107,7 +107,8 @@ def progress(turn: int, what: str, tokens: int, usd: float | None):
 def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
     tokens = 0
-    spent: int | None = 0
+    spent = 0
+    uncertain = False
     turn = 0
     start = monotonic()
     deadline = start + limits.minutes * 60 if limits.minutes else None
@@ -115,9 +116,9 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
     system = instructions(limits)
     conversation: Conversation = (Message(content=task),)
 
-    def usd():
+    def usd() -> float | None:
         # Sum integer charges before conversion so rounding cannot buy another turn.
-        return spent / 1e9 if spent is not None else None
+        return None if uncertain else spent / 1e9
 
     with (out / "trace.jsonl").open("x", encoding="utf-8") as stream:
         trace.start(stream, model, system, task, limits.model_dump())
@@ -152,11 +153,15 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     used = budget_used(limits, turn, monotonic() - start, usd())
                     conversation = (*conversation, Message(content=f"{REJECTED} {used}"))
                     continue
-                if reply.usage and spent is not None:
+                except Exception, KeyboardInterrupt:
+                    # An interrupted request may have settled at the provider.
+                    uncertain = True
+                    raise
+                if reply.usage:
                     tokens += reply.usage.tokens
                     spent += cost(model.pricing, reply.usage.counts)
                 else:
-                    spent = None
+                    uncertain = True
                 trace.response(stream, turn, reply, tokens, usd())
                 action = next_action(reply.result, turn, limits)
                 if isinstance(action, StopReason):
@@ -200,5 +205,5 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:
-            trace.finish(stream, turn, reason, tokens, usd(), monotonic() - start)
+            trace.finish(stream, turn, reason, tokens, spent / 1e9, monotonic() - start, uncertain=uncertain)
     return reason

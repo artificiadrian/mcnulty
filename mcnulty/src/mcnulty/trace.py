@@ -84,5 +84,8 @@ def result(stream: TextIO, turn: int, call_id: str, execution: Execution, second
     )
 
 
-def finish(stream: TextIO, turn: int, reason: StrEnum, tokens: int, usd: float | None, seconds: float):
-    record(stream, turn, Event.FINISH, reason=reason, seconds=seconds, tokens=tokens, usd=usd)
+def finish(
+    stream: TextIO, turn: int, reason: StrEnum, tokens: int, spent: float, seconds: float, *, uncertain: bool
+):
+    charges = {"usd": None, "known_usd": spent} if uncertain else {"usd": spent}
+    record(stream, turn, Event.FINISH, reason=reason, seconds=seconds, tokens=tokens, **charges)
