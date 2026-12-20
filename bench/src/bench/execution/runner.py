@@ -3,11 +3,14 @@
 import json
 import logging
 import secrets
+import tempfile
 import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from catalog import HARNESS_MODEL_PATH
 
 from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.capture.model_events import ModelStream
@@ -20,10 +23,10 @@ from bench.execution.resources import (
     create_edge,
     create_proxy,
     down,
+    harness_model,
     harness_name,
     model_network,
     proxy_name,
-    proxy_settings,
     recorder_name,
     start_clean,
     start_proxy,
@@ -139,6 +142,17 @@ class Harness:
     timeout: float
 
 
+def deliver_model_access(name: str, token: str, work: Path):
+    """Copy the harness's model access to a file inside the container, in place of environment variables, so
+    the agent's own shell cannot read the proxy address or token from the environment. McNulty deletes it
+    once it has read it, before it runs any model-chosen command."""
+    target = PurePosixPath(HARNESS_MODEL_PATH)
+    folder = work / target.parent.name
+    folder.mkdir()
+    (folder / target.name).write_text(harness_model(token).model_dump_json(), encoding="utf-8")
+    docker("cp", str(folder), f"{name}:{target.parent.parent}/", timeout=TRANSFER_SECONDS)
+
+
 def start_harness(harness: Harness, network: str | None, token: str):
     name = harness_name(harness.task)
     if network is None:
@@ -147,12 +161,13 @@ def start_harness(harness: Harness, network: str | None, token: str):
     runtime_args = ("--runtime", harness.runtime) if harness.runtime else ()
     docker(
         "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *runtime_args, "--network", network,
-        *(arg for pair in proxy_settings(token).items() for arg in ("-e", "=".join(pair))),
         harness.image, *harness.args,
     )  # fmt: skip
     # Keep the proxy off the task network where the agent scans for targets.
     docker("network", "connect", model_network(harness.task), name)
     docker("cp", f"{harness.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
+    with tempfile.TemporaryDirectory() as work:
+        deliver_model_access(name, token, Path(work))
     docker("start", name)
 
 

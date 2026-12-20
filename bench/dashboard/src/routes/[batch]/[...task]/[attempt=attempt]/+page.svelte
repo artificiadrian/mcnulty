@@ -14,7 +14,15 @@
   import TurnList from "#lib/run/TurnList.svelte";
   import Value from "#lib/ui/Value.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
-  import { endings, gradeNote, refusals, statuses, submission } from "#lib/ui/status.ts";
+  import {
+    startupError,
+    endings,
+    gradeNote,
+    refusals,
+    startupFailure,
+    statuses,
+    submission,
+  } from "#lib/ui/status.ts";
   import { firstTurn, foldRepeats, loopLength } from "#lib/run/timeline.ts";
   import { panels, type Show } from "#lib/navigation/view.ts";
   import { beforeNavigate } from "$app/navigation";
@@ -63,11 +71,17 @@
   const origin = $derived(run.observation?.turn);
   const refused = $derived(refusals(run));
   const loop = $derived(loopLength(run.longest_repeat) ? run.longest_repeat : null);
+  const startup = $derived(startupFailure(run));
   const headline = $derived(
-    run.status !== "pass" &&
-      run.ending &&
-      (run.status !== "error" || (run.ending !== "reply" && run.ending !== "stopped")) &&
-      endings[run.ending].sentence,
+    startup
+      ? startupError
+      : run.status !== "pass" &&
+          run.ending &&
+          (run.status !== "error" || (run.ending !== "reply" && run.ending !== "stopped")) &&
+          endings[run.ending].sentence,
+  );
+  const headlineHint = $derived(
+    startup ? "Exited before the first model call" : (run.ending && endings[run.ending].hint) || undefined,
   );
   const total = $derived(live ? Math.max(0, clock.now - start) / 1000 : run.seconds);
 
@@ -109,7 +123,7 @@
           <StatusMark status={run.status} quiet class="size-5" />
           <span class="font-semibold">{statuses[run.status].word}</span>
           {#if headline}
-            <span class="text-text" title={(run.ending && endings[run.ending].hint) || undefined}>
+            <span class="text-text" title={headlineHint}>
               {headline}
             </span>
           {/if}

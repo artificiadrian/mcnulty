@@ -138,6 +138,7 @@ The page uses these terms, and only these:
 | Run | One attempt of the agent at one task. "Attempt 2" is the second run of a task. |
 | Turn | One model call and the tool calls it made. |
 | Proxy refusals | Local refusals at capacity, while logging is unavailable or once the budget is exhausted. Retries count separately. Unknown means no valid report. |
+| Proxy probe | An HTTP request to the proxy that was not an authenticated model call: the agent poking at the proxy rather than using it. Counted even though the proxy answers a bare 404. |
 | Unknown cost | Bench could not determine the final cost. A known subtotal appears with ≥, such as ≥$1.00. A running attempt shows spending so far. |
 | Approximate turn | Traffic is assigned to a turn by time. Concurrent turns may overlap. |
 | Timeline incomplete | The saved timeline lacks a final event. Its partial contents remain visible and do not enter mean turn counts. |
@@ -182,6 +183,7 @@ The page uses these terms, and only these:
 | Model error | The last model call returned an error. |
 | Failed calls | Any model call returned an error, even if a later call succeeded. |
 | Harness error | The harness exited with a non-zero code. |
+| Startup error | The harness exited with a non-zero code before it made any model call. Points at a startup or config fault (a stale image, missing credentials, a bad argument) rather than the model. |
 | Submitted | The saved answer contains the flag. The batch reports correct submissions among assessed, solved flag runs and counts missing verdicts separately. |
 | Not submitted | The answer is missing or lacks the flag. |
 | Submission unknown | Bench has no submission verdict. |
@@ -222,6 +224,8 @@ The proxy accepts only the run's token, `POST /openai/v1/responses` and `/groq/o
 The proxy accepts up to 32 simultaneous clients. When all workers are busy, the proxy responds with HTTP 503 before reading the body. If a previous log write blocks for a second, new calls get HTTP 503 without reaching the provider. Calls already sent still count toward the budget. The proxy waits for each log write before forwarding a request or returning a reply. A failed write stops forwarding and disables retries. Clients have 30 seconds to send a request. At shutdown the proxy stops admitting calls and allows up to five seconds for replies before final capture. A missing reply leaves the cost unknown. Use HTTPS for upstream overrides. HTTP is allowed only on localhost, 127.0.0.1, ::1 or host.docker.internal.
 
 The run page and `result.json` show local proxy refusals at capacity, when logging is unavailable and when the budget is exhausted. Each retry counts separately. A log failure can occur after a billable call. The proxy reports only these counts after draining. If the report is missing or invalid the counts are unknown. They do not affect grades or charges.
+
+The same report counts proxy probes: HTTP requests the proxy received that were not authenticated model calls, such as a non-POST request or a POST without the run token. The harness's own SDK always holds the token, so a probe is the agent poking at the proxy. The proxy still answers a bare 404 and records nothing the agent can see; only Bench's drained report carries the count.
 
 Once the run reaches `--cents` (default 1000) the proxy refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. Concurrent requests already in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
 

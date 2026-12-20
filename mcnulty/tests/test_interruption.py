@@ -31,7 +31,7 @@ def ready(*args):
 
 call = CALL | dict(arguments=json.dumps(dict(code="open('partial', 'w').write('ok')", timeout=None)))
 os.environ["OPENAI_API_KEY"] = "fixture"
-openai_provider.OpenAI = lambda: openai_client({"output":[call]})
+openai_provider.OpenAI = lambda **_kwargs: openai_client({"output":[call]})
 cli.session = ready
 cli.main()
 """

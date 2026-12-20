@@ -262,6 +262,8 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
         def blank(self):
             # Anything that is not a model call gets a bare, bodyless 404, so a scan of the model
             # network finds no web target here, only the POST path the harness's SDK already knows.
+            # Still counted, so Bench can see the agent poking at the proxy without breaking the silence.
+            server.probed()
             self.reply(404, b"", "text/plain")
 
         do_GET = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = blank
@@ -283,6 +285,9 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
                 self.headers.get("Content-Length", ""),
             )
             if isinstance(head, Refusal):
+                # A missing or wrong token is the agent, not the harness's SDK, which always holds it.
+                if head.status == 401:
+                    server.probed()
                 return self.denied(budget.refuse(path, head))
             body = self.rfile.read(head.size)
             call = parse_request(head, body, upstreams.get(head.route.provider))
@@ -318,6 +323,7 @@ class ProxyServer(ThreadingHTTPServer):
         self._capacity = 0
         self._log_unavailable = 0
         self._budget = 0
+        self._probes = 0
 
     def budget_exhausted(self):
         with self.changed:
@@ -327,11 +333,19 @@ class ProxyServer(ThreadingHTTPServer):
         with self.changed:
             self._log_unavailable += 1
 
+    def probed(self):
+        """An HTTP request that was not an authenticated model call, so the agent is poking at the proxy."""
+        with self.changed:
+            self._probes += 1
+
     @property
     def diagnostics(self):
         with self.changed:
             return ProxyDiagnostics(
-                capacity=self._capacity, log_unavailable=self._log_unavailable, budget=self._budget
+                capacity=self._capacity,
+                log_unavailable=self._log_unavailable,
+                budget=self._budget,
+                probes=self._probes,
             )
 
     @override

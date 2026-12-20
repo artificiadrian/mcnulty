@@ -246,8 +246,13 @@ def start_clean(suite: Suite, root: Path, task: Task):
 
 
 def proxy_settings(token: str):
-    """Harness environment for every provider's SDK to use the proxy."""
+    """Harness environment for every provider's SDK to use the proxy. Used for a hand-started machine."""
     return proxy.harness_variables(f"http://{PROXY_HOST}:{proxy.PORT}", token)
+
+
+def harness_model(token: str):
+    """The harness's model access, delivered as a file so it stays out of the environment."""
+    return proxy.harness_model(f"http://{PROXY_HOST}:{proxy.PORT}", token)
 
 
 def create_proxy(name: str, cents: int, token: str, *, image: str, label: str | None = None):

@@ -25,6 +25,8 @@
         </dd>
         <dt class="text-dim">Reported stop reason</dt>
         <dd>{run.stop_reason?.replaceAll("_", " ") ?? "Unknown"}</dd>
+        <dt class="text-dim">Exit code</dt>
+        <dd>{run.exit_code === null ? (run.timed_out ? "Timed out" : "Unknown") : run.exit_code}</dd>
         <dt class="text-dim">Image ID</dt>
         <dd class="font-mono wrap-anywhere">{run.image ?? "Unknown"}</dd>
       </dl>
@@ -52,6 +54,8 @@
           <dd class="text-right">{count(run.proxy.log_unavailable)}</dd>
           <dt class="text-dim">Budget exhausted</dt>
           <dd class="text-right">{count(run.proxy.budget)}</dd>
+          <dt class="text-dim">Probed</dt>
+          <dd class="text-right">{run.proxy.probes === null ? "Unknown" : count(run.proxy.probes)}</dd>
         </dl>
       {:else}
         <p class="text-dim">Unknown</p>

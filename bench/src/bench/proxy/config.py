@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import SplitResult, urlsplit
 
-from catalog import PROVIDERS, Api, ProviderName
+from catalog import PROVIDERS, Api, HarnessModel, ProviderName, ProxyAccess
 
 PORT = 8000
 DRAIN_SECONDS = 5
@@ -30,12 +30,21 @@ ROUTES = {
 }
 
 
+def harness_model(base_url: str, token: str):
+    """The harness's model access through the proxy at `base_url`: one entry per provider."""
+    return HarnessModel(
+        providers={name: ProxyAccess(base_url=base_url + proxy_path(name), key=token) for name in PROVIDERS}
+    )
+
+
 def harness_variables(base_url: str, token: str):
-    """Environment that points each provider's SDK at the proxy at `base_url`."""
+    """Environment that points each provider's SDK at the proxy at `base_url`. Used for a hand-started
+    machine; an automated run delivers `harness_model` as a file instead."""
+    model = harness_model(base_url, token)
     variables: dict[str, str] = {}
     for name, provider in PROVIDERS.items():
-        variables[provider.url_variable] = base_url + proxy_path(name)
-        variables[provider.key_variable] = token
+        variables[provider.url_variable] = model.providers[name].base_url
+        variables[provider.key_variable] = model.providers[name].key
     return variables
 
 

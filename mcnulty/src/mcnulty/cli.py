@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from types import FrameType
 
+import catalog
 from catalog import model_ids
 from pydantic import BaseModel, ValidationError
 
@@ -94,12 +95,30 @@ def give_to_owner(folder: Path):
         os.chown(path, owner.st_uid, owner.st_gid, follow_symlinks=False)
 
 
-def connect(model: Model):
-    """Opens the provider's SDK client. Bench points each provider's base URL variable at its proxy."""
-    if not os.environ.get(model.key_variable):
+def model_access(model: Model):
+    """Base URL and key for the model's provider. Bench writes them to a file so the agent's shell cannot
+    read them from the environment; McNulty deletes the file and falls back to the environment when it is
+    absent, as in local or hand-started use."""
+    path = Path(catalog.HARNESS_MODEL_PATH)
+    if path.is_file(follow_symlinks=False):
+        config = catalog.HarnessModel.model_validate_json(path.read_text(encoding="utf-8"))
+        path.unlink()
+        access = config.providers.get(model.provider_name)
+        if access is None:
+            message = f"no proxy access for {model.provider_name}"
+            raise SystemExit(message)
+        return access.base_url, access.key
+    key = os.environ.get(model.key_variable)
+    if not key:
         message = f"{model.key_variable} is not set"
         raise SystemExit(message)
-    return model.provider.connect()
+    return os.environ.get(catalog.PROVIDERS[model.provider_name].url_variable), key
+
+
+def connect(model: Model):
+    """Opens the provider's SDK client against Bench's proxy."""
+    base_url, key = model_access(model)
+    return model.provider.connect(base_url, key)
 
 
 def main():

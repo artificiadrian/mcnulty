@@ -25,6 +25,15 @@ export function lost(run: Pick<Run, "status">) {
   return failed(run) || errored(run);
 }
 
+/** One term for a run that exited before the first model call; see the README glossary. */
+export const startupError = "Startup error";
+
+/** A run that exited non-zero before it ever called the model: a startup or config failure (a stale image,
+ * missing credentials, a bad argument), not model behaviour. */
+export function startupFailure(run: Pick<Run, "status" | "ending" | "requests">) {
+  return errored(run) && run.ending === "harness" && run.requests === 0;
+}
+
 export function refusals({ proxy }: Run) {
   return proxy && proxy.capacity + proxy.log_unavailable + proxy.budget;
 }

@@ -120,7 +120,9 @@ const run = z
     has_flag: z.boolean(),
     timed_out: z.boolean(),
     over_budget: z.boolean().nullable(),
-    proxy: z.strictObject({ capacity: count, log_unavailable: count, budget: count }).nullable(),
+    proxy: z
+      .strictObject({ capacity: count, log_unavailable: count, budget: count, probes: count.nullable() })
+      .nullable(),
     grade: savedStatus.nullable(),
     answer_present: z.boolean().nullable(),
     /** Whether the saved answer contains the flag. Null when unavailable or inapplicable. */

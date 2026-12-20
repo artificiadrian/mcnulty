@@ -1,6 +1,16 @@
 import { cause, splitTask } from "../ui/format";
 import type { BatchDetail, Ending, Run, Status, TaskScore } from "../api/schema";
-import { endings, errored, failed, lost, refusals, statuses, statusOrder } from "../ui/status";
+import {
+  startupError,
+  endings,
+  errored,
+  failed,
+  lost,
+  refusals,
+  startupFailure,
+  statuses,
+  statusOrder,
+} from "../ui/status";
 import { loopLength, outages } from "../run/timeline";
 
 export interface Task extends TaskScore {
@@ -25,6 +35,7 @@ function mean(values: (number | null)[]) {
 }
 
 function errorLabel(run: Run) {
+  if (startupFailure(run)) return startupError;
   return (
     cause(run.detail) ||
     (run.ending === "model" || run.ending === "harness" ? endings[run.ending].word : "No error detail")

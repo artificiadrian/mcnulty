@@ -70,6 +70,13 @@ def test_sequential_batch_during_and_after_run(tmp_path: Path):
     assert (folder / "summary.json").read_bytes() == summary
 
 
+def test_missing_probe_count_preserves_the_other_proxy_counts():
+    counts = dict(capacity=2, log_unavailable=1, budget=0)
+    [row] = SUMMARY.validate_python([PLANNED | dict(proxy=counts)])
+    assert row.proxy
+    assert row.proxy.model_dump() == counts | dict(probes=None)
+
+
 def test_suite_declaration_only_fills_omitted_answer_types():
     [row] = SUMMARY.validate_python([PLANNED | dict(task="arithmetic/sample")])
     assert row.answer == Answer.TEXT

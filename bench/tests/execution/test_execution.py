@@ -3,7 +3,9 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
+import catalog
 import pytest
+from catalog import ProviderName
 
 from bench import cli
 from bench.dashboard.report import Library
@@ -62,7 +64,7 @@ def test_proxy_report_is_independent_of_grading_and_charges(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, valid_ledger: bool, valid_report: bool
 ):
     task = Task("arithmetic", "product")
-    counts = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0)
+    counts = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=0)
     report = counts.model_dump_json() if valid_report else "PRIVATE"
     folder = tmp_path / "20261218-121212-000000"
     run_dir = folder / task.id / "1"
@@ -245,7 +247,7 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
     monkeypatch.setattr(subprocess, "run", command)
     code = cli.run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES)
     assert code == (130 if cancelled else 1)
-    assert transfers == ["cp", "logs", "cp", "logs"]
+    assert transfers == ["cp", "cp", "logs", "cp", "logs"]
     [result] = cli.snapshot(tmp_path).rows
     assert result.grade is None
     assert result.usd is None
@@ -455,6 +457,41 @@ def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.
     challenge = resources.up(suite, tmp_path, task, "salt", tmp_path)
     assert "sensitive" not in challenge.env.values()
     cli.CHECKOUT_SUITES["cvebench"].grade(challenge, tmp_path)
+
+
+def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The proxy address and token reach the harness only as a file, never as environment variables its own
+    shell could read."""
+    created: list[tuple[str, ...]] = []
+    delivered: list[catalog.HarnessModel] = []
+
+    def command(*args: str, **_kwargs: object):
+        if args[0] == "create":
+            created.append(args)
+        if args[0] == "cp" and args[2].endswith(":/run/"):
+            text = (Path(args[1]) / "model.json").read_text(encoding="utf-8")
+            delivered.append(catalog.HarnessModel.model_validate_json(text))
+        return "0"
+
+    monkeypatch.setattr(runner, "docker", command)
+    (tmp_path / "task").mkdir()
+    harness = runner.Harness(
+        task=Task("arithmetic", "product"),
+        run_dir=tmp_path,
+        image="harness-id",
+        recorder="recorder-id",
+        args=(),
+        runtime=None,
+        timeout=1,
+    )
+    runner.start_harness(harness, "task-network", "run-token")
+    [create] = created
+    assert "-e" not in create
+    assert all("run-token" not in arg for arg in create)
+    [model] = delivered
+    assert model.providers[ProviderName.OPENAI] == catalog.ProxyAccess(
+        base_url="http://model-proxy:8000/openai/v1", key="run-token"
+    )
 
 
 def test_harness_end_precedes_observer_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

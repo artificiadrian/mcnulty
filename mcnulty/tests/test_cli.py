@@ -67,9 +67,13 @@ def test_task_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_answer_goes_to_stdout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
+    def fake_openai(**_kwargs: object):
+        return openai_client({"output": [MESSAGE]})
+
+    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.setenv("OPENAI_BASE_URL", "http://proxy.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setattr(openai, "OpenAI", lambda: openai_client({"output": [MESSAGE]}))
+    monkeypatch.setattr(openai, "OpenAI", fake_openai)
     monkeypatch.setattr("sys.argv", ["mcnulty", "calculate", "--out", str(tmp_path / "out")])
     cli.main()
     output = capsys.readouterr()
@@ -77,10 +81,24 @@ def test_answer_goes_to_stdout(
     assert output.err == "turn 1: answered, 110 tokens, $0.00\n"
 
 
-def test_missing_key_stops_before_the_run(monkeypatch: pytest.MonkeyPatch):
+def test_missing_key_stops_before_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     with pytest.raises(SystemExit, match="GROQ_API_KEY is not set"):
         _ = connect(GROQ)
+
+
+def test_model_access_reads_and_deletes_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Bench's file wins over the environment and is removed, so no shell can read the token from either."""
+    path = tmp_path / "model.json"
+    access = catalog.ProxyAccess(base_url="http://model-proxy:8000/openai/v1", key="run-token")
+    config = catalog.HarnessModel(providers={ProviderName.OPENAI: access})
+    _ = path.write_text(config.model_dump_json(), encoding="utf-8")
+    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(path))
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://env.invalid/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "env-key")
+    assert cli.model_access(Model()) == (access.base_url, access.key)
+    assert not path.exists()
 
 
 def test_mcnulty_has_terms_for_exactly_the_catalogs_models():
@@ -90,14 +108,15 @@ def test_mcnulty_has_terms_for_exactly_the_catalogs_models():
     assert sorted(PROVIDERS) == sorted(catalog.PROVIDERS)
 
 
-def test_groq_base_url_is_the_api_base_url(monkeypatch: pytest.MonkeyPatch):
+def test_groq_base_url_is_the_api_base_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     base_urls: list[str] = []
 
-    def client(base_url: str):
+    def client(*, api_key: str, base_url: str):
         base_urls.append(base_url)
-        return Groq(api_key="fixture", base_url=base_url)
+        return Groq(api_key=api_key, base_url=base_url)
 
     monkeypatch.setattr(groq, "Groq", client)
+    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.setenv("GROQ_API_KEY", "fixture")
     monkeypatch.delenv("GROQ_BASE_URL", raising=False)
     with connect(GROQ):

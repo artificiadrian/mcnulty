@@ -179,9 +179,8 @@ def respond(client: OpenAI, request: Request):
 
 
 @contextmanager
-def connect() -> Generator[Respond]:
-    # Reads OPENAI_API_KEY and OPENAI_BASE_URL.
-    with OpenAI() as client:
+def connect(base_url: str | None, api_key: str) -> Generator[Respond]:
+    with OpenAI(api_key=api_key, base_url=base_url) as client:
         yield partial(respond, client)
 
 

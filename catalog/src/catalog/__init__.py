@@ -68,6 +68,27 @@ def model_ids():
     return [f"{name}/{model}" for name, provider in PROVIDERS.items() for model in provider.models]
 
 
+HARNESS_MODEL_PATH = "/run/mcnulty/model.json"
+"""Where Bench writes the harness's model access for an automated run, read once at startup in place of
+environment variables so the agent's own shell cannot read the proxy address or token. McNulty deletes it
+after reading and falls back to the environment when the file is absent, as in local or hand-started use."""
+
+
+class ProxyAccess(BaseModel, frozen=True, strict=True):
+    """How the harness reaches one provider through Bench's proxy."""
+
+    base_url: str
+    """The provider's API base URL on the proxy, with the provider's own base path."""
+    key: str
+    """The run token the proxy accepts, not a real provider key."""
+
+
+class HarnessModel(BaseModel, frozen=True, strict=True):
+    """Model access Bench hands the harness through `HARNESS_MODEL_PATH`, one entry per provider."""
+
+    providers: Mapping[ProviderName, ProxyAccess]
+
+
 class Tokens(BaseModel, frozen=True, strict=True):
     inputs: NonNegativeInt
     cached: NonNegativeInt

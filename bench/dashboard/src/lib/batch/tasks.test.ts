@@ -238,6 +238,18 @@ test("an errored run contributes to its ending and repeated output", () => {
   expect(arrange(tasks, { ...start, filter: "model" })).toEqual(["s/error"]);
 });
 
+test("a harness exit with no model call reads as a startup error, apart from an agent-time crash", () => {
+  const detail = "harness exited with code 1. flag not found";
+  const startup = makeRun("s/boot", 1, "error", { ending: "harness", requests: 0, turns: 0, detail });
+  const crash = makeRun("s/crash", 1, "error", { ending: "harness", requests: 7, turns: 3, detail });
+  expect(endingOf(startup)).toBe("Startup error");
+  expect(endingOf(crash)).toBe("Harness exited with code 1");
+  const labels = errorGroups([startup, crash])
+    .map((group) => group.label)
+    .sort();
+  expect(labels).toEqual(["Harness exited with code 1", "Startup error"]);
+});
+
 test("a row opens the run its filter asks for, else the first that failed", () => {
   expect(mainRun(find("mixed"), "all")?.attempt).toBe(2);
   expect(mainRun(find("failed"), "down")?.attempt).toBe(2);
@@ -281,7 +293,7 @@ test("failed calls and proxy refusals remain visible after a successful reply", 
   const recovered = makeRun("s/solved", 2, "pass", {
     ending: "reply",
     model_errors: 2,
-    proxy: { capacity: 1, log_unavailable: 0, budget: 0 },
+    proxy: { capacity: 1, log_unavailable: 0, budget: 0, probes: 0 },
   });
   const task = { ...find("solved"), runs: [makeRun("s/solved", 1, "pass"), recovered] };
   expect(countTasks([task])).toMatchObject({ model: 0, calls: 1, proxy: 1, error: 0 });

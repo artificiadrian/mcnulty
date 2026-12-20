@@ -27,6 +27,8 @@ class ProxyDiagnostics(BaseModel, frozen=True, strict=True, extra="forbid"):
     capacity: NonNegativeInt
     log_unavailable: NonNegativeInt
     budget: NonNegativeInt
+    probes: NonNegativeInt | None = None
+    """HTTP requests outside authenticated model calls. None when the proxy did not count them."""
 
 
 def read_diagnostics(stderr: str) -> ProxyDiagnostics | None:

@@ -56,6 +56,15 @@ test("batch summaries and details keep their own fields", () => {
   expect(batchDetail.safeParse({ ...fixture.batchDetail, stopped: false }).success).toBe(false);
 });
 
+test("proxy counts distinguish an unmeasured value from zero", () => {
+  const detail = (probes: number | null) => ({
+    ...fixture.runDetail,
+    run: { ...fixture.runDetail.run, proxy: { capacity: 2, log_unavailable: 1, budget: 0, probes } },
+  });
+  for (const probes of [null, 0, 3]) expect(runDetail.parse(detail(probes)).proxy?.probes).toBe(probes);
+  expect(runDetail.safeParse(detail(-1)).success).toBe(false);
+});
+
 test("experiment counts are nonnegative and use saved outcomes", () => {
   const valid = (counts: Record<string, number>) =>
     batchList.safeParse([{ ...fixture.batchList[0], counts }]).success;

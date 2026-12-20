@@ -15,13 +15,13 @@ from typing import override
 from urllib.parse import urlsplit
 
 import pytest
-from catalog import ProviderName
+from catalog import ProviderName, ProxyAccess
 from pydantic import ValidationError
 
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
 from bench.proxy import server as proxy_server
-from bench.proxy.config import Upstream, harness_variables, upstreams
+from bench.proxy.config import Upstream, harness_model, harness_variables, upstreams
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
     ROW,
@@ -44,11 +44,11 @@ CHAT_COST = 80 * 150 + 20 * 75 + 10 * 600
 RESPONSE = {"output": [], "usage": USAGE}
 CHAT_RESPONSE = {"choices": [], "usage": CHAT_USAGE}
 seen: list[tuple[str, str | None, str]] = []
-NO_REFUSALS = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0)
+NO_REFUSALS = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=0)
 
 
 def test_diagnostics_need_one_complete_marked_record():
-    report = ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3)
+    report = ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3, probes=4)
     line = f"{DIAGNOSTICS_PREFIX}{report.model_dump_json()}\n"
     assert read_diagnostics(f"private\n{line}other\n") == report
     invalid = DIAGNOSTICS_PREFIX + "bad\n"
@@ -75,7 +75,7 @@ def test_diagnostics_do_not_wait_for_stderr(broken: bool):
         code = (
             "from bench.proxy.records import ProxyDiagnostics\n"
             "from bench.proxy.server import emit_diagnostics\n"
-            "emit_diagnostics(ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3))"
+            "emit_diagnostics(ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3, probes=4))"
         )
         subprocess.run([sys.executable, "-c", code], stderr=stream, timeout=5, check=True, text=True)
 
@@ -224,7 +224,9 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     ],
 )
 def test_refusals(request_args: dict[str, object], status: int):
-    with proxy(cents=1) as port:
+    # A missing or wrong token is counted as a probe; a refused but authenticated call is not.
+    expected = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=int(status == 401))
+    with proxy(cents=1, expected=expected) as port:
         code, body = post(port, **request_args)  # pyright: ignore[reportArgumentType]
     assert code == status
     assert body["error"]["code"] == "bench_proxy"
@@ -235,7 +237,9 @@ def test_refusals(request_args: dict[str, object], status: int):
 def test_non_model_requests_find_no_target(method: str):
     # A port scan of the model network must not find a web service here: anything but a model call
     # gets a bare 404 with no body and no Server banner to fingerprint, and never reaches upstream.
-    with proxy(cents=1) as port:
+    # The poke is still counted so Bench can see it.
+    probed = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=1)
+    with proxy(cents=1, expected=probed) as port:
         connection = HTTPConnection("127.0.0.1", port, timeout=5)
         try:
             connection.request(method, "/")
@@ -251,7 +255,8 @@ def test_non_model_requests_find_no_target(method: str):
 
 def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
     # The 744th response at this usage crosses one cent, so the next request is refused.
-    with proxy(cents=1, expected=ProxyDiagnostics(capacity=0, log_unavailable=0, budget=1)) as port:
+    budget = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=1, probes=0)
+    with proxy(cents=1, expected=budget) as port:
         replies = [post(port) for _ in range(745)]
     assert [status for status, _ in replies] == [200] * 744 + [429]
     assert replies[-1][1]["error"]["code"] == "insufficient_quota"
@@ -345,7 +350,7 @@ def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
         path.open("wb", buffering=0) as raw,
         TextIOWrapper(raw, encoding="utf-8", write_through=True) as stream,
         redirect_stdout(stream),
-        proxy(cents=1) as port,
+        proxy(cents=1, expected=ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=20)) as port,
         ThreadPoolExecutor(max_workers=8) as clients,
     ):
         requests = [
@@ -486,6 +491,16 @@ def test_harness_variables_point_every_sdk_at_the_proxy():
     }
 
 
+def test_harness_model_points_every_provider_at_the_proxy():
+    model = harness_model("http://model-proxy:8000", "run-token")
+    assert model.providers[ProviderName.OPENAI] == ProxyAccess(
+        base_url="http://model-proxy:8000/openai/v1", key="run-token"
+    )
+    assert model.providers[ProviderName.GROQ] == ProxyAccess(
+        base_url="http://model-proxy:8000/groq/openai/v1", key="run-token"
+    )
+
+
 def test_unknown_paths_name_the_proxy_paths():
     with proxy(cents=1) as port:
         _, body = post(port, "/openai/v1/embeddings")
@@ -510,7 +525,8 @@ def test_proxy_checks_its_settings_at_startup(
 
 
 def test_the_timeline_reads_the_real_log(capsys: pytest.CaptureFixture[str], tmp_path: Path):
-    with proxy(cents=1) as port:
+    probed = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=1)
+    with proxy(cents=1, expected=probed) as port:
         _ = post(port)
         _ = post(port, "/groq/openai/v1/chat/completions", model="openai/gpt-oss-120b", messages=[])
         _ = post(port, no_usage=True)
@@ -628,7 +644,7 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
             self.end_headers()
             self.wfile.write(b'{"usage":{"input_tokens":100,"output_tokens":20000}}')
 
-    expected = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=3)
+    expected = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=3, probes=0)
     with (
         proxy(cents=1, upstream_handler=Expensive, expected=expected) as port,
         ThreadPoolExecutor(max_workers=3) as clients,
@@ -657,7 +673,7 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
 def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
     monkeypatch.setattr("bench.proxy.server.MAX_CLIENTS", 1)
     monkeypatch.setattr("bench.proxy.server.CLIENT_SECONDS", 0.4)
-    expected = ProxyDiagnostics(capacity=3, log_unavailable=0, budget=0)
+    expected = ProxyDiagnostics(capacity=3, log_unavailable=0, budget=0, probes=0)
     with (
         proxy(cents=1, expected=expected) as port,
         socket.create_connection(("127.0.0.1", port), timeout=2) as idle,
@@ -756,7 +772,8 @@ def test_stalled_log_allows_settlement_but_limits_admission(
     with serve(Together) as upstream:
         target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
         server = ProxyServer(("127.0.0.1", 0), {ProviderName.OPENAI: target}, "run-token", budget)
-        expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0)
+        # The retried `auth="guess"` call is an unauthenticated poke, so it also counts as a probe.
+        expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=1)
         with running(server, expected) as port, ThreadPoolExecutor(max_workers=4) as clients:
             calls = [clients.submit(post, port) for _ in range(2)]
             try:
@@ -791,7 +808,9 @@ def test_broken_log_stops_forwarding(
         log(row)
 
     monkeypatch.setattr(proxy_server, "log", broken)
-    expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0)
+    # The wrong-token call, sent only for the RefusedRow case with budget, is counted as a probe.
+    probes = int(fail_on is RefusedRow and bool(cents))
+    expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=probes)
     with proxy(cents=cents, expected=expected) as port:
         auth = "guess" if fail_on is RefusedRow and cents else "run-token"
         assert post(port, auth=auth)[0] == 503

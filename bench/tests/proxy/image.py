@@ -59,7 +59,7 @@ with HTTPServer(("127.0.0.1", 0), Provider) as provider:
             output, diagnostics = proxy.communicate(timeout=10)
         assert proxy.returncode == 0
         report = read_diagnostics(diagnostics.decode())
-        assert report == ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0)
+        assert report == ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=0)
         assert b"synthetic-" not in diagnostics
     thread.join(2)
     assert not thread.is_alive()

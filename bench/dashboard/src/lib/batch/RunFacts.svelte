@@ -1,7 +1,15 @@
 <script lang="ts">
   import { cause, count, duration, money, plural, sentence } from "../ui/format";
   import type { Run } from "../api/schema";
-  import { endings, gradeNote, refusals, statuses, submission } from "../ui/status";
+  import {
+    startupError,
+    endings,
+    gradeNote,
+    refusals,
+    startupFailure,
+    statuses,
+    submission,
+  } from "../ui/status";
   import { loopLength, outages } from "../run/timeline";
   import AnswerMark from "../ui/AnswerMark.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
@@ -20,11 +28,13 @@
   <span class="wrap-anywhere">{run.task}</span>
 </p>
 <p class="text-dim">
-  Attempt {run.attempt}, {statuses[run.status].word.toLowerCase()}{#if run.timed_out}, out of time{:else if run.ending && run.status !== "pass"},
+  Attempt {run.attempt}, {statuses[run.status].word.toLowerCase()}{#if run.timed_out}, out of time{:else if startupFailure(run)},
+    {startupError.toLowerCase()}{:else if run.ending && run.status !== "pass"},
     {endings[run.ending].word.toLowerCase()}{/if}
 </p>
 {#if run.model_errors}<p class="text-failed">{plural(run.model_errors, "failed model call")}</p>{/if}
 {#if refused}<p>{plural(refused, "proxy refusal")}</p>{/if}
+{#if run.proxy?.probes}<p>{plural(run.proxy.probes, "proxy probe")}</p>{/if}
 {#if run.over_budget}<p>Over budget</p>{/if}
 {#if gradeNote(run)}<p>{gradeNote(run)}</p>{/if}
 {#if submission(run)}<p>{submission(run)}</p>{/if}
