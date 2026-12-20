@@ -3,7 +3,7 @@
   import { count, money } from "../ui/format";
   import Value from "../ui/Value.svelte";
 
-  let { rows }: { rows: Comparison["delivery"] } = $props();
+  let { rows, flags }: { rows: Comparison["delivery"]; flags: boolean } = $props();
 
   function charge({ spending }: Outcomes) {
     return money(spending.unknown ? null : spending.usd, spending.usd);
@@ -13,7 +13,11 @@
     return `${count(row.solved)}/${count(row.spending.runs)}`;
   }
 
-  const flags = $derived(rows.some(({ before, after }) => before.answers || after.answers));
+  function pair(before: number | null | undefined, after: number | null | undefined) {
+    if (before == null && after == null) return "—";
+    return `${before == null ? "—" : count(before)} → ${after == null ? "—" : count(after)}`;
+  }
+
   const unknown = $derived(
     rows.some(({ before, after }) => before.spending.unknown || after.spending.unknown),
   );
@@ -36,7 +40,7 @@
           </th>
         {/if}
         <th scope="col" title="All runs on shared tasks, including excluded runs">Total cost</th>
-        {#if unknown}<th scope="col">Unknown cost</th>{/if}
+        {#if unknown}<th scope="col" title="Runs without a final charge">Unpriced runs</th>{/if}
       </tr>
     </thead>
     <tbody class="text-text">
@@ -44,18 +48,18 @@
         <tr>
           <th scope="row" class="text-left font-medium text-ink">
             {suite}
-            <span class="ml-1 font-normal text-dim">{planned ? "Planned" : "Recorded · plan unknown"}</span>
+            <span class="ml-1 font-normal text-dim">{planned ? "Planned" : "Plan unknown"}</span>
           </th>
           <td>{count(shared)}</td>
-          <td><Value text="{count(before.scored)} → {count(after.scored)}" /></td>
+          <td><Value text={pair(before.scored, after.scored)} /></td>
           <td class="font-semibold text-ink"><Value text="{solved(before)} → {solved(after)}" /></td>
-          <td><Value text="{before.limits?.solved ?? '—'} → {after.limits?.solved ?? '—'}" /></td>
+          <td><Value text={pair(before.limits?.solved, after.limits?.solved)} /></td>
           {#if flags}
-            <td><Value text="{before.limits?.submitted ?? '—'} → {after.limits?.submitted ?? '—'}" /></td>
+            <td><Value text={pair(before.limits?.submitted, after.limits?.submitted)} /></td>
           {/if}
           <td class="font-semibold text-ink"><Value text="{charge(before)} → {charge(after)}" /></td>
           {#if unknown}<td>
-              <Value text="{count(before.spending.unknown)} → {count(after.spending.unknown)}" />
+              <Value text={pair(before.spending.unknown, after.spending.unknown)} />
             </td>{/if}
         </tr>
       {/each}

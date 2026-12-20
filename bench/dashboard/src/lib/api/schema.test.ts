@@ -1,7 +1,17 @@
 import { expect, test } from "vitest";
 import type { z } from "zod";
 import fixture from "./api.fixture.json";
-import { batchDetail, batchList, ending, requestBodies, runDetail, status, turnDetail } from "./schema";
+import {
+  batchDetail,
+  batchList,
+  ending,
+  matchSource,
+  requestBodies,
+  runDetail,
+  status,
+  stopReason,
+  turnDetail,
+} from "./schema";
 
 // The Python tests write the fixture from the real API, so a schema that drifts from it fails here.
 
@@ -24,6 +34,8 @@ test.for(answers)("$name matches the API", ({ schema, data }) => {
 test("the enums hold every value the API sends", () => {
   expect(new Set(status.options)).toEqual(new Set(fixture.statuses));
   expect(new Set(ending.options)).toEqual(new Set(fixture.endings));
+  expect(new Set(matchSource.options)).toEqual(new Set(fixture.matchSources));
+  expect(new Set(stopReason.options)).toEqual(new Set(fixture.stopReasons));
 });
 
 test("a step preserves missing, empty and unpaired outputs", () => {

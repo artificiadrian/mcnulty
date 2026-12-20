@@ -1,13 +1,13 @@
 import json
 import subprocess
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from io import StringIO
 from pathlib import Path
 
 import pytest
 
 from bench import cli
-from bench.dashboard.report import Library, conditions
+from bench.dashboard.report import Library, conditions, settings_changes
 from bench.delivery import delivery
 from bench.proxy.records import ROW
 from bench.results import (
@@ -310,12 +310,18 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
         "Budget in cents 50 → 100",
         "Timeout in seconds 20.0 → 30.0",
         "Repeats 1 → 2",
+        "Runner source unknown → unknown",
+        "Pricing catalog unknown → unknown",
         "Runtime Docker default → runsc",
         "Harness arguments differ",
         f"s commit {'a' * 40} → {'b' * 40}",
         "Image IDs old → mixed new, newer",
+        "Model comparison covers 0/1 paired tasks",
     )
-    assert list(conditions(after, after, right, right)) == ["Image IDs mixed new, newer → mixed new, newer"]
+    known = replace(right, runner_revision="a" * 64, pricing_revision="c" * 64)
+    assert list(conditions(after, after, known, known)) == ["Image IDs mixed new, newer → mixed new, newer"]
+    changed = replace(known, runner_revision="a" * 63 + "b", pricing_revision="d" * 64)
+    assert list(settings_changes(known, changed)) == ["Runner source differs", "Pricing catalog differs"]
 
 
 def test_excluded_tasks_are_not_selected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

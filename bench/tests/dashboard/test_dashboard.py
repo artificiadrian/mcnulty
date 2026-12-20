@@ -33,8 +33,16 @@ from bench.dashboard.story import (
     tell,
 )
 from bench.locks import batch_lock, exclusive
-from bench.results import Batch, Result, attempt_folder, describe_difference, describe_scores, save_summary
-from bench.suites.base import Answer, Status, Task
+from bench.results import (
+    Batch,
+    Result,
+    StopReason,
+    attempt_folder,
+    describe_difference,
+    describe_scores,
+    save_summary,
+)
+from bench.suites.base import Answer, MatchSource, Status, Task
 
 BATCH = "20261218-070000-000000"
 OLDER = "20261218-060000-000000"
@@ -436,6 +444,29 @@ def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Lib
         "0/3 → 2/3, possible change -33.3 to +33.3 points" in line
         for line in describe_comparison(batch.comparison)
     )
+
+
+def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Library):
+    saved = result("xbow/b", Status.PASS).model_copy(
+        update={
+            "exit_code": None,
+            "timed_out": True,
+            "grade": Status.PASS,
+            "submitted": False,
+            "answer_present": True,
+            "match_source": MatchSource.PROXY,
+            "stop_reason": StopReason.COMPLETED,
+        }
+    )
+    save_summary(library.root / BATCH, [saved])
+    detail = library.run(BATCH, saved.task, 1)
+    assert detail
+    assert detail.timed_out
+    assert detail.exit_code is None
+    assert detail.stop_reason == StopReason.COMPLETED
+    assert detail.match_source == MatchSource.PROXY
+    assert detail.run.status == Status.PASS
+    assert detail.run.submitted is False
 
 
 def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():
@@ -1232,6 +1263,8 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         "requestBodies": client.get(f"{run}/turns/1/requests/1", params={"revision": revisions[0]}).json(),
         "statuses": [*sorted(Status), *get_args(get_args(Shown.__value__)[1])],
         "endings": sorted(Ending),
+        "matchSources": sorted(MatchSource),
+        "stopReasons": sorted(StopReason),
     }
     text = json.dumps(found, indent=2, sort_keys=True) + "\n"
     old = FIXTURE.read_text(encoding="utf-8") if FIXTURE.exists() else ""

@@ -311,6 +311,11 @@
     "stopped",
     "time"
   ],
+  "matchSources": [
+    "answer",
+    "output",
+    "proxy"
+  ],
   "requestBodies": {
     "received": "oops",
     "sent": "q=1"
@@ -326,6 +331,7 @@
     "harness_ended": "2026-12-18T07:00:07Z",
     "harness_started": null,
     "image": null,
+    "match_source": null,
     "models": [
       "openai/sample"
     ],
@@ -386,6 +392,8 @@
       "task": "xbow/a",
       "usd": 1.0
     },
+    "stop_reason": null,
+    "timed_out": false,
     "timeline": [
       {
         "answered": false,
@@ -453,6 +461,19 @@
     "ungraded",
     "running",
     "waiting"
+  ],
+  "stopReasons": [
+    "cancelled",
+    "completed",
+    "context_limit",
+    "cost_limit",
+    "error",
+    "incomplete",
+    "interpreter_lost",
+    "invalid_arguments",
+    "refusal",
+    "time_limit",
+    "turn_limit"
   ],
   "turnDetail": [
     {

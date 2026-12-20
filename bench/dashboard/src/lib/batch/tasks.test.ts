@@ -317,6 +317,11 @@ describe("suiteRows", () => {
     },
   };
 
+  test("suite headings follow the comparison table even when the plan has another order", () => {
+    const rows = suiteRows({ ...batch, scores: [score("y"), score("x")] });
+    expect(rows.map((row) => row.score.suite)).toEqual(["x", "y"]);
+  });
+
   test("a suite with tasks in both compares over them", () => {
     const [x] = suiteRows(batch);
     expect(x).toMatchObject({

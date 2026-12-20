@@ -268,17 +268,19 @@ export function submissions(runs: Run[]) {
 /** Match the comparison by suite, since a baseline can cover only part of the batch. */
 export function suiteRows({ scores, runs, comparison, cost, turns }: BatchDetail) {
   const groups = Map.groupBy(runs, (run) => splitTask(run.task).suite);
-  return scores.map((score) => {
-    const change = comparison?.suites.find((other) => other.suite === score.suite);
-    const own = groups.get(score.suite) ?? [];
-    return {
-      score,
-      change,
-      runs: own,
-      ungraded: own.some((run) => run.status === "ungraded"),
-      cost: change ? change.cost?.after : cost[score.suite],
-      turns: change ? change.turns?.after : turns[score.suite],
-    };
-  });
+  return scores
+    .toSorted((a, b) => names.compare(a.suite, b.suite))
+    .map((score) => {
+      const change = comparison?.suites.find((other) => other.suite === score.suite);
+      const own = groups.get(score.suite) ?? [];
+      return {
+        score,
+        change,
+        runs: own,
+        ungraded: own.some((run) => run.status === "ungraded"),
+        cost: change ? change.cost?.after : cost[score.suite],
+        turns: change ? change.turns?.after : turns[score.suite],
+      };
+    });
 }
 export type SuiteRow = ReturnType<typeof suiteRows>[number];

@@ -63,6 +63,7 @@
     const detail = run.detail && (!run.has_flag || run.status === "error") ? cause(run.detail) : "";
     return [ending, detail].filter(Boolean).join(". ");
   });
+  const sources = { answer: "answer.txt", proxy: "proxy log", output: "other output" };
   const seen = $derived(run.observation);
   const discovered = $derived(elapsed(run.harness_started, seen?.time ?? null));
   const harness = $derived(elapsed(run.harness_started, run.harness_ended));
@@ -95,16 +96,13 @@
 
 <!-- Another run starts with fresh lists, at their own scroll positions. -->
 {#key data.address}
-  <section
-    aria-label="Result"
-    class="flex shrink-0 flex-wrap items-center justify-between gap-x-10 border-b border-line px-6"
-  >
-    <div class="min-w-0 py-3">
+  <section aria-label="Result" class="flex shrink-0 items-center gap-x-4 border-b border-line px-6">
+    <div class="min-w-0 flex-1 py-3">
       <h1 class="flex flex-wrap items-center gap-x-4 gap-y-1 text-lg/6 text-ink">
         <span class="min-w-0 truncate font-mono font-semibold" title={run.task}>
           {#if name.suite}<span class="font-normal text-dim">{name.suite}/</span>{/if}{name.name}
         </span>
-        <span class="flex items-center gap-2">
+        <span class="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
           <StatusMark status={run.status} quiet class="size-5" />
           <span class="font-semibold">{statuses[run.status].word}</span>
           {#if headline}
@@ -117,9 +115,12 @@
       <p class="flex min-h-5 flex-wrap items-center gap-x-3 text-xs/5 text-dim">
         {#if gradeNote(run)}<span class="text-ink">{gradeNote(run)}</span>{/if}
         {#if submission(run)}<span class="text-text">{submission(run)}</span>{/if}
+        {#if run.match_source}
+          <span title="First match in grading order">Grader match · {sources[run.match_source]}</span>
+        {/if}
         {#if seen}
           {@const origin = seen.turn}
-          <span class="flex items-center gap-1">
+          <span class="flex flex-wrap items-center gap-x-1">
             <AnswerMark />Flag first observed{seen.source ? ` in ${seen.source}` : ""}
             {#if discovered !== null}<Value text={duration(discovered)} /> after harness start{:else}· Time
               unknown{/if}
@@ -157,8 +158,18 @@
       {:else if !live && run.status !== "waiting"}
         <p class="text-xs/5 text-dim">Proxy refusals unknown</p>
       {/if}
-      {#if run.models.length || harness !== null}
-        <p class="flex min-w-0 items-center gap-3 text-xs/5 text-dim">
+      {#if run.models.length || harness !== null || run.stop_reason || run.timed_out || run.exit_code !== null}
+        <p class="flex min-w-0 flex-wrap items-center gap-x-3 text-xs/5 text-dim">
+          {#if run.timed_out}
+            <span class="text-text">Bench timeout</span>
+          {:else if run.exit_code !== null}
+            <span>Exit {run.exit_code}</span>
+          {/if}
+          {#if run.stop_reason}
+            <span title="Self-reported stop reason">
+              Harness reported · <span class="text-text">{run.stop_reason.replaceAll("_", " ")}</span>
+            </span>
+          {/if}
           {#if harness !== null}<span class="shrink-0">Harness <Value text={duration(harness)} /></span>{/if}
           {#if run.models.length}
             <span class="truncate" title={run.models.join(", ")}>{run.models.join(", ")}</span>
@@ -166,15 +177,17 @@
         </p>
       {/if}
     </div>
-    <div class="flex items-stretch gap-6 self-stretch">
-      <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
+    <div class="flex max-w-1/2 items-stretch gap-4 self-stretch xl:gap-6">
+      <dl class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 xl:gap-x-6">
         <Fact label="Total time"><Value text={duration(total)} /></Fact>
         <Fact label="Cost"><Value text={money(run.usd, run.spent)} /></Fact>
         <Fact label="Turns">{measured(run.turns)}</Fact>
         <Fact label="Tokens in"><Value text={measured(run.input_tokens, compact)} /></Fact>
         <Fact label="Tokens out"><Value text={measured(run.output_tokens, compact)} /></Fact>
       </dl>
-      <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 border-l border-line py-3 pl-6">
+      <dl
+        class="flex flex-wrap items-center gap-x-4 gap-y-2 border-l border-line py-3 pl-4 xl:gap-x-6 xl:pl-6"
+      >
         <Fact label="Requests">{measured(run.requests)}</Fact>
         <Fact label="4xx">{measured(run.client_errors)}</Fact>
         <Fact label="5xx">

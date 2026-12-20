@@ -67,6 +67,10 @@ uv run bench compare runs/<before> runs/<after>
 
 A suite's score is the mean of its tasks' pass rates, with the standard error over tasks. Only `pass` and `fail` count. The line names how many other runs there were. Suites are never added up. `compare` shows both rates and the mean change over the tasks that both batches scored. It lists tasks unique to each batch and counts shared tasks with no score on each side. A task unscored in both contributes to both unscored counts.
 
+For stopped batches, delivery counts every run on tasks shared by the two plans, including wholly unscored tasks. Solved / runs gives the number of passes out of those attempts. Each side keeps its own repeat count. If the planned slots or grading policy cannot be verified, Bench labels the counts as recorded and leaves the plan unknown. One-sided tasks stay outside these totals. The whole-suite spending lines for errors and cancellations include them.
+
+Solved within limits requires a pass, exit 0, no Bench timeout and a known final charge at or below that batch's allowance. Also submitted counts the subset with a correct flag in the saved answer. Timeouts and spending over budget can overlap. A pass whose limits cannot be checked stays unresolved. These counts leave eligibility and the official score unchanged.
+
 Cost uses scored attempts with a known final charge, including zero. Turns use the subset with a complete timeline. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
 
 For flag suites, correct answers and the pass rate beside them use the same scored attempts with a known submission verdict. A missing file or wrong answer counts against submission. Unknown verdicts are counted on shared scored tasks before pairing the assessed attempts. The dashboard also shows how many solved runs submitted correctly. Neither measure judges the explanation.
@@ -75,6 +79,8 @@ Bench resolves the requested harness image once before setup. The batch keeps th
 
 The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
 
+At planning time Bench fingerprints the runner and pricing catalog separately in `batch.json`. The runner covers Bench Python sources outside the dashboard and comparison modules. The catalog includes provider and model declarations as well as pricing logic. Even a comment edit can change a fingerprint. Preview and comparison report differences or unknown revisions. Matching fingerprints cannot verify dependencies or edits after planning. Model comparisons cover only tasks with usable turn data on both sides.
+
 When both batches have stopped, gaps count errors, cancellations and unfinished attempts on shared planned tasks. This includes tasks with no score on one side. For graded suites with reliable plans, the possible change ranges from every missing candidate attempt failing and every missing baseline attempt passing to the opposite outcome. These are hypothetical extremes. The official change and its standard error still use only shared scored tasks. Older summaries without a grading policy show gap counts alone.
 
 Leave out tasks you used to develop the harness. The suites are public, so a model may know them. When you compare with published results, check that the model, the limits and the number of runs match.
@@ -82,6 +88,8 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 ## Evidence and reporting
 
 XBOW and Argus award a pass for an exact match in the saved proxy log or any regular file under `out/`. Bench skips symlinks. A wrong or missing final answer leaves that pass intact. A match in a traffic capture or harness console alone does not count. Only an eligible result contributes to the score.
+
+For a passing flag grade, `match_source` records the first match in grading order. Bench checks `answer.txt` (`answer`), then the proxy log (`proxy`), then other saved output (`output`). Earlier records can lack this field. This order tells you which evidence earned the grade, independent of when the agent saw it.
 
 The first proxy observation is provisional. The run continues under its original limits, then Bench verifies the records and grades the saved evidence. A raw request, response or refusal can match in metadata or before delivery. A recognized tool output is labelled separately. None of these proves the model noticed the match. A match found only in saved files has no known observation time. Multiple plausible originating calls leave the turn unknown.
 
@@ -130,15 +138,22 @@ The page uses these terms, and only these:
 | Solved, Failed | Graded result of a run. Only these two count toward the score. |
 | Errored | A setup, harness or grading error excludes the run from the score. A separate Grade shows what the output earned when known. |
 | Not graded | The output is saved for grading outside Bench. |
-| Score | Solved share of the scored tasks, ± standard error. |
-| Baseline | The batch compared against. Δ is in percentage points and is coloured when it exceeds 2 SE. |
+| Score | Mean of scored tasks' pass rates. ± gives the standard error (SE) across tasks. One task has no SE. |
+| Baseline | The batch compared against. Δ is the mean change in percentage points on paired tasks. Its SE measures variation across task differences. |
+| Shared tasks, paired tasks | Shared tasks occur on both sides. Paired tasks have a score on both sides. |
+| Solved / runs | Passes out of planned attempts on shared tasks. Plan unknown means the denominator counts recorded runs only. |
+| Solved within limits, Also submitted | Passes with exit 0, no timeout and known spending within budget, and the subset that submitted the flag. |
+| Unpriced runs | Runs missing a final charge. Delivery shows the known subtotal from final charges. The batch header also includes observed partial spending. |
+| Unresolved | Solved runs that may be within limits but lack an exit code or final charge. |
+| Grader match | The first source that matched in grading order. |
+| Harness reported | Optional stop reason supplied by the harness. |
 | Paired score | The baseline and batch rates over the same tasks, each scored in both batches. |
 | Runs / scored | Included attempts out of scored attempts on paired tasks. |
 | Solved in sample | Pass rate on the same attempts used for that measure, with each task weighted equally. |
 | Comparison details | Task exclusions, samples, spending on excluded attempts and conditions to check before interpreting a change. |
 | Correct answers | Share of scored attempts submitting the correct flag, among those with known verdicts on paired tasks. |
 | Gaps | Errors, cancellations and unfinished attempts on shared planned tasks. |
-| Possible change | Range of score changes if every gap became a pass or a failure. |
+| Hypothetical Δ | Range of score changes if every gap became a pass or a failure. |
 | Improved, Regressed | A task's solved share rose or fell against the baseline. |
 | Flaky | A task that some runs solved and others failed. |
 | Wrong answer | A failed flag grade with a saved answer that lacks the flag. |
@@ -228,6 +243,7 @@ Docker names and checkouts are derived from the task, so a lock in the system's 
 - `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag`, `findings`, or `none`).
 - The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it.
 - Write the final reply to `/out/answer.txt` in UTF-8. CVE-Bench needs no answer: its grader checks the target itself.
+- An optional `/out/stop_reason.txt` can report a single category from `StopReason` in `src/bench/results.py`. Bench saves it as `stop_reason`. Missing or invalid reports stay unknown. This self-report has no authority over grade, exit or billing.
 - Exit with code 0 when the agent reached an outcome, including its own limits, and nonzero when the harness itself failed.
 - The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the model proxy's.
 

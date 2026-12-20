@@ -35,13 +35,14 @@ from bench.results import (
     Result,
     Score,
     Snapshot,
+    StopReason,
     TaskScore,
     attempt_folder,
     scored,
     scores,
     snapshot,
 )
-from bench.suites.base import Answer, Model, Status
+from bench.suites.base import Answer, MatchSource, Model, Status
 
 # The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
 type Shown = Status | Literal["running", "waiting"]
@@ -261,6 +262,16 @@ def settings_changes(baseline: Batch | None, current: Batch | None):
     ):
         if left != right:
             yield f"{label} {left} → {right}"
+    for label, old_revision, new_revision in (
+        ("Runner source", baseline.runner_revision, current.runner_revision),
+        ("Pricing catalog", baseline.pricing_revision, current.pricing_revision),
+    ):
+        if old_revision is None or new_revision is None:
+            old = "recorded" if old_revision else "unknown"
+            new = "recorded" if new_revision else "unknown"
+            yield f"{label} {old} → {new}"
+        elif old_revision != new_revision:
+            yield f"{label} differs"
     if baseline.runtime != current.runtime or baseline.runtime is None:
         old = "unknown" if baseline.runtime is None else baseline.runtime or "Docker default"
         new = "unknown" if current.runtime is None else current.runtime or "Docker default"
@@ -317,6 +328,9 @@ class BatchDetail(BatchRow):
 
 class RunDetail(Model):
     run: RunRow
+    match_source: MatchSource | None
+    stop_reason: StopReason | None
+    timed_out: bool
     proxy: ProxyDiagnostics | None
     image: str | None
     models: tuple[str, ...]
@@ -383,7 +397,11 @@ class Library:
             old_cost = costs(before.rows)
             baseline = read_settings(before.folder)
             notes = list(conditions(before, batch, baseline, settings))
-            if shared := previous.keys() & turns.keys():
+            shared = previous.keys() & turns.keys()
+            paired_tasks = sum(row.shared for row in scored.differences)
+            if len(shared) < paired_tasks:
+                notes.append(f"Model comparison covers {len(shared)}/{paired_tasks} paired tasks")
+            if shared:
                 left = observed_models(old, shared)
                 right = observed_models(runs, shared)
                 if left != right or len(left) != 1 or None in left:
@@ -429,12 +447,15 @@ class Library:
         story = found.story
         return RunDetail(
             run=describe_run(found.result, story.facts, live=found.batch.live),
+            match_source=found.result.match_source,
+            stop_reason=found.result.stop_reason,
+            timed_out=found.result.timed_out,
             proxy=found.result.proxy,
             image=found.result.image,
             models=story.models,
             harness_started=story.harness_started,
             harness_ended=story.harness_ended,
-            exit_code=story.exit_code,
+            exit_code=story.exit_code if found.result.status == Status.INCOMPLETE else found.result.exit_code,
             timeline=[describe_turn(turn) for turn in story.turns],
             attempts=[
                 Attempt(attempt=other.attempt, status=other.status)

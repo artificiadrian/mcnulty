@@ -39,7 +39,7 @@
 {/snippet}
 
 {#if comparison.delivery.length}
-  <Delivery rows={comparison.delivery} />
+  <Delivery rows={comparison.delivery} {flags} />
 {/if}
 
 <details class="border-b border-line px-6 py-1 text-xs/5 text-dim">
@@ -52,18 +52,27 @@
       · {plural(comparison.conditions.length, "condition")} to check{/if}
   </summary>
   {#if comparison.delivery.length}
-    <table aria-label="Run outcomes on shared tasks" class="my-1 w-full text-right">
+    <table aria-label="Run outcomes on shared tasks" class="mt-1 mb-2 w-full text-right">
       <thead>
+        <tr class="text-text *:font-medium">
+          <th scope="col" rowspan="2" class="text-left align-bottom">Shared tasks</th>
+          <th scope="colgroup" colspan="3" class="border-b border-line text-center">Excluded runs</th>
+          <th scope="colgroup" colspan="3" class="border-b border-l border-line text-center">Run limits</th>
+          {#if flags}
+            <th scope="colgroup" colspan="4" class="border-b border-l border-line text-center">
+              Answers on solved flag runs
+            </th>
+          {/if}
+        </tr>
         <tr class="*:font-normal">
-          <th scope="col" class="text-left">Shared tasks</th>
           <th scope="col">Errored</th>
           <th scope="col">Cancelled</th>
-          <th scope="col">Unfinished</th>
-          <th scope="col">Timeouts</th>
+          <th scope="col" class="pr-3">Unfinished</th>
+          <th scope="col" class="border-l border-line">Timeouts</th>
           <th scope="col">Over budget</th>
-          <th scope="col" title="Solved, but exit or cost unknown">Limits unknown</th>
+          <th scope="col" class="pr-3" title="Solved with unknown exit or cost">Unresolved</th>
           {#if flags}
-            <th scope="col" title="Of solved flag runs">Submitted</th>
+            <th scope="col" class="border-l border-line">Submitted</th>
             <th scope="col" title="Solved without an answer file">Missing</th>
             <th scope="col" title="Solved with an incorrect answer">Incorrect</th>
             <th scope="col" title="Solved with unknown verdict or missing file check">Unknown</th>
@@ -77,12 +86,12 @@
               <th scope="row" class="text-left font-normal">{suite} · {index ? "Batch" : "Baseline"}</th>
               <td>{count(row.errors)}</td>
               <td>{count(row.cancelled)}</td>
-              <td>{count(row.unfinished)}</td>
-              <td>{count(row.timeouts)}</td>
+              <td class="pr-3">{count(row.unfinished)}</td>
+              <td class="border-l border-line">{count(row.timeouts)}</td>
               <td>{row.limits?.over ?? "—"}</td>
-              <td>{row.limits?.unresolved ?? "—"}</td>
+              <td class="pr-3">{row.limits?.unresolved ?? "—"}</td>
               {#if flags}
-                <td>{row.answers?.submitted ?? "—"}</td>
+                <td class="border-l border-line">{row.answers?.submitted ?? "—"}</td>
                 <td>{row.answers?.missing ?? "—"}</td>
                 <td>{row.answers?.incorrect ?? "—"}</td>
                 <td>{row.answers?.unknown ?? "—"}</td>
@@ -94,7 +103,7 @@
     </table>
   {/if}
   {#if comparison.suites.length}
-    <table aria-label="Comparison samples" class="w-full text-right">
+    <table aria-label="Comparison samples" class="mb-2 w-full border-t border-line text-right">
       <thead>
         <tr class="*:font-normal">
           <th scope="col" class="text-left">Suite · Metric</th>
@@ -158,7 +167,11 @@
       </div>
     {/if}
   {/each}
-  {#each comparison.conditions as line (line)}
-    <div class="wrap-anywhere">{line}</div>
-  {/each}
+  {#if comparison.conditions.length}
+    <div class="mt-1 flex flex-wrap gap-x-6 border-t border-line pt-1">
+      {#each comparison.conditions as line (line)}
+        <span class="wrap-anywhere">{line}</span>
+      {/each}
+    </div>
+  {/if}
 </details>

@@ -6,6 +6,10 @@ z.config({ jitless: true });
 const count = z.number().int().nonnegative();
 const time = z.iso.datetime({ offset: true }).transform((text) => Date.parse(text));
 
+const revision = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .nullable();
 const settings = z.strictObject({
   image: z.string(),
   args: z.array(z.string()),
@@ -13,6 +17,8 @@ const settings = z.strictObject({
   timeout: z.number(),
   repeat: count,
   runtime: z.string().nullable(),
+  runner_revision: revision,
+  pricing_revision: revision,
   revisions: z.array(z.strictObject({ suite: z.string(), commit: z.string().nullable() })),
   /** What the batch tries, from `bench run --name`. Empty when not given. */
   name: z.string(),
@@ -237,6 +243,21 @@ const turn = z
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Turn = z.infer<typeof turn>;
 
+export const matchSource = z.enum(["answer", "proxy", "output"]);
+export const stopReason = z.enum([
+  "completed",
+  "turn_limit",
+  "time_limit",
+  "cost_limit",
+  "context_limit",
+  "interpreter_lost",
+  "refusal",
+  "incomplete",
+  "invalid_arguments",
+  "cancelled",
+  "error",
+]);
+
 export const runDetail = z
   .strictObject({
     run,
@@ -247,6 +268,9 @@ export const runDetail = z
     harness_started: time.nullable(),
     harness_ended: time.nullable(),
     exit_code: z.number().nullable(),
+    timed_out: z.boolean(),
+    match_source: matchSource.nullable(),
+    stop_reason: stopReason.nullable(),
     timeline: z.array(turn),
     attempts,
   })
