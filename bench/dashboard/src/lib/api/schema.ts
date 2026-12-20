@@ -98,6 +98,7 @@ const runFacts = z.strictObject({
   input_tokens: count,
   output_tokens: count,
   requests: count,
+  model_errors: count,
   client_errors: count,
   server_errors: count,
   incidents: z.array(incident),
@@ -112,6 +113,9 @@ const run = z
     seconds: z.number(),
     usd: z.number().nullable(),
     has_flag: z.boolean(),
+    timed_out: z.boolean(),
+    over_budget: z.boolean().nullable(),
+    proxy: z.strictObject({ capacity: count, log_unavailable: count, budget: count }).nullable(),
     grade: savedStatus.nullable(),
     answer_present: z.boolean().nullable(),
     /** Whether the saved answer contains the flag. Null when unavailable or inapplicable. */
@@ -140,13 +144,19 @@ const outcomes = z.strictObject({
   timeouts: count,
   answers: z.strictObject({ submitted: count, missing: count, incorrect: count, unknown: count }).nullable(),
   limits: z
-    .strictObject({ over: count, solved: count, unresolved: count, submitted: count.nullable() })
+    .strictObject({
+      over: count,
+      solved: count,
+      unresolved: count,
+      submitted: z.strictObject({ correct: count, assessed: count }).nullable(),
+    })
     .nullable(),
 });
 export type Outcomes = z.infer<typeof outcomes>;
 
 const attempts = z.array(z.strictObject({ attempt: count, status: savedStatus }));
 const comparison = z.strictObject({
+  running: z.enum(["Baseline", "Batch", "Both batches"]).nullable(),
   baseline: z.record(z.string(), attempts),
   delivery: z.array(
     z.strictObject({
@@ -261,14 +271,18 @@ export const stopReason = z.enum([
 export const runDetail = z
   .strictObject({
     run,
-    proxy: z.strictObject({ capacity: count, log_unavailable: count, budget: count }).nullable(),
     /** The harness image's ID. Null when the build is unknown. */
     image: z.string().nullable(),
     models: z.array(z.string()),
     harness_started: time.nullable(),
     harness_ended: time.nullable(),
     exit_code: z.number().nullable(),
-    timed_out: z.boolean(),
+    saved_answer: z
+      .union([
+        z.enum(["missing", "unavailable"]),
+        z.strictObject({ text: z.string(), truncated: z.boolean() }),
+      ])
+      .nullable(),
     match_source: matchSource.nullable(),
     stop_reason: stopReason.nullable(),
     timeline: z.array(turn),

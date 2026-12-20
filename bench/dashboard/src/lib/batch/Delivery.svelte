@@ -13,6 +13,13 @@
     return `${count(row.solved)}/${count(row.spending.runs)}`;
   }
 
+  function submitted({ limits }: Outcomes) {
+    if (!limits?.submitted) return "—";
+    const { correct, assessed } = limits.submitted;
+    if (!limits.solved) return "0";
+    return assessed ? `${count(correct)}/${count(assessed)}` : "Unknown";
+  }
+
   function pair(before: number | null | undefined, after: number | null | undefined) {
     if (before == null && after == null) return "—";
     return `${before == null ? "—" : count(before)} → ${after == null ? "—" : count(after)}`;
@@ -35,11 +42,9 @@
           Solved within limits
         </th>
         {#if flags}
-          <th scope="col" title="Solved within limits with a correct flag in the saved answer">
-            Also submitted
-          </th>
+          <th scope="col" title="Correct / assessed among solves within limits"> Also submitted </th>
         {/if}
-        <th scope="col" title="All runs on shared tasks, including excluded runs">Total cost</th>
+        <th scope="col" title="All runs on shared tasks, including excluded runs">Shared cost</th>
         {#if unknown}<th scope="col" title="Runs without a final charge">Unpriced runs</th>{/if}
       </tr>
     </thead>
@@ -55,7 +60,7 @@
           <td class="font-semibold text-ink"><Value text="{solved(before)} → {solved(after)}" /></td>
           <td><Value text={pair(before.limits?.solved, after.limits?.solved)} /></td>
           {#if flags}
-            <td><Value text={pair(before.limits?.submitted, after.limits?.submitted)} /></td>
+            <td><Value text="{submitted(before)} → {submitted(after)}" /></td>
           {/if}
           <td class="font-semibold text-ink"><Value text="{charge(before)} → {charge(after)}" /></td>
           {#if unknown}<td>

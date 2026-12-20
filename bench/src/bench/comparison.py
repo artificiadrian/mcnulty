@@ -3,6 +3,7 @@
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from statistics import mean
+from typing import Literal
 
 from bench.delivery import Delivery, Limits, Outcomes, Spending, spending
 from bench.results import (
@@ -54,7 +55,11 @@ class Attempt(Model):
     status: Status
 
 
+type RunningSide = Literal["Baseline", "Batch", "Both batches"]
+
+
 class Comparison(Model):
+    running: RunningSide | None
     baseline: dict[str, tuple[Attempt, ...]]
     suites: tuple[SuiteChange, ...]
     cost: Pair | None
@@ -238,6 +243,8 @@ def describe_outcomes(label: str, item: Outcomes):
 
 
 def describe_comparison(comparison: Comparison):
+    if comparison.running:
+        yield f"Provisional comparison · {comparison.running} running"
     if not comparison.suites:
         yield "no task was scored in both batches"
     for row in comparison.suites:

@@ -19,6 +19,8 @@ from bench.comparison import (
     Attempt,
     Average,
     Comparison,
+    Pair,
+    RunningSide,
     baseline_attempts,
     costs,
     paired,
@@ -27,13 +29,15 @@ from bench.comparison import (
     suite_means,
     task_means,
 )
+from bench.dashboard.answer import SavedAnswer, saved_answer
 from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
-from bench.delivery import delivery
+from bench.delivery import delivery, over_budget
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
     Batch,
     Result,
     Score,
+    Scores,
     Snapshot,
     StopReason,
     TaskScore,
@@ -183,9 +187,12 @@ class RunRow(Model):
     submitted: bool | None
     answer_present: bool | None
     has_flag: bool
+    timed_out: bool
+    over_budget: bool | None
+    proxy: ProxyDiagnostics | None
 
 
-def describe_run(saved: Result, facts: Digest, *, live: bool):
+def describe_run(saved: Result, facts: Digest, *, live: bool, settings: Batch | None = None):
     if saved.coverage:
         facts = facts.model_copy(update={"coverage": facts.coverage + saved.coverage})
     status: Shown = saved.status
@@ -204,6 +211,9 @@ def describe_run(saved: Result, facts: Digest, *, live: bool):
         submitted=saved.submitted,
         answer_present=saved.answer_present,
         has_flag=saved.answer is Answer.FLAG,
+        timed_out=saved.timed_out,
+        proxy=saved.proxy,
+        over_budget=over_budget(saved, settings),
     )
 
 
@@ -298,13 +308,39 @@ def conditions(before: Snapshot, after: Snapshot, previous: Batch | None, curren
         yield f"Image IDs {identities(old)} → {identities(new)}"
 
 
+def running_side(before: Snapshot, batch: Snapshot) -> RunningSide | None:
+    if before.live:
+        return "Both batches" if batch.live else "Baseline"
+    return "Batch" if batch.live else None
+
+
 def observed_models(runs: list[RunRow], shared: set[str]):
     return {
         model
         for row in runs
-        if row.task in shared and usage_cost(row) is not None
+        if row.task in shared and scored(row.status)
         for model in row.facts.models or (None,)
     }
+
+
+def model_notes(scores: Scores, sample: Pair | None, old: list[RunRow], runs: list[RunRow], shared: set[str]):
+    tasks = sum(row.shared for row in scores.differences)
+    if not sample:
+        if tasks:
+            yield f"Model comparison covers 0/{tasks} paired tasks"
+        return
+    left_runs = sum(row.before_runs for row in scores.differences)
+    right_runs = sum(row.after_runs for row in scores.differences)
+    if sample.before.runs < left_runs or sample.after.runs < right_runs:
+        yield (
+            f"Model comparison covers {sample.shared}/{tasks} paired tasks, "
+            f"{sample.before.runs}/{left_runs} → {sample.after.runs}/{right_runs} scored runs"
+        )
+    # A partial timeline can still identify a model, even when its turn count is unusable.
+    left = observed_models(old, shared)
+    right = observed_models(runs, shared)
+    if left != right or len(left) != 1 or None in left:
+        yield f"Observed models on paired tasks {identities(left)} → {identities(right)}"
 
 
 class BatchRow(Model):
@@ -328,10 +364,9 @@ class BatchDetail(BatchRow):
 
 class RunDetail(Model):
     run: RunRow
+    saved_answer: SavedAnswer
     match_source: MatchSource | None
     stop_reason: StopReason | None
-    timed_out: bool
-    proxy: ProxyDiagnostics | None
     image: str | None
     models: tuple[str, ...]
     harness_started: datetime | None
@@ -383,36 +418,31 @@ class Library:
     def describe(self, batch: Snapshot, before: Snapshot | None):
         scored = scores(batch.rows, before.rows if before else None)
         settings = read_settings(batch.folder)
-        runs = [self.row(batch, row) for row in batch.rows]
+        runs = [self.row(batch, row, settings) for row in batch.rows]
         cost = costs(batch.rows)
         turns = turn_counts(runs)
         comparison = None
         if before:
+            baseline = read_settings(before.folder)
             old = [
-                self.row(before, row)
+                self.row(before, row, baseline)
                 for row in before.rows
                 if row.task in turns and graded_cost(row) is not None
             ]
             previous = turn_counts(old)
             old_cost = costs(before.rows)
-            baseline = read_settings(before.folder)
             notes = list(conditions(before, batch, baseline, settings))
             shared = previous.keys() & turns.keys()
-            paired_tasks = sum(row.shared for row in scored.differences)
-            if len(shared) < paired_tasks:
-                notes.append(f"Model comparison covers {len(shared)}/{paired_tasks} paired tasks")
-            if shared:
-                left = observed_models(old, shared)
-                right = observed_models(runs, shared)
-                if left != right or len(left) != 1 or None in left:
-                    notes.append(f"Observed models in turn sample {identities(left)} → {identities(right)}")
+            sample = paired(previous, turns)
+            notes.extend(model_notes(scored, sample, old, runs, shared))
             comparison = Comparison(
+                running=running_side(before, batch),
                 baseline=baseline_attempts(before.rows, scored),
                 suites=suite_changes(
                     scored, before.rows, batch.rows, cost=(old_cost, cost), turns=(previous, turns)
                 ),
                 cost=paired(old_cost, cost),
-                turns=paired(previous, turns),
+                turns=sample,
                 spending=spending_changes(before.rows, batch.rows),
                 delivery=delivery(before, batch, baseline, settings),
                 exclusions=scored.exclusions,
@@ -430,8 +460,8 @@ class Library:
             comparison=comparison,
         )
 
-    def row(self, batch: Snapshot, row: Result):
-        return describe_run(row, self.timelines.summary(batch, row), live=batch.live)
+    def row(self, batch: Snapshot, row: Result, settings: Batch | None):
+        return describe_run(row, self.timelines.summary(batch, row), live=batch.live, settings=settings)
 
     def attempt(self, name: str, task: str, attempt: int):
         if not (batch := self.find(name)):
@@ -446,11 +476,12 @@ class Library:
             return None
         story = found.story
         return RunDetail(
-            run=describe_run(found.result, story.facts, live=found.batch.live),
+            run=describe_run(
+                found.result, story.facts, live=found.batch.live, settings=read_settings(found.batch.folder)
+            ),
+            saved_answer=saved_answer(found.batch.folder, found.result, live=found.batch.live),
             match_source=found.result.match_source,
             stop_reason=found.result.stop_reason,
-            timed_out=found.result.timed_out,
-            proxy=found.result.proxy,
             image=found.result.image,
             models=story.models,
             harness_started=story.harness_started,

@@ -1,9 +1,11 @@
 import inspect
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -20,6 +22,7 @@ from bench.capture.events import EVENT, Kind, TimelineEvent
 from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
+from bench.dashboard.answer import PREVIEW_BYTES, Preview, saved_answer
 from bench.dashboard.report import Library, Shown, describe_run
 from bench.dashboard.story import (
     SHOWN_CHARS,
@@ -319,6 +322,7 @@ def test_free_unknown_and_pending_are_distinct_after_another_reply():
             replied(7, 4),
         ]
     )
+    assert story.facts.model_errors == 2
     free, unknown, pending, _ = story.turns
     assert free.usd == 0
     assert unknown.usd is None
@@ -446,6 +450,63 @@ def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Lib
     )
 
 
+def test_saved_answer_is_independent_of_the_timeline(library: Library):
+    folder = library.root / BATCH
+    row = result("xbow/b", Status.FAIL)
+    save_summary(folder, [row])
+    out = attempt_folder(folder, row) / "out"
+    out.mkdir(parents=True)
+    file = out / "answer.txt"
+    assert saved_answer(folder, row, live=False) == "missing"
+    file.write_bytes(b"")
+    assert saved_answer(folder, row, live=False) == Preview(text="", truncated=False)
+    file.write_bytes(b"x" * (PREVIEW_BYTES + 1))
+    detail = library.run(BATCH, row.task, 1)
+    assert detail
+    assert not detail.timeline
+    assert detail.saved_answer == Preview(text="x" * PREVIEW_BYTES, truncated=True)
+    assert saved_answer(folder, result("xbow/b", Status.INCOMPLETE), live=True) is None
+
+
+@pytest.mark.parametrize("kind", ["directory", "file", "hardlink", "pipe"])
+def test_answer_preview_rejects_links_and_special_files(library: Library, kind: str):
+    folder = library.root / BATCH
+    row = result("xbow/a", Status.FAIL)
+    run = attempt_folder(folder, row)
+    out = run / "out"
+    other = run / "answer.txt"
+    other.write_bytes(b"outside")
+    if kind == "directory":
+        out.symlink_to(run)
+    else:
+        out.mkdir()
+        file = out / "answer.txt"
+        if kind == "file":
+            file.symlink_to(other)
+        elif kind == "hardlink":
+            file.hardlink_to(other)
+        else:
+            os.mkfifo(file)
+    assert saved_answer(folder, row, live=False) == "unavailable"
+
+
+@pytest.mark.parametrize(("live", "label"), [(OLDER, "Baseline"), (BATCH, "Batch"), (None, "Both batches")])
+def test_running_comparison(library: Library, live: str | None, label: str):
+    with ExitStack() as stack:
+        for folder in (BATCH, OLDER):
+            if live is None or folder == live:
+                stack.enter_context(exclusive(batch_lock(library.root / folder), wait=False))
+        batch = library.batch(BATCH, OLDER)
+        assert batch
+        assert batch.comparison
+        assert not batch.comparison.delivery
+        assert next(describe_comparison(batch.comparison)) == f"Provisional comparison · {label} running"
+    final = library.batch(BATCH, OLDER)
+    assert final
+    assert final.comparison
+    assert final.comparison.running is None
+
+
 def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Library):
     saved = result("xbow/b", Status.PASS).model_copy(
         update={
@@ -461,7 +522,7 @@ def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Libr
     save_summary(library.root / BATCH, [saved])
     detail = library.run(BATCH, saved.task, 1)
     assert detail
-    assert detail.timed_out
+    assert detail.run.timed_out
     assert detail.exit_code is None
     assert detail.stop_reason == StopReason.COMPLETED
     assert detail.match_source == MatchSource.PROXY
@@ -607,7 +668,7 @@ def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
-    assert "Observed models in turn sample groq/other → openai/sample" in batch.comparison.conditions
+    assert "Observed models on paired tasks groq/other → openai/sample" in batch.comparison.conditions
 
 
 def test_mixed_models_survive_equal_aggregate_sets(library: Library):
@@ -624,7 +685,22 @@ def test_mixed_models_survive_equal_aggregate_sets(library: Library):
     assert batch
     assert batch.comparison
     names = "mixed openai/first, openai/second, unknown"
-    assert f"Observed models in turn sample {names} → {names}" in batch.comparison.conditions
+    assert f"Observed models on paired tasks {names} → {names}" in batch.comparison.conditions
+
+
+def test_partial_repeat_still_identifies_its_model(library: Library):
+    first = result("xbow/a", Status.PASS, usd=1)
+    partial = result("xbow/a", Status.FAIL, 2, usd=1).model_copy(update={"coverage": ("gap",)})
+    save_summary(library.root / BATCH, [first, partial])
+    path = attempt_folder(library.root / BATCH, partial)
+    path.mkdir()
+    other = event(2, "asked", turn=1, provider="openai", model="variant")
+    (path / "events.jsonl").write_text(other.model_dump_json(), encoding="utf-8")
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    assert "Model comparison covers 1/1 paired tasks, 1/1 → 1/2 scored runs" in batch.comparison.conditions
+    assert any("openai/variant" in note for note in batch.comparison.conditions)
 
 
 def test_missing_timeline_shrinks_one_usage_sample(library: Library):
@@ -637,6 +713,7 @@ def test_missing_timeline_shrinks_one_usage_sample(library: Library):
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
+    assert "Model comparison covers 1/1 paired tasks, 2/2 → 1/2 scored runs" in batch.comparison.conditions
     [change] = batch.comparison.suites
     assert change.before == change.after == 1
     assert change.before_runs == change.after_runs == 2
@@ -852,9 +929,9 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
 def test_lazy_details_skip_the_run_row(client: TestClient[Litestar], monkeypatch: pytest.MonkeyPatch):
     projected: list[str] = []
 
-    def counted(saved: Result, facts: Digest, *, live: bool):
+    def counted(saved: Result, facts: Digest, *, live: bool, settings: Batch | None):
         projected.append(saved.task)
-        return describe_run(saved, facts, live=live)
+        return describe_run(saved, facts, live=live, settings=settings)
 
     monkeypatch.setattr(report, "describe_run", counted)
     root = f"/api/batches/{BATCH}/runs/xbow/a/1"

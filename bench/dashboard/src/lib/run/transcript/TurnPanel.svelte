@@ -157,7 +157,11 @@
         aria-label={call ? `Call of ${call.name}` : "Output"}
         class="overflow-clip rounded-md border border-line bg-page"
       >
-        {#if call}<LongText
+        {#if call}
+          <h3 class="truncate px-3 pt-2 font-mono text-xs font-medium text-code" title={call.name}>
+            {call.name}
+          </h3>
+          <LongText
             text={call.code.text}
             lines={call.code.lines}
             cut={cutOf(call.code)}
@@ -166,6 +170,9 @@
           />{/if}
         <div class={["bg-output", call && "border-t border-line"]}>
           {#if output?.chars}
+            <h3 class="px-3 pt-2 text-xs text-dim">
+              {call ? "Output" : "Unmatched output"} · {compact(output.chars)} characters
+            </h3>
             <LongText text={output.text} lines={output.lines} cut={cutOf(output)} />
           {:else}
             <p class="px-3 py-1 text-xs text-dim">

@@ -1,6 +1,6 @@
 import { cause, splitTask } from "../ui/format";
 import type { BatchDetail, Ending, Run, Status, TaskScore } from "../api/schema";
-import { endings, errored, failed, lost, statuses, statusOrder } from "../ui/status";
+import { endings, errored, failed, lost, refusals, statuses, statusOrder } from "../ui/status";
 import { loopLength, outages } from "../run/timeline";
 
 export interface Task extends TaskScore {
@@ -24,11 +24,31 @@ function mean(values: (number | null)[]) {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-/** How a run that failed or had an error ended, or that a solved run kept the flag to itself. */
+function errorLabel(run: Run) {
+  return (
+    cause(run.detail) ||
+    (run.ending === "model" || run.ending === "harness" ? endings[run.ending].word : "No error detail")
+  );
+}
+
+export function errorGroups(runs: Run[]) {
+  return [...Map.groupBy(runs.filter(errored), errorLabel)]
+    .map(([label, attempts]) => ({
+      label,
+      runs: attempts.length,
+      tasks: new Set(attempts.map((run) => run.task)).size,
+    }))
+    .sort((a, b) => b.runs - a.runs);
+}
+
+/** The most useful short label beside a result. The tooltip keeps overlapping outcomes. */
 export function endingOf(run: Run) {
+  if (errored(run)) return errorLabel(run);
+  if (run.timed_out) return endings.time.word;
   if (wrongAnswer(run)) return "Wrong answer";
   if (lost(run)) return run.ending ? endings[run.ending].word : cause(run.detail);
-  return unsubmitted(run) ? "Not submitted" : null;
+  if (unsubmitted(run)) return "Not submitted";
+  return run.over_budget ? "Over budget" : null;
 }
 
 function describe(id: string, runs: Run[], score: TaskScore): Task {
@@ -90,20 +110,28 @@ interface RunTest {
   picks: (run: Run) => boolean;
 }
 
-function keeps(filter: Filter, task: Task) {
+/** The chart, table and row link must agree on which repeat matched. */
+export function runMatch(filter: Filter, query: string) {
   const test: TaskTest | RunTest = filters[filter];
-  return "picks" in test ? task.runs.some(test.picks) : test.keeps(task);
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return (run: Run) => {
+    if ("picks" in test && !test.picks(run)) return false;
+    if (!words.length) return true;
+    const text = [run.task, endingOf(run), run.detail, ...run.coverage].join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
 }
 
-/** The run a task's row opens: the first that the filter asks for, else the first that failed, else the first. */
-export function mainRun({ runs }: Task, filter: Filter) {
+function keeps(filter: Filter, query = "") {
   const test: TaskTest | RunTest = filters[filter];
-  return (
-    ("picks" in test ? runs.find(test.picks) : undefined) ??
-    runs.find(failed) ??
-    runs.find(errored) ??
-    runs[0]
-  );
+  const match = runMatch(filter, query);
+  return (task: Task) => (!("keeps" in test) || test.keeps(task)) && task.runs.some(match);
+}
+
+export function mainRun({ runs }: Task, filter: Filter, query = "") {
+  const hits = runs.filter(runMatch(filter, query));
+  if ("picks" in filters[filter]) return hits[0];
+  return hits.find(failed) ?? hits.find(errored) ?? hits[0];
 }
 
 export const groups = {
@@ -132,9 +160,38 @@ export const filters = {
   },
   reply: { label: "Wrong answer", hint: "Failed, saved answer missing the flag", picks: wrongAnswer },
   stopped: endedBy("stopped"),
-  time: endedBy("time"),
+  time: {
+    label: endings.time.word,
+    hint: "Bench timeout, including solved runs",
+    picks: (run) => run.timed_out,
+  },
+  over: {
+    label: "Over budget",
+    hint: "Saved charge above the allowance, including solved runs",
+    picks: (run) => run.over_budget === true,
+  },
+  coverage: {
+    label: "Capture gaps",
+    hint: "Missing or incomplete evidence",
+    picks: (run) => run.coverage.length > 0,
+  },
+  server: {
+    label: "5xx",
+    hint: "At least one recorded 5xx response",
+    picks: (run) => run.server_errors > 0,
+  },
   budget: endedBy("budget"),
   model: endedBy("model"),
+  calls: {
+    label: "Failed calls",
+    hint: "Any failed model call, including calls followed by a reply",
+    picks: (run) => run.model_errors > 0,
+  },
+  proxy: {
+    label: "Proxy refusals",
+    hint: "At capacity, logging unavailable or budget exhausted",
+    picks: (run) => Boolean(refusals(run)),
+  },
   harness: endedBy("harness"),
   unsubmitted: {
     label: "Not submitted",
@@ -211,16 +268,9 @@ export interface View {
 
 /** The ids of the tasks to show, in order. */
 export function arrange(tasks: Task[], { filter, query, sort, direction }: View) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const { key } = sorts[sort];
   return tasks
-    .filter((task) => {
-      if (!keeps(filter, task)) return false;
-      if (!words.length) return true;
-      const said = task.runs.flatMap((run) => [endingOf(run) ?? "", run.detail]);
-      const text = [task.id, ...said].join(" ").toLowerCase();
-      return words.every((word) => text.includes(word));
-    })
+    .filter(keeps(filter, query))
     .map((task) => ({ id: task.id, key: key(task) }))
     .sort((a, b) => compareKeys(a.key, b.key, direction) || names.compare(a.id, b.id))
     .map((task) => task.id);
@@ -236,9 +286,10 @@ export function groupByChange(tasks: Task[]) {
 }
 
 export function countTasks(tasks: Task[]) {
-  return Object.fromEntries(
-    filterNames.map((name) => [name, tasks.filter((task) => keeps(name, task)).length]),
-  ) as Record<Filter, number>;
+  return Object.fromEntries(filterNames.map((name) => [name, tasks.filter(keeps(name)).length])) as Record<
+    Filter,
+    number
+  >;
 }
 
 /** Non-empty parts of the run strip, in the same order as its legend. */

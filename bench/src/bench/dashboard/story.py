@@ -361,6 +361,7 @@ class Digest(Model):
     input_tokens: int
     output_tokens: int
     requests: int
+    model_errors: int
     client_errors: int
     server_errors: int
     incidents: tuple[Incident, ...]
@@ -384,6 +385,7 @@ def digest(story: Story):
         input_tokens=sum(turn.input_tokens for turn in story.turns),
         output_tokens=sum(turn.output_tokens for turn in story.turns),
         requests=len(codes),
+        model_errors=sum(bool(turn.failure) for turn in story.turns),
         client_errors=sum(400 <= code < 500 for code in codes),
         server_errors=sum(code >= 500 for code in codes),
         incidents=story.incidents,

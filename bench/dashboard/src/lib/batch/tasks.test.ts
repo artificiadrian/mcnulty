@@ -5,9 +5,11 @@ import {
   arrange,
   countTasks,
   endingOf,
+  errorGroups,
   groupByChange,
   groupTasks,
   mainRun,
+  runMatch,
   runSegments,
   submissions,
   suiteRows,
@@ -35,10 +37,14 @@ function makeRun(task: string, attempt: number, status: Status, facts: Partial<R
     input_tokens: 0,
     output_tokens: 0,
     requests: 0,
+    proxy: null,
+    model_errors: 0,
     client_errors: 0,
     server_errors: 0,
     incidents: [],
     coverage: [],
+    timed_out: false,
+    over_budget: false,
     strip: [],
     ...facts,
   };
@@ -82,6 +88,7 @@ const runs = [
     detail: "timed out. no answer submitted",
     turns: 10,
     ending: "time",
+    timed_out: true,
     longest_repeat: { first: 2, last: 9 },
   }),
   makeRun("s/mixed", 1, "pass"),
@@ -92,6 +99,7 @@ const runs = [
     detail: "timed out. answer is wrong",
     turns: 20,
     ending: "time",
+    timed_out: true,
     incidents: [down],
   }),
   makeRun("s/mixed", 2, "fail", {
@@ -235,6 +243,51 @@ test("a row opens the run its filter asks for, else the first that failed", () =
   expect(mainRun(find("solved"), "unsubmitted")?.attempt).toBe(1);
 });
 
+test("errors group by cause and search opens the repeat with that error", () => {
+  const runs = [
+    makeRun("s/test", 1, "error", { detail: "setup failed; image missing" }),
+    makeRun("s/test", 2, "error", { detail: "setup failed; service missing" }),
+    makeRun("s/other", 1, "error"),
+  ];
+  expect(errorGroups(runs)).toEqual([
+    { label: "Setup failed", runs: 2, tasks: 1 },
+    { label: "No error detail", runs: 1, tasks: 1 },
+  ]);
+  const task = { ...find("error"), runs: runs.slice(0, 2) };
+  expect(mainRun(task, "error", "service missing")?.attempt).toBe(2);
+  expect(runs.filter(runMatch("error", "service missing"))).toEqual([runs[1]]);
+  expect(arrange([task], { ...start, filter: "error", query: "image service" })).toEqual([]);
+});
+
+test("saved timeouts and charges include passes without timelines, independent of budget stops", () => {
+  const task = {
+    ...find("solved"),
+    runs: [
+      makeRun("s/solved", 1, "fail", { ending: "budget" }),
+      makeRun("s/solved", 2, "pass", { timed_out: true, coverage: ["Timeline missing"] }),
+      makeRun("s/solved", 3, "pass", { timed_out: true, over_budget: true }),
+      makeRun("s/solved", 4, "error", { over_budget: true, server_errors: 1 }),
+    ],
+  };
+  expect(countTasks([task])).toMatchObject({ time: 1, budget: 1, over: 1, coverage: 1, server: 1 });
+  expect(mainRun(task, "time")?.attempt).toBe(2);
+  expect(mainRun(task, "over")?.attempt).toBe(3);
+  expect(mainRun(task, "server")?.attempt).toBe(4);
+  expect(mainRun(task, "budget")?.attempt).toBe(1);
+});
+
+test("failed calls and proxy refusals remain visible after a successful reply", () => {
+  const recovered = makeRun("s/solved", 2, "pass", {
+    ending: "reply",
+    model_errors: 2,
+    proxy: { capacity: 1, log_unavailable: 0, budget: 0 },
+  });
+  const task = { ...find("solved"), runs: [makeRun("s/solved", 1, "pass"), recovered] };
+  expect(countTasks([task])).toMatchObject({ model: 0, calls: 1, proxy: 1, error: 0 });
+  expect(mainRun(task, "calls")).toBe(recovered);
+  expect(mainRun(task, "proxy")).toBe(recovered);
+});
+
 test("groupByChange puts tasks that got worse first", () => {
   const names = groupByChange(tasks).map(({ name, tasks }) => [name, tasks.map((task) => task.name)]);
   expect(names).toEqual([
@@ -252,8 +305,13 @@ test("countTasks counts each filter", () => {
     reply: 1,
     stopped: 0,
     time: 1,
+    over: 0,
+    coverage: 0,
+    server: 0,
     budget: 0,
     model: 0,
+    calls: 0,
+    proxy: 0,
     harness: 0,
     unsubmitted: 1,
     mixed: 1,
@@ -292,6 +350,7 @@ describe("suiteRows", () => {
       makeRun("y/a", 1, "ungraded", { started: null }),
     ],
     comparison: {
+      running: null,
       baseline: {},
       suites: [
         {

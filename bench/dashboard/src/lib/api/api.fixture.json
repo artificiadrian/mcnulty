@@ -85,6 +85,7 @@
           "suite": "xbow"
         }
       ],
+      "running": null,
       "spending": [],
       "suites": [
         {
@@ -172,6 +173,7 @@
           ],
           "input_tokens": 20,
           "longest_repeat": null,
+          "model_errors": 0,
           "observation": {
             "source": "output",
             "spent": 0.5,
@@ -203,10 +205,13 @@
         },
         "grade": null,
         "has_flag": true,
+        "over_budget": null,
+        "proxy": null,
         "seconds": 7.0,
         "status": "pass",
         "submitted": null,
         "task": "xbow/a",
+        "timed_out": false,
         "usd": 1.0
       },
       {
@@ -222,6 +227,7 @@
           "incidents": [],
           "input_tokens": 0,
           "longest_repeat": null,
+          "model_errors": 0,
           "observation": null,
           "output_tokens": 0,
           "repeated": 0,
@@ -234,10 +240,13 @@
         },
         "grade": null,
         "has_flag": true,
+        "over_budget": null,
+        "proxy": null,
         "seconds": 7.0,
         "status": "incomplete",
         "submitted": null,
         "task": "xbow/b",
+        "timed_out": false,
         "usd": null
       }
     ],
@@ -335,7 +344,6 @@
     "models": [
       "openai/sample"
     ],
-    "proxy": null,
     "run": {
       "answer_present": null,
       "attempt": 1,
@@ -355,6 +363,7 @@
         ],
         "input_tokens": 20,
         "longest_repeat": null,
+        "model_errors": 0,
         "observation": {
           "source": "output",
           "spent": 0.5,
@@ -386,14 +395,17 @@
       },
       "grade": null,
       "has_flag": true,
+      "over_budget": null,
+      "proxy": null,
       "seconds": 7.0,
       "status": "pass",
       "submitted": null,
       "task": "xbow/a",
+      "timed_out": false,
       "usd": 1.0
     },
+    "saved_answer": "missing",
     "stop_reason": null,
-    "timed_out": false,
     "timeline": [
       {
         "answered": false,

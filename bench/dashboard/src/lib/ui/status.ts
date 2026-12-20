@@ -25,6 +25,10 @@ export function lost(run: Pick<Run, "status">) {
   return failed(run) || errored(run);
 }
 
+export function refusals({ proxy }: Run) {
+  return proxy && proxy.capacity + proxy.log_unavailable + proxy.budget;
+}
+
 export function gradeNote(run: Run) {
   if (!run.grade || run.grade === run.status) return null;
   return `Grade ${statuses[run.grade].word.toLowerCase()} · excluded from score`;

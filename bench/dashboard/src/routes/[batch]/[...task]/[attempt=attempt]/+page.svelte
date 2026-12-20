@@ -1,11 +1,12 @@
 <script lang="ts">
   import { askRun } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
-  import { cause, compact, count, duration, money, splitTask } from "#lib/ui/format.ts";
+  import { compact, count, duration, money, splitTask } from "#lib/ui/format.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import AnswerMark from "#lib/ui/AnswerMark.svelte";
   import Fact from "#lib/ui/Fact.svelte";
   import Notice from "#lib/ui/Notice.svelte";
+  import RunEvidence from "#lib/run/RunEvidence.svelte";
   import RunTimeline from "#lib/run/RunTimeline.svelte";
   import StatusMark from "#lib/ui/StatusMark.svelte";
   import Transcript from "#lib/run/transcript/Transcript.svelte";
@@ -56,13 +57,12 @@
   const name = $derived(splitTask(run.task));
   const down = $derived(outages(run));
   const loop = $derived(loopLength(run.longest_repeat) ? run.longest_repeat : null);
-  /** How an unsolved run ended. Flag suites fail only without the flag, so their detail adds nothing. */
-  const headline = $derived.by(() => {
-    if (run.status === "pass") return "";
-    const ending = run.ending && endings[run.ending].sentence;
-    const detail = run.detail && (!run.has_flag || run.status === "error") ? cause(run.detail) : "";
-    return [ending, detail].filter(Boolean).join(". ");
-  });
+  const headline = $derived(
+    run.status !== "pass" &&
+      run.ending &&
+      (run.status !== "error" || (run.ending !== "reply" && run.ending !== "stopped")) &&
+      endings[run.ending].sentence,
+  );
   const sources = { answer: "answer.txt", proxy: "proxy log", output: "other output" };
   const seen = $derived(run.observation);
   const discovered = $derived(elapsed(run.harness_started, seen?.time ?? null));
@@ -158,13 +158,14 @@
       {:else if !live && run.status !== "waiting"}
         <p class="text-xs/5 text-dim">Proxy refusals unknown</p>
       {/if}
-      {#if run.models.length || harness !== null || run.stop_reason || run.timed_out || run.exit_code !== null}
+      {#if run.models.length || harness !== null || run.stop_reason || run.timed_out || run.over_budget || run.exit_code !== null}
         <p class="flex min-w-0 flex-wrap items-center gap-x-3 text-xs/5 text-dim">
           {#if run.timed_out}
             <span class="text-text">Bench timeout</span>
           {:else if run.exit_code !== null}
             <span>Exit {run.exit_code}</span>
           {/if}
+          {#if run.over_budget}<span class="text-ink">Over budget</span>{/if}
           {#if run.stop_reason}
             <span title="Self-reported stop reason">
               Harness reported · <span class="text-text">{run.stop_reason.replaceAll("_", " ")}</span>
@@ -200,6 +201,7 @@
     </div>
   </section>
 
+  <RunEvidence {run} onjump={jump} />
   {#if run.coverage.length}
     <p role="status" class="border-b border-line px-6 py-2 text-xs text-trouble">
       {run.coverage.join(" · ")}
