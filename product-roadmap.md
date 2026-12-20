@@ -1,6 +1,6 @@
 # Product roadmap
 
-Help researchers decide what to run, what it cost and whether a reported gain holds up. Items 1–7 are complete on `main`. Items 8–10 remain conditional.
+Help researchers decide what to run, what it cost and whether a reported gain holds up. Items 1–7 are complete on `main`. Item 8 now reports stop reasons. Standalone cost reporting and items 9–10 remain conditional.
 
 ## Acceptance
 
@@ -39,9 +39,10 @@ Preserve official grades, eligibility, equal task weights, budgets and isolation
 
 - [x] Link each side's attempts from the changed row. Verify unequal repeat counts and preserve filters and sort on return. Skip synchronized transcripts.
 
-## Later, only when needed
+## Outcome reporting and conditional work
 
-- [ ] **8. Report standalone outcomes.** When a caller needs the stop reason without trace access, expose the existing final facts without private text. Distinguish completion, limits and uncertain cost. Preserve exit codes and keep self-reports outside grading and billing.
+- [x] **8. Report the stop reason.** The dashboard consumes an optional, typed harness category without reading private traces. Preserve observed timeouts, exit codes, grades and charges independently (`3c77ef8`, `8cd8ff5`).
+- [ ] Expose separate standalone cost facts only if a caller needs them outside Bench. Keep unknown final charges distinct from settled subtotals.
 - [ ] **9. Explain price changes.** When a cost increase needs attribution, reconcile fresh input, cache reads, cache writes and output exactly to recorded charges across pricing thresholds. Never reprice history.
 - [ ] **10. Continue stopped batches.** When interruptions justify recovery, run only untouched attempts with matching settings, build and suite revisions. Repeating a completed continuation schedules nothing. Preserve partial and finished attempts. Refuse live or mismatched batches. Skip retries and session restoration.
 
@@ -56,7 +57,7 @@ No leaderboard, automatic judge, savings predictions, parallel scheduler or moni
 - **5** passed review in `1f2a5f3`. On assessed attempts, solves rose from 50% to 100% as correct answers fell from 50% to zero. An unassessed task stayed out of both measures.
 - **6** passed review in `36dcd99` and `393ca94`. Tests covered a moving tag, a missing build and a hard stop. The initial plan retains the selected image ID.
 - **7** moved into scope after review showed switching batches cleared the regression filter and change sort. In `1459c1e`, Firefox opened both baseline attempts alongside three current attempts. Back restored the comparison, filter, search and sort.
-- **8–10** still lack a concrete consumer, a recurring unexplained charge difference or evidence of frequent interruptions. Preserve these checks until the need is clear.
+- **9–10** still lack a recurring unexplained charge difference or evidence of frequent interruptions.
 
 Integrated verification passed 441 Bench tests, 92 dashboard tests, three client contract tests and 16 Docker, burst and memory checks. Ruff, formatting, Python and Svelte type checks, dashboard lint and production build passed. Synthetic comparisons and run pages fit at 1024 and 1440 pixels.
 
@@ -65,7 +66,14 @@ Integrated verification passed 441 Bench tests, 92 dashboard tests, three client
 - A saved pass with a nonzero harness exit and coercible submission strings could enter a comparison. The result boundary now rejects both. Missing final events exclude damaged timelines from turn means while preserving partial detail and charges (`d8d0e9c`, `37193ed`).
 - Changes derive from the two rates. The dashboard compares baseline first throughout, sums charges in whole nanodollars and fetches image IDs and refusal counts with run detail (`cdc2093`, `4f9cdb2`, `02cbe8f`).
 - A paced synthetic run settled 32,768 calls with no pending connections after each drain. Two unpaced trials failed. A diagnostic trial captured a local address allocation error before an upstream call. Keep the existing admission limit. Revisit connection handling if failures recur at representative rates.
-- Keep 8–10 conditional. The observed one-cent discrepancy came from adding displayed charges, and fixing that calculation required no new attribution data. Tests of forced stops show recovery preserves partial attempts. They give no evidence of how often real work needs resuming.
+- Keep repricing analysis and continuation conditional. The observed one-cent discrepancy came from adding displayed charges, and fixing that calculation required no new attribution data. Tests of forced stops show recovery preserves partial attempts. They give no evidence of how often real work needs resuming.
+
+## Measurement review
+
+- [x] Compare delivery and total known charges on shared tasks. Two synthetic plans each delivered 2 passes in 4 runs while known spending rose from $4 to $9. One-sided tasks stayed separate. Unequal repeats, missing settings and wholly unscored tasks preserved their own denominators (`e685f86`).
+- [x] Separate the paired score, its standard error across tasks and the hypothetical gap range. Remove confidence coloring. In the 16-run example the score rose from 50% to 75% while solves within limits fell from 8 to 4 and correct submissions within limits fell from 8 to 0 (`e685f86`).
+- [x] Record the first matching grading branch and the optional stop category. Compare runner and catalog source fingerprints and identify partial model coverage. Preserve unknowns (`3c77ef8`, `30a2471`, `8cd8ff5`).
+- [x] Check CLI and dashboard agreement on synthetic batches. Firefox showed no page overflow at 1024 and 1440 pixels. Bench passed 475 tests, the dashboard 95, McNulty 156 non-Docker tests and the cross-project contract four. Python and Svelte checks, lint, formatting and the static build passed. No live benchmarks or Docker runtime tests were used for this review.
 
 ## Definition of done
 
