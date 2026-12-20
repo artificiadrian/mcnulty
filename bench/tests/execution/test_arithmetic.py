@@ -8,6 +8,7 @@ from typing import BinaryIO
 import pytest
 
 from bench import cli
+from bench.dashboard.report import read_settings
 from bench.execution import resources, runner
 from bench.execution.resources import edge_network, harness_name, model_network
 from bench.execution.runner import PERSIST, run_task
@@ -204,6 +205,11 @@ def test_offline_lifecycle(
     assert sentinel.read_text(encoding="utf-8") == "keep"
     assert not cli.SALT_PATH.exists()
     [run_dir] = cli.RUNS.iterdir()
+    settings = read_settings(run_dir)
+    assert settings
+    assert settings.runner_revision
+    assert settings.pricing_revision
+    assert settings.runner_revision != settings.pricing_revision
     assert json.loads((run_dir / "batch.json").read_text(encoding="utf-8")) == {
         "image": "fixture",
         "args": ["--timeout", "5"],
@@ -213,6 +219,8 @@ def test_offline_lifecycle(
         "name": "offline",
         "runtime": "runsc",
         "revisions": [],
+        "runner_revision": settings.runner_revision,
+        "pricing_revision": settings.pricing_revision,
     }
     task = run_dir / PRODUCT.id / "1/task"
     assert (task / "prompt.md").read_text(encoding="utf-8").endswith(f"\n\n{PERSIST}\n")

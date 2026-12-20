@@ -1,6 +1,7 @@
 import argparse
 import datetime
 import fnmatch
+import hashlib
 import logging
 import math
 import os
@@ -9,6 +10,7 @@ import signal
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from itertools import product
@@ -198,6 +200,32 @@ def checkout_revision(name: str):
     except OSError, subprocess.SubprocessError:
         return None
     return head.stdout.strip() or None
+
+
+def iter_sources(folder: Path, exclude: tuple[str, ...] = ()) -> Iterator[Path]:
+    for path in sorted(folder.iterdir()):
+        if path.name in exclude or path.name == "__pycache__":
+            continue
+        if path.is_dir(follow_symlinks=False):
+            yield from iter_sources(path)
+        elif path.suffix == ".py" or path.is_symlink():
+            yield path
+
+
+def source_revision(package: Path, *, exclude: tuple[str, ...] = ()):
+    """Include local edits. Never publish a partial fingerprint for an unreadable package."""
+    if not (package / "__init__.py").is_file(follow_symlinks=False):
+        return None
+    digest = hashlib.sha256()
+    try:
+        for path in iter_sources(package, exclude):
+            if not path.is_file(follow_symlinks=False):
+                return None
+            digest.update(os.fsencode(path.relative_to(package)) + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,6 +466,10 @@ def main():
             args.name,
             runtime=args.runtime or "",
             revisions=tuple(Revision(name, checkout_revision(name)) for name in suites),
+            runner_revision=source_revision(
+                ROOT / "src/bench", exclude=("comparison.py", "dashboard", "delivery.py", "page")
+            ),
+            pricing_revision=source_revision(ROOT.parent / "catalog/src/catalog"),
         )
         if planning:
             try:

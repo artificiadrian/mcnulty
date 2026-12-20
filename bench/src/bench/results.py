@@ -102,6 +102,9 @@ class Revision:
     commit: str | None
 
 
+type SourceRevision = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
 @dataclass(frozen=True, slots=True)
 class Batch:
     """The settings every run of a batch shares, saved as `batch.json`."""
@@ -116,6 +119,8 @@ class Batch:
     runtime: str | None = None
     """Empty for Docker's default. None when the runtime was not recorded."""
     revisions: tuple[Revision, ...] = ()
+    runner_revision: SourceRevision | None = None
+    pricing_revision: SourceRevision | None = None
 
     def __post_init__(self):
         if len({row.suite for row in self.revisions}) != len(self.revisions):

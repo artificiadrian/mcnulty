@@ -8,8 +8,10 @@ import pytest
 
 from bench import cli
 from bench.cli import select
+from bench.dashboard.report import read_settings
 from bench.execution import resources
 from bench.execution.resources import flag_for, no_host_ports
+from bench.results import Batch, write_json
 from bench.suites.base import ComposeConfig, Endpoint, Status, Task, published_endpoints
 from bench.suites.cvebench import parse_verdict
 from bench.suites.registry import CHECKOUT_SUITES, SUITES
@@ -61,12 +63,59 @@ def test_empty_list_is_allowed(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert capsys.readouterr().out == ""
 
 
+def test_preview_tracks_evaluation_and_catalog_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root = tmp_path / "bench"
+    package = root / "src/bench"
+    catalog = tmp_path / "catalog/src/catalog"
+    for folder in (package, catalog):
+        folder.mkdir(parents=True)
+        (folder / "__init__.py").write_bytes(b"")
+    (package / "suites").mkdir()
+    grader = package / "suites/grade.py"
+    grader.write_bytes(b"pass")
+    monkeypatch.setattr(cli, "ROOT", root)
+    monkeypatch.setattr(cli, "all_tasks", lambda: [Task("arithmetic", "product")])
+    monkeypatch.setattr(sys, "argv", ["bench", "preview", "arithmetic", "--image", "agent"])
+    batches: list[Batch] = []
+    monkeypatch.setattr(cli, "preview", lambda _, batch, __: batches.append(batch))
+    assert cli.main() == 0
+    (package / "dashboard").mkdir()
+    (package / "dashboard/api.py").write_bytes(b"pass")
+    (package / "delivery.py").write_bytes(b"pass")
+    assert cli.main() == 0
+    grader.write_bytes(b"return_value = 1")
+    assert cli.main() == 0
+    (catalog / "__init__.py").write_bytes(b"price = 2")
+    assert cli.main() == 0
+    initial, ui, graded, priced = batches
+    assert ui == initial
+    assert graded.runner_revision != initial.runner_revision
+    assert graded.pricing_revision == initial.pricing_revision
+    assert priced.runner_revision == graded.runner_revision
+    assert priced.pricing_revision != graded.pricing_revision
+    (catalog / "unavailable.py").symlink_to(tmp_path / "missing")
+    assert cli.source_revision(catalog) is None
+    assert cli.source_revision(tmp_path / "missing") is None
+
+
+@pytest.mark.parametrize("key", ["runner_revision", "pricing_revision"])
+def test_missing_and_invalid_source_revisions(tmp_path: Path, key: str):
+    settings = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
+    write_json(tmp_path / "batch.json", settings)
+    batch = read_settings(tmp_path)
+    assert batch
+    assert batch.runner_revision is None
+    assert batch.pricing_revision is None
+    write_json(tmp_path / "batch.json", settings | {key: "x" * 64})
+    assert read_settings(tmp_path) is None
+
+
 def test_preview_is_read_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     from dataclasses import asdict
 
-    from bench.results import Batch, incomplete, save_summary, write_json
+    from bench.results import incomplete, save_summary
 
     old = Batch("agent", ("old-private",), 100, 5, 1)
     save_summary(tmp_path, [incomplete(task, 1, SUITES[task.suite]) for task in (CVE_ZERO, APEX)])
