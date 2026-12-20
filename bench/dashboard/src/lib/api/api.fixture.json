@@ -282,6 +282,10 @@
   },
   "batchList": [
     {
+      "counts": {
+        "incomplete": 1,
+        "pass": 1
+      },
       "live": false,
       "name": "20261218-070000-000000",
       "scores": [
@@ -293,10 +297,20 @@
           "tasks": 2
         }
       ],
+      "seconds": 14.0,
       "settings": null,
+      "spending": {
+        "runs": 2,
+        "unknown": 1,
+        "usd": 1.0
+      },
       "stopped": true
     },
     {
+      "counts": {
+        "fail": 1,
+        "incomplete": 1
+      },
       "live": false,
       "name": "20261218-060000-000000",
       "scores": [
@@ -308,7 +322,13 @@
           "tasks": 2
         }
       ],
+      "seconds": 14.0,
       "settings": null,
+      "spending": {
+        "runs": 2,
+        "unknown": 1,
+        "usd": 1.0
+      },
       "stopped": true
     }
   ],

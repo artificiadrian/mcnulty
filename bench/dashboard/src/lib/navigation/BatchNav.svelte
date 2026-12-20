@@ -3,11 +3,9 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { here, search, setView } from "./here.svelte";
-  import BatchFacts from "./BatchFacts.svelte";
   import BatchSelect from "./BatchSelect.svelte";
 
-  /** Keep both picks visible while the batch scrolls. */
-  let { batch }: { batch: string } = $props();
+  let { batch, baseline = false }: { batch: string; baseline?: boolean } = $props();
 
   const batches = $derived(page.data.batches);
   const compare = $derived(here.view.section === "compare");
@@ -28,9 +26,8 @@
   }
 </script>
 
-<BatchSelect {batches} value={batch} label="Batch" {tags} other={base?.settings?.args} onchange={choose} />
-{#if compare}
-  {#if against}<span class="text-xs text-dim">vs</span>{/if}
+{#if baseline}
+  {#if against}<span class="shrink-0 text-xs text-dim">Baseline</span>{/if}
   <BatchSelect
     {batches}
     value={against}
@@ -41,5 +38,6 @@
     other={own?.settings?.args}
     onchange={(name: string | null) => void setView({ against: name, section: name ? "compare" : "results" })}
   />
+{:else}
+  <BatchSelect {batches} value={batch} label="Batch" {tags} other={base?.settings?.args} onchange={choose} />
 {/if}
-{#if own}<BatchFacts batch={own} />{/if}

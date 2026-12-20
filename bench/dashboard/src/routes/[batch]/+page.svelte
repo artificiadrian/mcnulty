@@ -17,6 +17,7 @@
   import LiveRun from "#lib/batch/LiveRun.svelte";
   import Notice from "#lib/ui/Notice.svelte";
   import RunChart from "#lib/batch/RunChart.svelte";
+  import BatchNav from "#lib/navigation/BatchNav.svelte";
   import BatchSummary from "#lib/batch/BatchSummary.svelte";
   import TaskFilters from "#lib/batch/TaskFilters.svelte";
   import TaskTable from "#lib/batch/TaskTable.svelte";
@@ -120,7 +121,12 @@
           </span>{/if}
       </a>
     {/each}
-    <span class="ml-auto text-xs text-dim">
+    {#if section === "compare"}
+      <div class="ml-auto flex min-w-0 items-center gap-2">
+        <BatchNav batch={name} baseline />
+      </div>
+    {/if}
+    <span class={["shrink-0 text-xs text-dim", section !== "compare" && "ml-auto"]}>
       {live ? "Running" : summary?.stopped ? "Stopped early" : summary ? "Completed" : ""}
     </span>
   </nav>

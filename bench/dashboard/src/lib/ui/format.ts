@@ -1,4 +1,4 @@
-import type { Run, Settings } from "../api/schema";
+import type { BatchSummary, Run, Settings } from "../api/schema";
 
 export function duration(seconds: number) {
   if (seconds < 9.95) return `${seconds.toFixed(1)}s`;
@@ -42,6 +42,10 @@ export function totalCost(runs: readonly Pick<Run, "usd" | "spent">[]) {
   const nanos = runs.reduce((sum, run) => sum + Math.round((run.usd ?? run.spent) * 1e9), 0);
   const observed = nanos / 1e9;
   return runs.some((run) => run.usd === null) ? money(null, observed) : money(observed);
+}
+
+export function charge({ usd, unknown }: BatchSummary["spending"]) {
+  return money(unknown ? null : usd, usd);
 }
 
 /** A lower bound must never round up past the settled amount. */

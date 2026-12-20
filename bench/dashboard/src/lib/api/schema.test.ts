@@ -56,6 +56,14 @@ test("batch summaries and details keep their own fields", () => {
   expect(batchDetail.safeParse({ ...fixture.batchDetail, stopped: false }).success).toBe(false);
 });
 
+test("experiment counts are nonnegative and use saved outcomes", () => {
+  const valid = (counts: Record<string, number>) =>
+    batchList.safeParse([{ ...fixture.batchList[0], counts }]).success;
+  expect(valid({ pass: 2, fail: 1, error: 1 })).toBe(true);
+  expect(valid({ running: 1 })).toBe(false);
+  expect(valid({ error: -1 })).toBe(false);
+});
+
 test("timeline and detail requests share timing and status checks", () => {
   const turn = fixture.turnDetail[0];
   const row = fixture.runDetail.timeline[0];

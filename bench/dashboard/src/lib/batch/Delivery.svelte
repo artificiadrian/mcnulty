@@ -1,13 +1,9 @@
 <script lang="ts">
   import type { Comparison, Outcomes } from "../api/schema";
-  import { count, money } from "../ui/format";
+  import { charge, count } from "../ui/format";
   import Value from "../ui/Value.svelte";
 
   let { rows, flags }: { rows: Comparison["delivery"]; flags: boolean } = $props();
-
-  function charge({ spending }: Outcomes) {
-    return money(spending.unknown ? null : spending.usd, spending.usd);
-  }
 
   function solved(row: Outcomes) {
     return `${count(row.solved)}/${count(row.spending.runs)}`;
@@ -62,7 +58,9 @@
           {#if flags}
             <td><Value text="{submitted(before)} → {submitted(after)}" /></td>
           {/if}
-          <td class="font-semibold text-ink"><Value text="{charge(before)} → {charge(after)}" /></td>
+          <td class="font-semibold text-ink">
+            <Value text="{charge(before.spending)} → {charge(after.spending)}" />
+          </td>
           {#if unknown}<td>
               <Value text={pair(before.spending.unknown, after.spending.unknown)} />
             </td>{/if}

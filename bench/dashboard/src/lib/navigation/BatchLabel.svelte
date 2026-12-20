@@ -10,7 +10,7 @@
 
 {#if settings?.name || settings?.args.length}
   {#if settings.name}
-    <span class="truncate font-medium text-ink">{settings.name}</span>
+    <span class="truncate font-medium text-text">{settings.name}</span>
   {:else}
     <span class="truncate font-mono text-xs">
       {#each argPairs(settings.args) as pair, index (index)}
@@ -20,5 +20,5 @@
   {/if}
   <span class="shrink-0 text-xs text-dim">{batchTime(batch.name)}</span>
 {:else}
-  <span class="font-medium text-ink">{batchTime(batch.name)}</span>
+  <span class="font-medium text-text">{batchTime(batch.name)}</span>
 {/if}

@@ -70,7 +70,12 @@
   <Popover.Trigger
     aria-label={label}
     title={chosen && description(chosen)}
-    class="flex h-8 min-w-0 items-center gap-2 rounded-md bg-raised pr-2 pl-3 whitespace-nowrap inset-ring inset-ring-selected hover:bg-selected data-[state=open]:bg-selected xl:gap-3"
+    class={[
+      "flex min-w-0 items-center gap-2 text-xs whitespace-nowrap hover:bg-selected data-[state=open]:bg-selected",
+      none
+        ? "h-7 rounded-md bg-raised px-2 text-text inset-ring inset-ring-selected"
+        : "h-6 rounded-sm px-1 text-dim hover:text-ink",
+    ]}
   >
     {#if chosen}
       <BatchLabel batch={chosen} {other} />
@@ -79,12 +84,12 @@
     {:else}
       <span class="text-dim">Select {label.toLowerCase()}</span>
     {/if}
-    <ChevronDown class="size-4 shrink-0 text-dim" />
+    <ChevronDown class="size-3 shrink-0 text-dim" />
   </Popover.Trigger>
   <Popover.Portal>
     <Popover.Content
       sideOffset={4}
-      align="start"
+      align={none ? "end" : "start"}
       class="z-50 w-3xl max-w-[calc(100vw-(--spacing(8)))] overflow-hidden rounded-md border border-edge bg-raised shadow-xl shadow-black/50 outline-hidden"
     >
       <Command.Root loop {filter} value={value ?? "none"} {label}>

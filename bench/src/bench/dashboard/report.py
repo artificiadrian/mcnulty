@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,7 +11,7 @@ from stat import S_ISREG
 from threading import Lock
 from typing import Literal
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError, computed_field
 
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
@@ -31,7 +31,7 @@ from bench.comparison import (
 )
 from bench.dashboard.answer import SavedAnswer, saved_answer
 from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
-from bench.delivery import delivery, over_budget
+from bench.delivery import Spending, delivery, over_budget, spending
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
     Batch,
@@ -351,7 +351,16 @@ class BatchRow(Model):
 
 
 class BatchSummary(BatchRow):
-    stopped: bool
+    counts: dict[Status, int]
+    spending: Spending
+    seconds: float
+
+    @computed_field
+    @property
+    def stopped(self) -> bool:
+        return not self.live and any(
+            self.counts.get(status) for status in (Status.INCOMPLETE, Status.CANCELLED)
+        )
 
 
 class BatchDetail(BatchRow):
@@ -405,8 +414,9 @@ class Library:
                     live=batch.live,
                     settings=read_settings(batch.folder),
                     scores=scores(batch.rows).suites,
-                    stopped=not batch.live
-                    and any(row.status in (Status.INCOMPLETE, Status.CANCELLED) for row in batch.rows),
+                    counts=Counter(row.status for row in batch.rows),
+                    spending=spending(row.usd for row in batch.rows),
+                    seconds=sum(row.seconds for row in batch.rows),
                 )
 
     def batch(self, name: str, against: str | None):

@@ -1,15 +1,13 @@
 <script lang="ts">
-  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { batchTime } from "../ui/format";
   import { search } from "./here.svelte";
   import { noTurn } from "./view";
-  import BatchFacts from "./BatchFacts.svelte";
   import BatchLabel from "./BatchLabel.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
 
-  /** The batch to go back to, the run's attempts, and what the batch ran. */
+  /** The batch to go back to and the other attempts at this task. */
   let { batch, task, attempt }: { batch: string; task: string; attempt: number } = $props();
 
   let links = $state<HTMLElement>();
@@ -34,9 +32,8 @@
   title={["Back to batch", summary?.settings?.name, summary?.settings?.args.join(" ")]
     .filter(Boolean)
     .join("\n")}
-  class="flex h-8 min-w-40 items-center gap-2 rounded-md bg-raised pr-3 pl-2 inset-ring inset-ring-selected hover:bg-selected xl:gap-3"
+  class="flex h-6 min-w-40 items-center gap-2 rounded-sm px-1 hover:bg-selected"
 >
-  <ChevronLeft class="size-4 shrink-0 text-dim" />
   {#if summary}
     <BatchLabel batch={summary} />
   {:else}
@@ -44,7 +41,9 @@
   {/if}
 </a>
 {#if attempts.length}
-  <nav
+  <span aria-hidden="true" class="text-faint">/</span>
+  <div
+    role="group"
     aria-label="Attempts"
     bind:this={links}
     class="ml-1 flex min-w-32 scroll-stable items-center gap-1 overflow-x-auto border-r border-line text-xs"
@@ -60,13 +59,12 @@
         data-attempt={other.attempt}
         aria-current={other.attempt === attempt ? "page" : undefined}
         class={[
-          "flex h-8 shrink-0 items-center gap-2 rounded-md px-2 font-medium",
+          "flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 font-medium",
           other.attempt === attempt ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
         ]}
       >
         <StatusMark status={other.status} />{other.attempt}
       </a>
     {/each}
-  </nav>
+  </div>
 {/if}
-{#if summary}<BatchFacts batch={summary} run />{/if}

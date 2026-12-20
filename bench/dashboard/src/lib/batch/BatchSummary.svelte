@@ -5,6 +5,7 @@
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";
   import { runSegments, submissions, suiteRows } from "./tasks";
+  import OutcomeBar from "./OutcomeBar.svelte";
   import ComparisonDetails from "./ComparisonDetails.svelte";
 
   let { batch, now }: { batch: BatchDetail; now: number } = $props();
@@ -56,16 +57,7 @@
   </div>
 
   {#if segments.length}
-    <svg aria-hidden="true" class="h-1 w-full rounded-xs">
-      {#each segments as { status, start, size } (status)}
-        <rect
-          x="{(100 * start) / batch.runs.length}%"
-          width="{(100 * size) / batch.runs.length}%"
-          height="100%"
-          class={["fill-current stroke-page", statuses[status].color]}
-        />
-      {/each}
-    </svg>
+    <OutcomeBar {segments} total={batch.runs.length} />
   {/if}
   <table
     class="my-2 w-full text-right whitespace-nowrap"

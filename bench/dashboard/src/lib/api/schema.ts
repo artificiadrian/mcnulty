@@ -42,15 +42,20 @@ const batchFields = {
   scores: z.array(score),
 };
 
+/** Bench's own statuses. */
+const savedStatus = z.enum(["pass", "fail", "error", "ungraded", "cancelled", "incomplete"]);
+const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
+
 const batchSummary = z.strictObject({
   ...batchFields,
   stopped: z.boolean(),
+  counts: z.partialRecord(savedStatus, count),
+  spending,
+  seconds: z.number().nonnegative(),
 });
 export type BatchSummary = z.infer<typeof batchSummary>;
 export const batchList = z.array(batchSummary);
 
-/** Bench's own statuses. */
-const savedStatus = z.enum(["pass", "fail", "error", "ungraded", "cancelled", "incomplete"]);
 /** The page's statuses: Bench's own, and `running` and `waiting` for what is unfinished in a live batch. */
 export const status = z.enum([...savedStatus.options, "running", "waiting"]);
 export type Status = z.infer<typeof status>;
@@ -131,7 +136,6 @@ const average = z.strictObject({
   runs: count,
 });
 const pair = z.strictObject({ shared: count, before: average, after: average }).nullable();
-const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
 
 const outcomes = z.strictObject({
   spending,

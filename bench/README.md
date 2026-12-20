@@ -115,7 +115,9 @@ The recorder starts beside the harness and misses its first second or two, so an
 
 ## Dashboard
 
-`bench watch` opens Experiments, a searchable list of batches. Open latest goes straight to the newest batch. Set baseline on one row and choose Compare on another to compare their shared tasks. The page updates while a batch runs.
+`bench watch` opens Experiments, a searchable list of batches. Each bar shows the distribution of run outcomes, including repeats. Expand a row to see scores and coverage for each suite, repeat count and limits per run. Cost and Total time use saved results. Open a running batch to include the active attempt's time and observed spending.
+
+Open latest goes straight to the newest batch. Set baseline on one row and choose Compare on another to compare their shared tasks. The page updates while a batch runs.
 
 Results shows suite scores, run outcomes, spending and total time. Expand Run timeline to see attempts over time. Task filters count distinct tasks. The run count and highlighted marks show matching attempts across the batch. More filters includes less common diagnostics. Select a task to inspect its first matching failure or choose a specific attempt. Errors groups excluded attempts by cause. Configuration lists settings and source revisions.
 
