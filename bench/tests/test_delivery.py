@@ -1,9 +1,9 @@
 from dataclasses import asdict
 from pathlib import Path
 
-from bench.comparison import describe_comparison
+from bench.comparison import describe_comparison, describe_outcomes
 from bench.dashboard.report import Library
-from bench.delivery import Answers, Limits, Spending, outcomes, spending
+from bench.delivery import Answers, Limits, Spending, SubmissionCount, outcomes, over_budget, spending
 from bench.results import Batch, Result, save_summary, snapshot, write_json
 from bench.suites.base import Answer, Status
 
@@ -96,11 +96,50 @@ def test_submissions_and_passes_within_limits_can_fall_as_score_rises(tmp_path: 
     assert pair.change == 0.25
     assert pair.error == 0
     [item] = comparison.delivery
-    assert item.before.limits == Limits(over=0, solved=8, submitted=8, unresolved=0)
+    assert item.before.limits == Limits(
+        over=0, solved=8, submitted=SubmissionCount(correct=8, assessed=8), unresolved=0
+    )
     assert item.after.timeouts == 4
-    assert item.after.limits == Limits(over=4, solved=4, submitted=0, unresolved=0)
+    assert item.after.limits == Limits(
+        over=4, solved=4, submitted=SubmissionCount(correct=0, assessed=4), unresolved=0
+    )
     assert item.after.answers == Answers(submitted=4, missing=4, incorrect=4, unknown=0)
     assert any("4 solved within limits, 0 also submitted" in line for line in describe_comparison(comparison))
+
+
+def test_over_budget_requires_a_known_excess_charge():
+    settings = Batch("agent", (), 100, 30, 1)
+    at_limit = run(1, Status.PASS, 1)
+    assert over_budget(at_limit, settings) is False
+    assert over_budget(at_limit, None) is None
+    assert over_budget(run(1, Status.ERROR, None), settings) is None
+    assert over_budget(run(1, Status.ERROR, 1.000000001), settings) is True
+
+
+def test_only_verdicts_on_solves_within_limits_count():
+    settings = Batch("agent", (), 100, 30, 2)
+
+    def pair(cost: int):
+        return outcomes(
+            [run(1, Status.PASS, cost), run(2, Status.PASS, 3 - cost, submitted=False, present=True)],
+            settings,
+        )
+
+    unknown, wrong = pair(1), pair(2)
+    assert unknown.answers == wrong.answers
+    assert unknown.limits
+    assert wrong.limits
+    assert unknown.limits.submitted == SubmissionCount(correct=0, assessed=0)
+    assert wrong.limits.submitted == SubmissionCount(correct=0, assessed=1)
+    assert any("— also submitted (0/1 assessed)" in line for line in describe_outcomes("Batch", unknown))
+
+
+def test_negative_verdict_counts_even_without_an_answer_file_check():
+    rows = [run(i, Status.PASS, 1, submitted=value) for i, value in enumerate((True, False, None), 1)]
+    item = outcomes(rows, Batch("agent", (), 100, 30, 3))
+    assert item.limits
+    assert item.limits.submitted == SubmissionCount(correct=1, assessed=2)
+    assert any("1 also submitted (2/3 assessed)" in line for line in describe_outcomes("Batch", item))
 
 
 def test_unknown_evidence_is_never_confirmed():
@@ -114,7 +153,9 @@ def test_unknown_evidence_is_never_confirmed():
     ]
     item = outcomes(rows, Batch("agent", (), 100, 30, 6))
     assert item.spending == Spending(usd=2, unknown=3, runs=6)
-    assert item.limits == Limits(over=0, solved=1, submitted=0, unresolved=2)
+    assert item.limits == Limits(
+        over=0, solved=1, submitted=SubmissionCount(correct=0, assessed=0), unresolved=2
+    )
     assert item.answers == Answers(submitted=1, missing=0, incorrect=0, unknown=2)
     assert (item.errors, item.cancelled, item.unfinished) == (1, 1, 1)
     assert outcomes(rows, None).limits is None

@@ -34,11 +34,16 @@ class Answers(Model):
     unknown: int
 
 
+class SubmissionCount(Model):
+    correct: int
+    assessed: int
+
+
 class Limits(Model):
     over: int
     solved: int
     unresolved: int
-    submitted: int | None
+    submitted: SubmissionCount | None
 
 
 class Outcomes(Model):
@@ -96,15 +101,21 @@ def answers(solved: list[Result]):
     )
 
 
-def limits(rows: list[Result], solved: list[Result], cents: int, *, flags: bool):
-    allowance = cents / 100
-    eligible = [row for row in solved if not row.timed_out and (row.usd is None or row.usd <= allowance)]
+def over_budget(row: Result, settings: Batch | None):
+    if settings is None or row.usd is None:
+        return None
+    return row.usd > settings.cents / 100
+
+
+def limits(rows: list[Result], solved: list[Result], settings: Batch, *, flags: bool):
+    eligible = [row for row in solved if not row.timed_out and over_budget(row, settings) is not True]
     confirmed = [row for row in eligible if row.exit_code == 0 and row.usd is not None]
+    verdicts = [row.submitted for row in confirmed if row.submitted is not None]
     return Limits(
-        over=sum(row.usd is not None and row.usd > allowance for row in rows),
+        over=sum(over_budget(row, settings) is True for row in rows),
         solved=len(confirmed),
         unresolved=len(eligible) - len(confirmed),
-        submitted=sum(row.submitted is True for row in confirmed) if flags else None,
+        submitted=SubmissionCount(correct=sum(verdicts), assessed=len(verdicts)) if flags else None,
     )
 
 
@@ -121,7 +132,7 @@ def outcomes(rows: list[Result], settings: Batch | None):
         unfinished=counts[Status.INCOMPLETE],
         timeouts=sum(row.timed_out for row in rows),
         answers=answers(solved) if flags else None,
-        limits=limits(rows, solved, settings.cents, flags=flags) if settings else None,
+        limits=limits(rows, solved, settings, flags=flags) if settings else None,
     )
 
 

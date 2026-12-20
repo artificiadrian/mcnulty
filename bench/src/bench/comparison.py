@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from statistics import mean
 
-from bench.delivery import Delivery, Outcomes, Spending, spending
+from bench.delivery import Delivery, Limits, Outcomes, Spending, spending
 from bench.results import (
     Difference,
     Exclusions,
@@ -207,6 +207,16 @@ def spending_label(item: Spending):
     return f"{dollars(item.usd)} known, {item.unknown} unknown of {item.runs}"
 
 
+def submission_label(limits: Limits):
+    count = limits.submitted
+    if count is None:
+        return ""
+    if count.assessed == limits.solved:
+        return f", {count.correct} also submitted"
+    correct = count.correct if count.assessed else "—"
+    return f", {correct} also submitted ({count.assessed}/{limits.solved} assessed)"
+
+
 def describe_outcomes(label: str, item: Outcomes):
     yield (
         f"  {label} {item.solved}/{item.spending.runs} solved, {item.scored} scored, "
@@ -219,10 +229,9 @@ def describe_outcomes(label: str, item: Outcomes):
             f"{answers.incorrect} incorrect, {answers.unknown} unknown"
         )
     if limits := item.limits:
-        submitted = "" if limits.submitted is None else f", {limits.submitted} also submitted"
         yield (
             f"    {item.timeouts} timeouts, {limits.over} over budget, "
-            f"{limits.solved} solved within limits{submitted}, {limits.unresolved} unresolved"
+            f"{limits.solved} solved within limits{submission_label(limits)}, {limits.unresolved} unresolved"
         )
     else:
         yield f"    {item.timeouts} timeouts, budget unknown"
