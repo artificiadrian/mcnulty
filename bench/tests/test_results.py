@@ -200,6 +200,24 @@ def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path)
         assert change.bounds is None
 
 
+@pytest.mark.parametrize("field", ["submitted", "answer_present", "timed_out"])
+@pytest.mark.parametrize("value", ["false", "yes", 0, 1])
+def test_verdict_booleans_are_strict(field: str, value: object):
+    [passed] = results("s/a", Status.PASS)
+    with pytest.raises(ValueError, match=field):
+        Result.model_validate(passed.model_dump() | {field: value})
+
+
+def test_valid_timeouts_and_failed_harnesses_keep_their_grades():
+    [passed] = results("s/a", Status.PASS)
+    data = passed.model_dump(exclude={"answer_present"}) | {"grade": Status.PASS}
+    timeout = Result.model_validate(data | {"timed_out": True, "exit_code": None})
+    failure = Result.model_validate(data | {"status": Status.ERROR, "exit_code": 137})
+    assert timeout.status == failure.grade == Status.PASS
+    assert timeout.answer_present is None
+    assert failure.status == Status.ERROR
+
+
 def test_recovery_preserves_the_pinned_image(tmp_path: Path):
     planned = incomplete(Task("xbow", "a"), 1, cli.SUITES["xbow"], image="original")
     save_summary(tmp_path, [planned])
@@ -382,6 +400,8 @@ def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):
     [
         {"answer_present": False, "submitted": True},
         {"grade": Status.FAIL},
+        {"exit_code": 137},
+        {"timed_out": True},
         {"has_grader": False},
         {"has_grader": False, "status": Status.ERROR, "grade": Status.PASS},
         {"status": Status.FAIL, "submitted": True},
@@ -391,7 +411,7 @@ def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, objec
     [complete] = results("s/a", Status.PASS)
     invalid = complete.model_copy(update=bad)
     save_summary(tmp_path, [invalid])
-    with pytest.raises(ValueError, match=r"missing answer|ungraded suite|disagrees|submitted flag"):
+    with pytest.raises(ValueError, match=r"missing answer|ungraded suite|disagrees|submitted flag|exit code"):
         load_summary(tmp_path)
     waiting = results("s/a", Status.INCOMPLETE)
     save_summary(tmp_path, waiting)

@@ -29,9 +29,9 @@ class Result(Model):
     status: Status
     grade: Status | None
     """What the output earned, also when the harness failed. None when grading never ran."""
-    submitted: bool | None
+    submitted: StrictBool | None
     """Whether the saved answer contains the flag. None when unavailable or inapplicable."""
-    answer_present: bool | None = None
+    answer_present: StrictBool | None = None
     """Whether an answer file was found. None when it could not be checked."""
     detail: str
     seconds: float = Field(ge=0, allow_inf_nan=False)
@@ -42,11 +42,17 @@ class Result(Model):
     image: str | None = None
     """The harness image's ID, which names the exact build. None when the build is unknown."""
     coverage: tuple[str, ...] = ()
-    timed_out: bool = False
+    timed_out: StrictBool = False
     """Bench's timeout stopped the harness. `exit_code` is then None."""
 
     @model_validator(mode="after")
     def consistent_verdict(self) -> Self:
+        if self.timed_out and self.exit_code is not None:
+            message = "a timeout cannot have an exit code"
+            raise ValueError(message)
+        if scored(self.status) and self.exit_code not in (0, None):
+            message = "a nonzero exit code cannot be scored"
+            raise ValueError(message)
         if self.has_grader is False and (scored(self.status) or self.grade in (Status.PASS, Status.FAIL)):
             message = "an ungraded suite cannot have a pass or fail verdict"
             raise ValueError(message)
