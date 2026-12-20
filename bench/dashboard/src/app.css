@@ -51,7 +51,8 @@
   --color-solved: oklch(77% 0.19 150);
   --color-failed: oklch(64% 0.22 22);
   --color-errored: oklch(72% 0.18 50); /* runs that broke before a verdict */
-  --color-trouble: oklch(89% 0.18 100); /* target trouble: outages and 5xx */
+  --color-trouble: oklch(89% 0.18 100); /* target trouble: 5xx responses */
+  --color-down: oklch(78% 0.18 72); /* target down: an outage, the service went down or unhealthy */
   --color-repeat: oklch(66% 0.015 300); /* turns without new output */
 
   --color-code-keyword: #8a8a8a; /* recedes, so names and values carry the code */

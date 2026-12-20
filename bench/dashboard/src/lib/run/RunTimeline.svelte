@@ -163,7 +163,7 @@
           width={Math.max(3, (outage.end - outage.start) * scale)}
           height={bar}
           rx="1"
-          class="fill-trouble"
+          class="fill-down"
         />
       {/each}
       {#if answer}
@@ -212,7 +212,7 @@
     </dl>
     {#if errors}<p class="text-trouble">5xx {count(errors)}</p>{/if}
     {#each outages.filter((outage) => turnAt(turns, outage.start)?.number === hovered.number) as outage, index (index)}
-      <p class="text-trouble">{outage.service} {outage.texts.join(", ")}</p>
+      <p class="text-down">{outage.service} {outage.texts.join(", ")}</p>
     {/each}
   </Tip>
 {/if}

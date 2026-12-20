@@ -6,7 +6,7 @@
 </script>
 
 <span
-  class="inline-flex shrink-0 items-center gap-1 text-trouble"
+  class="inline-flex shrink-0 items-center gap-1 text-down"
   role="img"
   aria-label={times ? `Target down ${times}×` : "Target down"}
   title={times ? `Target down ${times}×` : "Target down"}
