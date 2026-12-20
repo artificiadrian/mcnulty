@@ -43,7 +43,7 @@ function describe(id: string, runs: Run[], score: TaskScore): Task {
       0,
       ...losses.map((run) => (run.turns ? loopLength(run.longest_repeat) / run.turns : 0)),
     ),
-    turns: mean(done.filter((run) => run.started !== null).map((run) => run.turns)),
+    turns: mean(done.filter((run) => run.started !== null && !run.coverage.length).map((run) => run.turns)),
     seconds: mean(done.map((run) => run.seconds)),
     usd: done.length ? mean(done.map((run) => run.usd)) : undefined,
     serverErrors: runs.reduce((sum, run) => sum + run.server_errors, 0),

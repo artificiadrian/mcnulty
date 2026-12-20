@@ -142,6 +142,17 @@ describe("groupTasks", () => {
     expect([ungraded, cancelled].map((task) => task?.runs.map(endingOf))).toEqual([[null], [null]]);
   });
 
+  test("partial timelines keep their costs but do not lower mean turns", () => {
+    const [task] = groupTasks({
+      runs: [
+        makeRun("s/a", 1, "pass", { usd: 1 }),
+        makeRun("s/a", 2, "pass", { usd: 3, turns: 1, coverage: ["Timeline incomplete"] }),
+      ],
+      tasks: { "s/a": { rate: 1, before: null, change: null } },
+    });
+    expect(task).toMatchObject({ turns: 4, usd: 2 });
+  });
+
   test("takes the ending of a run without a timeline from its detail", () => {
     const old = makeRun("s/old", 1, "fail", { started: null, detail: "answer is wrong; web stopped" });
     expect(endingOf(old)).toBe("Answer is wrong");

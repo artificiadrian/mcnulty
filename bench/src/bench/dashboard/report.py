@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 def read_events(lines: Iterable[bytes], *, live: bool) -> Iterator[TimelineEvent]:
     number = 0
+    last: TimelineEvent | None = None
     for number, line in enumerate(lines, start=1):
         try:
             row = EVENT.validate_json(line)
@@ -67,9 +68,13 @@ def read_events(lines: Iterable[bytes], *, live: bool) -> Iterator[TimelineEvent
         elif row.time.tzinfo is None:
             yield events.Loss(text=f"events.jsonl line {number} has no time zone")
         else:
+            last = row
             yield row
-    if not number and not live:
-        yield events.Loss(text="Timeline empty")
+    if not live:
+        if not number:
+            yield events.Loss(text="Timeline empty")
+        elif last is not None and not isinstance(last, events.Finished | events.Loss):
+            yield events.Loss(text="Timeline incomplete")
 
 
 def read_story(run_dir: Path, *, live: bool = False):

@@ -118,6 +118,7 @@ The page uses these terms, and only these:
 | Proxy refusals | Local refusals at capacity, while logging is unavailable or once the budget is exhausted. Retries count separately. Unknown means no valid report. |
 | Unknown cost | Bench could not determine the final cost. A known subtotal appears with ≥, such as ≥$1.00. A running attempt shows spending so far. |
 | Approximate turn | Traffic is assigned to a turn by time. Concurrent turns may overlap. |
+| Timeline incomplete | The saved timeline lacks a final event. Its partial contents remain visible and do not enter mean turn counts. |
 | Timeline missing | Bench has no timeline for the run. The grade and known cost remain available. |
 | Turn unavailable | Bench could not load a turn. Retry requests its details again. |
 | Flag | An exact match in the saved proxy log or eligible output earns the flag grade. |

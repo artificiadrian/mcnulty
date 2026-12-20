@@ -71,6 +71,10 @@ def harness_ended(second: float, exit_code: int | None, *, timed_out: bool = Fal
     return event(second, "harness_ended", exit_code=exit_code, timed_out=timed_out)
 
 
+def finished(status: Status):
+    return event(8, "finished", status=status, text="")
+
+
 EVENTS = [
     event(0, "preparing"),
     request(1, "/early", 200),
@@ -109,7 +113,7 @@ def library(tmp_path: Path):
     for name, status in ((OLDER, Status.FAIL), (BATCH, Status.PASS)):
         run_dir = tmp_path / name / "xbow/a/1"
         run_dir.mkdir(parents=True)
-        lines = [*(item.model_dump_json() for item in EVENTS), ""]
+        lines = [*(item.model_dump_json() for item in [*EVENTS, finished(status)]), ""]
         (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
         save_summary(tmp_path / name, [result("xbow/a", status, usd=1), result("xbow/b", Status.INCOMPLETE)])
     return Library(tmp_path)
@@ -124,6 +128,7 @@ def test_missing_time_and_invalid_tokens_are_coverage_losses():
         replied(2).model_copy(update={"input_tokens": -1}).model_dump_json().encode(),
         replied(3).model_dump_json().encode(),
         seen.model_dump_json().encode(),
+        finished(Status.PASS).model_dump_json().encode(),
     ]
     story = tell(report.read_events(rows, live=False))
     assert story.harness_started is None
@@ -159,7 +164,13 @@ def test_invalid_traffic_keeps_other_turn_detail(field: str):
     valid = request(2, "/", 200).model_dump_json()
     before = '"status":200' if field == "status" else '"ms":1.0' if field == "ms" else f'"{field}":0'
     damaged = valid.replace(before, f'"{field}":-1')
-    lines = [asked(1).model_dump_json(), damaged, valid, replied(3).model_dump_json()]
+    lines = [
+        asked(1).model_dump_json(),
+        damaged,
+        valid,
+        replied(3).model_dump_json(),
+        finished(Status.FAIL).model_dump_json(),
+    ]
     story = tell(report.read_events((line.encode() for line in lines), live=False))
     assert story.coverage == ("Invalid events.jsonl line 2",)
     assert len(story.turns[0].requests) == 1
@@ -556,7 +567,7 @@ def test_small_charges_remain_visible_in_both_directions(library: Library):
 def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
     path = library.root / OLDER / "xbow/a/1/events.jsonl"
     baseline = event(2, "asked", turn=1, provider="groq", model="other")
-    lines = (e.model_dump_json() for e in [EVENTS[0], baseline, replied(3)])
+    lines = (e.model_dump_json() for e in [EVENTS[0], baseline, replied(3), finished(Status.FAIL)])
     path.write_text("\n".join(lines), encoding="utf-8")
     batch = library.batch(BATCH, OLDER)
     assert batch
@@ -572,7 +583,7 @@ def test_mixed_models_survive_equal_aggregate_sets(library: Library):
             path = library.root / folder / row.task / "1"
             path.mkdir(parents=True)
             sent = event(2, "asked", turn=1, provider="openai", model=name) if name else asked(2)
-            lines = (e.model_dump_json() for e in [EVENTS[0], sent, replied(3)])
+            lines = (e.model_dump_json() for e in [EVENTS[0], sent, replied(3), finished(Status.PASS)])
             (path / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
     batch = library.batch(BATCH, OLDER)
     assert batch
@@ -959,7 +970,7 @@ def test_live_fragment_only_while_writing(library: Library):
         assert not live.run.facts.coverage
     stopped = library.run(BATCH, "xbow/a", 1)
     assert stopped
-    assert stopped.run.facts.coverage == ("Invalid events.jsonl line 15",)
+    assert stopped.run.facts.coverage == (f"Invalid events.jsonl line {len(EVENTS) + 2}",)
     with path.open("ab") as file:
         file.write(b"\n")
     with exclusive(batch_lock(folder), wait=True):
@@ -967,6 +978,33 @@ def test_live_fragment_only_while_writing(library: Library):
         assert damaged
         assert damaged.run.facts.coverage
         assert damaged.run.usd is None
+
+
+@pytest.mark.parametrize("cut", [1, 4, len(EVENTS)])
+def test_truncated_timeline_preserves_cost_and_partial_detail(library: Library, cut: int):
+    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    path.write_text("".join(item.model_dump_json() + "\n" for item in EVENTS[:cut]), encoding="utf-8")
+    assert not report.read_story(path.parent, live=True).coverage
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    assert batch.comparison.cost
+    assert batch.comparison.cost.after.value == 1
+    assert batch.comparison.turns is None
+    assert not batch.turns
+    detail = library.run(BATCH, "xbow/a", 1)
+    assert detail
+    assert detail.run.facts.coverage == ("Timeline incomplete",)
+    assert len(detail.timeline) == sum(isinstance(item, events.Asked) for item in EVENTS[:cut])
+
+
+def test_complete_timeline_without_calls_has_zero_turns(library: Library):
+    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    rows = [EVENTS[0], harness_ended(1, 0), finished(Status.PASS)]
+    path.write_text("".join(item.model_dump_json() + "\n" for item in rows), encoding="utf-8")
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.turns["xbow"].value == 0
 
 
 def test_recorded_loss_excludes_usage(library: Library):
