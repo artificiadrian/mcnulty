@@ -1,4 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
   <rect width="16" height="16" rx="3" fill="#101010"/>
-  <path fill="#f2f2f2" d="M4 1l4 2 4-2 1 4H3zM1 6h14v2H1zM3 9l4 1v2H4zM13 9l-4 1v2h3zM1 15v-5l6 5zM15 15v-5l-6 5z"/>
+  <linearGradient id="felt" x2="1" y2="0.35">
+    <stop stop-color="#fff"/>
+    <stop offset="1" stop-color="#444444"/>
+  </linearGradient>
+  <path fill="url(#felt)" d="M3 8 4 3 8 4 11 1 13 6Z"/>
+  <path fill="#f2f2f2" d="M3 8 4 3 8 4Z"/>
+  <path fill="#fff" d="M0 10 3 8 13 6 16 7Z M4 10.5 7 11 7 13 5 13ZM9 11 13 9 12 12 9 13Z"/>
 </svg>
