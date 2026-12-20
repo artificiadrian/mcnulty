@@ -8,7 +8,7 @@ from statistics import mean, stdev
 from types import MappingProxyType
 from typing import Annotated, Self
 
-from pydantic import AfterValidator, Field, StrictBool, TypeAdapter, model_validator
+from pydantic import AfterValidator, Field, StrictBool, TypeAdapter, computed_field, model_validator
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
@@ -230,7 +230,13 @@ def load_summary(run_dir: Path):
 class TaskScore(Model):
     rate: float | None
     before: float | None
-    change: float | None
+
+    @computed_field
+    @property
+    def change(self) -> float | None:
+        if self.rate is None or self.before is None:
+            return None
+        return self.rate - self.before
 
 
 class Score(Model):
@@ -249,11 +255,15 @@ class Difference(Model):
     suite: str
     before: float
     after: float
-    change: float
     error: float | None
     shared: int
     before_runs: int
     after_runs: int
+
+    @computed_field
+    @property
+    def change(self) -> float:
+        return self.after - self.before
 
 
 class Exclusions(Model):
@@ -331,11 +341,9 @@ def scores(results: Iterable[Result], baseline: Iterable[Result] | None = None):
             scored += len(outcomes)
             rate = mean(outcomes) if outcomes else None
             before = mean(old[task]) if old.get(task) else None
-            change = None
             if rate is not None and before is not None:
-                change = rate - before
                 paired[task] = (before, rate)
-            tasks[task] = TaskScore(rate=rate, before=before, change=change)
+            tasks[task] = TaskScore(rate=rate, before=before)
             if rate is not None:
                 rates.append(rate)
         suites.append(
@@ -345,15 +353,12 @@ def scores(results: Iterable[Result], baseline: Iterable[Result] | None = None):
             )
         )  # fmt: skip
         if paired:
-            baseline_rate = mean(left for left, _ in paired.values())
-            batch_rate = mean(right for _, right in paired.values())
             changes = [right - left for left, right in paired.values()]
             differences.append(
                 Difference(
                     suite=suite,
-                    before=baseline_rate,
-                    after=batch_rate,
-                    change=batch_rate - baseline_rate,
+                    before=mean(left for left, _ in paired.values()),
+                    after=mean(right for _, right in paired.values()),
                     error=standard_error(changes),
                     shared=len(changes),
                     before_runs=sum(len(old[task]) for task in paired),

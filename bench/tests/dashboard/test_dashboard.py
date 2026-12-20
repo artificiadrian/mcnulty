@@ -386,7 +386,6 @@ def test_batch_facts_and_comparison(library: Library):
             suite="xbow",
             before=0,
             after=1,
-            change=1,
             error=None,
             shared=1,
             cost=cost,

@@ -183,7 +183,6 @@ def suite_changes(
             suite=row.suite,
             before=row.before,
             after=row.after,
-            change=row.change,
             error=row.error,
             shared=row.shared,
             before_runs=row.before_runs,
