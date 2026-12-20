@@ -4,6 +4,7 @@ Build the image first: `docker build -t mcnulty:local -f mcnulty/Dockerfile .`. 
 `uv run --project bench pytest test_integration.py`.
 """
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -29,11 +30,12 @@ USAGE = {
 }
 # Runs in McNulty's interpreter inside the harness container.
 CHECK = """
-import os, socket, urllib.error, urllib.request
+import hashlib, os, socket, urllib.error, urllib.request
 from pathlib import Path
 assert os.getuid() == 0
 # Model code holds only the run's token; the real key stays in the proxy.
-assert os.environ['OPENAI_API_KEY'] not in ('', 'upstream-key')
+token = os.environ["OPENAI_API_KEY"]
+assert token and hashlib.sha256(token.encode()).hexdigest() != "KEY_DIGEST"
 try:
     socket.create_connection(('1.1.1.1', 443), timeout=3)
 except OSError:
@@ -63,7 +65,8 @@ def call(code: str):
 
 
 TURNS = [
-    call(CHECK),
+    # The proxy redacts literal credentials, so compare the synthetic key by digest.
+    call(CHECK.replace("KEY_DIGEST", hashlib.sha256(KEY.encode()).hexdigest())),
     call("print(value)"),
     {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "42"}]},
 ]
@@ -148,6 +151,8 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert (sent["method"], sent["host"], sent["url"]) == ("GET", "127.0.0.1:9090", "/partial")
     assert (web["status"], web["received"]) == (200, "42")
     assert result["image"].startswith("sha256:")
+    assert result["proxy"] == {"capacity": 0, "log_unavailable": 0, "budget": 0}
+    assert KEY not in (run / "model.jsonl").read_text(encoding="utf-8")
     project = "name=bench-arithmetic-product"
     assert listed("ps", "-aq", "--filter", project) == []
     assert listed("network", "ls", "-q", "--filter", project) == []
