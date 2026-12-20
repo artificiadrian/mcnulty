@@ -1,6 +1,6 @@
 # Product roadmap
 
-Help researchers decide what to run, what it cost and whether a reported gain holds up. Items 1–7 are complete on local `main`. Items 8–10 remain conditional.
+Help researchers decide what to run, what it cost and whether a reported gain holds up. Items 1–7 are complete on `main`. Items 8–10 remain conditional.
 
 ## Acceptance
 
@@ -59,6 +59,13 @@ No leaderboard, automatic judge, savings predictions, parallel scheduler or moni
 - **8–10** still lack a concrete consumer, a recurring unexplained charge difference or evidence of frequent interruptions. Preserve these checks until the need is clear.
 
 Integrated verification passed 441 Bench tests, 92 dashboard tests, three client contract tests and 16 Docker, burst and memory checks. Ruff, formatting, Python and Svelte type checks, dashboard lint and production build passed. Synthetic comparisons and run pages fit at 1024 and 1440 pixels.
+
+## Stabilization review
+
+- A saved pass with a nonzero harness exit and coercible submission strings could enter a comparison. The result boundary now rejects both. Missing final events exclude damaged timelines from turn means while preserving partial detail and charges (`d8d0e9c`, `37193ed`).
+- Changes derive from the two rates. The dashboard compares baseline first throughout, sums charges in whole nanodollars and fetches image IDs and refusal counts with run detail (`cdc2093`, `4f9cdb2`, `02cbe8f`).
+- A paced synthetic run settled 32,768 calls with no pending connections after each drain. Two unpaced trials failed. A diagnostic trial captured a local address allocation error before an upstream call. Keep the existing admission limit. Revisit connection handling if failures recur at representative rates.
+- Keep 8–10 conditional. The observed one-cent discrepancy came from adding displayed charges, and fixing that calculation required no new attribution data. Tests of forced stops show recovery preserves partial attempts. They give no evidence of how often real work needs resuming.
 
 ## Definition of done
 
