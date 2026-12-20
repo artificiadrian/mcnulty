@@ -178,8 +178,6 @@ class RunRow(Model):
     detail: str
     seconds: float
     usd: float | None
-    proxy: ProxyDiagnostics | None
-    image: str | None
     grade: Status | None
     submitted: bool | None
     answer_present: bool | None
@@ -201,8 +199,6 @@ def describe_run(saved: Result, facts: Digest, *, live: bool):
         detail=saved.detail if status not in ("running", "waiting") else "",
         seconds=saved.seconds,
         usd=facts.spent if status == "running" and not facts.coverage and not facts.uncertain else saved.usd,
-        proxy=saved.proxy,
-        image=saved.image,
         grade=saved.grade,
         submitted=saved.submitted,
         answer_present=saved.answer_present,
@@ -321,6 +317,8 @@ class BatchDetail(BatchRow):
 
 class RunDetail(Model):
     run: RunRow
+    proxy: ProxyDiagnostics | None
+    image: str | None
     models: tuple[str, ...]
     harness_started: datetime | None
     harness_ended: datetime | None
@@ -431,6 +429,8 @@ class Library:
         story = found.story
         return RunDetail(
             run=describe_run(found.result, story.facts, live=found.batch.live),
+            proxy=found.result.proxy,
+            image=found.result.image,
             models=story.models,
             harness_started=story.harness_started,
             harness_ended=story.harness_ended,

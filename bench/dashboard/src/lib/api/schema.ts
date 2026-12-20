@@ -105,10 +105,7 @@ const run = z
     detail: z.string(),
     seconds: z.number(),
     usd: z.number().nullable(),
-    proxy: z.strictObject({ capacity: count, log_unavailable: count, budget: count }).nullable(),
     has_flag: z.boolean(),
-    /** The harness image's ID. Null when the build is unknown. */
-    image: z.string().nullable(),
     grade: savedStatus.nullable(),
     answer_present: z.boolean().nullable(),
     /** Whether the saved answer contains the flag. Null when unavailable or inapplicable. */
@@ -228,6 +225,9 @@ export type Turn = z.infer<typeof turn>;
 export const runDetail = z
   .strictObject({
     run,
+    proxy: z.strictObject({ capacity: count, log_unavailable: count, budget: count }).nullable(),
+    /** The harness image's ID. Null when the build is unknown. */
+    image: z.string().nullable(),
     models: z.array(z.string()),
     harness_started: time.nullable(),
     harness_ended: time.nullable(),

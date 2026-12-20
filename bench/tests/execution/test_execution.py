@@ -82,7 +82,8 @@ def test_proxy_report_is_independent_of_grading_and_charges(
     cli.run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES)
     api = Library(tmp_path).run(folder.name, task.id, 1)
     assert api
-    assert api.run.proxy == (counts if valid_report else None)
+    assert api.proxy == (counts if valid_report else None)
+    assert api.image == IMAGES.harness
     assert api.run.status == (Status.FAIL if valid_ledger else Status.ERROR)
     assert api.run.usd == (0 if valid_ledger else None)
     assert "PRIVATE" not in api.model_dump_json()

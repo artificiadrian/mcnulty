@@ -164,8 +164,6 @@
         },
         "grade": null,
         "has_flag": true,
-        "image": null,
-        "proxy": null,
         "seconds": 7.0,
         "status": "pass",
         "submitted": null,
@@ -197,8 +195,6 @@
         },
         "grade": null,
         "has_flag": true,
-        "image": null,
-        "proxy": null,
         "seconds": 7.0,
         "status": "incomplete",
         "submitted": null,
@@ -290,9 +286,11 @@
     "exit_code": 0,
     "harness_ended": "2026-12-18T07:00:07Z",
     "harness_started": null,
+    "image": null,
     "models": [
       "openai/sample"
     ],
+    "proxy": null,
     "run": {
       "answer_present": null,
       "attempt": 1,
@@ -343,8 +341,6 @@
       },
       "grade": null,
       "has_flag": true,
-      "image": null,
-      "proxy": null,
       "seconds": 7.0,
       "status": "pass",
       "submitted": null,
