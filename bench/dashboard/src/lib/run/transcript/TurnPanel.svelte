@@ -1,9 +1,10 @@
 <script lang="ts">
   import { isHttpError } from "@sveltejs/kit";
+  import { untrack } from "svelte";
   import { askTurn, paths } from "../../api/client";
   import { clock, compact, duration } from "../../ui/format";
   import type { Turn, TurnDetail } from "../../api/schema";
-  import { missingReply, seconds, turnCost, turnSpans } from "../timeline";
+  import { missingReply, pickRequests, previewRows, seconds, turnCost, turnSpans } from "../timeline";
   import AnswerMark from "../../ui/AnswerMark.svelte";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
@@ -37,9 +38,27 @@
 
   let near = $state(false);
   const revision = $derived(turn.revision);
-  let result = $state.raw<{ revision: string; value: TurnDetail | string }>();
-  const current = $derived(result?.revision === revision ? result.value : undefined);
-  const detail = $derived(typeof current === "string" ? undefined : current);
+  let result = $state.raw<{
+    address: string;
+    revision: string;
+    marks: Turn["requests"];
+    value: TurnDetail;
+    limit: number;
+    errorsOnly: boolean;
+  }>();
+  let failure = $state.raw<{ url: string; message: string }>();
+  let limit = $state(previewRows);
+  let errorsOnly = $state(false);
+  // A filtered page still uses the original body indexes.
+  const end = $derived(
+    errorsOnly ? (pickRequests(turn.requests, true, limit).shown.at(-1)?.[0] ?? 0) + 1 : limit,
+  );
+  const url = $derived(paths.detail(address, revision) + `&limit=${end}`);
+  const message = $derived(failure?.url === url ? failure.message : undefined);
+  const current = $derived(
+    result?.address === address && (live || result.revision === revision) ? result : undefined,
+  );
+  const detail = $derived(current?.value);
   let retry = $state(0);
 
   function watch(element: HTMLElement) {
@@ -58,21 +77,33 @@
   $effect(() => {
     if (!near) return;
     void retry;
-    const requested = revision;
+    const requested = url;
+    const snapshot = { address, revision, limit, errorsOnly, marks: untrack(() => turn.requests) };
+    const running = live;
     let gone = false;
-    askTurn(fetch, paths.detail(address, requested)).then(
-      (data) => {
-        if (!gone) result = { value: data, revision: requested };
-      },
-      (error: unknown) => {
-        if (!gone)
-          result = {
-            revision: requested,
-            value: isHttpError(error, 404) ? "Turn not found" : "Turn unavailable",
-          };
-      },
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    async function load(again: boolean) {
+      try {
+        const value = await askTurn(fetch, requested);
+        if (!gone) {
+          result = { ...snapshot, value };
+          failure = undefined;
+        }
+      } catch (error) {
+        if (gone) return;
+        if (running && !again && (isHttpError(error, 404) || isHttpError(error, 409))) {
+          timer = setTimeout(() => void load(true), 500);
+          return;
+        }
+        failure = {
+          url: requested,
+          message: isHttpError(error, 404) ? "Turn not found" : "Turn unavailable",
+        };
+      }
+    }
+    void load(false);
     return () => {
+      clearTimeout(timer);
       gone = true;
     };
   });
@@ -92,7 +123,7 @@
       .map((text) => ({ title: /^\*\*(.+)\*\*$/.exec(text)?.[1], text })),
   );
   const pending = $derived(
-    current === undefined && (turn.first_line !== "" || turn.answered || turn.output_count > 0),
+    !message && !current && (turn.first_line !== "" || turn.answered || turn.output_count > 0),
   );
   const empty = $derived(
     detail &&
@@ -189,12 +220,25 @@
       </section>
     {/each}
     {#if detail && turn.answered}<TextBlock label="Model reply" text={detail.answer} strong />{/if}
-    {#if detail?.requests.length}
-      {#key revision}<RequestList requests={detail.requests} start={turn.asked} {address} {revision} />{/key}
+    {#if current && current.value.requests.length}
+      <RequestList
+        requests={current.value.requests}
+        marks={current.marks}
+        start={turn.asked}
+        {address}
+        revision={current.revision}
+        limit={current.limit}
+        errorsOnly={current.errorsOnly}
+        onpage={(size: number, errors: boolean) => {
+          limit = size;
+          errorsOnly = errors;
+        }}
+        loading={(current.limit !== limit || current.errorsOnly !== errorsOnly) && !message}
+      />
     {/if}
-    {#if typeof current === "string"}
+    {#if message}
       <p class="text-dim">
-        {current}
+        {message}
         <button type="button" class="ml-2 text-text underline" onclick={() => retry++}>Retry</button>
       </p>
     {:else if turn.replied === null}

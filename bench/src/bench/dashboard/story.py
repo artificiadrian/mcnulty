@@ -468,10 +468,29 @@ class SentPreview(Model):
     bytes: int
 
 
+def preview_revision(text: str):
+    return hashlib.sha256(text.encode()).hexdigest() if text else None
+
+
 class RequestPreview(RequestMark):
     sent: SentPreview | None
     type: str
     received_bytes: int
+    sent_preview: str | None
+    received_preview: str | None
+
+    @classmethod
+    def of(cls, request: events.Request):
+        return cls(
+            time=request.time,
+            status=request.status,
+            ms=request.ms,
+            sent=SentPreview.model_validate(request.sent, from_attributes=True) if request.sent else None,
+            type=request.type,
+            received_bytes=request.received_bytes,
+            sent_preview=preview_revision(request.sent.body) if request.sent else None,
+            received_preview=preview_revision(request.received),
+        )
 
 
 class TurnDetail(Model):
@@ -487,7 +506,7 @@ def bodies(turn: Turn, index: int):
     return Bodies(sent=request.sent.body if request.sent else "", received=request.received)
 
 
-def show_turn(turn: Turn):
+def show_turn(turn: Turn, *, limit: int | None = None):
     return TurnDetail(
         answer=turn.answer,
         steps=[
@@ -499,5 +518,5 @@ def show_turn(turn: Turn):
             )
             for step in turn.steps
         ],
-        requests=[RequestPreview.model_validate(request, from_attributes=True) for request in turn.requests],
+        requests=[RequestPreview.of(request) for request in turn.requests[:limit]],
     )

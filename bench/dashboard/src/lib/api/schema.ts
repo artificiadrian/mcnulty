@@ -297,7 +297,7 @@ export type RunDetail = z.infer<typeof runDetail>;
 
 const request = z.strictObject({
   ...requestMark,
-  /** Null when the request came before the traffic recorder was ready. */
+  /** Null when the response could not be matched to a request. */
   sent: z
     .strictObject({
       method: z.string(),
@@ -310,6 +310,9 @@ const request = z.strictObject({
   /** The response's content type, or empty. */
   type: z.string(),
   received_bytes: count,
+  /** Content revisions let an open preview survive unrelated traffic. Null means no text was saved. */
+  sent_preview: revision,
+  received_preview: revision,
 });
 export type Request = z.infer<typeof request>;
 

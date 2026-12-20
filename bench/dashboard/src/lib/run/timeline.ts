@@ -1,4 +1,4 @@
-import type { Incident, Request, Run, RunDetail, Stretch, Turn } from "../api/schema";
+import type { Incident, Run, RunDetail, Stretch, Turn } from "../api/schema";
 import { money } from "../ui/format";
 import { lost } from "../ui/status";
 
@@ -227,9 +227,15 @@ export function loudness(value: number, full: number) {
   return value <= 0 ? 0 : Math.min(1, Math.sqrt(value / full));
 }
 
+export const previewRows = 5;
+
 /** The chart and body URLs use the original positions even when the list shows only errors. */
-export function pickRequests(requests: Request[], errorsOnly: boolean, limit: number) {
-  const shown: [number, Request][] = [];
+export function pickRequests<T extends { status: number }>(
+  requests: T[],
+  errorsOnly: boolean,
+  limit: number,
+) {
+  const shown: [number, T][] = [];
   let errors = 0;
   requests.forEach((request, index) => {
     const error = requestKind(request.status) !== "calm";

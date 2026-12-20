@@ -57,10 +57,10 @@ SETTINGS = TypeAdapter(Batch)
 logger = logging.getLogger(__name__)
 
 
-def read_events(lines: Iterable[bytes], *, live: bool) -> Iterator[TimelineEvent]:
+def read_events(lines: Iterable[bytes], *, live: bool, offset: int = 0) -> Iterator[TimelineEvent]:
     number = 0
     last: TimelineEvent | None = None
-    for number, line in enumerate(lines, start=1):
+    for number, line in enumerate(lines, start=offset + 1):
         try:
             row = EVENT.validate_json(line)
         except ValidationError as error:
@@ -94,12 +94,57 @@ def read_story(run_dir: Path, *, live: bool = False):
         return tell(read_events(file, live=live))
 
 
-type Source = tuple[int, int, int, int, bool]
+@dataclass(frozen=True, slots=True)
+class Source:
+    inode: int
+    size: int
+    modified: int
+    changed: int
 
 
-def identity(path: Path, *, live: bool) -> Source:
+def identity(path: Path) -> Source:
     stat = path.lstat()
-    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, live
+    if not S_ISREG(stat.st_mode):
+        raise FileNotFoundError(path)
+    return Source(stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class LiveTimeline:
+    path: Path
+    source: Source
+    prefix: bytes
+    rows: tuple[TimelineEvent, ...]
+    story: Story
+
+
+def read_live(path: Path, previous: LiveTimeline | None, revision: str | None):
+    """Read up to the size seen at open. The writer may already be appending the next line."""
+    for _ in range(2):
+        stamp = identity(path)
+        if previous and (previous.path != path or previous.source.inode != stamp.inode):
+            previous = None
+        if previous and previous.source == stamp:
+            return previous
+        with path.open("rb") as file:
+            data = file.read(stamp.size)
+        after = identity(path)
+        if len(data) != stamp.size or (
+            after != stamp and (after.inode != stamp.inode or after.size <= stamp.size)
+        ):
+            continue
+        rows: tuple[TimelineEvent, ...] = ()
+        offset = 0
+        if previous and data.startswith(previous.prefix):
+            # A lazy detail request belongs to the snapshot the page just received.
+            if revision and any(turn.revision == revision for turn in previous.story.turns):
+                return previous
+            rows = previous.rows
+            offset = len(previous.prefix)
+        prefix = data[: data.rfind(b"\n") + 1]
+        rows += tuple(read_events(prefix[offset:].splitlines(keepends=True), live=True, offset=len(rows)))
+        return LiveTimeline(path, stamp, prefix, rows, tell(rows))
+    raise OSError
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,14 +163,16 @@ class Timelines:
 
     def __init__(self):
         self.lock = Lock()
+        self.live_lock = Lock()
+        self.live: LiveTimeline | None = None
         self.summaries: OrderedDict[Path, Version] = OrderedDict()
         self.stories: OrderedDict[Path, Story] = OrderedDict()
 
     def summary(self, batch: Snapshot, row: Result) -> Digest:
         return self._read(batch, row, self.summaries, self._summarize).facts
 
-    def detail(self, batch: Snapshot, row: Result) -> Story:
-        return self._read(batch, row, self.stories, self._retain)
+    def detail(self, batch: Snapshot, row: Result, revision: str | None = None) -> Story:
+        return self._read(batch, row, self.stories, self._retain, revision)
 
     def _cached[T](self, path: Path, stamp: Source, cache: OrderedDict[Path, T]) -> T | None:
         version = self.summaries.get(path)
@@ -134,20 +181,31 @@ class Timelines:
             return saved
         return None
 
-    def _read[T](self, batch: Snapshot, row: Result, cache: OrderedDict[Path, T], save: Save[T]) -> T | Story:
+    def _read[T](
+        self,
+        batch: Snapshot,
+        row: Result,
+        cache: OrderedDict[Path, T],
+        save: Save[T],
+        revision: str | None = None,
+    ) -> T | Story:
         live = batch.live and row.status == Status.INCOMPLETE
         try:
             run_dir = attempt_folder(batch.folder, row)
             path = run_dir / "events.jsonl"
+            if live:
+                with self.live_lock:
+                    self.live = read_live(path, self.live, revision)
+                    return self.live.story
             for _ in range(2):
                 with self.lock:
-                    stamp = identity(path, live=live)
+                    stamp = identity(path)
                     if saved := self._cached(path, stamp, cache):
                         return saved
                 story = read_story(run_dir, live=live)
                 version = Version(stamp, story.facts)
                 with self.lock:
-                    if identity(path, live=live) != stamp:
+                    if identity(path) != stamp:
                         continue
                     return self._cached(path, stamp, cache) or save(path, version, story)
         except FileNotFoundError:
@@ -473,12 +531,12 @@ class Library:
     def row(self, batch: Snapshot, row: Result, settings: Batch | None):
         return describe_run(row, self.timelines.summary(batch, row), live=batch.live, settings=settings)
 
-    def attempt(self, name: str, task: str, attempt: int):
+    def attempt(self, name: str, task: str, attempt: int, revision: str | None = None):
         if not (batch := self.find(name)):
             return None
         for result in batch.rows:
             if (result.task, result.attempt) == (task, attempt):
-                return SavedRun(batch, result, self.timelines.detail(batch, result))
+                return SavedRun(batch, result, self.timelines.detail(batch, result, revision))
         return None
 
     def run(self, name: str, task: str, attempt: int):
@@ -505,8 +563,8 @@ class Library:
             ],
         )
 
-    def find_turn(self, name: str, task: str, attempt: int, number: int):
-        if not (found := self.attempt(name, task, attempt)):
+    def find_turn(self, name: str, task: str, attempt: int, number: int, revision: str | None = None):
+        if not (found := self.attempt(name, task, attempt, revision)):
             return None
         turns = found.story.turns
         return turns[number - 1] if 0 < number <= len(turns) else None

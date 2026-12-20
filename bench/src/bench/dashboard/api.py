@@ -75,7 +75,7 @@ def make_app(runs: Path):
         return found(library.run(name, Task(suite, task, variant).id, attempt))
 
     def current(name: str, task: str, attempt: int, number: int, revision: str):
-        turn = found(library.find_turn(name, task, attempt, number))
+        turn = found(library.find_turn(name, task, attempt, number, revision))
         if turn.revision != revision:
             raise HTTPException(status_code=409, detail="Turn changed")
         return turn
@@ -89,8 +89,11 @@ def make_app(runs: Path):
         number: FromPath[int],
         revision: FromQuery[str],
         variant: FromPath[str] = "",
+        limit: FromQuery[int | None] = None,
     ) -> TurnDetail:
-        return show_turn(current(name, Task(suite, task, variant).id, attempt, number, revision))
+        if limit is not None and limit < 1:
+            raise HTTPException(status_code=400, detail="Invalid request limit")
+        return show_turn(current(name, Task(suite, task, variant).id, attempt, number, revision), limit=limit)
 
     @get(paths("{attempt:int}/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
     def request(

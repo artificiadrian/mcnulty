@@ -1,0 +1,126 @@
+"""Synthetic reads while a timeline is being written."""
+
+from pathlib import Path
+
+import pytest
+
+from bench.capture.events import Asked, Call, Request
+from bench.dashboard import report
+from bench.dashboard.story import bodies, show_turn
+from bench.locks import batch_lock, exclusive
+from bench.results import write_json
+
+
+def line(event: Asked | Call | Request):
+    return event.model_dump_json().encode() + b"\n"
+
+
+def response(text: str):
+    return line(Request(sent=None, status=200, ms=1, type="text/plain", received=text, received_bytes=4))
+
+
+def test_append_during_every_read_preserves_the_published_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    name = "20000102-030000-987124"
+    batch = tmp_path / name
+    path = batch / "drost/example/1/events.jsonl"
+    path.parent.mkdir(parents=True)
+    write_json(
+        batch / "summary.json",
+        [
+            dict(
+                task="drost/example",
+                attempt=1,
+                status="incomplete",
+                grade=None,
+                submitted=None,
+                detail="",
+                seconds=0,
+                exit_code=None,
+            )
+        ],
+    )
+    path.write_bytes(
+        line(Asked(turn=1)) + line(Call(turn=1, name="run_shell", text="echo hi")) + response("test") * 6
+    )
+    read = report.identity
+
+    def append(path: Path):
+        stamp = read(path)
+        with path.open("ab") as file:
+            file.write(response(""))
+        return stamp
+
+    monkeypatch.setattr(report, "identity", append)
+    library = report.Library(tmp_path)
+    with exclusive(batch_lock(batch), wait=True):
+        first = library.run(name, "drost/example", 1)
+        assert first
+        assert first.run.facts.coverage == ()
+        [row] = first.timeline
+        turn = library.find_turn(name, "drost/example", 1, 1, row.revision)
+        assert turn
+        assert turn.revision == row.revision
+        assert len(show_turn(turn, limit=5).requests) == 5
+        assert len(show_turn(turn).requests) == len(row.requests) == 6
+        preview = show_turn(turn).requests[0]
+        assert preview.sent is None
+        assert not preview.sent_preview
+        assert preview.received_preview
+        saved = bodies(turn, 0)
+        assert saved
+        assert saved.received == "test"
+        second = library.run(name, "drost/example", 1)
+        assert second
+        assert second.run.facts.requests > 6
+        latest = library.find_turn(name, "drost/example", 1, 1, second.timeline[0].revision)
+        assert latest
+        assert latest.revision != row.revision
+        assert latest.requests[0] is turn.requests[0]
+        assert show_turn(latest).requests[0].received_preview == preview.received_preview
+        assert not show_turn(latest).requests[-1].received_preview
+
+        path.write_bytes(line(Asked(turn=1)) + response("edit"))
+        replaced = library.find_turn(name, "drost/example", 1, 1, row.revision)
+        assert replaced
+        assert replaced.revision != row.revision
+        assert show_turn(replaced).requests[0].received_preview != preview.received_preview
+
+
+def test_only_complete_lines_are_reused(tmp_path: Path):
+    path = tmp_path / "events.jsonl"
+    first = line(Asked(turn=1))
+    next_line = line(Asked(turn=2))
+    path.write_bytes(first + next_line[:-2])
+    before = report.read_live(path, None, None)
+    assert len(before.story.turns) == 1
+    assert report.read_live(path, before, None) is before
+    with path.open("ab") as file:
+        file.write(next_line[-2:] + b"broken\n")
+    after = report.read_live(path, before, None)
+    assert after.rows[0] is before.rows[0]
+    assert len(after.story.turns) == 2
+    assert after.story.coverage == ("Invalid events.jsonl line 3",)
+    path.write_bytes(first)
+    short = report.read_live(path, after, None)
+    assert len(short.story.turns) == 1
+    path.write_bytes(next_line * 2)
+    rewritten = report.read_live(path, short, None)
+    assert rewritten.rows[0] == Asked.model_validate_json(next_line)
+    other = tmp_path / "replacement"
+    other.write_bytes(first)
+    other.replace(path)
+    assert report.read_live(path, rewritten, None).rows == before.rows
+
+
+def test_live_read_failure_is_not_a_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    path = tmp_path / "events.jsonl"
+    path.write_bytes(line(Asked(turn=1)))
+
+    def interrupted(*_args: object, **_kwargs: object):
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "open", interrupted)
+    with pytest.raises(PermissionError):
+        report.read_live(path, None, None)

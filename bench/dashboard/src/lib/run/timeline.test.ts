@@ -297,6 +297,8 @@ test("the filter keeps each error's position and only server errors count as pro
     ms: 1,
     type: "",
     received_bytes: 0,
+    sent_preview: null,
+    received_preview: null,
   }));
   const { shown: all } = pickRequests(requests, false, 6);
   const { shown: errors } = pickRequests(requests, true, 6);
@@ -317,6 +319,8 @@ test("paging keeps only visible request pairs and preserves late error positions
     ms: null,
     type: "",
     received_bytes: 0,
+    sent_preview: null,
+    received_preview: null,
   }));
   const preview = pickRequests(requests, false, 5);
   expect(preview.shown).toHaveLength(5);
