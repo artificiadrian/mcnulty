@@ -1,7 +1,18 @@
 import { expect, test } from "vitest";
-import { formatView, noTurn, readView } from "./view";
+import { changesView, formatView, noTurn, readView } from "./view";
 
 const read = (text: string) => readView(new URLSearchParams(text));
+
+test("the loading line follows view changes, including tabs on the same path", () => {
+  const url = (path: string) => new URL(path, "http://localhost");
+  expect(changesView(url("/a"), url("/a?section=compare"))).toBe(true);
+  expect(changesView(url("/a?against=b&section=results"), url("/a?against=b"))).toBe(true);
+  expect(changesView(url("/a?against=b"), url("/a?against=c"))).toBe(true);
+  expect(changesView(url("/a"), url("/b"))).toBe(true);
+  expect(changesView(url("/a/task/1"), url("/a/task/1?panel=output"))).toBe(true);
+  expect(changesView(url("/a/task/1"), url("/a/task/1?turn=4"))).toBe(false);
+  expect(changesView(url("/a"), url("/a?filter=error&query=foo&sort=task"))).toBe(false);
+});
 
 test("a view without choices has no query string", () => {
   expect(formatView(read(""))).toBe("");

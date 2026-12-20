@@ -80,6 +80,14 @@ export function readView(params: Pick<URLSearchParams, "get">): View {
   });
 }
 
+/** Scrolling the transcript and editing a filter also update the URL, without opening another view. */
+export function changesView(from: URL, to: URL) {
+  if (from.pathname !== to.pathname) return true;
+  const before = readView(from.searchParams);
+  const after = readView(to.searchParams);
+  return before.section !== after.section || before.against !== after.against || before.panel !== after.panel;
+}
+
 /** The query string of a view, with its question mark. Choices that are the default are left out. */
 export function formatView(choices: View): "" | `?${string}` {
   const view = normalize(choices);
