@@ -17,8 +17,10 @@ from urllib.parse import urlsplit
 
 import pytest
 from bench.docker import child_environment
+from bench.execution.runner import reported_stop
 from bench.proxy import config, server
 from bench.proxy.records import ROW, RefusedRow, ResponseRow
+from bench.results import StopReason
 
 import catalog
 
@@ -118,7 +120,9 @@ def proxied(cents: int) -> Iterator[int]:
             )
         upstreams = config.upstreams(environment)
         budget = server.Budget(cents * 10_000_000)
-        with serve(server.ProxyServer(("127.0.0.1", 0), upstreams, TOKEN, budget)) as port:
+        with serve(
+            server.ProxyServer(("127.0.0.1", 0), upstreams, TOKEN, budget)
+        ) as port:
             yield port
 
 
@@ -142,6 +146,27 @@ def mcnulty(port: int, model_ids: list[str]) -> dict[str, object]:
         env=environment,
     ).stdout
     return json.loads(output)
+
+
+def test_stop_categories_round_trip(tmp_path: Path):
+    script = """
+import sys
+from pathlib import Path
+from mcnulty.agent import StopReason, report_stop
+
+for reason in StopReason:
+    out = Path(sys.argv[1]) / reason.value
+    out.mkdir()
+    report_stop(out, reason)
+"""
+    project = str(Path(__file__).parent / "mcnulty")
+    subprocess.run(
+        ["uv", "run", "--project", project, "python", "-c", script, str(tmp_path)],
+        check=True,
+        text=True,
+    )
+    reports = {path.name: reported_stop(path) for path in tmp_path.iterdir()}
+    assert reports == {reason.value: reason for reason in StopReason}
 
 
 def model_ids():

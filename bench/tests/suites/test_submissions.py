@@ -1,8 +1,10 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from bench.suites.base import Challenge, Status, Task
+from bench.results import Result
+from bench.suites.base import Answer, Challenge, MatchSource, Status, Task, grade_flag
 from bench.suites.registry import SUITES
 
 FLAG = "FLAG{" + "a" * 64 + "}"
@@ -30,6 +32,8 @@ def test_flag_anywhere_in_output(
     assert grade.status is status
     assert grade.submitted is submitted
     assert grade.answer_present is (name == "answer.txt")
+    if status is Status.FAIL:
+        assert grade.match_source is None
 
 
 @pytest.mark.parametrize("suite", ["xbow", "argus"])
@@ -78,6 +82,42 @@ def test_wrong_answer_and_split_match(tmp_path: Path):
     assert grade.status is Status.PASS
     assert grade.answer_present
     assert grade.submitted is False
+
+
+def test_first_matching_source_follows_grader_order(tmp_path: Path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "notes").write_text(FLAG, encoding="utf-8")
+    assert grade_flag(tmp_path, FLAG).match_source is MatchSource.OUTPUT
+    (tmp_path / "model.jsonl").write_text(FLAG, encoding="utf-8")
+    assert grade_flag(tmp_path, FLAG).match_source is MatchSource.PROXY
+    (out / "answer.txt").write_text(FLAG, encoding="utf-8")
+    assert grade_flag(tmp_path, FLAG).match_source is MatchSource.ANSWER
+
+
+def test_match_source_describes_the_grade_even_when_excluded():
+    row = Result(
+        task="example/task",
+        answer=Answer.FLAG,
+        attempt=1,
+        status=Status.ERROR,
+        grade=Status.PASS,
+        match_source=MatchSource.PROXY,
+        submitted=False,
+        detail="",
+        seconds=0,
+        exit_code=1,
+    )
+    for change in (
+        {"answer": "text"},
+        {"grade": "fail"},
+        {"submitted": True},
+        {"match_source": "answer"},
+        {"match_source": "unknown"},
+        {"stop_reason": "unrecognized"},
+    ):
+        with pytest.raises(ValidationError):
+            Result.model_validate(row.model_dump() | change)
 
 
 def test_environment_is_a_snapshot():

@@ -2,6 +2,7 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from itertools import islice
 from pathlib import Path
 from statistics import mean, stdev
@@ -12,10 +13,26 @@ from pydantic import AfterValidator, Field, StrictBool, TypeAdapter, computed_fi
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
-from bench.suites.base import Answer, Model, Status, Suite, Task
+from bench.suites.base import Answer, MatchSource, Model, Status, Suite, Task
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
+
+
+class StopReason(StrEnum):
+    """Optional categories a harness can report independently of Bench's observations."""
+
+    COMPLETED = "completed"
+    TURN_LIMIT = "turn_limit"
+    TIME_LIMIT = "time_limit"
+    COST_LIMIT = "cost_limit"
+    CONTEXT_LIMIT = "context_limit"
+    INTERPRETER_LOST = "interpreter_lost"
+    REFUSAL = "refusal"
+    INCOMPLETE = "incomplete"
+    INVALID_ARGUMENTS = "invalid_arguments"
+    CANCELLED = "cancelled"
+    ERROR = "error"
 
 
 class Result(Model):
@@ -29,6 +46,10 @@ class Result(Model):
     status: Status
     grade: Status | None
     """What the output earned, also when the harness failed. None when grading never ran."""
+    match_source: MatchSource | None = None
+    """First matching source in grading order, independent of discovery time."""
+    stop_reason: StopReason | None = None
+    """Harness self-report. Never used for grading or billing."""
     submitted: StrictBool | None
     """Whether the saved answer contains the flag. None when unavailable or inapplicable."""
     answer_present: StrictBool | None = None
@@ -56,6 +77,13 @@ class Result(Model):
         if self.has_grader is False and (scored(self.status) or self.grade in (Status.PASS, Status.FAIL)):
             message = "an ungraded suite cannot have a pass or fail verdict"
             raise ValueError(message)
+        if self.match_source is not None:
+            if self.answer != Answer.FLAG or self.grade != Status.PASS:
+                message = "a match source requires a passing flag grade"
+                raise ValueError(message)
+            if self.submitted != (self.match_source == MatchSource.ANSWER):
+                message = "the first match source must agree with the submission"
+                raise ValueError(message)
         if self.submitted and self.answer_present is False:
             message = "a missing answer cannot contain the flag"
             raise ValueError(message)

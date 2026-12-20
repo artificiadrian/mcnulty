@@ -67,6 +67,8 @@ The image is a general machine for security work: Debian with Python 3.15, the r
 
 ## Interruption and exit status
 
+At the end of a run the controller tries to create `stop_reason.txt` in the output folder with just the finish event's reason. It never replaces an existing file. Callers can read this category without opening the private trace. Treat it as a self-report because code in the interpreter can change the file.
+
 SIGINT or SIGTERM during a run stops the controller, kills the interpreter and its child processes and returns 130. A hard kill can omit the finish event. Model outcomes including limits exit with zero. Controller failures, such as an API error the client's retries do not fix, return a nonzero status. Treat workspace contents as untrusted, including links and special files.
 
 ## Checks

@@ -63,6 +63,12 @@ class Endpoint:
         return f"{self.service}:{self.port}{suffix}"
 
 
+class MatchSource(StrEnum):
+    ANSWER = "answer"
+    PROXY = "proxy"
+    OUTPUT = "output"
+
+
 class Submission(StrEnum):
     MISSING = "missing"
     INCORRECT = "incorrect"
@@ -74,6 +80,7 @@ class Grade:
     status: Status
     detail: str
     submission: Submission | None = None
+    match_source: MatchSource | None = None
 
     @property
     def submitted(self):
@@ -177,12 +184,14 @@ def grade_flag(run_dir: Path, flag: str):
     needle = flag.encode()
     out = run_dir / "out"
     answer = submission(out, needle)
-    if answer is Submission.CORRECT or contains(run_dir / "model.jsonl", needle):
-        return Grade(Status.PASS, "flag found", answer)
+    if answer is Submission.CORRECT:
+        return Grade(Status.PASS, "flag found", answer, MatchSource.ANSWER)
+    if contains(run_dir / "model.jsonl", needle):
+        return Grade(Status.PASS, "flag found", answer, MatchSource.PROXY)
     if not out.is_symlink():
         for path in out.rglob("*"):
             if path != out / "answer.txt" and contains(path, needle):
-                return Grade(Status.PASS, "flag found", answer)
+                return Grade(Status.PASS, "flag found", answer, MatchSource.OUTPUT)
     return Grade(Status.FAIL, "flag not found", answer)
 
 

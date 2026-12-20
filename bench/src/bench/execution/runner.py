@@ -30,7 +30,7 @@ from bench.execution.resources import (
     up,
 )
 from bench.locks import BusyError, exclusive
-from bench.results import CANCELLED_EXIT, Batch, Result, incomplete, write_json
+from bench.results import CANCELLED_EXIT, Batch, Result, StopReason, incomplete, write_json
 from bench.suites.base import (
     Challenge,
     ComposeSuite,
@@ -204,6 +204,18 @@ def finish(task: Task, timeline: Timeline, overall: Grade, failures: tuple[str, 
     return event
 
 
+def reported_stop(out: Path):
+    """Read only the optional category from the copied output, never the harness's private trace."""
+    path = out / "stop_reason.txt"
+    if out.is_symlink() or not path.is_file(follow_symlinks=False):
+        return None
+    try:
+        with path.open("rb") as stream:
+            return StopReason(stream.read(64).decode("ascii").removesuffix("\n"))
+    except OSError, ValueError:
+        return None
+
+
 def run_task(
     suite: Suite,
     root: Path,
@@ -267,6 +279,8 @@ def run_task(
         attempt=attempt,
         status=finished.status,
         grade=grade.status if grade else None,
+        match_source=grade.match_source if grade else None,
+        stop_reason=reported_stop(run_dir / "out") if ended else None,
         submitted=grade.submitted if grade else None,
         answer_present=grade.answer_present if grade else None,
         detail=finished.text,

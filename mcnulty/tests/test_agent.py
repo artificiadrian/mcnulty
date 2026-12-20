@@ -60,6 +60,7 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     ):
         assert run(respond, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
     assert (tmp_path / "answer.txt").read_text(encoding="utf-8") == "42"
+    assert (tmp_path / "stop_reason.txt").read_text(encoding="utf-8") == "completed\n"
     first, second = capsys.readouterr().err.splitlines()
     assert first.startswith("turn 1: exit 0 in ")
     assert first.endswith(" s, 110 tokens, $0.00")
@@ -290,11 +291,21 @@ def test_answer_never_replaces_a_file(tmp_path: Path):
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
     assert events[-1]["reason"] == "error"
+    assert (tmp_path / "stop_reason.txt").read_text(encoding="utf-8") == "error\n"
+
+
+def test_optional_stop_report_never_follows_a_link_or_changes_an_outcome(tmp_path: Path):
+    target = tmp_path / "elsewhere.txt"
+    (tmp_path / "stop_reason.txt").symlink_to(target)
+    with client_for({"output": [MESSAGE]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.COMPLETED
+    assert not target.exists()
 
 
 def test_turn_limit(tmp_path: Path):
     with client_for({"output": [CALL]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(turns=1), unexpected_call) == "turn_limit"
+    assert (tmp_path / "stop_reason.txt").read_text(encoding="utf-8") == "turn_limit\n"
 
 
 def test_prompt_states_every_limit():

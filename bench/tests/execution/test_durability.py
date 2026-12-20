@@ -30,6 +30,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         if args[1] == "cp" and args[2].endswith(":/out/."):
             Path(args[3]).mkdir()
             (Path(args[3]) / "answer.txt").write_text("42", encoding="utf-8")
+            (Path(args[3]) / "stop_reason.txt").write_text("error\n", encoding="utf-8")
         stdout = "0\n" if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
@@ -54,10 +55,28 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         salt="",
         run_dir=tmp_path / "run",
     )
+    assert result.stop_reason == "error"
     assert result.grade == Status.PASS
     assert result.status == Status.PASS
     assert "fixture stopped with exit code 137" in result.detail
     assert "ran out of memory" not in result.detail
+
+
+@pytest.mark.parametrize("data", [b"", b"future", b"\xff", b"completed\nprivate", b"error" + b"\n" * 100])
+def test_invalid_stop_report(tmp_path: Path, data: bytes):
+    (tmp_path / "stop_reason.txt").write_bytes(data)
+    assert runner.reported_stop(tmp_path) is None
+
+
+def test_stop_report_ignores_links(tmp_path: Path):
+    outside = tmp_path / "other"
+    outside.mkdir()
+    name = "stop_reason.txt"
+    (outside / name).write_text("refusal", encoding="utf-8")
+    (tmp_path / name).symlink_to(outside / name)
+    assert runner.reported_stop(tmp_path) is None
+    (tmp_path / "out").symlink_to(outside)
+    assert runner.reported_stop(tmp_path / "out") is None
 
 
 # Stands in for the docker command. The second run signals Bench, once the first result is durable.
