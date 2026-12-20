@@ -313,7 +313,7 @@ describe("suiteRows", () => {
       cost,
       turns,
       spending: [],
-      sensitivity: [],
+      delivery: [],
     },
   };
 

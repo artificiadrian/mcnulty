@@ -428,7 +428,7 @@ def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Lib
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
-    [gap] = batch.comparison.sensitivity
+    [gap] = batch.comparison.delivery
     assert gap.bounds
     assert gap.bounds.low == pytest.approx(-1 / 3)
     assert batch.comparison.suites[0].change == pytest.approx(1 / 3)
@@ -516,8 +516,13 @@ def test_dashboard_and_cli_weight_tasks_equally(library: Library):
     [change] = batch.comparison.suites
     assert (score.solved, score.error, score.tasks, score.scored) == (0.25, 0.25, 3, 2)
     assert (change.change, change.error, change.shared) == (-0.25, 0.25, 2)
-    assert describe_scores(after) == ["xbow: 25.0 ± 25.0% solved, 2 tasks, 3 runs, 2 runs not scored"]
-    assert describe_difference(change) == "xbow: 50.0% → 25.0%, -25.0 ± 25.0 points over 2 shared tasks"
+    assert describe_scores(after) == [
+        "xbow: 25.0 ± 25.0% solved (SE across tasks), 2 tasks, 3 runs, 2 runs not scored"
+    ]
+    assert (
+        describe_difference(change)
+        == "xbow: 50.0% → 25.0%, -25.0 ± 25.0 points over 2 shared scored tasks (SE across tasks)"
+    )
 
 
 def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Library):

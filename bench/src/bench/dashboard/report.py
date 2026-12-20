@@ -28,6 +28,7 @@ from bench.comparison import (
     task_means,
 )
 from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
+from bench.delivery import delivery
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
     Batch,
@@ -38,7 +39,6 @@ from bench.results import (
     attempt_folder,
     scored,
     scores,
-    sensitivity,
     snapshot,
 )
 from bench.suites.base import Answer, Model, Status
@@ -396,7 +396,7 @@ class Library:
                 cost=paired(old_cost, cost),
                 turns=paired(previous, turns),
                 spending=spending_changes(before.rows, batch.rows),
-                sensitivity=sensitivity(before, batch, baseline, settings),
+                delivery=delivery(before, batch, baseline, settings),
                 exclusions=scored.exclusions,
                 conditions=tuple(notes),
             )

@@ -8,6 +8,7 @@ import pytest
 
 from bench import cli
 from bench.dashboard.report import Library, conditions
+from bench.delivery import delivery
 from bench.proxy.records import ROW
 from bench.results import (
     Batch,
@@ -23,7 +24,6 @@ from bench.results import (
     points,
     save_summary,
     scores,
-    sensitivity,
     snapshot,
     write_json,
 )
@@ -69,7 +69,7 @@ def test_points_preserve_small_changes():
 
 def test_scores_count_only_pass_and_fail_per_suite():
     assert describe_scores(BEFORE) == [
-        "xbow: 25.0 ± 25.0% solved, 2 tasks, 4 runs, 1 runs not scored",
+        "xbow: 25.0 ± 25.0% solved (SE across tasks), 2 tasks, 4 runs, 1 runs not scored",
         "argus: 100.0% solved, 1 tasks, 1 runs",
         "nua: no score, 1 runs not scored",
     ]
@@ -77,7 +77,10 @@ def test_scores_count_only_pass_and_fail_per_suite():
 
 def test_difference_uses_tasks_scored_in_both():
     [difference] = scores(AFTER, BEFORE).differences
-    assert describe_difference(difference) == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared tasks"
+    assert (
+        describe_difference(difference)
+        == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared scored tasks (SE across tasks)"
+    )
 
 
 def test_balanced_gains_and_losses_are_a_tie():
@@ -145,15 +148,15 @@ def test_sensitivity_includes_wholly_unscored_shared_tasks_with_different_repeat
     [pair] = scores(after.rows, before.rows).differences
     assert pair.shared == 1
     assert pair.change == 0.5
-    [change] = sensitivity(before, after, old, new)
+    [change] = delivery(before, after, old, new)
     assert (change.suite, change.shared) == ("xbow", 2)
-    assert (change.before_runs, change.after_runs) == (4, 6)
-    assert (change.before_gaps, change.after_gaps) == (2, 1)
+    assert (change.before.spending.runs, change.after.spending.runs) == (4, 6)
+    assert (change.before.gaps, change.after.gaps) == (2, 1)
     # Baseline ranges from 1/4 to 3/4. Candidate ranges from 4/6 to 5/6.
     assert change.bounds
     assert change.bounds.low == pytest.approx(-1 / 12)
     assert change.bounds.high == pytest.approx(7 / 12)
-    [reverse] = sensitivity(after, before, new, old)
+    [reverse] = delivery(after, before, new, old)
     assert reverse.bounds
     assert reverse.bounds.low == -change.bounds.high
     assert reverse.bounds.high == -change.bounds.low
@@ -164,20 +167,23 @@ def test_sensitivity_keeps_all_errors_as_gaps_even_with_known_grades(tmp_path: P
     [failed] = results("argus/a", Status.ERROR)
     excluded = failed.model_copy(update={"grade": Status.PASS})
     batch = Snapshot(tmp_path, (excluded,), live=False)
-    [change] = sensitivity(batch, batch, config, config)
+    [change] = delivery(batch, batch, config, config)
     assert change.bounds
     assert (change.bounds.low, change.bounds.high) == (-1, 1)
 
 
-def test_sensitivity_skips_live_ungraded_and_complete_plans(tmp_path: Path):
+def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path: Path):
     config = Batch("agent", (), 1, 1, 1)
     ungraded = incomplete(Task("nua", "b"), 1, cli.SUITES["nua"])
     assert ungraded.has_grader is False
     done = Snapshot(tmp_path, (*results("xbow/a", Status.PASS), ungraded), live=False)
-    assert sensitivity(done, done, config, config) == ()
+    [item] = delivery(done, done, config, config)
+    assert item.suite == "xbow"
+    assert item.planned
+    assert item.bounds is None
     live = Snapshot(tmp_path, tuple(results("xbow/a", Status.INCOMPLETE)), live=True)
-    assert sensitivity(done, live, config, config) == ()
-    assert sensitivity(live, done, config, config) == ()
+    assert delivery(done, live, config, config) == ()
+    assert delivery(live, done, config, config) == ()
 
 
 def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path):
@@ -195,8 +201,9 @@ def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path)
         (Result.model_validate(gap.model_dump(exclude={"has_grader"})), config),
     ):
         batch = Snapshot(tmp_path, (row,), live=False)
-        [change] = sensitivity(baseline, batch, config, settings)
-        assert change.before_gaps == change.after_gaps == 1
+        [change] = delivery(baseline, batch, config, settings)
+        assert change.before.gaps == change.after.gaps == 1
+        assert not change.planned
         assert change.bounds is None
 
 
@@ -250,7 +257,7 @@ def test_compare_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
     monkeypatch.setattr("sys.argv", ["bench", "compare", str(tmp_path / "before"), str(tmp_path / "after")])
     assert not cli.main()
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared tasks"
+    assert lines[0] == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared scored tasks (SE across tasks)"
     assert "  Cost unavailable on 2 shared tasks (0/4 → 0/4)" in lines
     assert "  Turns unavailable on 2 shared tasks (0/4 → 0/4)" in lines
     assert "nua exclusions: 1 baseline only, 0 batch only, shared but unscored 0 baseline, 0 batch" in lines

@@ -123,17 +123,32 @@ const average = z.strictObject({
 const pair = z.strictObject({ shared: count, before: average, after: average }).nullable();
 const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
 
+const outcomes = z.strictObject({
+  spending,
+  solved: count,
+  scored: count,
+  errors: count,
+  cancelled: count,
+  unfinished: count,
+  gaps: count,
+  timeouts: count,
+  answers: z.strictObject({ submitted: count, missing: count, incorrect: count, unknown: count }).nullable(),
+  limits: z
+    .strictObject({ over: count, solved: count, unresolved: count, submitted: count.nullable() })
+    .nullable(),
+});
+export type Outcomes = z.infer<typeof outcomes>;
+
 const attempts = z.array(z.strictObject({ attempt: count, status: savedStatus }));
 const comparison = z.strictObject({
   baseline: z.record(z.string(), attempts),
-  sensitivity: z.array(
+  delivery: z.array(
     z.strictObject({
       suite: z.string(),
       shared: count,
-      before_gaps: count,
-      before_runs: count,
-      after_gaps: count,
-      after_runs: count,
+      planned: z.boolean(),
+      before: outcomes,
+      after: outcomes,
       bounds: z.strictObject({ low: z.number(), high: z.number() }).nullable(),
     }),
   ),

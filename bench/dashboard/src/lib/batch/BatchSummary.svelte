@@ -34,11 +34,6 @@
     if (change?.turns) lines.push(`Baseline turns ${count(Math.round(change.turns.before.value))}`);
     return lines.join("\n");
   }
-
-  function changeColor(change: number, error: number | null) {
-    if (error === null || Math.abs(change) <= 2 * error) return "text-ink";
-    return change > 0 ? "text-solved" : "text-failed";
-  }
 </script>
 
 <section
@@ -62,25 +57,29 @@
           <strong class="text-xl/7 font-semibold text-ink xl:text-2xl/7">
             <Value text="{percent(score.solved, 1)}%" />
           </strong>
-          {#if score.error !== null}<span title="Standard error">± {percent(score.error, 1)}</span>{/if}
+          {#if score.error !== null}<span title="Standard error across tasks">
+              ± {percent(score.error, 1)}
+            </span>{/if}
         {/if}
       </div>
       {#if change}
         <div
           class="flex items-center gap-1"
-          title="Batch minus baseline in percentage points. Colored when |Δ| > 2 SE"
+          title="Batch minus baseline in percentage points. ± SE across paired tasks"
         >
-          <strong class={["text-sm/4 font-semibold", changeColor(change.change, change.error)]}>
+          <strong class="text-sm/4 font-semibold text-ink">
             {signed(change.change)}
           </strong>
-          {#if change.error !== null}<span title="Standard error">± {percent(change.error, 1)}</span>{/if}
+          {#if change.error !== null}<span title="Standard error across tasks">
+              ± {percent(change.error, 1)}
+            </span>{/if}
           pts
         </div>
         <span title="Paired score, baseline to batch">
           <span class="sr-only">Paired score, baseline to batch</span>
           <Value text="{percent(change.before, 1)}% → {percent(change.after, 1)}%" />
         </span>
-        <span>{plural(change.shared, "shared task")}</span>
+        <span>{plural(change.shared, "paired task")}</span>
       {:else if comparison?.suites.length && score.scored}
         <span>No shared tasks</span>
       {/if}

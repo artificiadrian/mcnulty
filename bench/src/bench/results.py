@@ -373,78 +373,6 @@ def scores(results: Iterable[Result], baseline: Iterable[Result] | None = None):
     )
 
 
-class Bounds(Model):
-    low: float
-    high: float
-
-
-class Sensitivity(Model):
-    """Possible changes if every gap in the shared plan received a grade."""
-
-    suite: str
-    shared: int
-    before_runs: int
-    after_runs: int
-    before_gaps: int
-    after_gaps: int
-    bounds: Bounds | None
-
-
-def completion_rates(rows: list[Result], gaps: int, tasks: int, settings: Batch | None, answer: Answer):
-    # Attempt IDs are positive and unique per task. A full plan has equal task weights,
-    # so the share across all its slots equals the mean of the per-task shares.
-    if not rows or settings is None or len(rows) != tasks * settings.repeat:
-        return None
-    if any(
-        row.attempt > settings.repeat
-        or row.has_grader is not True
-        or row.answer != answer
-        or Status.UNGRADED in (row.status, row.grade)
-        for row in rows
-    ):
-        return None
-    passed = sum(row.status == Status.PASS for row in rows)
-    return Bounds(low=passed / len(rows), high=(passed + gaps) / len(rows))
-
-
-def gaps(rows: list[Result]):
-    return sum(row.status in (Status.ERROR, Status.CANCELLED, Status.INCOMPLETE) for row in rows)
-
-
-def sensitivity(
-    before: Snapshot, after: Snapshot, previous: Batch | None, current: Batch | None
-) -> tuple[Sensitivity, ...]:
-    if before.live or after.live:
-        return ()
-    old, new = by_suite(before.rows), by_suite(after.rows)
-    changes: list[Sensitivity] = []
-    for name in sorted(old.keys() & new.keys()):
-        shared = {row.task for row in old[name]} & {row.task for row in new[name]}
-        left = [row for row in old[name] if row.task in shared]
-        right = [row for row in new[name] if row.task in shared]
-        before_gaps, after_gaps = gaps(left), gaps(right)
-        if not (before_gaps or after_gaps) or all(row.has_grader is False for row in left + right):
-            continue
-        answer = left[0].answer
-        baseline = completion_rates(left, before_gaps, len(shared), previous, answer)
-        candidate = completion_rates(right, after_gaps, len(shared), current, answer)
-        bounds = None
-        if baseline and candidate:
-            bounds = Bounds(low=candidate.low - baseline.high, high=candidate.high - baseline.low)
-        changes.append(
-            Sensitivity(
-                suite=name,
-                shared=len(shared),
-                before_runs=len(left),
-                after_runs=len(right),
-                before_gaps=before_gaps,
-                after_gaps=after_gaps,
-                bounds=bounds,
-            )
-        )
-    return tuple(changes)
-
-
 def points(value: float, error: float | None, sign: str = ""):
     precision = ".1g" if 0 < abs(value) < 0.0005 else ".1f"
     return f"{100 * value:{sign}{precision}}" + ("" if error is None else f" ± {100 * error:.1f}")
@@ -458,7 +386,9 @@ def describe_scores(results: list[Result]):
         if row.solved is None:
             lines.append(f"{row.suite}: no score{unscored}")
         else:
-            score = f"{points(row.solved, row.error)}% solved"
+            score = f"{points(row.solved, row.error)}% solved" + (
+                " (SE across tasks)" if row.error is not None else ""
+            )
             lines.append(f"{row.suite}: {score}, {row.scored} tasks, {row.scored_runs} runs{unscored}")
     return lines
 
@@ -466,5 +396,6 @@ def describe_scores(results: list[Result]):
 def describe_difference(row: Difference):
     return (
         f"{row.suite}: {row.before:.1%} → {row.after:.1%}, "
-        f"{points(row.change, row.error, '+')} points over {row.shared} shared tasks"
+        f"{points(row.change, row.error, '+')} points over {row.shared} shared scored tasks"
+        + (" (SE across tasks)" if row.error is not None else "")
     )

@@ -26,23 +26,62 @@
         },
         "shared": 1
       },
+      "delivery": [
+        {
+          "after": {
+            "answers": {
+              "incorrect": 0,
+              "missing": 0,
+              "submitted": 0,
+              "unknown": 1
+            },
+            "cancelled": 0,
+            "errors": 0,
+            "gaps": 1,
+            "limits": null,
+            "scored": 1,
+            "solved": 1,
+            "spending": {
+              "runs": 2,
+              "unknown": 1,
+              "usd": 1.0
+            },
+            "timeouts": 0,
+            "unfinished": 1
+          },
+          "before": {
+            "answers": {
+              "incorrect": 0,
+              "missing": 0,
+              "submitted": 0,
+              "unknown": 0
+            },
+            "cancelled": 0,
+            "errors": 0,
+            "gaps": 1,
+            "limits": null,
+            "scored": 1,
+            "solved": 0,
+            "spending": {
+              "runs": 2,
+              "unknown": 1,
+              "usd": 1.0
+            },
+            "timeouts": 0,
+            "unfinished": 1
+          },
+          "bounds": null,
+          "planned": false,
+          "shared": 2,
+          "suite": "xbow"
+        }
+      ],
       "exclusions": [
         {
           "baseline_only": 0,
           "baseline_unscored": 1,
           "batch_only": 0,
           "batch_unscored": 1,
-          "suite": "xbow"
-        }
-      ],
-      "sensitivity": [
-        {
-          "after_gaps": 1,
-          "after_runs": 2,
-          "before_gaps": 1,
-          "before_runs": 2,
-          "bounds": null,
-          "shared": 2,
           "suite": "xbow"
         }
       ],

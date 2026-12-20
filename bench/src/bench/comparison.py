@@ -4,12 +4,12 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from statistics import mean
 
+from bench.delivery import Delivery, Outcomes, Spending, spending
 from bench.results import (
     Difference,
     Exclusions,
     Result,
     Scores,
-    Sensitivity,
     by_suite,
     describe_difference,
     points,
@@ -42,12 +42,6 @@ class SuiteChange(Difference):
     turns: Pair | None
 
 
-class Spending(Model):
-    usd: float
-    unknown: int
-    runs: int
-
-
 class ExcludedSpend(Model):
     suite: str
     status: Status
@@ -66,7 +60,7 @@ class Comparison(Model):
     cost: Pair | None
     turns: Pair | None
     spending: tuple[ExcludedSpend, ...]
-    sensitivity: tuple[Sensitivity, ...]
+    delivery: tuple[Delivery, ...]
     exclusions: tuple[Exclusions, ...]
     conditions: tuple[str, ...]
 
@@ -127,10 +121,7 @@ def excluded_spend(rows: Iterable[Result]):
     for row in rows:
         if row.status in (Status.ERROR, Status.CANCELLED):
             grouped[row.task.partition("/")[0], row.status].append(row.usd)
-    return {
-        key: Spending(usd=sum(x for x in group if x is not None), unknown=group.count(None), runs=len(group))
-        for key, group in grouped.items()
-    }
+    return {key: spending(group) for key, group in grouped.items()}
 
 
 def spending_changes(before: Iterable[Result], after: Iterable[Result]):
@@ -216,6 +207,27 @@ def spending_label(item: Spending):
     return f"{dollars(item.usd)} known, {item.unknown} unknown of {item.runs}"
 
 
+def describe_outcomes(label: str, item: Outcomes):
+    yield (
+        f"  {label} {item.solved}/{item.spending.runs} solved, {item.scored} scored, "
+        f"{item.errors} errors, {item.cancelled} cancelled, {item.unfinished} unfinished, "
+        f"{spending_label(item.spending)}"
+    )
+    if answers := item.answers:
+        yield (
+            f"    Of {item.solved} solved: {answers.submitted} submitted, {answers.missing} missing, "
+            f"{answers.incorrect} incorrect, {answers.unknown} unknown"
+        )
+    if limits := item.limits:
+        submitted = "" if limits.submitted is None else f", {limits.submitted} also submitted"
+        yield (
+            f"    {item.timeouts} timeouts, {limits.over} over budget, "
+            f"{limits.solved} solved within limits{submitted}, {limits.unresolved} unresolved"
+        )
+    else:
+        yield f"    {item.timeouts} timeouts, budget unknown"
+
+
 def describe_comparison(comparison: Comparison):
     if not comparison.suites:
         yield "no task was scored in both batches"
@@ -227,10 +239,16 @@ def describe_comparison(comparison: Comparison):
             yield sample("Correct answers", submissions.sample, row, lambda n: f"{n:.1%}")
             if submissions.before_unknown or submissions.after_unknown:
                 yield f"  Unknown verdicts {submissions.before_unknown} → {submissions.after_unknown}"
-    for item in comparison.sensitivity:
+    for item in comparison.delivery:
+        scope = "planned" if item.planned else "recorded (plan unknown)"
+        yield f"{item.suite} delivery on {item.shared} shared tasks, {scope} runs"
+        yield from describe_outcomes("Baseline", item.before)
+        yield from describe_outcomes("Batch", item.after)
+        if not (item.before.gaps or item.after.gaps):
+            continue
         line = (
-            f"{item.suite} gaps on {item.shared} shared planned tasks: "
-            f"{item.before_gaps}/{item.before_runs} → {item.after_gaps}/{item.after_runs}"
+            f"  Gaps {item.before.gaps}/{item.before.spending.runs} → "
+            f"{item.after.gaps}/{item.after.spending.runs}"
         )
         if bounds := item.bounds:
             low, high = points(bounds.low, None, "+"), points(bounds.high, None, "+")
