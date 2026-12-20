@@ -6,6 +6,7 @@ from enum import StrEnum
 from itertools import islice
 from pathlib import Path
 from statistics import mean, stdev
+from sys import float_info
 from types import MappingProxyType
 from typing import Annotated, Self
 
@@ -35,6 +36,10 @@ class StopReason(StrEnum):
     ERROR = "error"
 
 
+# The dashboard must be able to represent every saved count exactly.
+type PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
+
+
 class Result(Model):
     """A run's outcome, saved as `result.json` and as a row of `summary.json`."""
 
@@ -42,7 +47,7 @@ class Result(Model):
     answer: Answer
     has_grader: StrictBool | None = None
     """Whether the suite supplied a pass/fail grader when planned. Absent in older summaries."""
-    attempt: int = Field(strict=True, gt=0)
+    attempt: PositiveCount
     status: Status
     grade: Status | None
     """What the output earned, also when the harness failed. None when grading never ran."""
@@ -55,9 +60,10 @@ class Result(Model):
     answer_present: StrictBool | None = None
     """Whether an answer file was found. None when it could not be checked."""
     detail: str
-    seconds: float = Field(ge=0, allow_inf_nan=False)
-    exit_code: int | None
-    usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    seconds: float = Field(strict=True, ge=0, allow_inf_nan=False)
+    exit_code: int | None = Field(strict=True, ge=0, le=255)
+    # Spending totals convert each charge to nanodollars before summing.
+    usd: float | None = Field(default=None, strict=True, ge=0, lt=float_info.max / 1e9)
     """Model spending through the proxy at standard prices. None when the total is unknown."""
     proxy: ProxyDiagnostics | None = None
     image: str | None = None
@@ -111,9 +117,9 @@ class Batch:
 
     image: str
     args: tuple[str, ...]
-    cents: Annotated[int, Field(gt=0, strict=True)]
-    timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)]
-    repeat: Annotated[int, Field(gt=0, strict=True)]
+    cents: PositiveCount
+    timeout: Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
+    repeat: PositiveCount
     name: str = ""
     """What the batch tries, set with `bench run --name`. Older batches have none."""
     runtime: str | None = None
