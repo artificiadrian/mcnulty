@@ -1,4 +1,4 @@
-import type { Settings } from "../api/schema";
+import type { Run, Settings } from "../api/schema";
 
 export function duration(seconds: number) {
   if (seconds < 9.95) return `${seconds.toFixed(1)}s`;
@@ -36,6 +36,13 @@ function lowerBound(digits: number) {
 
 const cents = lowerBound(2);
 const mills = lowerBound(3);
+
+export function totalCost(runs: readonly Pick<Run, "usd" | "spent">[]) {
+  // Sum whole nanodollars so a rounding error cannot drop a cent from a lower bound.
+  const nanos = runs.reduce((sum, run) => sum + Math.round((run.usd ?? run.spent) * 1e9), 0);
+  const observed = nanos / 1e9;
+  return runs.some((run) => run.usd === null) ? money(null, observed) : money(observed);
+}
 
 /** A lower bound must never round up past the settled amount. */
 export function money(usd: number | null, observed = 0) {

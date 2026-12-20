@@ -13,6 +13,7 @@ import {
   plural,
   signed,
   splitTask,
+  totalCost,
 } from "./format";
 
 test("argPairs joins each flag to its value", () => {
@@ -62,6 +63,13 @@ test("numbers", () => {
   expect([count(1210), plural(1, "turn"), plural(1200, "turn")]).toEqual(["1,210", "1 turn", "1,200 turns"]);
   expect([signed(0.075), signed(-0.02), signed(0)]).toEqual(["+7.5", "−2.0", "0.0"]);
   expect([signed(-1 / 2400), signed(1 / 2400)]).toEqual(["−0.04", "+0.04"]);
+});
+
+test("known charges and partial spending add up before flooring a subtotal", () => {
+  const known = Array.from({ length: 10 }, () => ({ usd: 0.1, spent: 0 }));
+  expect(totalCost(known)).toBe("$1.00");
+  expect(totalCost([...known, { usd: null, spent: 0 }])).toBe("≥$1.00");
+  expect(totalCost([...known, { usd: null, spent: 0.009999999 }])).toBe("≥$1.00");
 });
 
 test("unknown charges never round a lower bound upward or an observed charge to zero", () => {

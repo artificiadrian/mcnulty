@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { count, duration, money, percent, plural, signed } from "../ui/format";
+  import { count, duration, money, percent, plural, signed, totalCost } from "../ui/format";
   import type { BatchDetail, Run } from "../api/schema";
   import { statuses } from "../ui/status";
   import { runSegments, submissions, suiteRows, type SuiteRow } from "./tasks";
@@ -26,13 +26,8 @@
     );
   }
 
-  function cost(runs: Run[]) {
-    const observed = runs.reduce((sum, run) => sum + (run.usd ?? run.spent), 0);
-    return runs.some((run) => run.usd === null) ? money(null, observed) : money(observed);
-  }
-
   function details({ runs, cost: price, turns, change }: SuiteRow) {
-    const lines = [plural(runs.length, "run"), cost(runs), duration(seconds(runs))];
+    const lines = [plural(runs.length, "run"), totalCost(runs), duration(seconds(runs))];
     if (price) lines.push(`Cost per run ${money(price.value)}`);
     if (turns) lines.push(`Turns per run ${count(Math.round(turns.value))}`);
     if (change?.cost) lines.push(`Baseline cost ${money(change.cost.before.value)}`);
@@ -166,7 +161,7 @@
         >
           <div class="flex items-center justify-between gap-1">
             <span>Total<span class={[!usage && "@max-lg:hidden"]}>&nbsp;cost</span></span>
-            <span class="text-sm/4 font-medium text-ink"><Value text={cost(batch.runs)} /></span>
+            <span class="text-sm/4 font-medium text-ink"><Value text={totalCost(batch.runs)} /></span>
           </div>
           <div class="flex items-center justify-between gap-1">
             <span class={[!usage && "@max-lg:hidden"]}>Total time</span>
@@ -186,25 +181,25 @@
                 <thead>
                   <tr class="*:font-normal">
                     <th scope="col" class="text-left">Shared tasks</th>
-                    <th scope="col" class="pl-3">Batch</th>
                     <th scope="col" class="pl-3">Baseline</th>
+                    <th scope="col" class="pl-3">Batch</th>
                   </tr>
                 </thead>
                 <tbody class="text-text">
                   <tr>
                     <th scope="row" class="text-left font-normal">Cost · {count(usage.shared)}</th>
-                    <td class="pl-3 font-semibold text-ink"><Value text={money(usage.after.value)} /></td>
                     <td class="pl-3"><Value text={money(usage.before.value)} /></td>
+                    <td class="pl-3 font-semibold text-ink"><Value text={money(usage.after.value)} /></td>
                   </tr>
                   {#if comparison.turns}
                     <tr>
                       <th scope="row" class="text-left font-normal">
                         Turns · {count(comparison.turns.shared)}
                       </th>
+                      <td class="pl-3"><Value text={count(Math.round(comparison.turns.before.value))} /></td>
                       <td class="pl-3 font-semibold text-ink">
                         <Value text={count(Math.round(comparison.turns.after.value))} />
                       </td>
-                      <td class="pl-3"><Value text={count(Math.round(comparison.turns.before.value))} /></td>
                     </tr>
                   {/if}
                 </tbody>
