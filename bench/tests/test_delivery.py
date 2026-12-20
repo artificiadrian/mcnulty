@@ -3,7 +3,7 @@ from pathlib import Path
 
 from bench.comparison import describe_comparison
 from bench.dashboard.report import Library
-from bench.delivery import Answers, Limits, Spending, outcomes
+from bench.delivery import Answers, Limits, Spending, outcomes, spending
 from bench.results import Batch, Result, save_summary, snapshot, write_json
 from bench.suites.base import Answer, Status
 
@@ -44,6 +44,10 @@ def compare(root: Path, left: list[Result], right: list[Result], repeat: int):
     data = Library(root).describe(snapshot(root / "after"), snapshot(root / "before"))
     assert data.comparison
     return data.comparison
+
+
+def test_nanodollar_sum_can_exceed_float_range():
+    assert spending([1e299, 1e299]).usd == 2e299
 
 
 def test_excluded_spend_can_reverse_a_cost_gain(tmp_path: Path):

@@ -17,8 +17,9 @@ class Spending(Model):
 
 def spending(charges: Iterable[float | None]):
     amounts = list(charges)
+    nanos = 1_000_000_000
     return Spending(
-        usd=sum(round(x * 1e9) for x in amounts if x is not None) / 1e9,
+        usd=sum(round(x * nanos) for x in amounts if x is not None) / nanos,
         unknown=amounts.count(None),
         runs=len(amounts),
     )
