@@ -101,7 +101,7 @@
 
 <svelte:head><title>{batchTime(batch.name)}, McNulty Bench</title></svelte:head>
 
-<main class="pb-16 [--view-top:calc(var(--header)+(--spacing(10)))]">
+<main class={["[--view-top:calc(var(--header)+(--spacing(10)))]", section !== "errors" && "pb-16"]}>
   <nav
     aria-label="Batch views"
     class="sticky top-(--header) z-30 flex h-10 items-center gap-6 border-b border-line bg-page px-6 text-sm"

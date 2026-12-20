@@ -21,8 +21,8 @@
 {:else}
   <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-start">
     <aside class="sticky top-(--view-top) min-w-0 border-r border-line bg-panel" aria-label="Error causes">
-      <div class="max-h-[calc(100dvh-var(--view-top))] scroll-stable overflow-y-auto">
-        <div class="border-r border-line p-3">
+      <div class="h-[calc(100dvh-var(--view-top))] scroll-stable overflow-y-auto">
+        <div class="min-h-full border-r border-line p-3">
           <a
             class={[
               "flex h-8 w-full items-center justify-between rounded-md px-3 font-medium hover:bg-hover",
