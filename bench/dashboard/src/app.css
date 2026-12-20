@@ -7,7 +7,7 @@
 
 @theme {
   /* Most pages arrive at once, so the line that says "loading" comes late. */
-  --animate-wait: wait 1.6s 250ms ease-in-out infinite both;
+  --animate-wait: wait 1.6s 100ms ease-in-out infinite both;
 
   @keyframes wait {
     from {

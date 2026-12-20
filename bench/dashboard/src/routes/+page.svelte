@@ -1,5 +1,6 @@
 <script lang="ts">
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import LoadingLine from "#lib/navigation/LoadingLine.svelte";
   import Wordmark from "#lib/navigation/Wordmark.svelte";
   import OutcomeBar from "#lib/batch/OutcomeBar.svelte";
   import ExperimentDetails from "#lib/batch/ExperimentDetails.svelte";
@@ -89,6 +90,7 @@
           </button>
         </div>
       {/if}
+      <LoadingLine />
     </div>
 
     {#if visible.length}

@@ -4,11 +4,12 @@
   import favicon from "#lib/assets/favicon.svg";
   import { timeOfDay } from "#lib/ui/format.ts";
   import BatchNav from "#lib/navigation/BatchNav.svelte";
+  import LoadingLine from "#lib/navigation/LoadingLine.svelte";
   import Wordmark from "#lib/navigation/Wordmark.svelte";
   import RunNav from "#lib/navigation/RunNav.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
   import { resolve } from "$app/paths";
-  import { navigating, page } from "$app/state";
+  import { page } from "$app/state";
   import type { LayoutProps } from "./$types";
 
   let { children }: LayoutProps = $props();
@@ -58,13 +59,7 @@
         {stale.message}. Showing data from {timeOfDay(stale.answered)}.
       </p>
     {/if}
-    {#if navigating.to}
-      <div
-        role="progressbar"
-        aria-label="Loading"
-        class="absolute inset-x-0 -bottom-px h-px animate-wait bg-accent"
-      ></div>
-    {/if}
+    {#if page.params.batch}<LoadingLine />{/if}
   </header>
   {@render children()}
 </div>
