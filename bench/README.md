@@ -115,11 +115,13 @@ The recorder starts beside the harness and misses its first second or two, so an
 
 ## Dashboard
 
-`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. The count beside each measure gives the number of shared tasks in that sample. Below the chart, tasks are grouped into regressed, improved and unchanged. On a changed task, open any baseline attempt from the second row of links. Browser Back returns to the comparison with the same filters and sort. A run shows each turn with its reasoning, code, output and web requests on one timeline.
+`bench watch` opens Experiments, a searchable list of batches. Open latest goes straight to the newest batch. Set baseline on one row and choose Compare on another to compare their shared tasks. The page updates while a batch runs.
 
-Search the batch and baseline pickers by suite, image, name, arguments or start time. A comparison stays provisional while either side runs. If a baseline disappears, replace it to keep the comparison filters or remove it to see the batch alone.
+Results shows suite scores, run outcomes, spending and total time. Expand Run timeline to see attempts over time. Task filters count distinct tasks. The run count and highlighted marks show matching attempts across the batch. More filters includes less common diagnostics. Select a task to inspect its first matching failure or choose a specific attempt. Errors groups excluded attempts by cause. Configuration lists settings and source revisions.
 
-Task filters count distinct tasks. The run count and highlighted marks show matching attempts across the batch. Select a row under Run errors to search for its cause. Open the task to inspect the first matching attempt. The run page gives the full result detail and links to the last model error and last model reply. The Problems list includes earlier errors.
+Compare shows scores on paired tasks and delivery on shared tasks. Comparison details includes sample sizes, gaps and differences in settings. Open a baseline attempt from its own column. Browser Back returns to the comparison with the same filters and sort. Search the batch and baseline pickers by suite, image, name, arguments or start time. A comparison stays provisional while either side runs. If a baseline disappears, replace it to keep the comparison filters or remove it to see the batch alone.
+
+Transcript shows each turn with its reasoning, code, output and web requests. Output shows the saved answer and result, with links to the last model error and last model reply. Details includes run diagnostics. Copy the address to reopen the selected panel and turn.
 
 Saved answer previews the current `out/answer.txt` as plain text up to 16 KiB, even without a timeline. Missing, empty, unreadable and truncated files have separate labels. The saved verdict records what the grader saw at grading time. A later change to the file cannot change that verdict.
 
@@ -127,6 +129,7 @@ The page uses these terms, and only these:
 
 | Term | Meaning |
 |---|---|
+| Experiment | A batch of runs with shared settings. Each suite has its own score. |
 | Run | One attempt of the agent at one task. "Attempt 2" is the second run of a task. |
 | Turn | One model call and the tool calls it made. |
 | Proxy refusals | Local refusals at capacity, while logging is unavailable or once the budget is exhausted. Retries count separately. Unknown means no valid report. |
@@ -150,12 +153,12 @@ The page uses these terms, and only these:
 | Solved / runs | Passes out of planned attempts on shared tasks. Plan unknown means the denominator counts recorded runs only. |
 | Solved within limits, Also submitted | Passes with exit 0, no timeout and known spending within budget, and the subset that submitted the flag. |
 | Batch cost, Shared cost | Spending on all attempts including partial spending, and known final charges on shared tasks including excluded attempts. |
-| Scored mean | Per-run mean on scored attempts, weighted equally by task. The number beside each measure counts paired tasks in its sample. |
+| Mean scored cost, Mean scored turns | Per-run mean on scored attempts, weighted equally by task. Comparison details gives the paired sample size for each measure. |
 | Mean cost | Mean final charge for the task's solved, failed, errored and ungraded attempts. One missing charge makes it unknown. |
 | Unpriced runs | Runs missing a final charge. Delivery shows the known subtotal from final charges. The batch header also includes observed partial spending. |
 | Unresolved | Solved runs that may be within limits but lack an exit code or final charge. |
 | Grader match | The first source that matched in grading order. |
-| Harness reported | Optional stop reason supplied by the harness. |
+| Reported stop reason | Optional stop reason supplied by the harness. |
 | Paired score | The baseline and batch rates over the same tasks, each scored in both batches. |
 | Runs / scored | Included attempts out of scored attempts on paired tasks. |
 | Solved in sample | Pass rate on the same attempts used for that measure, with each task weighted equally. |

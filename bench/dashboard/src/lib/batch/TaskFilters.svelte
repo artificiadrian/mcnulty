@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { plural } from "../ui/format";
   import Search from "@lucide/svelte/icons/search";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import { Popover } from "bits-ui";
+  import { plural } from "../ui/format";
   import { here, setView } from "../navigation/here.svelte";
   import { type Filter, filterNames, filters, needsBaseline } from "./tasks";
 
@@ -18,55 +20,92 @@
     onupdate: () => void;
   } = $props();
 
-  // Most batches need only a few of the filters, so an empty one shows only while it is chosen.
-  const listed = $derived(
+  let open = $state(false);
+  const selected = $derived(here.view.filter);
+  const primary = $derived<Filter[]>(
+    compared ? ["all", "worse", "better", "mixed"] : ["all", "failed", "mixed", "error"],
+  );
+  const more = $derived(
     filterNames.filter(
       (name) =>
-        (compared || !needsBaseline(name)) && (counts[name] || name === "all" || name === here.view.filter),
+        !primary.includes(name) && (compared || !needsBaseline(name)) && (counts[name] || selected === name),
     ),
   );
+  const extra = $derived(more.includes(selected));
 </script>
 
-<div class="flex items-start gap-3 py-2">
-  <div class="flex min-w-0 flex-wrap gap-1" role="group" aria-label="Show tasks">
-    <span class="mr-1 text-xs/7 text-dim">Tasks</span>
-    {#each listed as name (name)}
-      {@const active = here.view.filter === name}
+{#snippet option(name: Filter)}
+  <button
+    type="button"
+    title={filters[name].hint || undefined}
+    aria-pressed={selected === name}
+    onclick={() => {
+      open = false;
+      void setView({ filter: name });
+    }}
+    class={[
+      "flex h-7 shrink-0 items-center justify-between gap-2 rounded-md px-2 text-xs -outline-offset-2",
+      selected === name ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
+    ]}
+  >
+    {filters[name].label}
+    <span class={selected === name ? "text-accent" : "text-text"}>{counts[name]}</span>
+  </button>
+{/snippet}
+
+<div class="flex h-12 items-center gap-2 whitespace-nowrap">
+  <h2 class="mr-2 font-semibold text-ink">Tasks</h2>
+  <div class="flex items-center gap-1" role="group" aria-label="Show tasks">
+    {#each primary as name (name)}
+      {#if counts[name] || selected === name || name === "all"}{@render option(name)}{/if}
+    {/each}
+    {#if more.length}
+      <Popover.Root bind:open>
+        <Popover.Trigger
+          class={[
+            "flex h-7 items-center gap-2 rounded-md px-2 text-xs hover:bg-hover",
+            extra ? "bg-selected text-ink" : "text-dim hover:text-ink",
+          ]}
+        >
+          {extra ? filters[selected].label : "More filters"}{#if extra}<span>{counts[selected]}</span>{/if}
+          <ChevronDown class="size-3" />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            align="start"
+            sideOffset={4}
+            class="z-50 max-h-96 w-56 scroll-stable overflow-y-auto rounded-md border border-edge bg-raised shadow-lg"
+          >
+            <div class="grid gap-1 border-r border-line p-1">
+              {#each more as name (name)}{@render option(name)}{/each}
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    {/if}
+  </div>
+  <div class="ml-auto flex min-w-0 items-center gap-3 text-xs">
+    {#if stale}
       <button
         type="button"
-        title={filters[name].hint || undefined}
-        aria-pressed={active}
-        onclick={() => void setView({ filter: name })}
-        class={[
-          "flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-xs whitespace-nowrap -outline-offset-2",
-          active ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
-        ]}
-      >
-        {filters[name].label}
-        <span class={[active ? "text-accent" : counts[name] ? "text-text" : "text-faint"]}>
-          {counts[name]}
-        </span>
-      </button>
-    {/each}
-  </div>
-  <div class="ml-auto flex shrink-0 items-center gap-2">
-    {#if stale}<button
-        type="button"
+        title="New results, sort again"
         onclick={onupdate}
-        class="h-7 rounded-md px-2 text-xs whitespace-nowrap text-accent hover:bg-hover"
+        class="text-accent hover:underline"
       >
-        New results, sort again
-      </button>{/if}
+        Re-sort
+      </button>
+    {/if}
     {#if matched !== undefined}
       <button
         type="button"
-        class="h-7 text-xs text-text hover:underline"
+        class="text-dim hover:text-ink"
         onclick={() => void setView({ filter: "all", query: "" })}
       >
-        {plural(matched, "run")} · Clear
+        {plural(matched, "run")}
+        <span class="ml-1 text-text underline decoration-edge underline-offset-2">Clear</span>
       </button>
     {/if}
-    <label class="relative">
+    <label class="relative min-w-24">
       <Search class="pointer-events-none absolute top-2 left-2 size-3 text-dim" />
       <input
         type="search"
@@ -74,7 +113,7 @@
         oninput={(event) => void setView({ query: event.currentTarget.value })}
         placeholder="Task or error"
         aria-label="Find a task or error"
-        class="h-7 w-40 rounded-md border border-line bg-raised px-3 pl-7 text-xs text-ink placeholder:text-dim hover:border-edge"
+        class="h-7 w-48 max-w-full rounded-md border border-line bg-raised px-3 pl-7 text-xs text-ink placeholder:text-dim hover:border-edge"
       />
     </label>
   </div>

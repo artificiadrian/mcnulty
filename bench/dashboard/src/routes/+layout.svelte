@@ -40,6 +40,7 @@
     <div class="flex h-11 items-center gap-4 px-6 whitespace-nowrap xl:gap-5">
       <a
         href={resolve("/")}
+        title="All experiments"
         class="flex h-8 shrink-0 items-center gap-2 rounded-sm font-semibold whitespace-nowrap text-ink"
       >
         <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
@@ -49,6 +50,7 @@
         <span>McNulty <span class="font-normal text-dim">Bench</span></span>
       </a>
       {#if page.params.batch}
+        <a href={resolve("/")} class="shrink-0 text-xs text-dim hover:text-ink">Experiments</a>
         <div class="flex h-full min-w-0 flex-1 items-center gap-3 border-l border-line pl-4 xl:pl-5">
           {#if run}
             <RunNav {...run} />

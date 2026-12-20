@@ -11,6 +11,7 @@ import {
   mainRun,
   runMatch,
   runSegments,
+  stableOrder,
   submissions,
   suiteRows,
 } from "./tasks";
@@ -250,8 +251,8 @@ test("errors group by cause and search opens the repeat with that error", () => 
     makeRun("s/other", 1, "error"),
   ];
   expect(errorGroups(runs)).toEqual([
-    { label: "Setup failed", runs: 2, tasks: 1 },
-    { label: "No error detail", runs: 1, tasks: 1 },
+    { label: "Setup failed", id: "s/test/1", attempts: runs.slice(0, 2), tasks: 1 },
+    { label: "No error detail", id: "s/other/1", attempts: runs.slice(2), tasks: 1 },
   ]);
   const task = { ...find("error"), runs: runs.slice(0, 2) };
   expect(mainRun(task, "error", "service missing")?.attempt).toBe(2);
@@ -385,8 +386,8 @@ describe("suiteRows", () => {
     const [x] = suiteRows(batch);
     expect(x).toMatchObject({
       score: { suite: "x" },
-      cost: cost.after,
-      turns: turns.after,
+      cost: batch.cost.x,
+      turns: batch.turns.x,
       change: { cost, turns },
     });
     expect(x?.ungraded).toBe(false);
@@ -445,4 +446,24 @@ test("repeated bad events count once until their service recovers", () => {
   });
   expect(task?.outages).toBe(2);
   expect(task?.runs[0]?.incidents).toHaveLength(4);
+});
+
+test("selecting an error group never uses substring search", () => {
+  const runs = [10, 1].map((code, index) =>
+    makeRun("s/test", index + 1, "error", { detail: `harness exited with code ${code}` }),
+  );
+  const group = errorGroups(runs).find((group) => group.label === "Harness exited with code 1");
+  expect(group?.attempts).toEqual([runs[1]]);
+});
+
+test("an error link still selects its cause after an earlier attempt joins it", () => {
+  const runs = [1, 2].map((attempt) => makeRun("s/test", attempt, "error", { detail: "offline" }));
+  expect(errorGroups(runs, "s/test/2")[0]?.id).toBe("s/test/2");
+  expect(errorGroups(runs, "s/test/3")[0]?.id).toBe("s/test/1");
+});
+
+test("a live filter drops obsolete rows and appends new matches without reshuffling", () => {
+  const first = stableOrder(["old", "a"], ["b", "new", "a"]);
+  expect(first).toEqual(["a", "b", "new"]);
+  expect(stableOrder(first, ["new", "b"])).toEqual(["b", "new"]);
 });

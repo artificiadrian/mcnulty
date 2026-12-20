@@ -20,7 +20,10 @@
       <span>Stopped early</span>
     {/if}
     {#if scores.length}
-      <span title={scores.map(({ suite, tasks }) => `${suite} ${plural(tasks, "task")}`).join("\n")}>
+      <span
+        class="max-xl:hidden"
+        title={scores.map(({ suite, tasks }) => `${suite} ${plural(tasks, "task")}`).join("\n")}
+      >
         {scores.length === 1 ? scores[0]?.suite : plural(scores.length, "suite")}, {plural(tasks, "task")}
       </span>
     {/if}

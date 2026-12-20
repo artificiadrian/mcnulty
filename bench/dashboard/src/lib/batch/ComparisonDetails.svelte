@@ -103,6 +103,19 @@
     </table>
   {/if}
   {#if comparison.suites.length}
+    <p class="mb-1 text-text">
+      All suites · Mean per scored run
+      {#if comparison.cost}
+        · Cost on {plural(comparison.cost.shared, "paired task")}
+        <Value text="{money(comparison.cost.before.value)} → {money(comparison.cost.after.value)}" />
+      {:else}· No shared cost data{/if}
+      {#if comparison.turns}
+        · Turns on {plural(comparison.turns.shared, "paired task")}
+        <Value
+          text="{comparison.turns.before.value.toFixed(1)} → {comparison.turns.after.value.toFixed(1)}"
+        />
+      {/if}
+    </p>
     <table aria-label="Comparison samples" class="mb-2 w-full border-t border-line text-right">
       <thead>
         <tr class="*:font-normal">

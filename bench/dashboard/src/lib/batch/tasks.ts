@@ -31,14 +31,26 @@ function errorLabel(run: Run) {
   );
 }
 
-export function errorGroups(runs: Run[]) {
-  return [...Map.groupBy(runs.filter(errored), errorLabel)]
-    .map(([label, attempts]) => ({
-      label,
-      runs: attempts.length,
-      tasks: new Set(attempts.map((run) => run.task)).size,
-    }))
-    .sort((a, b) => b.runs - a.runs);
+export function attemptId(run: Run) {
+  return `${run.task}/${run.attempt}`;
+}
+
+export function errorGroups(runs: Run[], issue: string | null = null) {
+  return [...Map.groupBy(runs, errorLabel)]
+    .flatMap(([label, attempts]) => {
+      // Keep the address valid if a live refresh inserts an earlier attempt with the same cause.
+      const representative = attempts.find((run) => attemptId(run) === issue) ?? attempts[0];
+      if (!representative) return [];
+      return [
+        {
+          label,
+          id: attemptId(representative),
+          attempts,
+          tasks: new Set(attempts.map((run) => run.task)).size,
+        },
+      ];
+    })
+    .sort((a, b) => b.attempts.length - a.attempts.length);
 }
 
 /** The most useful short label beside a result. The tooltip keeps overlapping outcomes. */
@@ -276,6 +288,13 @@ export function arrange(tasks: Task[], { filter, query, sort, direction }: View)
     .map((task) => task.id);
 }
 
+/** A refresh updates membership immediately. Reordering existing rows waits for the reader. */
+export function stableOrder(order: string[], proposed: string[]) {
+  const remaining = new Set(proposed);
+  const kept = order.filter((id) => remaining.delete(id));
+  return [...kept, ...remaining];
+}
+
 /** Tasks by how they moved against the baseline, worse ones first. The order inside a group stays. */
 export function groupByChange(tasks: Task[]) {
   const members = Map.groupBy(tasks, groupOf);
@@ -329,9 +348,8 @@ export function suiteRows({ scores, runs, comparison, cost, turns }: BatchDetail
         change,
         runs: own,
         ungraded: own.some((run) => run.status === "ungraded"),
-        cost: change ? change.cost?.after : cost[score.suite],
-        turns: change ? change.turns?.after : turns[score.suite],
+        cost: cost[score.suite],
+        turns: turns[score.suite],
       };
     });
 }
-export type SuiteRow = ReturnType<typeof suiteRows>[number];

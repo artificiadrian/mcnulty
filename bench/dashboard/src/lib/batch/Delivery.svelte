@@ -30,7 +30,7 @@
   );
 </script>
 
-<div class="border-b border-line px-6 py-1 text-xs/5 text-dim">
+<div class="border-b border-line bg-panel px-6 py-2 text-xs/6 text-dim">
   <table class="w-full text-right" aria-label="Delivery on shared tasks, baseline to batch">
     <thead>
       <tr class="*:font-normal">

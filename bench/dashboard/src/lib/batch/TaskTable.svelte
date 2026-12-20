@@ -119,18 +119,19 @@
       onpointermove={(event) => hover(event, run)}
       onpointerleave={() => (pointer = null)}
       class={[
-        "relative z-10 flex h-6 items-center gap-2 rounded-sm px-1 hover:bg-edge/70",
+        "relative z-10 flex h-6 min-w-0 items-center gap-1 rounded-sm px-1 hover:bg-edge/70",
+        strips && "flex-1",
         shown && !shown.has(run) && "opacity-50 hover:opacity-100 focus-visible:opacity-100",
       ]}
     >
       <StatusMark status={run.status} />
-      {#if strips}
-        <Strip {run} class="h-4 {repeat === 1 ? 'w-40' : 'w-16 2xl:w-24'}" />
-      {/if}
       {#if labelled}
-        <span class="w-24 truncate text-dim" title={ending && ending.length > 16 ? ending : undefined}>
+        <span class="min-w-0 flex-1 truncate text-dim" title={ending ?? undefined}>
           {ending}
         </span>
+      {/if}
+      {#if strips}
+        <Strip {run} class="h-4 {repeat === 1 ? 'w-40' : 'w-10 2xl:w-16'}" />
       {/if}
     </a>
   {/each}
@@ -139,7 +140,8 @@
 <table class="w-full table-fixed border-separate border-spacing-0 text-xs">
   <thead class="text-left">
     <tr class="*:sticky *:top-(--table-top) *:z-20 *:border-b *:border-line *:bg-page">
-      {@render head("task", "Task", "w-48 pl-4 xl:w-54 2xl:w-68")}
+      {@render head("task", "Task", "pl-4")}
+      {#if compared}<th scope="col" class="w-22 pl-1 font-normal text-dim">Baseline</th>{/if}
       <!-- The width holds a mark, a strip and an ending for each attempt. -->
       <th
         scope="col"
@@ -147,14 +149,12 @@
         style:--marks={repeat}
         class={[
           "p-0 font-normal",
-          !strips && "w-[max(--spacing(16),calc(var(--marks)*(--spacing(6))+(--spacing(2))))]",
-          labelled && repeat === 1 && "w-74",
+          !strips && "w-68",
+          repeat === 1 && "w-74",
           labelled &&
             repeat > 1 &&
-            "w-[calc(var(--marks)*(--spacing(50)))] 2xl:w-[calc(var(--marks)*(--spacing(58)))]",
-          strips &&
-            !labelled &&
-            "w-[calc(var(--marks)*(--spacing(24)))] 2xl:w-[calc(var(--marks)*(--spacing(32)))]",
+            "w-[calc(var(--marks)*(--spacing(39)))] 2xl:w-[calc(var(--marks)*(--spacing(46)))]",
+          repeat === 4 && "w-96",
         ]}
       >
         <button
@@ -165,7 +165,7 @@
             here.view.sort === "result" ? "text-ink" : "text-dim",
           ]}
         >
-          <span>{repeat > 1 ? "Attempts" : "Result"}</span>
+          <span>{compared ? "Batch attempts" : repeat > 1 ? "Attempts" : "Result"}</span>
           <ChevronDown
             class={[
               "size-3 shrink-0",
@@ -176,14 +176,17 @@
           />
         </button>
       </th>
-      <!-- Takes the width the other columns leave. -->
-      <td class="w-auto"></td>
       {@render head("repeated", "Repeated", "w-24 max-xl:hidden", true)}
-      {@render head("turns", means.turns, compared ? "w-22" : "w-26 pr-4 xl:w-22 xl:pr-0", true)}
+      {@render head("turns", means.turns, "w-22", true)}
       {@render head("time", means.time, "w-22 max-2xl:hidden", true)}
       {@render head("cost", means.cost, "w-22 max-xl:hidden", true)}
-      {@render head("down", "Target", compared ? "w-20 max-xl:hidden" : "w-24 pr-4 max-xl:hidden", true)}
-      {#if compared}{@render head("change", "Solved", "w-26 pr-4", true)}{/if}
+      {@render head("down", "Target", "w-20 max-xl:hidden", true)}
+      {#if compared}{@render head("change", "Solved", "w-26 pr-4", true)}{:else}<th
+          scope="col"
+          class="w-20 pr-6 text-right font-normal text-dim"
+        >
+          Solved
+        </th>{/if}
     </tr>
   </thead>
   {#each parts as part (part.name)}
@@ -201,7 +204,7 @@
         </tr>
       {/if}
       {#each part.tasks as task (task.id)}
-        {@const main = mainRun(task, here.view.filter, here.view.query) ?? task.runs[0]}
+        {@const main = mainRun(task, here.view.filter, here.view.query)}
         {@const moved = task.change}
         <tr
           class="relative *:border-b *:border-line/60 hover:bg-hover"
@@ -226,39 +229,44 @@
               </a>
             {/if}
           </th>
+          {#if compared}
+            <td class="p-0">
+              {#if here.view.against && comparison}
+                {@const baseline = here.view.against}
+                <div class="flex flex-wrap items-center text-dim">
+                  {#each comparison.baseline[task.id] ?? [] as attempt (attempt.attempt)}
+                    <a
+                      href={resolve(
+                        `/[batch]/[...task]/[attempt=attempt]${search({ against: null, section: "results" })}`,
+                        {
+                          batch: baseline,
+                          task: task.id,
+                          attempt: attempt.attempt,
+                        },
+                      )}
+                      aria-label="{task.name}, baseline attempt {attempt.attempt}, {statuses[
+                        attempt.status
+                      ].word.toLowerCase()}"
+                      title="Baseline attempt {attempt.attempt} · {statuses[attempt.status].word}"
+                      class="relative z-10 flex h-6 items-center rounded-sm px-1 hover:bg-edge/70 hover:text-ink"
+                    >
+                      <StatusMark status={attempt.status} />
+                    </a>
+                  {/each}
+                </div>
+              {/if}
+            </td>
+          {/if}
           <td class="p-0">
-            <div class="flex h-7 items-center">{@render attempts(task)}</div>
-            {#if moved && here.view.against && comparison}
-              {@const baseline = here.view.against}
-              <div class="flex flex-wrap items-center gap-x-1 pb-1 pl-1 text-dim">
-                Baseline
-                {#each comparison.baseline[task.id] ?? [] as attempt (attempt.attempt)}
-                  <a
-                    href={resolve(`/[batch]/[...task]/[attempt=attempt]${search({ against: null })}`, {
-                      batch: baseline,
-                      task: task.id,
-                      attempt: attempt.attempt,
-                    })}
-                    aria-label="{task.name}, baseline attempt {attempt.attempt}, {statuses[
-                      attempt.status
-                    ].word.toLowerCase()}"
-                    class="relative z-10 flex h-6 items-center gap-1 rounded-sm px-1 hover:bg-edge/70 hover:text-ink"
-                  >
-                    <StatusMark status={attempt.status} />
-                    {attempt.attempt}
-                  </a>
-                {/each}
-              </div>
-            {/if}
+            <div class="flex min-h-7 flex-wrap items-center">{@render attempts(task)}</div>
           </td>
-          <td></td>
           <td
             class="px-2 py-0 text-right max-xl:hidden"
             title="Longest stretch of repeated output, share of the run's turns"
           >
             {#if task.repeated}<Value text="{percent(task.repeated)}%" />{/if}
           </td>
-          <td class={["px-2 py-0 text-right", !compared && "max-xl:pr-6"]}>
+          <td class="px-2 py-0 text-right">
             {task.turns === null ? "" : Math.round(task.turns)}
           </td>
           <td class="px-2 py-0 text-right max-2xl:hidden">
@@ -268,7 +276,7 @@
             {#if task.usd !== undefined}<Value text={money(task.usd)} />{/if}
           </td>
           <td
-            class={["py-0 pl-2 text-right max-xl:hidden", compared ? "pr-2" : "pr-6"]}
+            class="px-2 py-0 text-right max-xl:hidden"
             title={task.outages || task.serverErrors
               ? `Target down ${task.outages}×, 5xx ${task.serverErrors}`
               : undefined}
@@ -279,20 +287,18 @@
                 {task.serverErrors} × 5xx
               </span>{/if}
           </td>
-          {#if compared}
-            <td class="py-0 pr-6 pl-2 text-right whitespace-nowrap">
-              {#if moved}
-                <span class="text-dim"><Value text={percent(task.before ?? 0)} /></span>
-                {#if moved > 0}<ArrowUpRight
-                    class="inline size-3 text-solved"
-                    strokeWidth={2.5}
-                  />{:else}<ArrowDownRight class="inline size-3 text-failed" strokeWidth={2.5} />{/if}
-                <span class="text-ink"><Value text="{percent(task.rate ?? 0)}%" /></span>
-              {:else if moved === 0}
-                <span class="text-dim"><Value text="{percent(task.rate ?? 0)}%" /></span>
-              {/if}
-            </td>
-          {/if}
+          <td class="py-0 pr-6 pl-2 text-right whitespace-nowrap">
+            {#if moved}
+              <span class="text-dim"><Value text={percent(task.before ?? 0)} /></span>
+              {#if moved > 0}<ArrowUpRight
+                  class="inline size-3 text-solved"
+                  strokeWidth={2.5}
+                />{:else}<ArrowDownRight class="inline size-3 text-failed" strokeWidth={2.5} />{/if}
+              <span class="text-ink"><Value text="{percent(task.rate ?? 0)}%" /></span>
+            {:else if task.rate !== null}
+              <span class="text-dim"><Value text="{percent(task.rate ?? 0)}%" /></span>
+            {/if}
+          </td>
         </tr>
       {/each}
     </tbody>

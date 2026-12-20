@@ -16,9 +16,9 @@
   import { poll } from "#lib/api/poll.svelte.ts";
   import { endings, gradeNote, refusals, statuses, submission } from "#lib/ui/status.ts";
   import { firstTurn, foldRepeats, loopLength } from "#lib/run/timeline.ts";
-  import type { Show } from "#lib/navigation/view.ts";
+  import { panels, type Show } from "#lib/navigation/view.ts";
   import { beforeNavigate } from "$app/navigation";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { PageProps } from "./$types";
 
@@ -55,13 +55,9 @@
   let transcript = $state<{ jump: (turn: number) => Promise<void> }>();
 
   const name = $derived(splitTask(run.task));
-  const sections = ["Transcript", "Output", "Details"] as const;
-  type Section = (typeof sections)[number];
-  // Keep the reader's section across polls, but open useful evidence on a run without turns.
-  let section = $derived.by((): Section => {
-    void key;
-    return untrack(() => (!turns.length && following === null ? "Output" : "Transcript"));
-  });
+  const section = $derived(
+    here.view.panel ?? (!turns.length && following === null ? "output" : "transcript"),
+  );
   const last = $derived(turns.findLast((turn) => turn.failure));
   const reply = $derived(turns.findLast((turn) => turn.answered));
   const origin = $derived(run.observation?.turn);
@@ -79,20 +75,13 @@
     clearTimeout(timer);
     current = number;
     void transcript?.jump(number);
-    if (section === "Transcript") {
-      void setView({ turn: number });
-      return;
-    }
-    // Stop following before remounting a live transcript, or it will scroll past the chosen turn.
-    const address = key;
-    void setView({ turn: number }).then(() => {
-      if (address === key) section = "Transcript";
-    });
+    void setView({ turn: number, panel: null });
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   beforeNavigate(() => clearTimeout(timer));
+  onDestroy(() => clearTimeout(timer));
 
   /** The address follows the reader, a moment after the scrolling stops. */
   function scrolled(top: number, end: boolean) {
@@ -141,15 +130,15 @@
       {#if run.detail}
         <button
           type="button"
-          disabled={section === "Output"}
+          disabled={section === "output"}
           class={[
             "flex w-full items-center gap-2 text-left text-xs/5 enabled:hover:underline",
             run.status === "error" ? statuses.error.color : "text-text",
           ]}
-          onclick={() => (section = "Output")}
+          onclick={() => void setView({ panel: "output" })}
         >
           <span class="truncate">{run.detail}</span>
-          {#if section !== "Output"}<span class="shrink-0 text-dim">View output →</span>{/if}
+          {#if section !== "output"}<span class="shrink-0 text-dim">View output →</span>{/if}
         </button>
       {/if}
     </div>
@@ -169,7 +158,7 @@
 
   <div class="flex h-10 shrink-0 items-center gap-5 border-b border-line px-6">
     <div role="group" aria-label="Run sections" class="flex h-full shrink-0 gap-5">
-      {#each sections as item (item)}
+      {#each panels as item (item)}
         <button
           type="button"
           aria-pressed={section === item}
@@ -177,15 +166,15 @@
             "h-full border-b-2 text-sm",
             section === item ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink",
           ]}
-          onclick={() => (section = item)}
+          onclick={() => void setView({ panel: item })}
         >
-          {item}
+          {item[0]?.toUpperCase()}{item.slice(1)}
         </button>
       {/each}
     </div>
     <div class="ml-auto flex flex-wrap items-center justify-end gap-x-4 text-xs text-text">
       {#if refused}
-        <button type="button" class="hover:underline" onclick={() => (section = "Details")}>
+        <button type="button" class="hover:underline" onclick={() => void setView({ panel: "details" })}>
           {plural(refused, "proxy refusal")}
         </button>
       {/if}
@@ -215,9 +204,9 @@
       {run.coverage.join(" · ")}
     </p>
   {/if}
-  {#if section === "Output"}
+  {#if section === "output"}
     <RunEvidence {run} />
-  {:else if section === "Details"}
+  {:else if section === "details"}
     <RunDetails {run} {measured} />
   {:else if turns.length}
     <section aria-label="Timeline" class="shrink-0 border-b border-line bg-panel px-6 py-2">
