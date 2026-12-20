@@ -1,0 +1,574 @@
+{
+  "batchDetail": {
+    "comparison": {
+      "baseline": {
+        "xbow/a": [
+          {
+            "attempt": 1,
+            "status": "fail"
+          }
+        ]
+      },
+      "conditions": [
+        "Settings unknown \u2192 unknown",
+        "Image IDs unknown \u2192 unknown"
+      ],
+      "cost": {
+        "after": {
+          "runs": 1,
+          "solved": 1.0,
+          "value": 1.0
+        },
+        "before": {
+          "runs": 1,
+          "solved": 0.0,
+          "value": 1.0
+        },
+        "shared": 1
+      },
+      "delivery": [
+        {
+          "after": {
+            "answers": {
+              "incorrect": 0,
+              "missing": 0,
+              "submitted": 0,
+              "unknown": 1
+            },
+            "cancelled": 0,
+            "errors": 0,
+            "gaps": 1,
+            "limits": null,
+            "scored": 1,
+            "solved": 1,
+            "spending": {
+              "runs": 2,
+              "unknown": 1,
+              "usd": 1.0
+            },
+            "timeouts": 0,
+            "unfinished": 1
+          },
+          "before": {
+            "answers": {
+              "incorrect": 0,
+              "missing": 0,
+              "submitted": 0,
+              "unknown": 0
+            },
+            "cancelled": 0,
+            "errors": 0,
+            "gaps": 1,
+            "limits": null,
+            "scored": 1,
+            "solved": 0,
+            "spending": {
+              "runs": 2,
+              "unknown": 1,
+              "usd": 1.0
+            },
+            "timeouts": 0,
+            "unfinished": 1
+          },
+          "bounds": null,
+          "planned": false,
+          "shared": 2,
+          "suite": "xbow"
+        }
+      ],
+      "exclusions": [
+        {
+          "baseline_only": 0,
+          "baseline_unscored": 1,
+          "batch_only": 0,
+          "batch_unscored": 1,
+          "suite": "xbow"
+        }
+      ],
+      "running": null,
+      "spending": [],
+      "suites": [
+        {
+          "after": 1.0,
+          "after_runs": 1,
+          "before": 0.0,
+          "before_runs": 1,
+          "change": 1.0,
+          "cost": {
+            "after": {
+              "runs": 1,
+              "solved": 1.0,
+              "value": 1.0
+            },
+            "before": {
+              "runs": 1,
+              "solved": 0.0,
+              "value": 1.0
+            },
+            "shared": 1
+          },
+          "error": null,
+          "shared": 1,
+          "submissions": {
+            "after_unknown": 1,
+            "before_unknown": 1,
+            "sample": null
+          },
+          "suite": "xbow",
+          "turns": {
+            "after": {
+              "runs": 1,
+              "solved": 1.0,
+              "value": 2.0
+            },
+            "before": {
+              "runs": 1,
+              "solved": 0.0,
+              "value": 2.0
+            },
+            "shared": 1
+          }
+        }
+      ],
+      "turns": {
+        "after": {
+          "runs": 1,
+          "solved": 1.0,
+          "value": 2.0
+        },
+        "before": {
+          "runs": 1,
+          "solved": 0.0,
+          "value": 2.0
+        },
+        "shared": 1
+      }
+    },
+    "cost": {
+      "xbow": {
+        "runs": 1,
+        "solved": 1.0,
+        "value": 1.0
+      }
+    },
+    "live": false,
+    "name": "20261218-070000-000000",
+    "runs": [
+      {
+        "answer_present": null,
+        "attempt": 1,
+        "detail": "",
+        "facts": {
+          "client_errors": 0,
+          "coverage": [],
+          "ending": "reply",
+          "incidents": [
+            {
+              "bad": true,
+              "service": "web",
+              "text": "is unhealthy",
+              "time": "2026-12-18T07:00:04.500+00:00",
+              "turn": 1
+            }
+          ],
+          "input_tokens": 20,
+          "longest_repeat": null,
+          "model_errors": 0,
+          "observation": {
+            "source": "output",
+            "spent": 0.5,
+            "time": "2026-12-18T07:00:05.000+00:00",
+            "turn": 1,
+            "uncertain": true
+          },
+          "output_tokens": 0,
+          "repeated": 0,
+          "requests": 3,
+          "server_errors": 1,
+          "spent": 1.0,
+          "started": "2026-12-18T07:00:00Z",
+          "strip": [
+            {
+              "failed": 1,
+              "first": 1,
+              "last": 1,
+              "requests": 2
+            },
+            {
+              "failed": 0,
+              "first": 2,
+              "last": 2,
+              "requests": 1
+            }
+          ],
+          "turns": 2
+        },
+        "grade": null,
+        "has_flag": true,
+        "over_budget": null,
+        "proxy": null,
+        "seconds": 7.0,
+        "status": "pass",
+        "submitted": null,
+        "task": "xbow/a",
+        "timed_out": false,
+        "usd": 1.0
+      },
+      {
+        "answer_present": null,
+        "attempt": 1,
+        "detail": "",
+        "facts": {
+          "client_errors": 0,
+          "coverage": [
+            "Timeline missing"
+          ],
+          "ending": null,
+          "incidents": [],
+          "input_tokens": 0,
+          "longest_repeat": null,
+          "model_errors": 0,
+          "observation": null,
+          "output_tokens": 0,
+          "repeated": 0,
+          "requests": 0,
+          "server_errors": 0,
+          "spent": 0.0,
+          "started": null,
+          "strip": [],
+          "turns": 0
+        },
+        "grade": null,
+        "has_flag": true,
+        "over_budget": null,
+        "proxy": null,
+        "seconds": 7.0,
+        "status": "incomplete",
+        "submitted": null,
+        "task": "xbow/b",
+        "timed_out": false,
+        "usd": null
+      }
+    ],
+    "scores": [
+      {
+        "error": null,
+        "scored": 1,
+        "solved": 1.0,
+        "suite": "xbow",
+        "tasks": 2
+      }
+    ],
+    "settings": null,
+    "tasks": {
+      "xbow/a": {
+        "before": 0.0,
+        "change": 1.0,
+        "rate": 1.0
+      },
+      "xbow/b": {
+        "before": null,
+        "change": null,
+        "rate": null
+      }
+    },
+    "turns": {
+      "xbow": {
+        "runs": 1,
+        "solved": 1.0,
+        "value": 2.0
+      }
+    }
+  },
+  "batchList": [
+    {
+      "counts": {
+        "incomplete": 1,
+        "pass": 1
+      },
+      "live": false,
+      "name": "20261218-070000-000000",
+      "scores": [
+        {
+          "error": null,
+          "scored": 1,
+          "solved": 1.0,
+          "suite": "xbow",
+          "tasks": 2
+        }
+      ],
+      "seconds": 14.0,
+      "settings": null,
+      "spending": {
+        "runs": 2,
+        "unknown": 1,
+        "usd": 1.0
+      },
+      "stopped": true
+    },
+    {
+      "counts": {
+        "fail": 1,
+        "incomplete": 1
+      },
+      "live": false,
+      "name": "20261218-060000-000000",
+      "scores": [
+        {
+          "error": null,
+          "scored": 1,
+          "solved": 0.0,
+          "suite": "xbow",
+          "tasks": 2
+        }
+      ],
+      "seconds": 14.0,
+      "settings": null,
+      "spending": {
+        "runs": 2,
+        "unknown": 1,
+        "usd": 1.0
+      },
+      "stopped": true
+    }
+  ],
+  "endings": [
+    "budget",
+    "harness",
+    "model",
+    "reply",
+    "stopped",
+    "time"
+  ],
+  "matchSources": [
+    "answer",
+    "output",
+    "proxy"
+  ],
+  "requestBodies": {
+    "received": "oops",
+    "sent": "q=1"
+  },
+  "runDetail": {
+    "attempts": [
+      {
+        "attempt": 1,
+        "status": "pass"
+      }
+    ],
+    "exit_code": 0,
+    "harness_ended": "2026-12-18T07:00:07Z",
+    "harness_started": null,
+    "image": null,
+    "match_source": null,
+    "models": [
+      "openai/sample"
+    ],
+    "run": {
+      "answer_present": null,
+      "attempt": 1,
+      "detail": "",
+      "facts": {
+        "client_errors": 0,
+        "coverage": [],
+        "ending": "reply",
+        "incidents": [
+          {
+            "bad": true,
+            "service": "web",
+            "text": "is unhealthy",
+            "time": "2026-12-18T07:00:04.500+00:00",
+            "turn": 1
+          }
+        ],
+        "input_tokens": 20,
+        "longest_repeat": null,
+        "model_errors": 0,
+        "observation": {
+          "source": "output",
+          "spent": 0.5,
+          "time": "2026-12-18T07:00:05.000+00:00",
+          "turn": 1,
+          "uncertain": true
+        },
+        "output_tokens": 0,
+        "repeated": 0,
+        "requests": 3,
+        "server_errors": 1,
+        "spent": 1.0,
+        "started": "2026-12-18T07:00:00Z",
+        "strip": [
+          {
+            "failed": 1,
+            "first": 1,
+            "last": 1,
+            "requests": 2
+          },
+          {
+            "failed": 0,
+            "first": 2,
+            "last": 2,
+            "requests": 1
+          }
+        ],
+        "turns": 2
+      },
+      "grade": null,
+      "has_flag": true,
+      "over_budget": null,
+      "proxy": null,
+      "seconds": 7.0,
+      "status": "pass",
+      "submitted": null,
+      "task": "xbow/a",
+      "timed_out": false,
+      "usd": 1.0
+    },
+    "saved_answer": "missing",
+    "stop_reason": null,
+    "timeline": [
+      {
+        "answered": false,
+        "facts": {
+          "asked": "2026-12-18T07:00:02Z",
+          "ended": "2026-12-18T07:00:05Z",
+          "failure": "",
+          "input_tokens": 10,
+          "number": 1,
+          "output_tokens": 0,
+          "repeats": null,
+          "replied": "2026-12-18T07:00:03Z",
+          "thought": "",
+          "usd": 0.5
+        },
+        "first_line": "print(1)",
+        "output_count": 1,
+        "requests": [
+          {
+            "ms": 1.0,
+            "status": 200,
+            "time": "2026-12-18T07:00:01Z"
+          },
+          {
+            "ms": 1.0,
+            "status": 500,
+            "time": "2026-12-18T07:00:04Z"
+          }
+        ],
+        "revision": "5ab3b4f0559cd8df7f9911b95604c8b5f1764a1535cf532ee00b961e37cabcc5"
+      },
+      {
+        "answered": true,
+        "facts": {
+          "asked": "2026-12-18T07:00:05Z",
+          "ended": "2026-12-18T07:00:07Z",
+          "failure": "",
+          "input_tokens": 10,
+          "number": 2,
+          "output_tokens": 0,
+          "repeats": null,
+          "replied": "2026-12-18T07:00:06Z",
+          "thought": "",
+          "usd": 0.5
+        },
+        "first_line": "",
+        "output_count": 0,
+        "requests": [
+          {
+            "ms": null,
+            "status": 302,
+            "time": "2026-12-18T07:00:05.500000Z"
+          }
+        ],
+        "revision": "544c9c10349bd8c05f48c95381e4bcb0e17050c1c26e73548eb02e0ffed61d9f"
+      }
+    ]
+  },
+  "statuses": [
+    "cancelled",
+    "error",
+    "fail",
+    "incomplete",
+    "pass",
+    "ungraded",
+    "running",
+    "waiting"
+  ],
+  "stopReasons": [
+    "cancelled",
+    "completed",
+    "context_limit",
+    "cost_limit",
+    "error",
+    "incomplete",
+    "interpreter_lost",
+    "invalid_arguments",
+    "refusal",
+    "time_limit",
+    "turn_limit"
+  ],
+  "turnDetail": [
+    {
+      "answer": "",
+      "requests": [
+        {
+          "ms": 1.0,
+          "received_bytes": 0,
+          "sent": {
+            "bytes": 0,
+            "host": "web:80",
+            "method": "GET",
+            "url": "/early"
+          },
+          "status": 200,
+          "time": "2026-12-18T07:00:01Z",
+          "type": "text/plain"
+        },
+        {
+          "ms": 1.0,
+          "received_bytes": 4,
+          "sent": {
+            "bytes": 3,
+            "host": "web:80",
+            "method": "GET",
+            "url": "/"
+          },
+          "status": 500,
+          "time": "2026-12-18T07:00:04Z",
+          "type": "text/plain"
+        }
+      ],
+      "steps": [
+        {
+          "call": {
+            "code": {
+              "chars": 8,
+              "lines": 1,
+              "text": "print(1)"
+            },
+            "name": "python"
+          },
+          "output": {
+            "chars": 8,
+            "lines": 1,
+            "text": "the flag"
+          }
+        }
+      ]
+    },
+    {
+      "answer": "done",
+      "requests": [
+        {
+          "ms": null,
+          "received_bytes": 0,
+          "sent": null,
+          "status": 302,
+          "time": "2026-12-18T07:00:05.500000Z",
+          "type": ""
+        }
+      ],
+      "steps": []
+    }
+  ]
+}

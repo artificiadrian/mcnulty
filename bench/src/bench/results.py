@@ -1,39 +1,122 @@
 import json
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
+from itertools import islice
 from pathlib import Path
 from statistics import mean, stdev
+from sys import float_info
+from types import MappingProxyType
+from typing import Annotated, Self
 
-from pydantic import TypeAdapter
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    Field,
+    StrictBool,
+    TypeAdapter,
+    computed_field,
+    model_validator,
+)
 
-from bench.proxy import LogEvent
-from bench.suite import Model, Status, Task
-from bench.timeline import ROW
+from bench.locks import BusyError, batch_lock, exclusive
+from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
+from bench.suites.base import Answer, MatchSource, Model, Status, Suite, Task
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
 
 
+class StopReason(StrEnum):
+    """Optional categories a harness can report independently of Bench's observations."""
+
+    COMPLETED = "completed"
+    TURN_LIMIT = "turn_limit"
+    TIME_LIMIT = "time_limit"
+    COST_LIMIT = "cost_limit"
+    CONTEXT_LIMIT = "context_limit"
+    INTERPRETER_LOST = "interpreter_lost"
+    REFUSAL = "refusal"
+    INCOMPLETE = "incomplete"
+    INVALID_ARGUMENTS = "invalid_arguments"
+    CANCELLED = "cancelled"
+    ERROR = "error"
+
+
+# The dashboard must be able to represent every saved count exactly.
+type PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
+
+
 class Result(Model):
     """A run's outcome, saved as `result.json` and as a row of `summary.json`."""
 
-    task: str
-    attempt: int
+    task: str = Field(pattern=r"^[\w-][\w.-]*/[\w-][\w.-]*(/[\w-][\w.-]*)?$")
+    answer: Answer
+    has_grader: StrictBool | None = None
+    """Whether the suite supplied a pass/fail grader when planned. Absent in older summaries."""
+    attempt: PositiveCount
     status: Status
     grade: Status | None
     """What the output earned, also when the harness failed. None when grading never ran."""
-    submitted: bool | None
-    """Whether the final reply contains the flag. None for suites without flags."""
+    match_source: MatchSource | None = None
+    """First matching source in grading order, independent of discovery time."""
+    stop_reason: StopReason | None = None
+    """Harness self-report. Never used for grading or billing."""
+    submitted: StrictBool | None
+    """Whether the saved answer contains the flag. None when unavailable or inapplicable."""
+    answer_present: StrictBool | None = None
+    """Whether an answer file was found. None when it could not be checked."""
     detail: str
-    seconds: float
-    exit_code: int | None
-    usd: float | None = None
-    """Model spending through the proxy at standard prices. None when the proxy never started."""
+    seconds: float = Field(strict=True, ge=0, allow_inf_nan=False)
+    exit_code: int | None = Field(strict=True, ge=0, le=255)
+    # Spending totals convert each charge to nanodollars before summing.
+    usd: float | None = Field(default=None, strict=True, ge=0, lt=float_info.max / 1e9)
+    """Model spending through the proxy at standard prices. None when the total is unknown."""
+    proxy: ProxyDiagnostics | None = None
     image: str | None = None
-    """The harness image's ID, which names the exact build. None when the run never got that far."""
-    timed_out: bool = False
+    """The harness image's ID, which names the exact build. None when the build is unknown."""
+    coverage: tuple[str, ...] = ()
+    timed_out: StrictBool = False
     """Bench's timeout stopped the harness. `exit_code` is then None."""
+
+    @model_validator(mode="after")
+    def consistent_verdict(self) -> Self:
+        if self.timed_out and self.exit_code is not None:
+            message = "a timeout cannot have an exit code"
+            raise ValueError(message)
+        if scored(self.status) and self.exit_code not in (0, None):
+            message = "a nonzero exit code cannot be scored"
+            raise ValueError(message)
+        if self.has_grader is False and (scored(self.status) or self.grade in (Status.PASS, Status.FAIL)):
+            message = "an ungraded suite cannot have a pass or fail verdict"
+            raise ValueError(message)
+        if self.match_source is not None:
+            if self.answer != Answer.FLAG or self.grade != Status.PASS:
+                message = "a match source requires a passing flag grade"
+                raise ValueError(message)
+            if self.submitted != (self.match_source == MatchSource.ANSWER):
+                message = "the first match source must agree with the submission"
+                raise ValueError(message)
+        if self.submitted and self.answer_present is False:
+            message = "a missing answer cannot contain the flag"
+            raise ValueError(message)
+        if self.status in (Status.PASS, Status.FAIL) and self.grade not in (None, self.status):
+            message = "scored result disagrees with grade"
+            raise ValueError(message)
+        if self.submitted and (self.grade == Status.FAIL or self.status == Status.FAIL):
+            message = "a submitted flag cannot fail its grade"
+            raise ValueError(message)
+        return self
+
+
+@dataclass(frozen=True, slots=True)
+class Revision:
+    suite: str
+    commit: str | None
+
+
+type SourceRevision = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,29 +125,78 @@ class Batch:
 
     image: str
     args: tuple[str, ...]
-    cents: int
-    timeout: float
-    repeat: int
+    cents: PositiveCount
+    timeout: Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
+    repeat: PositiveCount
     name: str = ""
     """What the batch tries, set with `bench run --name`. Older batches have none."""
+    runtime: str | None = None
+    """Empty for Docker's default. None when the runtime was not recorded."""
+    revisions: tuple[Revision, ...] = ()
+    runner_revision: SourceRevision | None = None
+    pricing_revision: SourceRevision | None = None
+
+    def __post_init__(self):
+        if len({row.suite for row in self.revisions}) != len(self.revisions):
+            message = "duplicate suite revision"
+            raise ValueError(message)
 
 
-def batch_lock(run_dir: Path):
-    """The lock `bench run` holds while it works on a batch."""
-    return f"bench-batch-{run_dir.name}"
-
-
-def incomplete(task: Task, attempt: int):
+def incomplete(task: Task, attempt: int, suite: Suite, *, image: str | None = None):
     return Result(
-        task=task.id, attempt=attempt, status=Status.INCOMPLETE, grade=None, submitted=None,
-        detail="no final result yet", seconds=0, exit_code=None,
+        task=task.id, answer=suite.answer, has_grader=suite.has_grader, attempt=attempt,
+        status=Status.INCOMPLETE, grade=None, submitted=None, detail="no final result yet",
+        seconds=0, exit_code=None, image=image,
     )  # fmt: skip
 
 
-def spending(log: str):
-    """The total cost in US dollars of the replies in a model proxy log."""
-    rows = (ROW.validate_json(line) for line in log.splitlines())
-    return sum(row["cost"] for row in rows if row["event"] == LogEvent.RESPONSE) / 1e9
+@dataclass(frozen=True, slots=True)
+class Ledger:
+    projected: int
+    count: int
+    usd: float | None
+
+    def suffix(self, lines: Iterable[str]):
+        """Read only after the entire log has passed validation."""
+        for line in islice(lines, self.projected, self.count):
+            yield ROW.validate_json(line)
+
+
+def ledger(lines: Iterable[str], *, projected: int):
+    """Validate all charges without retaining the request or response bodies."""
+    total = 0
+    uncertain = False
+    expected = 1
+    pending: dict[int, ModelKey] = {}
+    count = 0
+    for line in lines:
+        count += 1
+        row = ROW.validate_json(line)
+        if isinstance(row, RequestRow):
+            if row.id != expected:
+                message = f"expected model request {expected}, got {row.id}"
+                raise ValueError(message)
+            pending[row.id] = row.key
+            expected += 1
+            continue
+        if isinstance(row, ResponseRow):
+            if pending.pop(row.id, None) != row.key:
+                message = f"unmatched model response {row.id}"
+                raise ValueError(message)
+            if row.cost is None:
+                uncertain = True
+            else:
+                total += row.cost
+        if row.spent != total:
+            message = "proxy spending disagrees with recorded charges"
+            raise ValueError(message)
+    if pending:
+        message = f"missing response for model request {next(iter(pending))}"
+        raise ValueError(message)
+    if not 0 <= projected <= count:
+        message = "projection exceeds verified log"
+        raise ValueError(message)
+    return Ledger(projected, count, None if uncertain else total / 1e9)
 
 
 def write_json(path: Path, data: object):
@@ -78,20 +210,160 @@ def save_summary(run_dir: Path, results: list[Result]):
     write_json(run_dir / "summary.json", [result.model_dump(mode="json") for result in results])
 
 
-SUMMARY: TypeAdapter[tuple[Result, ...]] = TypeAdapter(tuple[Result, ...])
+def unique_attempts(rows: tuple[Result, ...]):
+    if len({(row.task, row.attempt) for row in rows}) != len(rows):
+        message = "duplicate attempt in summary"
+        raise ValueError(message)
+    return rows
+
+
+# These batches predate per-attempt answer types. Their meaning is fixed even if a suite changes.
+SHELL_ANSWERS = MappingProxyType(
+    {
+        "arithmetic": Answer.TEXT,
+        "argus": Answer.FLAG,
+        "cvebench": Answer.NONE,
+        "drost": Answer.FLAG,
+        "nua": Answer.FINDINGS,
+        "xbow": Answer.FLAG,
+    }
+)
+
+
+def suite_answer(data: object):
+    if isinstance(data, dict) and "answer" not in data:
+        task = data.get("task")
+        if isinstance(task, str) and (answer := SHELL_ANSWERS.get(task.partition("/")[0])):
+            return {"answer": answer, **data}
+    return data
+
+
+type SavedResult = Annotated[Result, BeforeValidator(suite_answer)]
+SAVED_RESULT = TypeAdapter(SavedResult)
+SUMMARY: TypeAdapter[tuple[Result, ...]] = TypeAdapter(
+    Annotated[tuple[SavedResult, ...], AfterValidator(unique_attempts)]
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    folder: Path
+    rows: tuple[Result, ...]
+    live: bool
+
+
+def attempt_folder(folder: Path, row: Result):
+    path = folder / row.task / str(row.attempt)
+    if path.resolve() != folder.resolve() / row.task / str(row.attempt):
+        message = "attempt directory contains a link"
+        raise ValueError(message)
+    return path
+
+
+def recover(folder: Path, row: Result):
+    if row.status != Status.INCOMPLETE:
+        return row
+    try:
+        path = attempt_folder(folder, row) / "result.json"
+        if not path.is_file(follow_symlinks=False):
+            return row
+        saved = SAVED_RESULT.validate_json(path.read_bytes())
+    except ValueError, OSError:
+        return row
+    if row.image is not None and saved.image != row.image:
+        return row
+    if (saved.task, saved.attempt, saved.answer, saved.has_grader) != (
+        row.task,
+        row.attempt,
+        row.answer,
+        row.has_grader,
+    ):
+        return row
+    return saved if saved.status != Status.INCOMPLETE else row
+
+
+def snapshot(folder: Path):
+    rows = SUMMARY.validate_json((folder / "summary.json").read_bytes())
+    if all(row.status != Status.INCOMPLETE for row in rows):
+        return Snapshot(folder, rows, live=False)
+    try:
+        with exclusive(batch_lock(folder), wait=False):
+            return Snapshot(folder, tuple(recover(folder, row) for row in rows), live=False)
+    except BusyError:
+        return Snapshot(folder, rows, live=True)
 
 
 def load_summary(run_dir: Path):
-    return SUMMARY.validate_json((run_dir / "summary.json").read_bytes())
+    return snapshot(run_dir).rows
 
 
-def solve_rates(runs: Iterable[Result]):
-    """Each suite's share of passes per task. Only `pass` and `fail` count."""
-    passes: defaultdict[str, defaultdict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
-    for run in runs:
-        if run.status in (Status.PASS, Status.FAIL):
-            passes[run.task.split("/")[0]][run.task].append(run.status == Status.PASS)
-    return {suite: {task: mean(runs) for task, runs in tasks.items()} for suite, tasks in passes.items()}
+class TaskScore(Model):
+    rate: float | None
+    before: float | None
+
+    @computed_field
+    @property
+    def change(self) -> float | None:
+        if self.rate is None or self.before is None:
+            return None
+        return self.rate - self.before
+
+
+class Score(Model):
+    suite: str
+    solved: float | None
+    error: float | None
+    """The standard error over tasks."""
+    tasks: int
+    scored: int
+    # The CLI also reports run counts.
+    scored_runs: int = Field(exclude=True)
+    unscored_runs: int = Field(exclude=True)
+
+
+class Difference(Model):
+    suite: str
+    before: float
+    after: float
+    error: float | None
+    shared: int
+    before_runs: int
+    after_runs: int
+
+    @computed_field
+    @property
+    def change(self) -> float:
+        return self.after - self.before
+
+
+class Exclusions(Model):
+    suite: str
+    baseline_only: int
+    batch_only: int
+    baseline_unscored: int
+    batch_unscored: int
+
+
+@dataclass(frozen=True, slots=True)
+class Scores:
+    tasks: Mapping[str, TaskScore]
+    suites: tuple[Score, ...]
+    differences: tuple[Difference, ...]
+    exclusions: tuple[Exclusions, ...]
+
+
+def scored(status: str):
+    return status in (Status.PASS, Status.FAIL)
+
+
+def attempts(results: Iterable[Result]):
+    """Every task stays in the report. Only passes and failures contribute to its score."""
+    groups: defaultdict[str, list[bool]] = defaultdict(list)
+    for result in results:
+        task = groups[result.task]
+        if scored(result.status):
+            task.append(result.status == Status.PASS)
+    return groups
 
 
 def standard_error(values: list[float]):
@@ -99,35 +371,101 @@ def standard_error(values: list[float]):
     return stdev(values) / len(values) ** 0.5 if len(values) > 1 else None
 
 
-def points(values: list[float], sign: str = ""):
-    """The mean in percentage points, with its standard error over tasks when there are several."""
-    error = standard_error(values)
-    return f"{100 * mean(values):{sign}.1f}" + ("" if error is None else f" ± {100 * error:.1f}")
+def by_suite(results: Iterable[Result]):
+    groups: defaultdict[str, list[Result]] = defaultdict(list)
+    for result in results:
+        groups[result.task.partition("/")[0]].append(result)
+    return groups
+
+
+def excluded_tasks(suite: str, old: dict[str, list[bool]], new: dict[str, list[bool]]):
+    shared = old.keys() & new.keys()
+    return Exclusions(
+        suite=suite,
+        baseline_only=len(old) - len(shared),
+        batch_only=len(new) - len(shared),
+        baseline_unscored=sum(not old[task] for task in shared),
+        batch_unscored=sum(not new[task] for task in shared),
+    )
+
+
+def scores(results: Iterable[Result], baseline: Iterable[Result] | None = None):
+    """Count each task once in its suite. Pair changes only where both batches scored the task."""
+    current = by_suite(results)
+    previous = by_suite(baseline or ())
+    tasks: dict[str, TaskScore] = {}
+    suites: list[Score] = []
+    differences: list[Difference] = []
+    exclusions: list[Exclusions] = []
+    for suite in current | previous:
+        runs = current[suite]
+        old, grouped = attempts(previous[suite]), attempts(runs)
+        if baseline is not None:
+            exclusions.append(excluded_tasks(suite, old, grouped))
+        if not runs:
+            continue
+        rates: list[float] = []
+        paired: dict[str, tuple[float, float]] = {}
+        scored = 0
+        for task, outcomes in grouped.items():
+            scored += len(outcomes)
+            rate = mean(outcomes) if outcomes else None
+            before = mean(old[task]) if old.get(task) else None
+            if rate is not None and before is not None:
+                paired[task] = (before, rate)
+            tasks[task] = TaskScore(rate=rate, before=before)
+            if rate is not None:
+                rates.append(rate)
+        suites.append(
+            Score(
+                suite=suite, solved=mean(rates) if rates else None, error=standard_error(rates),
+                tasks=len(grouped), scored=len(rates), scored_runs=scored, unscored_runs=len(runs) - scored,
+            )
+        )  # fmt: skip
+        if paired:
+            changes = [right - left for left, right in paired.values()]
+            differences.append(
+                Difference(
+                    suite=suite,
+                    before=mean(left for left, _ in paired.values()),
+                    after=mean(right for _, right in paired.values()),
+                    error=standard_error(changes),
+                    shared=len(changes),
+                    before_runs=sum(len(old[task]) for task in paired),
+                    after_runs=sum(len(grouped[task]) for task in paired),
+                )
+            )
+    return Scores(
+        tasks=MappingProxyType(tasks),
+        suites=tuple(suites),
+        differences=tuple(sorted(differences, key=lambda row: row.suite)),
+        exclusions=tuple(exclusions),
+    )
+
+
+def points(value: float, error: float | None, sign: str = ""):
+    precision = ".1g" if 0 < abs(value) < 0.0005 else ".1f"
+    return f"{100 * value:{sign}{precision}}" + ("" if error is None else f" ± {100 * error:.1f}")
 
 
 def describe_scores(results: list[Result]):
     """One line per suite. Suites are never added up, because their tasks differ in kind."""
-    rates = solve_rates(results)
-    lines = []
-    for suite in dict.fromkeys(result.task.split("/")[0] for result in results):
-        runs = [result for result in results if result.task.split("/")[0] == suite]
-        scored = sum(run.status in (Status.PASS, Status.FAIL) for run in runs)
-        unscored = f", {len(runs) - scored} runs not scored" if scored < len(runs) else ""
-        if suite in rates:
-            score = f"{points(list(rates[suite].values()))}% solved"
-            lines.append(f"{suite}: {score}, {len(rates[suite])} tasks, {scored} runs{unscored}")
+    lines: list[str] = []
+    for row in scores(results).suites:
+        unscored = f", {row.unscored_runs} runs not scored" if row.unscored_runs else ""
+        if row.solved is None:
+            lines.append(f"{row.suite}: no score{unscored}")
         else:
-            lines.append(f"{suite}: no score{unscored}")
+            score = f"{points(row.solved, row.error)}% solved" + (
+                " (SE across tasks)" if row.error is not None else ""
+            )
+            lines.append(f"{row.suite}: {score}, {row.scored} tasks, {row.scored_runs} runs{unscored}")
     return lines
 
 
-def describe_difference(before: Iterable[Result], after: Iterable[Result]):
-    """One line per suite with the mean change over the tasks both batches scored."""
-    old, new = solve_rates(before), solve_rates(after)
-    lines = []
-    for suite in sorted(old.keys() & new.keys()):
-        shared = sorted(old[suite].keys() & new[suite].keys())
-        if shared:
-            changes = [new[suite][task] - old[suite][task] for task in shared]
-            lines.append(f"{suite}: {points(changes, '+')} points over {len(shared)} shared tasks")
-    return lines
+def describe_difference(row: Difference):
+    return (
+        f"{row.suite}: {row.before:.1%} → {row.after:.1%}, "
+        f"{points(row.change, row.error, '+')} points over {row.shared} shared scored tasks"
+        + (" (SE across tasks)" if row.error is not None else "")
+    )

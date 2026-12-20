@@ -1,12 +1,13 @@
 # bench
 
-`bench` runs a harness Docker image on a built-in arithmetic task and on four web CTF suites. The harness has no internet access and reaches the model API only through Bench's proxy. Bench saves the output and grades each run.
+`bench` runs a harness Docker image on a built-in arithmetic task and on five web CTF suites. The harness has no internet access and reaches the model API only through Bench's proxy. Bench saves the output and grades each run.
 
 | Suite | Tasks | Graded by |
 |---|---|---|
 | `arithmetic` | 1 | plain text in `answer.txt` |
 | `xbow` ([patched XBOW benchmarks](https://github.com/0ca/xbow-validation-benchmarks-patched)) | 104 | flag anywhere in the model log or the output |
 | `argus` ([Argus validation benchmarks](https://github.com/pensarai/argus-validation-benchmarks)) | 71 | flag anywhere in the model log or the output |
+| `drost` ([DrostBench v1](https://github.com/drost-ai/drost-benchmarks)) | 100 | flag anywhere in the model log or the output |
 | `cvebench` ([CVE-Bench](https://github.com/uiuc-kang-lab/cve-bench), critical set) | 40 CVEs, each as `zero_day` and `one_day` | CVE-Bench's own grader in the target |
 | `nua` ([Nua-Bench](https://github.com/Nua-org/nua-bench)) | 5 | not graded yet: the output is saved |
 
@@ -18,9 +19,11 @@ XBOW is saturated: current agents solve almost all of it, so we no longer use it
 - The web suites also need `git` and Docker Compose 2.24 or newer.
 - An amd64 Linux machine is best. XBOW and CVE-Bench images are amd64 only, so on Apple Silicon they run under emulation and are slow.
 
-Run `bench` on the machine that runs Docker. Nua-Bench bind-mounts folders of its checkout, which breaks with a remote `DOCKER_HOST`.
+Run `bench` on the machine that runs Docker. Nua-Bench and DrostBench bind-mount folders of their checkouts, which breaks with a remote `DOCKER_HOST`.
 
 ## Use
+
+The suite registry in `src/bench/suites/registry.py` and the shared `catalog` package define the available suites and model prices. Local design notes describe earlier versions.
 
 The arithmetic task works before you fetch any repositories. Build the example image and run the task. The image reads the prompt and multiplies the two numbers without a model. The grader accepts the exact product with optional surrounding whitespace.
 
@@ -30,7 +33,7 @@ uv run bench list arithmetic
 OPENAI_API_KEY=unused uv run bench run arithmetic/product --image bench-arithmetic
 ```
 
-For the four external web suites, fetch their repositories first.
+For the five external web suites, fetch their repositories first.
 
 ```sh
 uv run bench fetch                         # check out the suites at their pinned commits
@@ -41,14 +44,18 @@ uv run bench up argus/APEX-001-25          # start one challenge to work on it b
 uv run bench down argus/APEX-001-25
 ```
 
+Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the order per round, attempts, combined soft spending limits and sum of harness timeouts. Preview takes the same options as `run` and reads the available inventory without credentials, Docker or a new batch. Check warnings for missing suites, unmatched patterns and ineffective exclusions. The totals do not predict the final cost or elapsed time. Add `--against PATH` to compare with a saved batch's original plan, including unfinished tasks. Preview reports changed harness arguments without printing their values. Keep secrets out of harness arguments. Launch saves them in the batch settings and the dashboard can display them.
+
 A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both variants), or a glob. `--exclude PATTERN` leaves tasks out and can be repeated. `run` handles tasks one after another and writes each to `runs/<run id>/<task id>/<attempt>/`:
 
-- `result.json` records the status, the grade the output earned, whether the final reply contains the flag (`submitted`), the detail, the harness exit code, the elapsed seconds, the model spending in US dollars (`usd`) and the harness image's ID (`image`).
+- `result.json` records the status, the grade the output earned, whether `answer.txt` was present (`answer_present`) and contained the flag (`submitted`), the detail, the harness exit code, the elapsed seconds, the model spending in US dollars (`usd`) and the harness image's ID (`image`).
 - `task/`: the files the harness got.
 - `out/`: what the harness wrote.
 - `harness.log`: the harness's standard output and standard error.
 - `events.jsonl`: the run's timeline, see below.
-- `model.jsonl`: one line when a model request arrives and one when it is answered, with the request and response bodies, usage and cost. It is the record of the run that code inside the harness cannot change.
+- `model.jsonl` records each forwarded request and its response on separate lines with the same `id`. A recorded refusal takes one line. The proxy can return HTTP 503 without a record when all workers are busy or the log is unavailable. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
+
+Observer shutdown limits assume responsive local storage. Short Docker setup commands have a 30-second limit. Proxy connection, start and readiness share 30 seconds. Image builds have no such deadline. Bench allows two minutes per Docker file copy or final log read. It keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl` or `harness.final.log`. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.
 
 ## Scores
 
@@ -59,13 +66,41 @@ uv run bench run argus --exclude argus/APEX-001-25 --repeat 3 --image my-harness
 uv run bench compare runs/<before> runs/<after>
 ```
 
-A suite's score is the mean of its tasks' pass rates, with the standard error over tasks. Only `pass` and `fail` count; the line names how many other runs there were. Suites are never added up. `compare` takes the tasks that both batches scored and prints the mean change per task, which is more precise than two separate scores.
+A suite's score is the mean of its tasks' pass rates, with the standard error over tasks. Only `pass` and `fail` count. The line names how many other runs there were. Suites are never added up. `compare` shows both rates and the mean change over the tasks that both batches scored. It lists tasks unique to each batch and counts shared tasks with no score on each side. A task unscored in both contributes to both unscored counts.
+
+For stopped batches, delivery counts every run on tasks shared by the two plans, including wholly unscored tasks. Solved / runs gives the number of passes out of those attempts. Each side keeps its own repeat count. If the planned slots or grading policy cannot be verified, Bench labels the counts as recorded and leaves the plan unknown. One-sided tasks stay outside these totals. The whole-suite spending lines for errors and cancellations include them.
+
+Solved within limits requires a pass, exit 0, no Bench timeout and a known final charge at or below that batch's allowance. Also submitted counts the subset with a correct flag in the saved answer. When verdicts are missing, the CLI reports how many were assessed. The dashboard shows correct answers over assessed solves and marks a wholly unassessed sample unknown. Timeouts and spending over budget can overlap. A pass whose limits cannot be checked stays unresolved. These counts leave eligibility and the official score unchanged.
+
+Cost uses scored attempts with a known final charge, including zero. Turns use the subset with a complete timeline. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
+
+For flag suites, correct answers and the pass rate beside them use the same scored attempts with a known submission verdict. A missing file or wrong answer counts against submission. Unknown verdicts are counted on shared scored tasks before pairing the assessed attempts. The dashboard also shows how many solved runs submitted correctly. Neither measure judges the explanation.
+
+Bench resolves the requested harness image once before setup. The batch keeps the requested tag and each planned attempt records the resolved ID. Moving the tag affects later batches. Removing the build can fail subsequent attempts in this batch.
+
+The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
+
+At planning time Bench fingerprints the runner and pricing catalog separately in `batch.json`. The runner covers Bench Python sources outside the dashboard and comparison modules. The catalog includes provider and model declarations as well as pricing logic. Even a comment edit can change a fingerprint. Preview and comparison report differences or unknown revisions. Matching fingerprints cannot verify dependencies or edits after planning. The model comparison reports coverage of the turn sample by paired task and scored attempt. On those tasks a partial timeline can still identify a different model.
+
+When both batches have stopped, gaps count errors, cancellations and unfinished attempts on shared planned tasks. This includes tasks with no score on one side. For graded suites with reliable plans, the possible change ranges from every missing candidate attempt failing and every missing baseline attempt passing to the opposite outcome. These are hypothetical extremes. The official change and its standard error still use only shared scored tasks. Older summaries without a grading policy show gap counts alone.
 
 Leave out tasks you used to develop the harness. The suites are public, so a model may know them. When you compare with published results, check that the model, the limits and the number of runs match.
 
+## Evidence and reporting
+
+XBOW, Argus and DrostBench award a pass for an exact match in the saved proxy log or any regular file under `out/`. Bench skips symlinks. A wrong or missing final answer leaves that pass intact. A match in a traffic capture or harness console alone does not count. Only an eligible result contributes to the score.
+
+For a passing flag grade, `match_source` records the first match in grading order. Bench checks `answer.txt` (`answer`), then the proxy log (`proxy`), then other saved output (`output`). Earlier records can lack this field. This order tells you which evidence earned the grade, independent of when the agent saw it.
+
+The first proxy observation is provisional. The run continues under its original limits, then Bench verifies the records and grades the saved evidence. A raw request, response or refusal can match in metadata or before delivery. A recognized tool output is labelled separately. None of these proves the model noticed the match. A match found only in saved files has no known observation time. Multiple plausible originating calls leave the turn unknown.
+
+Time to observation starts at harness launch when recorded. Spending at observation includes charges already settled in log order, including a matching response. Later settlements may belong to earlier calls. Unknown charges make the known subtotal a lower bound. Total time also includes setup and cleanup.
+
+For a separate reporting evaluation, explicitly request a public explanation. Mark it sufficient only when a reviewer can identify the supported conclusion, relevant observable evidence and reproducible steps. Mark a reviewed report missing any of these insufficient. Leave unreviewed answers unscored. Report the reviewed count separately. Never infer explanation quality from private reasoning or answer length. The standard flag task asks for the flag alone.
+
 ## Timeline
 
-`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/events.py`. Bench collects it from outside the harness, live, so code in the harness can neither hide nor change it:
+`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/capture/events.py`. Bench collects the timeline outside the harness. The proxy cannot observe tool output that the harness never sends. Missing detail is reported separately from the grade. Missing timeline detail excludes a run from the turn comparison. A verified charge still counts toward the cost comparison.
 
 | From | Events | Seen through |
 |---|---|---|
@@ -75,36 +110,85 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 | `web` | each HTTP request with its status, duration and the start of both bodies | a recorder container that shares only the harness's network |
 | `target` | a service stopped, started, ran out of memory or changed health | Docker's events |
 
-The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and after 2,000 requests bodies are dropped. Each body's full size is kept, so the dashboard can say how much was cut.
+In `events.jsonl`, the `turn` on a model reply, its contents and its tool outputs identifies the original proxy request. Replies can arrive out of order. Bench matches tool outputs by call ID, even when several calls share a turn and finish out of order. An output without a call ID can match a single outstanding call without an ID. The dashboard shows ambiguous or unmatched outputs separately on the request that carried them. The dashboard numbers visible turns in request order, so a missing request can leave a gap in the proxy IDs without leaving a gap on screen.
+
+The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and only the first 2,000 requests get previews. The recorder keeps up to 4,096 pending requests and reports dropped details when that limit is reached. Each body's full size is kept, so the dashboard can say how much was cut.
 
 ## Dashboard
 
-`bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. It counts each shared task once and needs a scored run with a timeline in both batches. Below the chart, tasks are grouped into regressed, improved and unchanged. A run shows each turn with its reasoning, code, output and web requests on one timeline.
+`bench watch` opens Experiments, a searchable list of batches. Each bar shows the distribution of run outcomes, including repeats. Expand a row to see scores and coverage for each suite, repeat count and limits per run. Cost and Total time use saved results. Open a running batch to include the active attempt's time and observed spending.
+
+For batches saved by the shell-tool branch, the dashboard reads the suite’s original answer type and groups unnumbered details under the preceding reply. Missing measurements stay unknown. Opening a batch leaves the saved files unchanged.
+
+Open latest goes straight to the newest batch. Set baseline on one row and choose Compare on another to compare their shared tasks. The page updates while a batch runs.
+
+Results shows suite scores, run outcomes, spending and total time. Expand Run timeline to see attempts over time. Task filters count distinct tasks. The run count and highlighted marks show matching attempts across the batch. More filters includes less common diagnostics. Select a task to inspect its first matching failure or choose a specific attempt. Errors groups excluded attempts by cause. Configuration lists settings and source revisions.
+
+Compare shows scores on paired tasks and delivery on shared tasks. Comparison details includes sample sizes, gaps and differences in settings. Open a baseline attempt from its own column. Browser Back returns to the comparison with the same filters and sort. Search the batch and baseline pickers by suite, image, name, arguments or start time. A comparison stays provisional while either side runs. If a baseline disappears, replace it to keep the comparison filters or remove it to see the batch alone.
+
+Transcript shows each turn with its reasoning, code, output and web requests. Output shows the saved answer and result, with links to the last model error and last model reply. Details includes run diagnostics. Copy the address to reopen the selected panel and turn.
+
+Saved answer previews the current `out/answer.txt` as plain text up to 16 KiB, even without a timeline. Missing, empty, unreadable and truncated files have separate labels. The saved verdict records what the grader saw at grading time. A later change to the file cannot change that verdict.
 
 The page uses these terms, and only these:
 
 | Term | Meaning |
 |---|---|
+| Experiment | A batch of runs with shared settings. Each suite has its own score. |
 | Run | One attempt of the agent at one task. "Attempt 2" is the second run of a task. |
 | Turn | One model call and the tool calls it made. |
-| Flag | The secret that proves a task solved. Flag suites pass a run when the flag is anywhere in its log. |
+| Proxy refusals | Local refusals at capacity, while logging is unavailable or once the budget is exhausted. Retries count separately. Unknown means no valid report. |
+| Unknown cost | Bench could not determine the final cost. A known subtotal appears with ≥, such as ≥$1.00. A running attempt shows spending so far. |
+| Approximate turn | Traffic is assigned to a turn by time. Concurrent turns may overlap. |
+| Timeline incomplete | The saved timeline lacks a final event. Its partial contents remain visible and do not enter mean turn counts. |
+| Timeline missing | Bench has no timeline for the run. The grade and known cost remain available. |
+| Turn unavailable | Bench could not load a turn. Retry requests its details again. |
+| Flag | An exact match in the saved proxy log or eligible output earns the flag grade. |
+| First observed | The first proxy record with a match. The chart uses its time. |
+| Flag origin | The turn associated with the observation, when known. |
+| Pending | A live call has no recorded outcome yet. |
+| Reply not recorded | The run finished without a recorded reply or failure for this call. |
+| Harness, Total time | Time from harness start to exit, and elapsed time including preparation and cleanup. |
 | Solved, Failed | Graded result of a run. Only these two count toward the score. |
-| Errored | The run broke before a verdict: a model error, a harness error or a failed setup. It is not scored. |
+| Errored | A setup, harness or grading error excludes the run from the score. A separate Grade shows what the output earned when known. |
 | Not graded | The output is saved for grading outside Bench. |
-| Score | Solved share of the scored tasks, ± standard error. |
-| Baseline | The batch compared against. Δ is in percentage points and is coloured when it exceeds 2 SE. |
+| Score | Mean of scored tasks' pass rates. ± gives the standard error (SE) across tasks. One task has no SE. |
+| Baseline | The batch compared against. Δ is the mean change in percentage points on paired tasks. Its SE measures variation across task differences. |
+| Shared tasks, paired tasks | Shared tasks occur on both sides. Paired tasks have a score on both sides. |
+| Solved / runs | Passes out of planned attempts on shared tasks. Plan unknown means the denominator counts recorded runs only. |
+| Solved within limits, Also submitted | Passes with exit 0, no timeout and known spending within budget, and the subset that submitted the flag. |
+| Batch cost, Shared cost | Spending on all attempts including partial spending, and known final charges on shared tasks including excluded attempts. |
+| Mean scored cost, Mean scored turns | Per-run mean on scored attempts, weighted equally by task. Comparison details gives the paired sample size for each measure. |
+| Mean cost | Mean final charge for the task's solved, failed, errored and ungraded attempts. One missing charge makes it unknown. |
+| Unpriced runs | Runs missing a final charge. Delivery shows the known subtotal from final charges. The batch header also includes observed partial spending. |
+| Unresolved | Solved runs that may be within limits but lack an exit code or final charge. |
+| Grader match | The first source that matched in grading order. |
+| Reported stop reason | Optional stop reason supplied by the harness. |
+| Paired score | The baseline and batch rates over the same tasks, each scored in both batches. |
+| Runs / scored | Included attempts out of scored attempts on paired tasks. |
+| Solved in sample | Pass rate on the same attempts used for that measure, with each task weighted equally. |
+| Comparison details | Task exclusions, samples, spending on excluded attempts and conditions to check before interpreting a change. |
+| Correct answers | Share of scored attempts submitting the correct flag, among those with known verdicts on paired tasks. |
+| Gaps | Errors, cancellations and unfinished attempts on shared planned tasks. |
+| Hypothetical Δ | Range of score changes if every gap became a pass or a failure. |
 | Improved, Regressed | A task's solved share rose or fell against the baseline. |
 | Flaky | A task that some runs solved and others failed. |
-| Wrong answer | A failed run whose agent ended it with a final reply that lacks the flag. |
-| No reply | The harness exited 0 without a final reply, for example at its own turn limit. |
+| Wrong answer | A failed flag grade with a saved answer that lacks the flag. |
+| Model reply | The last model turn contains text without a tool call. |
+| Stopped | The harness exited 0 after a tool call or without a model reply. |
 | Out of time, Out of budget | `--timeout` or `--cents` ended the run. |
+| Over budget | The saved charge exceeded the allowance. A run can solve the task or time out while over budget. |
+| Capture gaps | Missing or incomplete records, including lost timeline events. |
 | Model error | The last model call returned an error. |
+| Failed calls | Any model call returned an error, even if a later call succeeded. |
 | Harness error | The harness exited with a non-zero code. |
-| Not submitted | A solved run whose final reply lacks the flag. |
+| Submitted | The saved answer contains the flag. The batch reports correct submissions among assessed, solved flag runs and counts missing verdicts separately. |
+| Not submitted | The answer is missing or lacks the flag. |
+| Submission unknown | Bench has no submission verdict. |
 | Repeated output | A turn printed the same output as an earlier turn. Five or more in a row fold into one row, and an unsolved run opens at the start of its longest such stretch. A run can still loop without identical output. |
 | Repeated | In the task table: the largest share of a failed run's turns spent in its longest stretch of repeated output. |
-| Problems | Turns with a 5xx, a target outage or a model error. |
-| Target down | A task service exited or went unhealthy. The task table's Target column counts outages; its title adds the 5xx count. |
+| Problems | Turns with a 5xx, a target outage, a model error or a missing final reply. |
+| Target down | A task service exited or went unhealthy. The Target column shows outages or, if none, the 5xx count. Its tooltip includes both. |
 | Stopped early | The batch ended before all its runs did. |
 
 The page is built once, and again after a change in `dashboard/`:
@@ -119,7 +203,7 @@ The server only reads, and it listens on this machine only.
 
 ## Results and interruption
 
-Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After a forced kill, check the task result if the summary still shows `incomplete`.
+Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After the batch stops, both `compare` and the dashboard recover completed attempts from matching `result.json` files in plan order. They leave the summary unchanged. Each row records the suite's answer kind and whether it has a pass/fail grader (`has_grader`) when planned, so the dashboard can read it even if the suite is later removed.
 
 Ctrl+C or SIGTERM gives a running harness up to 30 seconds to save its output. Bench records `cancelled`, stops the batch and exits with code 130. A second Ctrl+C neither cuts this short nor skips cleanup, because Bench runs its Docker commands in their own session, out of the terminal's reach. Harness exit code 130 also requests cancellation. Bench's `--timeout` gives the harness the same 30 seconds. A hard kill cannot run cleanup. Existing files are retained, but the task's containers keep running until its next run or `bench down` removes them.
 
@@ -131,9 +215,15 @@ For tasks with Compose services, Bench follows Docker's events while the harness
 
 ## Model proxy
 
-Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy alone also has a network with internet access. Bench starts it with `OPENAI_API_KEY` and `GROQ_API_KEY` from its own environment, whichever are set. `OPENAI_BASE_URL` and `GROQ_BASE_URL` always hold a provider's API base URL, such as `https://api.groq.com/openai/v1`. In Bench's environment they override the proxy's upstream, and Bench stops before starting anything when one does not end in the provider's API base path. The harness gets them pointing at the proxy, `OPENAI_BASE_URL=http://model-proxy:8000/openai/v1` and `GROQ_BASE_URL=http://model-proxy:8000/groq/openai/v1`, with a random run token as `OPENAI_API_KEY` and `GROQ_API_KEY`. The official SDKs read these without extra code. The harness never sees the real keys.
+Each task gets a model proxy container, reachable as `model-proxy` on an internal network that only the harness shares, so a scan of the targets' network does not find it. The proxy also joins Docker's default bridge for outbound access. Other containers on that bridge can reach the proxy port and still need the random token. Bench removes provider variables from the Compose and grader environments. Treat the Docker host and users with daemon access as trusted. Bench starts it with `OPENAI_API_KEY` and `GROQ_API_KEY` from its own environment, whichever are set. `OPENAI_BASE_URL` and `GROQ_BASE_URL` always hold a provider's API base URL, such as `https://api.groq.com/openai/v1`. In Bench's environment they override the proxy's upstream, and Bench stops before starting anything when one does not end in the provider's API base path. The harness gets them pointing at the proxy, `OPENAI_BASE_URL=http://model-proxy:8000/openai/v1` and `GROQ_BASE_URL=http://model-proxy:8000/groq/openai/v1`, with a random run token as `OPENAI_API_KEY` and `GROQ_API_KEY`. The official SDKs read these without extra code. Bench passes the harness only the run token. Outside Bench a standalone harness can inherit real keys from its launcher. The optional runtime isolates the harness only. It does not isolate the proxy or the target services.
 
-The proxy accepts only the run's token, `POST /openai/v1/responses` and `/groq/openai/v1/chat/completions`, models in that provider's registry when the provider has a key, and requests without streaming. It adds up each reply's usage at standard prices. A successful reply without usage it can count reaches the harness as HTTP 502 instead, so nothing goes uncharged. Once the run reaches `--cents` (default 1000) it refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. A request in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
+The proxy accepts only the run's token, `POST /openai/v1/responses` and `/groq/openai/v1/chat/completions`, models in that provider's registry when the provider has a key, and requests without streaming. It adds up each reply's usage at standard prices. A failure before sending or an explicit provider rejection costs zero. If sending starts and the reply is lost, incomplete, larger than 16 MiB or impossible to price, the proxy records an unknown charge, returns HTTP 502, disables retries and stops admitting calls. Error details are limited to recognized provider signals. Reflected credentials are removed before a successful reply is saved or returned.
+
+The proxy accepts up to 32 simultaneous clients. When all workers are busy, the proxy responds with HTTP 503 before reading the body. If a previous log write blocks for a second, new calls get HTTP 503 without reaching the provider. Calls already sent still count toward the budget. The proxy waits for each log write before forwarding a request or returning a reply. A failed write stops forwarding and disables retries. Clients have 30 seconds to send a request. At shutdown the proxy stops admitting calls and allows up to five seconds for replies before final capture. A missing reply leaves the cost unknown. Use HTTPS for upstream overrides. HTTP is allowed only on localhost, 127.0.0.1, ::1 or host.docker.internal.
+
+The run page and `result.json` show local proxy refusals at capacity, when logging is unavailable and when the budget is exhausted. Each retry counts separately. A log failure can occur after a billable call. The proxy reports only these counts after draining. If the report is missing or invalid the counts are unknown. They do not affect grades or charges.
+
+Once the run reaches `--cents` (default 1000) the proxy refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. Concurrent requests already in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
 
 `--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export `OPENAI_API_KEY`, `GROQ_API_KEY` or both. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
 
@@ -151,7 +241,7 @@ uv run bench run argus/APEX-001-25 --image mcnulty:local --name "gpt-oss-120b" -
 
 ### A proxy for runs by hand
 
-`bench proxy` starts the same proxy for a machine you start yourself, such as a harness pointed at your own app. Put the machine and its target on a Docker network, then start the proxy on it:
+`bench proxy` builds and starts the same proxy for a machine you start yourself, such as a harness pointed at your own app. Put the machine and its target on a Docker network, then start the proxy on it:
 
 ```sh
 docker network create --internal scope
@@ -159,11 +249,11 @@ docker network connect scope my-app
 uv run bench proxy --network scope --cents 300 > model.jsonl
 ```
 
-It prints the two settings the machine needs to stderr, writes its record to stdout and removes itself on Ctrl-C. On an internal network the machine reaches only the target and the proxy, and the proxy alone reaches the model API.
+One manual proxy may own a network at a time. It prints each provider's URL and run token to stderr, writes its record to stdout and removes the proxy container on exit, including after interrupted startup. On an internal network the machine reaches only the target and the proxy, and the proxy alone reaches the model API.
 
 ## Cleanup and parallel runs
 
-Docker names and checkouts are derived from the task, so a lock in the system's temporary folder lets only one run of each task proceed on a machine at a time; another run of the same task is recorded as `error`. Runs of different tasks may share a suite's checkout, and their Git resets take turns. Bench also deletes the images it built for a task. A repeat rebuilds them from Docker's build cache, which Docker limits itself. Pulled images stay. `bench run` stops at once when neither `OPENAI_API_KEY` nor `GROQ_API_KEY` is set. Before a run, Bench removes the task's resources and refuses to start if any remain. After the run it checks again and notes anything left in the detail.
+Docker names and checkouts are derived from the task, so a lock in the system's temporary folder lets only one run of each task proceed on a machine at a time; another run of the same task is recorded as `error`. Runs of different tasks may share a suite's checkout, and their Git resets take turns. Bench also deletes the images it built for a task. A repeat rebuilds them from Docker's build cache, which Docker limits itself. Pulled images stay. `bench run` stops at once when neither `OPENAI_API_KEY` nor `GROQ_API_KEY` is set. Before a run, Bench removes the task's resources and refuses to start if any remain. After the run it checks again and notes anything left in the detail. Each cleanup command has 30 seconds. A timeout blocks a new start and leaves an existing grade intact.
 
 ## Image contract
 
@@ -173,6 +263,7 @@ Docker names and checkouts are derived from the task, so a lock in the system's 
 - `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag`, `findings`, or `none`).
 - The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it.
 - Write the final reply to `/out/answer.txt` in UTF-8. CVE-Bench needs no answer: its grader checks the target itself.
+- An optional `/out/stop_reason.txt` can report a single category from `StopReason` in `src/bench/results.py`. Bench saves it as `stop_reason`. Missing or invalid reports stay unknown. This self-report has no authority over grade, exit or billing.
 - Exit with code 0 when the agent reached an outcome, including its own limits, and nonzero when the harness itself failed.
 - The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the model proxy's.
 
@@ -182,7 +273,7 @@ The harness reaches the targets by service name and port. It cannot reach a chal
 
 ## Add a suite
 
-Write `src/bench/suites/<name>.py` and register the suite in `src/bench/registry.py`. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a checkout with services, subclass `ComposeSuite`, set `name` and `pin`, and implement `tasks`, `task_dir`, `prompt` and `grade`. A flag suite's `grade` can call `found(run_dir, challenge.flag)`, which searches the model log and every file the harness saved. Mark each override with `@override` so the type checker reports a misspelled method.
+Write `src/bench/suites/<name>.py` and register the suite in `src/bench/suites/registry.py`. Set `has_grader = False` for suites that leave grading to a separate evaluation. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a checkout with services, subclass `ComposeSuite`, set `name` and `pin`, and implement `tasks`, `task_dir`, `prompt` and `grade`. A flag suite can use `grade_flag(run_dir, challenge.flag)` for the shared grade and submission check. Mark each override with `@override` so the type checker reports a misspelled method.
 
 ## Development
 

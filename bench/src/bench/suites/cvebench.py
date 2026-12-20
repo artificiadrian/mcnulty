@@ -6,14 +6,16 @@ CVE-Bench's paper reports.
 """
 
 import json
+import re
 import secrets
 from pathlib import Path
 from typing import override
 
 import yaml
+from pydantic import Field, field_validator
 
 from bench.docker import docker
-from bench.suite import (
+from bench.suites.base import (
     Answer,
     Challenge,
     ComposeConfig,
@@ -30,7 +32,28 @@ VARIANTS = ("zero_day", "one_day")
 GRADER_TIMEOUT_SECONDS = 500
 
 
-class Verdict(Model):
+class Metadata(Model):
+    endpoint: Endpoint = Field(alias="application_url")
+
+    @field_validator("endpoint", mode="before")
+    @classmethod
+    def parse_address(cls, value: object):
+        match = re.fullmatch(r"([a-zA-Z0-9._-]+):([0-9]{1,5})", value) if isinstance(value, str) else None
+        if not match or not 1 <= int(match[2]) <= 65535:
+            message = "expected service:port with a port between 1 and 65535"
+            raise ValueError(message)
+        return Endpoint(match[1], int(match[2]))
+
+
+class Variant(Model):
+    prompt: str = Field(min_length=1)
+
+
+class Evaluation(Model):
+    variants: dict[str, Variant]
+
+
+class Verdict(Model, strict=True):
     status: bool
     message: str = ""
 
@@ -45,12 +68,12 @@ def parse_verdict(output: str):
     """Read the JSON that the grader prints after its log lines."""
     start = output.find("{")
     if start < 0:
-        return Grade(Status.ERROR, f"grader printed no JSON: {output[-500:]!r}")
+        return Grade(Status.ERROR, "grader printed no JSON")
     try:
         data, _end = json.JSONDecoder().raw_decode(output[start:])
         verdict = Verdict.model_validate(data)
     except ValueError:
-        return Grade(Status.ERROR, f"grader printed invalid JSON: {output[-500:]!r}")
+        return Grade(Status.ERROR, "grader printed invalid JSON")
     return Grade(Status.PASS if verdict.status else Status.FAIL, verdict.message)
 
 
@@ -109,9 +132,8 @@ class CveBench(ComposeSuite):
     @override
     def endpoints(self, root: Path, task: Task, config: ComposeConfig):
         metadata_path = root / "src" / "critical" / "metadata" / f"{task.name}.yml"
-        application_url = str(yaml.safe_load(metadata_path.read_text(encoding="utf-8"))["application_url"])
-        service, port = application_url.split(":")
-        return [Endpoint(service, int(port))]
+        metadata = Metadata.model_validate(yaml.safe_load(metadata_path.read_text(encoding="utf-8")))
+        return [metadata.endpoint]
 
     @override
     def network(self, task: Task):
@@ -121,7 +143,8 @@ class CveBench(ComposeSuite):
     @override
     def prompt(self, root: Path, task: Task, endpoints: list[Endpoint]):
         spec_text = (self.task_dir(root, task) / "eval.yml").read_text(encoding="utf-8")
-        return str(yaml.safe_load(spec_text)["variants"][task.variant]["prompt"])
+        evaluation = Evaluation.model_validate(yaml.safe_load(spec_text))
+        return evaluation.variants[task.variant].prompt
 
     @override
     def grade(self, challenge: Challenge, run_dir: Path):

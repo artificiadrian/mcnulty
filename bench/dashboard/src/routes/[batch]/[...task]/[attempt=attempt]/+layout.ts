@@ -1,6 +1,7 @@
-import { askRun, paths } from "#lib/api.ts";
+import { askRun, paths } from "#lib/api/client.ts";
 import type { LayoutLoad } from "./$types";
 
 export const load: LayoutLoad = async ({ fetch, params }) => {
-  return { run: await askRun(fetch, paths.run(params)) };
+  const address = paths.run(params);
+  return { run: await askRun(fetch, address), address };
 };

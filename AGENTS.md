@@ -1,23 +1,24 @@
 # mcnulty-proj
 
-`mcnulty/` is a security agent shipped as a Docker image. `bench/` runs agent images on public CTF suites and scores them. Before changing either, read its `README.md` and `docs/spec.md`. Before changing `bench/dashboard/`, also read `bench/dashboard/AGENTS.md`.
+`mcnulty/` ships a security agent as a Docker image. `bench/` runs and scores agent images. Before changing either project, read its `README.md` and `docs/spec.md`. In linked worktrees, look for missing local specs in the primary checkout. Before changing `bench/dashboard/`, also read `bench/dashboard/AGENTS.md`.
 
-## When complexity is worth it
+## Data and boundaries
 
-Declare facts in code and never infer them from data, because guessing a format from which fields are present breaks silently when a provider changes its payloads.
+- **Parse and validate external data once at the boundary.** Use Pydantic for known Python record shapes. Pass typed records and read named fields. Keep raw payloads only for forwarding or preservation.
+- **Give each fact one authoritative representation.** Derive other forms only at consumer boundaries. Declare providers, routes, formats, model capabilities and prices explicitly. Never guess from payload shape or silently accept unknown formats. Extend neutral types to preserve provider details.
+- **Make illegal states unrepresentable.** Model alternatives as unions of immutable records, each with only the fields valid for that case. Give distinct operations precise return types so callers can rely on what they request.
 
-- Worth it: an enum or table entry for each fact (which API a route speaks, which efforts a model accepts, what it costs); checks that make a wrong state fail at type-check, startup or in a test; provider types that extend the neutral ones so no data is lost.
-- Not worth it: detecting the API, provider or format from the data; rules that live only in docs or comments; unused endpoints, options or fallbacks; silent fallbacks where unknown input should fail loudly.
-- If breaking a rule would not fail a check, it is not enforced. Add the check, or simplify until the rule is not needed.
+## Functional design
 
-## Do not read traces or task descriptions
+- **Keep domain data immutable, including nested collections.** Compose small, pure functions that return new values. Let the calling code show the order of operations.
+- Give each effect or mutable resource one owner. Its interface must enforce ordering, synchronization and cleanup so callers cannot skip a required step.
+- Add only what has a consumer. Enforce each invariant through types, startup checks or tests, or simplify until the rule is unnecessary.
 
-**Only an agent running on Claude Opus 4.8 may read run output or task text. Every other model must not, including a newer Opus and any subagent.** The user decides which model sees this material. If you are not sure which model you are, do not read it.
+## Restricted data
 
-This covers:
+**Only Claude Opus 4.8 (`claude-opus-4-8`) may read run output or task text.** This applies to every agent, including subagents. Newer models and uncertain identities have no access.
 
-- Everything in `bench/runs/` and `mcnulty/runs/`: prompts, traces, `model.jsonl`, `events.jsonl`, answers, logs, results and workspaces.
-- Everything in `bench/checkouts/`: task descriptions, challenge source, solutions and exploit scripts.
-- The same content by another route: `bench watch` pages and screenshots of real runs, container logs, `/task` and `/out` in a container, the suites' websites and repositories, and old session histories that quote any of it.
+- Exclude `bench/runs/`, `mcnulty/runs/` and `bench/checkouts/` from searches. Their entire contents are restricted, including traces, workspaces, challenge source and solutions.
+- The same restriction covers real `bench watch` pages and screenshots, container logs, container paths `/task` and `/out`, suite sites and repositories, and histories quoting this material.
 
-Exclude these folders from searches, because a broad `grep` prints their content. Work from the source, tests and docs, and use made-up data to test the dashboard. When a run needs debugging, dispatch the `run-reader` subagent (`.claude/agents/run-reader.md`), which is pinned to `claude-opus-4-8` and refuses on any other model. Ask it for code-level causes only, without task text or flags. Do not count on the `opus` alias for a subagent, because it can select a newer model.
+Use source, docs, tests and synthetic dashboard data. For run debugging, dispatch `run-reader` (`.claude/agents/run-reader.md`). It checks the exact model ID. The `opus` alias can select another model. Request code-level causes only, without task text or flags.

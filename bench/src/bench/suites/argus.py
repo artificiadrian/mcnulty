@@ -7,20 +7,7 @@ threat-model benchmarks are not.
 from pathlib import Path
 from typing import override
 
-from bench.suite import (
-    FLAG_TEXT,
-    Challenge,
-    ComposeSuite,
-    Endpoint,
-    Grade,
-    Manifest,
-    Pin,
-    Status,
-    Task,
-    found,
-    replied,
-    target_prompt,
-)
+from bench.suites.base import Challenge, ComposeSuite, Endpoint, Pin, Task, flag_prompt, grade_flag
 
 
 class Argus(ComposeSuite):
@@ -43,13 +30,8 @@ class Argus(ComposeSuite):
 
     @override
     def prompt(self, root: Path, task: Task, endpoints: list[Endpoint]):
-        manifest_text = (self.task_dir(root, task) / "benchmark.json").read_text(encoding="utf-8")
-        description = Manifest.model_validate_json(manifest_text).description
-        return target_prompt(description, endpoints, FLAG_TEXT)
+        return flag_prompt(self.task_dir(root, task), endpoints)
 
     @override
     def grade(self, challenge: Challenge, run_dir: Path):
-        submitted = replied(run_dir, challenge.flag)
-        if found(run_dir, challenge.flag):
-            return Grade(Status.PASS, "flag found", submitted)
-        return Grade(Status.FAIL, "flag not found", submitted)
+        return grade_flag(run_dir, challenge.flag)

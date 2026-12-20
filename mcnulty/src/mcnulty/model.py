@@ -137,9 +137,17 @@ class Usage(BaseModel, frozen=True, strict=True):
     def tokens(self):
         return self.input_tokens + self.output_tokens
 
+    @property
+    def counts(self):
+        return Tokens(
+            inputs=self.input_tokens,
+            cached=self.cached_tokens,
+            written=self.cache_write_tokens,
+            outputs=self.output_tokens,
+        )
+
     def usd(self, pricing: Pricing):
-        counted = Tokens(self.input_tokens, self.cached_tokens, self.cache_write_tokens, self.output_tokens)
-        return cost(pricing, counted) / 1e9
+        return cost(pricing, self.counts) / 1e9
 
 
 class Reply(BaseModel, frozen=True):

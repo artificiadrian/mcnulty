@@ -1,0 +1,332 @@
+import { z } from "zod";
+
+// The fast mode builds functions from text, which the page's security policy forbids.
+z.config({ jitless: true });
+
+const count = z.number().int().nonnegative();
+const time = z.iso.datetime({ offset: true }).transform((text) => Date.parse(text));
+
+const revision = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .nullable();
+const settings = z.strictObject({
+  image: z.string(),
+  args: z.array(z.string()),
+  cents: z.number(),
+  timeout: z.number(),
+  repeat: count,
+  runtime: z.string().nullable(),
+  runner_revision: revision,
+  pricing_revision: revision,
+  revisions: z.array(z.strictObject({ suite: z.string(), commit: z.string().nullable() })),
+  /** What the batch tries, from `bench run --name`. Empty when not given. */
+  name: z.string(),
+});
+export type Settings = z.infer<typeof settings>;
+
+/** `solved` and `error` are shares from 0 to 1. `error` is the standard error over tasks. */
+const score = z.strictObject({
+  suite: z.string(),
+  solved: z.number().nullable(),
+  error: z.number().nullable(),
+  tasks: count,
+  scored: count,
+});
+export type Score = z.infer<typeof score>;
+
+const batchFields = {
+  name: z.string(),
+  live: z.boolean(),
+  settings: settings.nullable(),
+  scores: z.array(score),
+};
+
+/** Bench's own statuses. */
+const savedStatus = z.enum(["pass", "fail", "error", "ungraded", "cancelled", "incomplete"]);
+const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
+
+const batchSummary = z.strictObject({
+  ...batchFields,
+  stopped: z.boolean(),
+  counts: z.partialRecord(savedStatus, count),
+  spending,
+  seconds: z.number().nonnegative(),
+});
+export type BatchSummary = z.infer<typeof batchSummary>;
+export const batchList = z.array(batchSummary);
+
+/** The page's statuses: Bench's own, and `running` and `waiting` for what is unfinished in a live batch. */
+export const status = z.enum([...savedStatus.options, "running", "waiting"]);
+export type Status = z.infer<typeof status>;
+
+const incident = z.strictObject({
+  time,
+  service: z.string(),
+  text: z.string(),
+  bad: z.boolean(),
+  turn: count.nullable(),
+});
+export type Incident = z.infer<typeof incident>;
+
+/** What ended a run, as Bench saw it. `reply` describes model text alone. */
+export const ending = z.enum(["reply", "stopped", "time", "budget", "model", "harness"]);
+export type Ending = z.infer<typeof ending>;
+
+const stretch = z.strictObject({ first: count, last: count });
+export type Stretch = z.infer<typeof stretch>;
+
+const stripPart = z.strictObject({ first: count, last: count, requests: count, failed: count });
+export type StripPart = z.infer<typeof stripPart>;
+
+const runFacts = z.strictObject({
+  started: time.nullable(),
+  coverage: z.array(z.string()),
+  observation: z
+    .strictObject({
+      time,
+      turn: count.nullable(),
+      source: z.enum(["request", "response", "output", "refusal"]).nullable(),
+      spent: z.number().nullable(),
+      uncertain: z.boolean(),
+    })
+    .nullable(),
+  /** Null while the run goes on, after a cancellation, and without a timeline. */
+  ending: ending.nullable(),
+  /** The number of turns that printed only what an earlier turn had printed. */
+  repeated: count,
+  /** The longest stretch of turns that printed only what earlier turns had printed. */
+  longest_repeat: stretch.nullable(),
+  turns: count,
+  /** The latest known proxy subtotal. `usd` is the saved final charge when available. */
+  spent: z.number(),
+  input_tokens: count,
+  output_tokens: count,
+  requests: count,
+  model_errors: count,
+  client_errors: count,
+  server_errors: count,
+  incidents: z.array(incident),
+  strip: z.array(stripPart),
+});
+const run = z
+  .strictObject({
+    task: z.string(),
+    attempt: count,
+    status,
+    detail: z.string(),
+    seconds: z.number(),
+    usd: z.number().nullable(),
+    has_flag: z.boolean(),
+    timed_out: z.boolean(),
+    over_budget: z.boolean().nullable(),
+    proxy: z.strictObject({ capacity: count, log_unavailable: count, budget: count }).nullable(),
+    grade: savedStatus.nullable(),
+    answer_present: z.boolean().nullable(),
+    /** Whether the saved answer contains the flag. Null when unavailable or inapplicable. */
+    submitted: z.boolean().nullable(),
+    facts: runFacts,
+  })
+  .transform(({ facts, ...row }) => ({ ...row, ...facts }));
+export type Run = z.infer<typeof run>;
+
+const average = z.strictObject({
+  value: z.number().nonnegative(),
+  solved: z.number().min(0).max(1),
+  runs: count,
+});
+const pair = z.strictObject({ shared: count, before: average, after: average }).nullable();
+
+const outcomes = z.strictObject({
+  spending,
+  solved: count,
+  scored: count,
+  errors: count,
+  cancelled: count,
+  unfinished: count,
+  gaps: count,
+  timeouts: count,
+  answers: z.strictObject({ submitted: count, missing: count, incorrect: count, unknown: count }).nullable(),
+  limits: z
+    .strictObject({
+      over: count,
+      solved: count,
+      unresolved: count,
+      submitted: z.strictObject({ correct: count, assessed: count }).nullable(),
+    })
+    .nullable(),
+});
+export type Outcomes = z.infer<typeof outcomes>;
+
+const attempts = z.array(z.strictObject({ attempt: count, status: savedStatus }));
+const comparison = z.strictObject({
+  running: z.enum(["Baseline", "Batch", "Both batches"]).nullable(),
+  baseline: z.record(z.string(), attempts),
+  delivery: z.array(
+    z.strictObject({
+      suite: z.string(),
+      shared: count,
+      planned: z.boolean(),
+      before: outcomes,
+      after: outcomes,
+      bounds: z.strictObject({ low: z.number(), high: z.number() }).nullable(),
+    }),
+  ),
+  spending: z.array(
+    z.strictObject({
+      suite: z.string(),
+      status: z.enum(["error", "cancelled"]),
+      before: spending,
+      after: spending,
+    }),
+  ),
+  conditions: z.array(z.string()),
+  exclusions: z.array(
+    z.strictObject({
+      suite: z.string(),
+      baseline_only: count,
+      batch_only: count,
+      baseline_unscored: count,
+      batch_unscored: count,
+    }),
+  ),
+  suites: z.array(
+    z.strictObject({
+      suite: z.string(),
+      before: z.number(),
+      after: z.number(),
+      before_runs: count,
+      after_runs: count,
+      change: z.number(),
+      error: z.number().nullable(),
+      shared: count,
+      submissions: z.strictObject({ sample: pair, before_unknown: count, after_unknown: count }).nullable(),
+      cost: pair,
+      turns: pair,
+    }),
+  ),
+  cost: pair,
+  turns: pair,
+});
+export type Comparison = z.infer<typeof comparison>;
+
+const taskScore = z.strictObject({
+  rate: z.number().nullable(),
+  before: z.number().nullable(),
+  change: z.number().nullable(),
+});
+export type TaskScore = z.infer<typeof taskScore>;
+
+export const batchDetail = z.strictObject({
+  ...batchFields,
+  runs: z.array(run),
+  tasks: z.record(z.string(), taskScore),
+  cost: z.record(z.string(), average),
+  turns: z.record(z.string(), average),
+  comparison: comparison.nullable(),
+});
+export type BatchDetail = z.infer<typeof batchDetail>;
+
+/** The timeline carries these facts even before the full turn loads. */
+const turnFacts = z.strictObject({
+  number: count,
+  asked: time,
+  replied: time.nullable(),
+  ended: time.nullable(),
+  usd: z.number().nullable(),
+  input_tokens: count,
+  output_tokens: count,
+  thought: z.string(),
+  /** Why the model gave no reply. */
+  failure: z.string(),
+  /** The first turn that printed the same output. */
+  repeats: count.nullable(),
+});
+
+const requestMark = { time, status: count, ms: z.number().nullable() };
+
+const turn = z
+  .strictObject({
+    facts: turnFacts,
+    revision: z.string().min(1),
+    first_line: z.string(),
+    output_count: count,
+    answered: z.boolean(),
+    requests: z.array(z.strictObject(requestMark)),
+  })
+  .transform(({ facts, ...row }) => ({ ...row, ...facts }));
+export type Turn = z.infer<typeof turn>;
+
+export const matchSource = z.enum(["answer", "proxy", "output"]);
+export const stopReason = z.enum([
+  "completed",
+  "turn_limit",
+  "time_limit",
+  "cost_limit",
+  "context_limit",
+  "interpreter_lost",
+  "refusal",
+  "incomplete",
+  "invalid_arguments",
+  "cancelled",
+  "error",
+]);
+
+export const runDetail = z
+  .strictObject({
+    run,
+    /** The harness image's ID. Null when the build is unknown. */
+    image: z.string().nullable(),
+    models: z.array(z.string()),
+    harness_started: time.nullable(),
+    harness_ended: time.nullable(),
+    exit_code: z.number().nullable(),
+    saved_answer: z
+      .union([
+        z.enum(["missing", "unavailable"]),
+        z.strictObject({ text: z.string(), truncated: z.boolean() }),
+      ])
+      .nullable(),
+    match_source: matchSource.nullable(),
+    stop_reason: stopReason.nullable(),
+    timeline: z.array(turn),
+    attempts,
+  })
+  .transform(({ run, ...detail }) => ({ ...run, ...detail }));
+export type RunDetail = z.infer<typeof runDetail>;
+
+const request = z.strictObject({
+  ...requestMark,
+  /** Null when the request came before the traffic recorder was ready. */
+  sent: z
+    .strictObject({
+      method: z.string(),
+      host: z.string(),
+      url: z.string(),
+      /** The size of the whole body. Its start loads apart, from the request's own address. */
+      bytes: count,
+    })
+    .nullable(),
+  /** The response's content type, or empty. */
+  type: z.string(),
+  received_bytes: count,
+});
+export type Request = z.infer<typeof request>;
+
+/** The start of each body: binary bodies and bodies after the first few thousand requests are empty. */
+export const requestBodies = z.strictObject({ sent: z.string(), received: z.string() });
+
+/** The start of a long text, with the size of all of it. */
+const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });
+const call = z.strictObject({ name: z.string(), code: clipped });
+const step = z.union([
+  z.strictObject({ call, output: clipped.nullable() }),
+  z.strictObject({ call: z.null(), output: clipped }),
+]);
+
+export const turnDetail = z.strictObject({
+  answer: z.string(),
+  steps: z.array(step),
+  requests: z.array(request),
+});
+export type TurnDetail = z.infer<typeof turnDetail>;

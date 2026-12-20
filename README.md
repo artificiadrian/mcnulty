@@ -1,26 +1,24 @@
 # McNulty
 
-McNulty is a security agent that ships as a Docker image. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It writes and runs Python on its machine, uses tools such as nmap, sqlmap, ffuf and a headless browser, and records every step.
+McNulty is a security agent that ships as a Docker image. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It records Python and shell calls and their results.
 
-This repository holds two projects:
+The repository has three parts.
 
-- [`mcnulty/`](mcnulty/README.md) is the agent: a small controller, one tool and the image it runs in.
+- [`mcnulty/`](mcnulty/README.md) is the agent: a controller, two tools and the image it runs in.
 - [`catalog/`](catalog/README.md) holds the providers, models, prices and usage counting that both use, so each is declared once.
-- [`bench/`](bench/README.md) runs agent images like McNulty on public web CTF suites (XBOW, Argus, CVE-Bench and Nua-Bench), grades each run and shows the results in a live dashboard.
+- [`bench/`](bench/README.md) runs agent images like McNulty on public web CTF suites (XBOW, Argus, DrostBench, CVE-Bench and Nua-Bench), grades each run and shows the results in a live dashboard.
 
 ## How McNulty works
 
-The controller sends the task to the model: `openai/gpt-6-luna` through OpenAI's Responses API by default, or `groq/openai/gpt-oss-120b` through Groq's Chat Completions API. It gives the model a single tool, `run_python`. That tool runs code in a persistent Python interpreter on the same machine, so variables, imports and files carry over from one call to the next. The model installs what it needs, scripts its own attacks and ends the run with a final answer. Time, cost and turn limits are optional, and every outcome is recorded in `trace.jsonl` with usage and spending.
+The controller sends the task to the model: `openai/gpt-6-luna` through OpenAI's Responses API by default, or `groq/openai/gpt-oss-120b` through Groq's Chat Completions API. The `run_python` tool keeps variables and imports between calls. Each `run_shell` call starts a fresh shell. Both share the same working directory. A final message ends the run. Time, cost and turn limits are optional, and every outcome is recorded in `trace.jsonl` with usage and spending.
 
-## Why it is safe to run
+## Isolation and credentials
 
-An agent that attacks software must assume its own machine is hostile: the target may fight back and the model's code can do anything the machine allows. McNulty therefore keeps nothing of value on the machine and puts every protection outside it.
+Treat the agent machine as untrusted. Model code has the controller's rights and can read its environment. A standalone run with a real API key exposes that key to the agent.
 
-- **The key stays out.** The machine gets a token for a model proxy. The proxy holds the real API key, caps spending and keeps a log that code on the machine cannot change.
-- **The network stays small.** An internal Docker network holds only the target and the proxy, so the agent cannot reach anything else.
-- **The host stays walled off.** The image runs under gVisor or Kata, or inside a VM, when a stronger wall is needed.
+Bench supplies a per-run token. It connects the harness to the task network and a separate internal network for the proxy. The proxy also joins Docker's default bridge for outbound access. Other containers on that bridge can reach its port. The proxy requires the token and enforces a soft spending limit. Calls already in flight can cross that limit.
 
-Bench applies all three for every benchmark run. `bench proxy` gives you the same setup for a run against your own app.
+Bench uses the configured Docker runtime by default. A stronger runtime such as gVisor or Kata is optional and applies to the harness. For a manual run, `bench proxy` starts the proxy on a network you supply. You choose the target network and the isolation of the machine.
 
 ## Try it
 
@@ -45,7 +43,7 @@ uv run bench run argus --image mcnulty:local --timeout 1800 --cents 300 --repeat
 uv run bench watch
 ```
 
-Bench gives the agent no internet, only the task's own network and a model proxy. It records a timeline of model turns, code, HTTP traffic and target health from outside the agent, so the agent can neither hide nor change it. [`bench/README.md`](bench/README.md) covers suites, scoring and the dashboard.
+Bench gives the agent no internet, only the task's own network and a model proxy. It observes model calls, plain HTTP traffic and target health from outside the agent. The proxy can only record tool output sent back to it. [`bench/README.md`](bench/README.md) covers suites, scoring and the dashboard.
 
 ## Checks
 

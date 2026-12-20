@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Notice from "#lib/parts/Notice.svelte";
+  import Notice from "#lib/ui/Notice.svelte";
   import { refreshAll } from "$app/navigation";
   import { page } from "$app/state";
 

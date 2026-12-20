@@ -1,5 +1,6 @@
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from enum import StrEnum
 from pathlib import Path
 from time import monotonic
@@ -104,6 +105,12 @@ def progress(turn: int, what: str, tokens: int, usd: float):
     print(f"turn {turn}: {what}, {tokens:,} tokens, ${usd:.2f}", file=sys.stderr, flush=True)
 
 
+def report_stop(out: Path, reason: StopReason):
+    # This optional report must never overwrite a file or change the exit status.
+    with suppress(OSError), (out / "stop_reason.txt").open("x", encoding="utf-8") as report:
+        print(reason, file=report)
+
+
 def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
     tokens = 0
@@ -196,4 +203,5 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
             reason = StopReason.CANCELLED
         finally:
             trace.finish(stream, turn, reason, tokens, usd, monotonic() - start)
+            report_stop(out, reason)
     return reason

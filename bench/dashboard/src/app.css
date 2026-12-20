@@ -6,12 +6,18 @@
 @import "@fontsource/ibm-plex-mono/latin-600.css";
 
 @theme {
-  /* Most pages arrive at once, so the line that says "loading" comes late. */
-  --animate-wait: wait 1.6s 250ms ease-in-out infinite both;
+  --animate-wait: wait 1.6s ease-out infinite both;
+  --animate-finish: finish 320ms ease-in both;
+
+  @keyframes finish {
+    to {
+      opacity: 0;
+    }
+  }
 
   @keyframes wait {
     from {
-      transform: scaleX(0);
+      transform: scaleX(0.12);
       transform-origin: left;
     }
     to {

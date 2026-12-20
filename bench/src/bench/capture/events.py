@@ -1,0 +1,209 @@
+"""The events of a run's timeline, `events.jsonl`: one model per kind, written by the timeline and the runner
+and read by the dashboard."""
+
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from catalog import ProviderName
+from pydantic import Field, NonNegativeInt, TypeAdapter, field_serializer
+
+from bench.proxy.records import RefusalCode
+from bench.suites.base import Model, Status
+
+
+class Kind(StrEnum):
+    PREPARING = "preparing"
+    SERVICES_READY = "services_ready"
+    HARNESS_STARTED = "harness_started"
+    HARNESS_ENDED = "harness_ended"
+    FINISHED = "finished"
+    FLAG_SEEN = "flag_seen"
+    ASKED = "asked"
+    REPLIED = "replied"
+    THOUGHT = "thought"
+    ANSWER = "answer"
+    FAILED = "failed"
+    REFUSED = "refused"
+    CALL = "call"
+    OUTPUT = "output"
+    REQUEST = "request"
+    STATE = "state"
+    LOSS = "loss"
+
+
+def now():
+    return datetime.now(UTC)
+
+
+class Event(Model):
+    time: datetime = Field(default_factory=now)
+
+    @field_serializer("time")
+    def milliseconds(self, time: datetime):
+        return time.astimezone(UTC).isoformat(timespec="milliseconds")
+
+
+class Loss(Event):
+    kind: Literal[Kind.LOSS] = Kind.LOSS
+    text: str
+
+
+class Preparing(Event):
+    kind: Literal[Kind.PREPARING] = Kind.PREPARING
+
+
+class ServicesReady(Event):
+    kind: Literal[Kind.SERVICES_READY] = Kind.SERVICES_READY
+    targets: tuple[str, ...]
+
+
+class HarnessStarted(Event):
+    kind: Literal[Kind.HARNESS_STARTED] = Kind.HARNESS_STARTED
+
+
+class HarnessEnded(Event):
+    kind: Literal[Kind.HARNESS_ENDED] = Kind.HARNESS_ENDED
+    exit_code: int | None
+    """None when the harness never ran."""
+    timed_out: bool
+
+
+class Finished(Event):
+    kind: Literal[Kind.FINISHED] = Kind.FINISHED
+    status: Status
+    text: str
+
+
+class TurnEvent(Event):
+    turn: int
+    """The proxy request ID. The dashboard numbers visible turns separately."""
+
+
+type FlagSource = Literal["request", "response", "output", "refusal"]
+
+
+class FlagSeen(Event):
+    kind: Literal[Kind.FLAG_SEEN] = Kind.FLAG_SEEN
+    turn: int | None = None
+    """The originating request ID when known. Its time can precede the observation."""
+    source: FlagSource | None = None
+    spent: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    """Settled USD at observation. A lower bound while charges are uncertain."""
+    uncertain: bool = False
+
+
+class Asked(TurnEvent):
+    kind: Literal[Kind.ASKED] = Kind.ASKED
+    model: str | None = None
+    provider: ProviderName | None = None
+
+
+class Replied(TurnEvent):
+    kind: Literal[Kind.REPLIED] = Kind.REPLIED
+    usd: float = Field(ge=0, allow_inf_nan=False)
+    total_usd: float = Field(ge=0, allow_inf_nan=False)
+    input_tokens: NonNegativeInt
+    output_tokens: NonNegativeInt
+
+
+class ReplyDetail(Event):
+    turn: int | None = None
+    """Sequential recordings group details under the preceding reply without repeating its ID."""
+
+
+class Thought(ReplyDetail):
+    choice: int | None = None
+    kind: Literal[Kind.THOUGHT] = Kind.THOUGHT
+    text: str
+
+
+class Answer(ReplyDetail):
+    choice: int | None = None
+    kind: Literal[Kind.ANSWER] = Kind.ANSWER
+    text: str
+
+
+class Failed(TurnEvent):
+    kind: Literal[Kind.FAILED] = Kind.FAILED
+    usd: Literal[0] | None = None
+    status: int
+    text: str
+
+
+class Refused(Event):
+    kind: Literal[Kind.REFUSED] = Kind.REFUSED
+    status: int
+    code: RefusalCode
+    text: str
+
+
+class Call(ReplyDetail):
+    choice: int | None = None
+    kind: Literal[Kind.CALL] = Kind.CALL
+    name: str
+    call_id: str | None = None
+    text: str
+
+
+class Output(ReplyDetail):
+    kind: Literal[Kind.OUTPUT] = Kind.OUTPUT
+    call_index: int | None = None
+    """Zero-based call within the originating turn, absent for unmatched observations."""
+    call_id: str | None = None
+    text: str
+
+
+class Sent(Model):
+    """What the recorder saw of a request."""
+
+    method: str
+    host: str
+    url: str
+    body: str
+    """The body's start, or empty for a binary body or after the first few thousand requests."""
+    bytes: NonNegativeInt
+    """The whole body's size."""
+
+
+class Request(Event):
+    """An answered HTTP request of the harness."""
+
+    kind: Literal[Kind.REQUEST] = Kind.REQUEST
+    sent: Sent | None
+    """None when the request came before the recorder was ready."""
+    status: NonNegativeInt
+    ms: float | None = Field(ge=0, allow_inf_nan=False)
+    type: str
+    received: str
+    received_bytes: NonNegativeInt
+
+
+class State(Event):
+    kind: Literal[Kind.STATE] = Kind.STATE
+    service: str
+    text: str
+    bad: bool
+
+
+type TimelineEvent = Annotated[
+    Preparing
+    | Loss
+    | ServicesReady
+    | HarnessStarted
+    | HarnessEnded
+    | Finished
+    | FlagSeen
+    | Asked
+    | Replied
+    | Thought
+    | Answer
+    | Failed
+    | Refused
+    | Call
+    | Output
+    | Request
+    | State,
+    Field(discriminator="kind"),
+]
+EVENT: TypeAdapter[TimelineEvent] = TypeAdapter(TimelineEvent)
