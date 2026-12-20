@@ -1,21 +1,21 @@
 <script lang="ts">
   import { askRun } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
-  import { compact, count, duration, money, splitTask } from "#lib/ui/format.ts";
+  import { compact, count, duration, money, plural, splitTask } from "#lib/ui/format.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import AnswerMark from "#lib/ui/AnswerMark.svelte";
   import Fact from "#lib/ui/Fact.svelte";
   import Notice from "#lib/ui/Notice.svelte";
+  import RunDetails from "#lib/run/RunDetails.svelte";
   import RunEvidence from "#lib/run/RunEvidence.svelte";
   import RunTimeline from "#lib/run/RunTimeline.svelte";
   import StatusMark from "#lib/ui/StatusMark.svelte";
   import Transcript from "#lib/run/transcript/Transcript.svelte";
-  import TargetDown from "#lib/ui/TargetDown.svelte";
   import TurnList from "#lib/run/TurnList.svelte";
   import Value from "#lib/ui/Value.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
-  import { endings, gradeNote, statuses, submission } from "#lib/ui/status.ts";
-  import { elapsed, firstTurn, foldRepeats, loopLength, outages } from "#lib/run/timeline.ts";
+  import { endings, gradeNote, refusals, statuses, submission } from "#lib/ui/status.ts";
+  import { firstTurn, foldRepeats, loopLength } from "#lib/run/timeline.ts";
   import type { Show } from "#lib/navigation/view.ts";
   import { beforeNavigate } from "$app/navigation";
   import { untrack } from "svelte";
@@ -55,7 +55,17 @@
   let transcript = $state<{ jump: (turn: number) => Promise<void> }>();
 
   const name = $derived(splitTask(run.task));
-  const down = $derived(outages(run));
+  const sections = ["Transcript", "Output", "Details"] as const;
+  type Section = (typeof sections)[number];
+  // Keep the reader's section across polls, but open useful evidence on a run without turns.
+  let section = $derived.by((): Section => {
+    void key;
+    return untrack(() => (!turns.length && following === null ? "Output" : "Transcript"));
+  });
+  const last = $derived(turns.findLast((turn) => turn.failure));
+  const reply = $derived(turns.findLast((turn) => turn.answered));
+  const origin = $derived(run.observation?.turn);
+  const refused = $derived(refusals(run));
   const loop = $derived(loopLength(run.longest_repeat) ? run.longest_repeat : null);
   const headline = $derived(
     run.status !== "pass" &&
@@ -63,17 +73,21 @@
       (run.status !== "error" || (run.ending !== "reply" && run.ending !== "stopped")) &&
       endings[run.ending].sentence,
   );
-  const sources = { answer: "answer.txt", proxy: "proxy log", output: "other output" };
-  const seen = $derived(run.observation);
-  const discovered = $derived(elapsed(run.harness_started, seen?.time ?? null));
-  const harness = $derived(elapsed(run.harness_started, run.harness_ended));
   const total = $derived(live ? Math.max(0, clock.now - start) / 1000 : run.seconds);
 
   function jump(number: number) {
     clearTimeout(timer);
     current = number;
     void transcript?.jump(number);
-    void setView({ turn: number });
+    if (section === "Transcript") {
+      void setView({ turn: number });
+      return;
+    }
+    // Stop following before remounting a live transcript, or it will scroll past the chosen turn.
+    const address = key;
+    void setView({ turn: number }).then(() => {
+      if (address === key) section = "Transcript";
+    });
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -112,102 +126,100 @@
           {/if}
         </span>
       </h1>
-      <p class="flex min-h-5 flex-wrap items-center gap-x-3 text-xs/5 text-dim">
+
+      <div class="flex flex-wrap items-center gap-x-3 text-xs/5 text-dim">
         {#if gradeNote(run)}<span class="text-ink">{gradeNote(run)}</span>{/if}
         {#if submission(run)}<span class="text-text">{submission(run)}</span>{/if}
-        {#if run.match_source}
-          <span title="First match in grading order">Grader match · {sources[run.match_source]}</span>
+        {#if run.timed_out}
+          <span class="text-text">Bench timeout</span>
+        {:else if run.exit_code !== null}
+          <span>Exit {run.exit_code}</span>
         {/if}
-        {#if seen}
-          {@const origin = seen.turn}
-          <span class="flex flex-wrap items-center gap-x-1">
-            <AnswerMark />Flag first observed{seen.source ? ` in ${seen.source}` : ""}
-            {#if discovered !== null}<Value text={duration(discovered)} /> after harness start{:else}· Time
-              unknown{/if}
-            {#if run.harness_ended !== null && seen.time > run.harness_ended}
-              (after exit){/if}
-            · <Value text={money(seen.uncertain ? null : seen.spent, seen.spent ?? 0)} />
-          </span>
-          {#if origin !== null}
-            <button
-              type="button"
-              class="text-text underline decoration-edge underline-offset-2 hover:text-ink hover:decoration-accent"
-              onclick={() => jump(origin)}
-            >
-              Turn {origin} of {run.turns}
-            </button>
-          {/if}
-        {:else if loop && !live}
-          <button
-            type="button"
-            class="text-text underline decoration-edge underline-offset-2 hover:text-ink hover:decoration-accent"
-            onclick={() => jump(loop.first)}
-          >
-            Turns {loop.first} to {loop.last}
-          </button>
-          <span>repeated earlier output</span>
-        {:else if run.has_flag && live && run.turns}
-          Flag not observed yet
-        {/if}
-      </p>
-      {#if run.proxy}
-        <p class="text-xs/5 text-dim">
-          Proxy refusals · {count(run.proxy.capacity)} at capacity · {count(run.proxy.log_unavailable)} log unavailable
-          · {count(run.proxy.budget)} budget exhausted
-        </p>
-      {:else if !live && run.status !== "waiting"}
-        <p class="text-xs/5 text-dim">Proxy refusals unknown</p>
-      {/if}
-      {#if run.models.length || harness !== null || run.stop_reason || run.timed_out || run.over_budget || run.exit_code !== null}
-        <p class="flex min-w-0 flex-wrap items-center gap-x-3 text-xs/5 text-dim">
-          {#if run.timed_out}
-            <span class="text-text">Bench timeout</span>
-          {:else if run.exit_code !== null}
-            <span>Exit {run.exit_code}</span>
-          {/if}
-          {#if run.over_budget}<span class="text-ink">Over budget</span>{/if}
-          {#if run.stop_reason}
-            <span title="Self-reported stop reason">
-              Harness reported · <span class="text-text">{run.stop_reason.replaceAll("_", " ")}</span>
-            </span>
-          {/if}
-          {#if harness !== null}<span class="shrink-0">Harness <Value text={duration(harness)} /></span>{/if}
-          {#if run.models.length}
-            <span class="truncate" title={run.models.join(", ")}>{run.models.join(", ")}</span>
-          {/if}
-        </p>
+        {#if run.over_budget}<span class="text-ink">Over budget</span>{/if}
+        {#if run.has_flag && live && run.turns && !run.observation}Flag not observed yet{/if}
+      </div>
+      {#if run.detail}
+        <button
+          type="button"
+          disabled={section === "Output"}
+          class={[
+            "flex w-full items-center gap-2 text-left text-xs/5 enabled:hover:underline",
+            run.status === "error" ? statuses.error.color : "text-text",
+          ]}
+          onclick={() => (section = "Output")}
+        >
+          <span class="truncate">{run.detail}</span>
+          {#if section !== "Output"}<span class="shrink-0 text-dim">View output →</span>{/if}
+        </button>
       {/if}
     </div>
-    <div class="flex max-w-1/2 items-stretch gap-4 self-stretch xl:gap-6">
-      <dl class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 xl:gap-x-6">
-        <Fact label="Total time"><Value text={duration(total)} /></Fact>
-        <Fact label="Cost"><Value text={money(run.usd, run.spent)} /></Fact>
-        <Fact label="Turns">{measured(run.turns)}</Fact>
-        <Fact label="Tokens in"><Value text={measured(run.input_tokens, compact)} /></Fact>
-        <Fact label="Tokens out"><Value text={measured(run.output_tokens, compact)} /></Fact>
-      </dl>
-      <dl
-        class="flex flex-wrap items-center gap-x-4 gap-y-2 border-l border-line py-3 pl-4 xl:gap-x-6 xl:pl-6"
-      >
-        <Fact label="Requests">{measured(run.requests)}</Fact>
-        <Fact label="4xx">{measured(run.client_errors)}</Fact>
-        <Fact label="5xx">
-          <span class={run.server_errors ? "text-trouble" : ""}>{measured(run.server_errors)}</span>
-        </Fact>
-        {#if down}
-          <Fact label="Target down"><TargetDown times={down} /></Fact>
-        {/if}
-      </dl>
-    </div>
+    <dl class="flex max-w-1/2 flex-wrap items-center gap-x-4 gap-y-2 py-3 xl:gap-x-6">
+      <Fact label="Total time"><Value text={duration(total)} /></Fact>
+      <Fact label="Cost"><Value text={money(run.usd, run.spent)} /></Fact>
+      <Fact label="Turns">{measured(run.turns)}</Fact>
+      <Fact label="Tokens in" title={measured(run.input_tokens)}>
+        <Value text={measured(run.input_tokens, compact)} />
+      </Fact>
+      <Fact label="Tokens out" title={measured(run.output_tokens)}>
+        <Value text={measured(run.output_tokens, compact)} />
+      </Fact>
+      <Fact label="Requests">{measured(run.requests)}</Fact>
+    </dl>
   </section>
 
-  <RunEvidence {run} onjump={jump} />
+  <div class="flex h-10 shrink-0 items-center gap-5 border-b border-line px-6">
+    <div role="group" aria-label="Run sections" class="flex h-full shrink-0 gap-5">
+      {#each sections as item (item)}
+        <button
+          type="button"
+          aria-pressed={section === item}
+          class={[
+            "h-full border-b-2 text-sm",
+            section === item ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink",
+          ]}
+          onclick={() => (section = item)}
+        >
+          {item}
+        </button>
+      {/each}
+    </div>
+    <div class="ml-auto flex flex-wrap items-center justify-end gap-x-4 text-xs text-text">
+      {#if refused}
+        <button type="button" class="hover:underline" onclick={() => (section = "Details")}>
+          {plural(refused, "proxy refusal")}
+        </button>
+      {/if}
+      {#if last}
+        <button type="button" class="text-failed hover:underline" onclick={() => jump(last.number)}>
+          {plural(run.model_errors, "model error")} · Last on turn {last.number}
+        </button>
+      {/if}
+      {#if origin != null}
+        <button type="button" class="flex items-center gap-1 hover:underline" onclick={() => jump(origin)}>
+          <AnswerMark /> Flag first observed · Turn {origin}
+        </button>
+      {:else if loop && !live}
+        <button type="button" class="hover:underline" onclick={() => jump(loop.first)}>
+          Repeated output · Turns {loop.first} to {loop.last}
+        </button>
+      {/if}
+      {#if reply}
+        <button type="button" class="hover:underline" onclick={() => jump(reply.number)}>
+          Last model reply · Turn {reply.number}
+        </button>
+      {/if}
+    </div>
+  </div>
   {#if run.coverage.length}
     <p role="status" class="border-b border-line px-6 py-2 text-xs text-trouble">
       {run.coverage.join(" · ")}
     </p>
   {/if}
-  {#if turns.length}
+  {#if section === "Output"}
+    <RunEvidence {run} />
+  {:else if section === "Details"}
+    <RunDetails {run} {measured} />
+  {:else if turns.length}
     <section aria-label="Timeline" class="shrink-0 border-b border-line bg-panel px-6 py-2">
       <RunTimeline {run} now={clock.now} selected={current} onselect={jump} />
     </section>
