@@ -46,12 +46,12 @@ function normalize(view: View): View {
   };
 }
 
-export function readView(params: Pick<URLSearchParams, "get">, compared = true): View {
+export function readView(params: Pick<URLSearchParams, "get">): View {
   const sort = oneOf<Sort>(sortNames, params.get("sort"), start.sort);
   return normalize({
     turn: readTurn(params.get("turn")),
     show: oneOf<Show>(["all", "trouble"], params.get("show"), start.show),
-    against: compared ? params.get("against") : null,
+    against: params.get("against"),
     filter: oneOf<Filter>(filterNames, params.get("filter"), start.filter),
     query: params.get("query") ?? "",
     sort,

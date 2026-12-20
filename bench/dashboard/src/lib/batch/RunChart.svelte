@@ -13,7 +13,7 @@
     runs,
     shown,
     pointed,
-  }: { batch: string; runs: Run[]; shown: Set<string> | null; pointed: string | null } = $props();
+  }: { batch: string; runs: Run[]; shown: Set<Run> | null; pointed: string | null } = $props();
 
   const half = 40;
   const widest = 14;
@@ -43,7 +43,7 @@
     const paths = { pass: "", fail: "", error: "", running: "", rest: "" };
     const faded = { pass: "", fail: "", error: "", running: "", rest: "" };
     runs.forEach((run, index) => {
-      const target = !shown || shown.has(run.task) ? paths : faded;
+      const target = !shown || shown.has(run) ? paths : faded;
       if (run.status === "pass") target.pass += rectangle(index, half - 1 - size(run), size(run));
       else if (run.status === "fail") target.fail += rectangle(index, half + 1, size(run));
       else if (run.status === "error") target.error += rectangle(index, half - 4, 8);

@@ -69,7 +69,7 @@ A suite's score is the mean of its tasks' pass rates, with the standard error ov
 
 For stopped batches, delivery counts every run on tasks shared by the two plans, including wholly unscored tasks. Solved / runs gives the number of passes out of those attempts. Each side keeps its own repeat count. If the planned slots or grading policy cannot be verified, Bench labels the counts as recorded and leaves the plan unknown. One-sided tasks stay outside these totals. The whole-suite spending lines for errors and cancellations include them.
 
-Solved within limits requires a pass, exit 0, no Bench timeout and a known final charge at or below that batch's allowance. Also submitted counts the subset with a correct flag in the saved answer. Timeouts and spending over budget can overlap. A pass whose limits cannot be checked stays unresolved. These counts leave eligibility and the official score unchanged.
+Solved within limits requires a pass, exit 0, no Bench timeout and a known final charge at or below that batch's allowance. Also submitted counts the subset with a correct flag in the saved answer. When verdicts are missing, the CLI reports how many were assessed. The dashboard shows correct answers over assessed solves and marks a wholly unassessed sample unknown. Timeouts and spending over budget can overlap. A pass whose limits cannot be checked stays unresolved. These counts leave eligibility and the official score unchanged.
 
 Cost uses scored attempts with a known final charge, including zero. Turns use the subset with a complete timeline. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
 
@@ -79,7 +79,7 @@ Bench resolves the requested harness image once before setup. The batch keeps th
 
 The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
 
-At planning time Bench fingerprints the runner and pricing catalog separately in `batch.json`. The runner covers Bench Python sources outside the dashboard and comparison modules. The catalog includes provider and model declarations as well as pricing logic. Even a comment edit can change a fingerprint. Preview and comparison report differences or unknown revisions. Matching fingerprints cannot verify dependencies or edits after planning. Model comparisons cover only tasks with usable turn data on both sides.
+At planning time Bench fingerprints the runner and pricing catalog separately in `batch.json`. The runner covers Bench Python sources outside the dashboard and comparison modules. The catalog includes provider and model declarations as well as pricing logic. Even a comment edit can change a fingerprint. Preview and comparison report differences or unknown revisions. Matching fingerprints cannot verify dependencies or edits after planning. The model comparison reports coverage of the turn sample by paired task and scored attempt. On those tasks a partial timeline can still identify a different model.
 
 When both batches have stopped, gaps count errors, cancellations and unfinished attempts on shared planned tasks. This includes tasks with no score on one side. For graded suites with reliable plans, the possible change ranges from every missing candidate attempt failing and every missing baseline attempt passing to the opposite outcome. These are hypothetical extremes. The official change and its standard error still use only shared scored tasks. Older summaries without a grading policy show gap counts alone.
 
@@ -117,6 +117,12 @@ The recorder starts beside the harness and misses its first second or two, so an
 
 `bench watch` opens a local page over every batch in `runs/`, and it updates while a batch runs. The top bar shows each suite's score and the batch's run outcomes, total cost and total time. With a baseline, each suite shows its change over the tasks both batches scored. The table compares mean cost and turns per run across suites. The count beside each measure gives the number of shared tasks in that sample. Below the chart, tasks are grouped into regressed, improved and unchanged. On a changed task, open any baseline attempt from the second row of links. Browser Back returns to the comparison with the same filters and sort. A run shows each turn with its reasoning, code, output and web requests on one timeline.
 
+Search the batch and baseline pickers by suite, image, name, arguments or start time. A comparison stays provisional while either side runs. If a baseline disappears, replace it to keep the comparison filters or remove it to see the batch alone.
+
+Task filters count distinct tasks. The run count and highlighted marks show matching attempts across the batch. Select a row under Run errors to search for its cause. Open the task to inspect the first matching attempt. The run page gives the full result detail and links to the last model error and last model reply. The Problems list includes earlier errors.
+
+Saved answer previews the current `out/answer.txt` as plain text up to 16 KiB, even without a timeline. Missing, empty, unreadable and truncated files have separate labels. The saved verdict records what the grader saw at grading time. A later change to the file cannot change that verdict.
+
 The page uses these terms, and only these:
 
 | Term | Meaning |
@@ -143,6 +149,9 @@ The page uses these terms, and only these:
 | Shared tasks, paired tasks | Shared tasks occur on both sides. Paired tasks have a score on both sides. |
 | Solved / runs | Passes out of planned attempts on shared tasks. Plan unknown means the denominator counts recorded runs only. |
 | Solved within limits, Also submitted | Passes with exit 0, no timeout and known spending within budget, and the subset that submitted the flag. |
+| Batch cost, Shared cost | Spending on all attempts including partial spending, and known final charges on shared tasks including excluded attempts. |
+| Scored mean | Per-run mean on scored attempts, weighted equally by task. The number beside each measure counts paired tasks in its sample. |
+| Mean cost | Mean final charge for the task's solved, failed, errored and ungraded attempts. One missing charge makes it unknown. |
 | Unpriced runs | Runs missing a final charge. Delivery shows the known subtotal from final charges. The batch header also includes observed partial spending. |
 | Unresolved | Solved runs that may be within limits but lack an exit code or final charge. |
 | Grader match | The first source that matched in grading order. |
@@ -160,7 +169,10 @@ The page uses these terms, and only these:
 | Model reply | The last model turn contains text without a tool call. |
 | Stopped | The harness exited 0 after a tool call or without a model reply. |
 | Out of time, Out of budget | `--timeout` or `--cents` ended the run. |
+| Over budget | The saved charge exceeded the allowance. A run can solve the task or time out while over budget. |
+| Capture gaps | Missing or incomplete records, including lost timeline events. |
 | Model error | The last model call returned an error. |
+| Failed calls | Any model call returned an error, even if a later call succeeded. |
 | Harness error | The harness exited with a non-zero code. |
 | Submitted | The saved answer contains the flag. The batch reports correct submissions among assessed, solved flag runs and counts missing verdicts separately. |
 | Not submitted | The answer is missing or lacks the flag. |
@@ -168,7 +180,7 @@ The page uses these terms, and only these:
 | Repeated output | A turn printed the same output as an earlier turn. Five or more in a row fold into one row, and an unsolved run opens at the start of its longest such stretch. A run can still loop without identical output. |
 | Repeated | In the task table: the largest share of a failed run's turns spent in its longest stretch of repeated output. |
 | Problems | Turns with a 5xx, a target outage, a model error or a missing final reply. |
-| Target down | A task service exited or went unhealthy. The task table's Target column counts outages; its title adds the 5xx count. |
+| Target down | A task service exited or went unhealthy. The Target column shows outages or, if none, the 5xx count. Its tooltip includes both. |
 | Stopped early | The batch ended before all its runs did. |
 
 The page is built once, and again after a change in `dashboard/`:

@@ -18,6 +18,7 @@
   let {
     batch,
     tasks,
+    shown,
     repeat,
     suites,
     comparison,
@@ -25,6 +26,7 @@
   }: {
     batch: string;
     tasks: Task[];
+    shown: Set<Run> | null;
     repeat: number;
     suites: number;
     comparison: Comparison | null;
@@ -69,7 +71,12 @@
 
 {#snippet head(sort: Sort, label: string, place: string, right = false)}
   {@const active = here.view.sort === sort}
-  <th scope="col" aria-sort={direction(sort)} class={["font-normal", place]}>
+  <th
+    scope="col"
+    title={sort === "cost" ? "Final charges across solved, failed, errored and ungraded attempts" : undefined}
+    aria-sort={direction(sort)}
+    class={["font-normal", place]}
+  >
     <button
       type="button"
       onclick={() => sortBy(sort)}
@@ -111,7 +118,10 @@
       }}
       onpointermove={(event) => hover(event, run)}
       onpointerleave={() => (pointer = null)}
-      class="relative z-10 flex h-6 items-center gap-2 rounded-sm px-1 hover:bg-edge/70"
+      class={[
+        "relative z-10 flex h-6 items-center gap-2 rounded-sm px-1 hover:bg-edge/70",
+        shown && !shown.has(run) && "opacity-50 hover:opacity-100 focus-visible:opacity-100",
+      ]}
     >
       <StatusMark status={run.status} />
       {#if strips}
@@ -129,7 +139,7 @@
 <table class="w-full table-fixed border-separate border-spacing-0 text-xs">
   <thead class="text-left">
     <tr class="*:sticky *:top-(--table-top) *:z-20 *:border-b *:border-line *:bg-page">
-      {@render head("task", "Task", "w-48 pl-4 2xl:w-68")}
+      {@render head("task", "Task", "w-48 pl-4 xl:w-54 2xl:w-68")}
       <!-- The width holds a mark, a strip and an ending for each attempt. -->
       <th
         scope="col"
@@ -191,7 +201,7 @@
         </tr>
       {/if}
       {#each part.tasks as task (task.id)}
-        {@const main = mainRun(task, here.view.filter)}
+        {@const main = mainRun(task, here.view.filter, here.view.query) ?? task.runs[0]}
         {@const moved = task.change}
         <tr
           class="relative *:border-b *:border-line/60 hover:bg-hover"
@@ -206,10 +216,13 @@
                   task: main.task,
                   attempt: main.attempt,
                 })}
-                title={task.name.length > 28 ? task.name : undefined}
-                class="block truncate font-mono text-xs text-ink after:absolute after:inset-0"
+                title={task.id}
+                aria-label={task.id}
+                class="group flex font-mono text-xs text-ink after:absolute after:inset-0 focus-visible:block focus-visible:wrap-anywhere"
               >
-                {#if suites > 1}<span class="text-dim">{task.suite}/</span>{/if}{task.name}
+                <span class="min-w-0 truncate group-focus-visible:whitespace-normal">
+                  {#if suites > 1}<span class="text-dim">{task.suite}/</span>{/if}{task.name.slice(0, -7)}
+                </span><span class="shrink-0">{task.name.slice(-7)}</span>
               </a>
             {/if}
           </th>
@@ -260,7 +273,11 @@
               ? `Target down ${task.outages}×, 5xx ${task.serverErrors}`
               : undefined}
           >
-            {#if task.outages}<TargetDown times={task.outages} />{/if}
+            {#if task.outages}<TargetDown times={task.outages} />{:else if task.serverErrors}<span
+                class="text-trouble"
+              >
+                {task.serverErrors} × 5xx
+              </span>{/if}
           </td>
           {#if compared}
             <td class="py-0 pr-6 pl-2 text-right whitespace-nowrap">

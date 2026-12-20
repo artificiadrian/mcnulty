@@ -32,7 +32,9 @@ test("each sort starts in its own direction", () => {
 test("removing a comparison clears its hidden choices and keeps search", () => {
   const view = read("against=b&filter=worse&query=web&sort=change");
   expect(formatView({ ...view, against: null })).toBe("?query=web");
-  expect(readView(new URLSearchParams(formatView(view)), false)).toEqual(read("query=web"));
+  expect(formatView({ ...view, against: "replacement" })).toBe(
+    "?against=replacement&filter=worse&query=web&sort=change",
+  );
   expect(read("filter=better&sort=change")).toEqual(read(""));
   expect(formatView(read("filter=failed&query=web&sort=cost"))).toBe("?filter=failed&query=web&sort=cost");
 });

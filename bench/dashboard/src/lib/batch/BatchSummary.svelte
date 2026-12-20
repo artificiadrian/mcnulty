@@ -28,8 +28,8 @@
 
   function details({ runs, cost: price, turns, change }: SuiteRow) {
     const lines = [plural(runs.length, "run"), totalCost(runs), duration(seconds(runs))];
-    if (price) lines.push(`Cost per run ${money(price.value)}`);
-    if (turns) lines.push(`Turns per run ${count(Math.round(turns.value))}`);
+    if (price) lines.push(`Mean cost per scored run ${money(price.value)}`);
+    if (turns) lines.push(`Mean turns per scored run ${count(Math.round(turns.value))}`);
     if (change?.cost) lines.push(`Baseline cost ${money(change.cost.before.value)}`);
     if (change?.turns) lines.push(`Baseline turns ${count(Math.round(change.turns.before.value))}`);
     return lines.join("\n");
@@ -80,8 +80,8 @@
           <Value text="{percent(change.before, 1)}% → {percent(change.after, 1)}%" />
         </span>
         <span>{plural(change.shared, "paired task")}</span>
-      {:else if comparison?.suites.length && score.scored}
-        <span>No shared tasks</span>
+      {:else if comparison && score.scored}
+        <span>No paired tasks</span>
       {/if}
     </div>
   {/each}
@@ -159,7 +159,7 @@
           ]}
         >
           <div class="flex items-center justify-between gap-1">
-            <span>Total<span class={[!usage && "@max-lg:hidden"]}>&nbsp;cost</span></span>
+            <span title="All attempts, including partial spending">Batch cost</span>
             <span class="text-sm/4 font-medium text-ink"><Value text={totalCost(batch.runs)} /></span>
           </div>
           <div class="flex items-center justify-between gap-1">
@@ -176,10 +176,14 @@
               : "@max-lg:col-span-full @max-lg:row-start-4 @max-lg:mt-1"}
           >
             {#if usage}
-              <table aria-label="Per-run comparison" class="w-full text-right">
+              <table
+                aria-label="Per-run comparison"
+                title="Mean per scored run, weighted equally by task. Counts show paired tasks in each sample"
+                class="w-full text-right"
+              >
                 <thead>
                   <tr class="*:font-normal">
-                    <th scope="col" class="text-left">Shared tasks</th>
+                    <th scope="col" class="text-left">Scored mean</th>
                     <th scope="col" class="pl-3">Baseline</th>
                     <th scope="col" class="pl-3">Batch</th>
                   </tr>
