@@ -126,7 +126,7 @@ def test_groq_resends_the_conversation(tmp_path: Path):
         "total_time": None,
     }  # fmt: skip
     # Two turns of 80 fresh, 20 cached and 10 output tokens at Groq's rates.
-    assert events[-1]["usd"] == pytest.approx(2 * (80 * 0.15 + 20 * 0.075 + 10 * 0.60) / 1e6)
+    assert events[-1]["usd"] == pytest.approx(2 * (80 * 0.33 + 20 * 0.165 + 10 * 0.71) / 1e6)
 
 
 @pytest.mark.parametrize(

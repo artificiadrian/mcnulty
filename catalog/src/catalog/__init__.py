@@ -58,7 +58,7 @@ PROVIDERS = {
         url_variable="GROQ_BASE_URL",
         paths={"/chat/completions": Api.CHAT},
         # No cache writes, so the write price equals the input price.
-        models={"openai/gpt-oss-120b": Pricing(fresh=150, cached=75, written=150, output=600)},
+        models={"openai/gpt-oss-120b": Pricing(fresh=330, cached=165, written=330, output=710)},
     ),
 }
 

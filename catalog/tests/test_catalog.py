@@ -23,7 +23,7 @@ def test_chat_usage_without_cache_counts():
     """Groq leaves out cache counts, or sends them empty, and has no long-context rates."""
     usage = {"prompt_tokens": 300_000, "prompt_tokens_details": None, "completion_tokens": 10}
     gpt_oss = PROVIDERS[ProviderName.GROQ].models["openai/gpt-oss-120b"]
-    assert cost(gpt_oss, count_tokens(Api.CHAT, usage)) == 300_000 * 150 + 10 * 600
+    assert cost(gpt_oss, count_tokens(Api.CHAT, usage)) == 300_000 * 330 + 10 * 710
     null = usage | {"prompt_tokens_details": {"cached_tokens": None}}
     assert count_tokens(Api.CHAT, null) == count_tokens(Api.CHAT, usage)
 

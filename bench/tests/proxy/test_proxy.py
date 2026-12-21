@@ -40,7 +40,7 @@ USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cac
 RESPONSE_COST = 13_450
 CHAT_USAGE = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 20}, "completion_tokens": 10}
 # 80 fresh and 20 cached input tokens and 10 output tokens at Groq's rates.
-CHAT_COST = 80 * 150 + 20 * 75 + 10 * 600
+CHAT_COST = 80 * 330 + 20 * 165 + 10 * 710
 RESPONSE = {"output": [], "usage": USAGE}
 CHAT_RESPONSE = {"choices": [], "usage": CHAT_USAGE}
 seen: list[tuple[str, str | None, str]] = []
