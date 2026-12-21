@@ -87,9 +87,10 @@ class ShellArguments(Model, extra="forbid", strict=True):
 
 
 def call_text(name: str, arguments: str):
-    """Keep unknown calls and malformed arguments exactly as sent."""
+    """Keep unknown calls and malformed arguments exactly as sent. `run` is McNulty's tool; `run_python` and
+    `run_shell` are its earlier tools, kept for older records."""
     try:
-        if name == "run_python":
+        if name in ("run", "run_python"):
             return PythonArguments.model_validate_json(arguments).code
         if name == "run_shell":
             return ShellArguments.model_validate_json(arguments).command

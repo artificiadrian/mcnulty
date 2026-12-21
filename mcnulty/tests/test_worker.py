@@ -2,14 +2,15 @@ import os
 import shutil
 import signal
 import subprocess
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
 import pytest
 
 from mcnulty import worker as worker_module
-from mcnulty.kernel import OUTPUT_BYTES, STATE_CHARACTERS
-from mcnulty.worker import Command, Script, SessionError, session
+from mcnulty.kernel import CAPTURE_BYTES, OUTPUT_BYTES, STATE_CHARACTERS
+from mcnulty.worker import Execution, Script, SessionError, session
 
 
 def test_clipping_preserves_later_writes(tmp_path: Path):
@@ -224,55 +225,152 @@ def test_call_sets_its_own_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         assert "stopped after 1 seconds" in shorter.output
 
 
-def test_shell_output_and_exit_code(tmp_path: Path):
+def call(worker: Callable[[Script], Execution], code: str, timeout: int | None = None):
+    return worker(Script(code=code, timeout=timeout))
+
+
+def test_sh_returns_streams_and_status_apart_from_the_call(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
-        result = worker(Command(command="echo out; echo err >&2; exit 7", timeout=None))
-    assert result.output == "out\nerr\n"
-    assert result.exit_code == 7
-    assert "[exit 7]" in result.message
-    assert result.state == ""
+        result = call(worker, "r = sh('echo out; echo err >&2; exit 7')")
+        assert result.output == "out\nerr\n[sh exit 7]\n"
+        assert result.exit_code == 0
+        assert "r (Result)" in result.state
+        assert (
+            call(worker, "print(repr(r.stdout), repr(r.stderr), r.returncode)").output
+            == "'out\\n' 'err\\n' 7\n"
+        )
+        assert call(worker, "q = sh('echo quiet; exit 2', echo=False); print(q.returncode)").output == "2\n"
 
 
-def test_shell_starts_fresh_in_the_working_folder(tmp_path: Path):
-    """Shell state does not carry over: cd and exports from one call are gone in the next, and a Python
-    chdir does not move the shell."""
+def test_helpers_stay_out_of_the_name_list_until_rebound(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        assert call(worker, "x = 1").state == "defined: x (int)"
+        assert call(worker, "sh = print").state == "defined: sh(), x (int)"
+
+
+def test_sh_follows_python_but_its_own_changes_end_with_it(tmp_path: Path):
+    """sh() starts in Python's current directory and environment. A cd or export inside one shell is gone in
+    the next, and changes nothing in Python."""
     directory = tmp_path / "workspace"
     with session(directory) as worker:
-        assert worker(Command(command="cd /; export MARK=set; pwd", timeout=None)).output == "/\n"
-        back = worker(Command(command='pwd; echo "mark=${MARK:-unset}"', timeout=None))
-        assert back.output == f"{directory.resolve()}\nmark=unset\n"
-        _ = worker(Script(code="import os; os.chdir('/')", timeout=None))
-        assert worker(Command(command="pwd", timeout=None)).output == f"{directory.resolve()}\n"
+        assert call(worker, "sh('cd /; export MARK=set; pwd')").output == "/\n"
+        back = call(worker, """sh('pwd; echo "mark=${MARK:-unset}"'); import os; print(os.getcwd())""")
+        root = directory.resolve()
+        assert back.output == f"{root}\nmark=unset\n{root}\n"
+        moved = call(
+            worker, "os.mkdir('sub'); os.chdir('sub'); os.environ['MARK'] = 'py'; sh('pwd; echo $MARK')"
+        )
+        assert moved.output == f"{root / 'sub'}\npy\n"
+        assert call(worker, "print(WORKSPACE)").output == f"{root}\n"
+        _ = call(worker, "print('in calls')")
+    # Saved output stays under the workspace after a directory change.
+    assert (directory / "calls/0005.out").read_bytes() == b"in calls\n"
+    assert not (directory / "sub/calls").exists()
 
 
-def test_shell_reads_closed_stdin(tmp_path: Path):
+def test_sh_reads_closed_stdin(tmp_path: Path):
     """An interactive program gets end of input at once instead of hanging the call."""
     with session(tmp_path / "workspace") as worker:
-        result = worker(
-            Command(command='if read -r line; then echo "got"; else echo "eof"; fi', timeout=None)
-        )
+        result = call(worker, """sh('if read -r line; then echo "got"; else echo "eof"; fi')""")
     assert result.output == "eof\n"
-    assert result.exit_code == 0
 
 
-def test_shell_output_over_the_cap_is_saved_and_named(tmp_path: Path):
+def test_sh_output_over_the_cap_is_saved_and_named(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
-        result = worker(Command(command=f"printf 'y%.0s' $(seq {OUTPUT_BYTES + 1})", timeout=None))
+        result = call(worker, f"r = sh(\"printf 'y%.0s' $(seq {OUTPUT_BYTES + 1})\")")
+        assert len(call(worker, "print(len(r.stdout))").output) > 0
     assert result.truncated
     assert result.full is not None
     assert result.full.read_bytes() == b"y" * (OUTPUT_BYTES + 1)
     assert f"full output is {result.full}" in result.message
 
 
-def test_shell_timeout_stops_a_background_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """A timed-out shell call stops a process it backgrounded, even though the trap blocks TERM, because
-    the whole group is killed."""
+def test_sh_keeps_bounded_streams(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        code = f"r = sh('head -c {CAPTURE_BYTES + 10} /dev/zero', echo=False); print(len(r.stdout))"
+        result = call(worker, code)
+    assert result.output == f"[sh kept the first {CAPTURE_BYTES} bytes of each stream]\n{CAPTURE_BYTES}\n"
+
+
+def test_sh_timeout_stops_its_command_and_the_call_goes_on(tmp_path: Path):
+    """The helper's own timeout stops the command and everything it started, even a child that ignores
+    TERM, and the call continues."""
+    directory = tmp_path / "workspace"
+    with session(directory) as worker:
+        code = "r = sh(\"trap '' TERM; sleep 30 & echo $! > child; wait\", timeout=1); print(r.returncode)"
+        result = call(worker, code)
+    child = int((directory / "child").read_text(encoding="utf-8"))
+    assert result.output == f"[sh stopped after 1 seconds]\n{-signal.SIGKILL}\n"
+    assert result.exit_code == 0
+    assert not running(child)
+
+
+def test_call_timeout_wins_over_a_longer_sh_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
     directory = tmp_path / "workspace"
     with session(directory) as worker:
-        command = "trap '' TERM; sleep 30 & echo $! > child; wait"
-        result = worker(Command(command=command, timeout=None))
-    child = int((directory / "child").read_text(encoding="utf-8"))
-    assert "stopped after 1 seconds" in result.output
-    assert result.exit_code == 1
+        _ = call(worker, "kept = 6")
+        result = call(worker, "sh('sleep 30 & echo $! > child; wait', timeout=60)")
+        assert "stopped after 1 seconds" in result.output
+        assert result.exit_code == 1
+        assert call(worker, "print(kept * 7)").output == "42\n"
+    assert not running(int((directory / "child").read_text(encoding="utf-8")))
+
+
+def test_bg_outlives_calls_and_timeouts_and_stops_with_the_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    directory = tmp_path / "workspace"
+    with session(directory) as worker:
+        started = call(
+            worker, "p = bg('echo first; echo oops >&2; sleep 0.2; sleep 60 & echo $! > child; wait')"
+        )
+        assert started.output.startswith("<bg 1, pid ")
+        assert "running" in started.output
+        _ = call(worker, "import time; time.sleep(0.5)")
+        read = call(worker, "r = p.read(); print(repr(r.stdout), repr(r.stderr), r.returncode)")
+        assert read.output == "'first\\n' 'oops\\n' None\n"
+        # A later call times out while the background process starts nothing new; it survives.
+        assert "stopped after 1 seconds" in call(worker, "time.sleep(20)").output
+        child = int((directory / "child").read_text(encoding="utf-8"))
+        assert running(child)
+        assert call(worker, "print(p.poll(), repr(p.read().stdout))").output == "None ''\n"
+        assert call(worker, "print(p.wait(0.1))").output == "None\n"
+        assert (directory / "bg/0001.out").read_bytes() == b"first\n"
     assert not running(child)
+
+
+def test_bg_kill_and_exit_status(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        _ = call(worker, "done = bg('exit 4'); slow = bg('sleep 60')")
+        assert call(worker, "print(done.wait(10), slow.kill())").output == f"4 {-signal.SIGKILL}\n"
+        assert "exit 4" in call(worker, "print(done)").output
+
+
+def test_parsers(tmp_path: Path):
+    page = (
+        "<a href='/a'>a</a><form action='/login' method='POST'><input name='user' value='x'>"
+        "<input name='pass'><button name='go' value='1'></button></form><script src='/app.js'></script>"
+    )
+    with session(tmp_path / "workspace") as worker:
+        _ = call(worker, f"page = {page!r}")
+        assert call(worker, "print(links(page))").output == "['/a', '/login', '/app.js']\n"
+        found = call(worker, "print(forms(page))").output
+        assert (
+            found
+            == "[{'action': '/login', 'method': 'post', 'fields': {'user': 'x', 'pass': '', 'go': '1'}}]\n"
+        )
+        assert (
+            call(worker, "print(as_json(sh('echo [1, 2]', echo=False)), as_json(b'{}'))").output
+            == "[1, 2] {}\n"
+        )
+
+
+def test_http_is_one_client_made_on_first_use(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        assert call(worker, "print(http)").output == "<http: a shared httpx.Client that keeps cookies>\n"
+        code = (
+            "http.cookies.set('session', 'abc'); print(type(http.client).__name__, http.cookies['session'])"
+        )
+        assert call(worker, code).output == "Client abc\n"

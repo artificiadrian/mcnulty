@@ -63,7 +63,7 @@ urllib.request.urlopen('http://127.0.0.1:9090/partial').read()
 
 def call(code: str):
     arguments = json.dumps({"code": code, "timeout": None})
-    return {"type": "function_call", "call_id": "call_test", "name": "run_python", "arguments": arguments}
+    return {"type": "function_call", "call_id": "call_test", "name": "run", "arguments": arguments}
 
 
 TURNS = [

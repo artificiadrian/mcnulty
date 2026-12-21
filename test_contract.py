@@ -51,8 +51,8 @@ for model_id in json.loads(sys.argv[1]):
 print(json.dumps(results))
 """
 
-# Sends one request per model id and prints the tool of the shell call McNulty parsed from each reply.
-SHELL_MCNULTY = """
+# Sends one request per model id and prints the tool of the call McNulty parsed from each reply.
+CALL_MCNULTY = """
 import json, sys
 from mcnulty.cli import connect
 from mcnulty.model import Call, Message, Request
@@ -111,22 +111,22 @@ class Upstream(BaseHTTPRequestHandler):
         return
 
 
-SHELL_ARGUMENTS = '{"command":"id","timeout":null}'
+CALL_ARGUMENTS = json.dumps({"code": "sh('id')", "timeout": None})
 
 
-class ShellUpstream(Upstream):
-    """Answers every request with a run_shell tool call, for both APIs."""
+class CallUpstream(Upstream):
+    """Answers every request with a run tool call, for both APIs."""
 
     @override
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        ShellUpstream.seen.append((self.path, self.headers.get("Authorization")))
+        CallUpstream.seen.append((self.path, self.headers.get("Authorization")))
         if self.path.endswith("/responses"):
             body = {
                 "id": "resp_test", "object": "response", "created_at": 0, "model": request["model"],
                 "status": "completed",
-                "output": [{"type": "function_call", "call_id": "call_1", "name": "run_shell",
-                            "arguments": SHELL_ARGUMENTS}],
+                "output": [{"type": "function_call", "call_id": "call_1", "name": "run",
+                            "arguments": CALL_ARGUMENTS}],
                 "usage": {
                     "input_tokens": self.inputs, "output_tokens": OUTPUTS, "total_tokens": self.inputs + OUTPUTS,
                     "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
@@ -139,7 +139,7 @@ class ShellUpstream(Upstream):
                 "x_groq": {"id": "req_test"},
                 "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant",
                     "tool_calls": [{"id": "call_1", "type": "function",
-                        "function": {"name": "run_shell", "arguments": SHELL_ARGUMENTS}}]}}],
+                        "function": {"name": "run", "arguments": CALL_ARGUMENTS}}]}}],
                 "usage": {
                     "prompt_tokens": self.inputs, "completion_tokens": OUTPUTS,
                     "total_tokens": self.inputs + OUTPUTS, "prompt_tokens_details": {"cached_tokens": None},
@@ -262,15 +262,15 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     assert set(Upstream.seen) == expected
 
 
-def test_mcnulty_parses_a_shell_call_through_the_proxy(capsys: pytest.CaptureFixture[str]):
-    """A run_shell tool call round-trips through the proxy and McNulty parses it for every model."""
-    with proxied(cents=1000, upstream=ShellUpstream) as port:
-        results = mcnulty(port, model_ids(), snippet=SHELL_MCNULTY)
-    assert results == dict.fromkeys(model_ids(), "run_shell")
+def test_mcnulty_parses_a_tool_call_through_the_proxy(capsys: pytest.CaptureFixture[str]):
+    """A run tool call round-trips through the proxy and McNulty parses it for every model."""
+    with proxied(cents=1000, upstream=CallUpstream) as port:
+        results = mcnulty(port, model_ids(), snippet=CALL_MCNULTY)
+    assert results == dict.fromkeys(model_ids(), "run")
     rows = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
     replies = [row for row in rows if isinstance(row, ResponseRow)]
     assert {row.status for row in replies} == {200}
-    assert set(ShellUpstream.seen) == {
+    assert set(CallUpstream.seen) == {
         (urlsplit(provider.base_url).path + path, f"Bearer {KEY}")
         for provider in catalog.PROVIDERS.values()
         for path in provider.paths

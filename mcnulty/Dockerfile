@@ -29,11 +29,13 @@ ARG SECLISTS_REF=2026.2
 # libatomic, which the slim image leaves out.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl git libatomic1 tini nmap sqlmap ffuf whatweb \
-    && pip install playwright==1.66.0 requests==2.34.2 \
+        ca-certificates curl git libatomic1 tini nmap sqlmap ffuf whatweb iproute2 nodejs \
+    && pip install playwright==1.66.0 requests==2.34.2 httpx==0.29.0 websockets==17.4 \
+        websocket-client==1.9.2 boto3==1.45.5 \
     && playwright install --with-deps firefox \
     && install -d /usr/share/seclists/Discovery/Web-Content \
-    && for f in common raft-small-directories raft-small-files raft-small-words; do \
+    && for f in common raft-small-directories raft-small-files raft-small-words \
+         raft-medium-directories raft-medium-files raft-medium-words; do \
          curl -fsSL "https://raw.githubusercontent.com/danielmiessler/SecLists/${SECLISTS_REF}/Discovery/Web-Content/$f.txt" \
            -o "/usr/share/seclists/Discovery/Web-Content/$f.txt" || exit 1; \
        done \

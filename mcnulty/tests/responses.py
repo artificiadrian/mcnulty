@@ -26,14 +26,8 @@ USAGE = {
 CALL = dict(
     type="function_call",
     call_id="call_test",
-    name="run_python",
+    name="run",
     arguments='{"code":"print(42)","timeout":null}',
-)
-SHELL_CALL = dict(
-    type="function_call",
-    call_id="call_test",
-    name="run_shell",
-    arguments='{"command":"echo 42","timeout":null}',
 )
 MESSAGE = dict(
     type="message", role="assistant", status="completed", content=[dict(type="output_text", text="42")]
@@ -86,16 +80,9 @@ CHAT_TOOL_CALL_ARGUMENTS = '{"code":"print(42)","timeout":null}'
 CHAT_TOOL_CALL = {
     "id": "call_test",
     "type": "function",
-    "function": {"name": "run_python", "arguments": CHAT_TOOL_CALL_ARGUMENTS},
+    "function": {"name": "run", "arguments": CHAT_TOOL_CALL_ARGUMENTS},
 }
 CHAT_CALL = {"role": "assistant", "reasoning": "Multiply.", "tool_calls": [CHAT_TOOL_CALL]}
-CHAT_SHELL_ARGUMENTS = '{"command":"echo 42","timeout":null}'
-CHAT_SHELL_TOOL_CALL = {
-    "id": "call_test",
-    "type": "function",
-    "function": {"name": "run_shell", "arguments": CHAT_SHELL_ARGUMENTS},
-}
-CHAT_SHELL_CALL = {"role": "assistant", "reasoning": "Run it.", "tool_calls": [CHAT_SHELL_TOOL_CALL]}
 CHAT_MESSAGE = {"role": "assistant", "content": "42"}
 
 

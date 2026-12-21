@@ -9,19 +9,18 @@ from typing import Literal
 from catalog import Pricing, Tokens, cost
 from pydantic import BaseModel, NonNegativeInt, ValidationError
 
-from mcnulty.worker import Command, Script
+from mcnulty.worker import Script
 
 
 class ToolName(StrEnum):
-    RUN_PYTHON = "run_python"
-    RUN_SHELL = "run_shell"
+    RUN = "run"
 
 
 @dataclass(frozen=True, slots=True)
 class Tool:
     name: ToolName
     description: str
-    schema: type[Script | Command]
+    schema: type[Script]
     """Pydantic model of the arguments."""
 
     @property
@@ -30,20 +29,17 @@ class Tool:
         return self.schema.model_json_schema()
 
 
-RUN_PYTHON_HELP = (
-    "Run Python code in the task's persistent interpreter and return its combined output. "
-    + "Imports and variables persist across calls. Use Python to parse, filter and keep results."
-)
-RUN_SHELL_HELP = (
-    "Run a shell command with bash in the task's working folder and return its combined output. "
-    + "Each call starts fresh: the working directory, exported variables and other shell state do not "
-    + "carry over, so keep state in files or in the Python interpreter. Use the shell to run programs."
+RUN_HELP = (
+    "Run Python code in the task's persistent interpreter and return its combined output. Imports, "
+    + "variables, the current directory and the environment persist across calls. Helpers: "
+    + "sh(cmd, timeout=None, echo=True) runs a fresh bash in the current directory and environment, echoes "
+    + "its output and returns .stdout, .stderr and .returncode; bg(cmd) starts a process that keeps running "
+    + "after the call and returns a handle with .read(), .poll(), .wait() and .kill(); http is a shared "
+    + "httpx client that keeps cookies; as_json(), links() and forms() parse text, bytes, sh() results or "
+    + "responses; WORKSPACE is the initial working folder."
 )
 
-TOOLS = (
-    Tool(ToolName.RUN_PYTHON, RUN_PYTHON_HELP, Script),
-    Tool(ToolName.RUN_SHELL, RUN_SHELL_HELP, Command),
-)
+TOOLS = (Tool(ToolName.RUN, RUN_HELP, Script),)
 BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
@@ -97,7 +93,7 @@ class Call:
     call_id: str
     tool: ToolName
     """Which tool the model called, declared here and recorded in the trace, never inferred from arguments."""
-    request: Script | Command
+    request: Script
 
 
 @dataclass(frozen=True, slots=True)

@@ -26,9 +26,9 @@ from mcnulty.model import (
     Respond,
 )
 from mcnulty.providers import Model
-from mcnulty.worker import Command, Execution, Script, SessionError
+from mcnulty.worker import Execution, Script, SessionError
 
-type Worker = Callable[[Script | Command], Execution]
+type Worker = Callable[[Script], Execution]
 
 
 class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
@@ -51,17 +51,17 @@ class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
 def instructions(limits: Limits):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
-Work on the supplied task. You have two tools, both running on this machine with the harness's rights.
-Use run_shell to run programs and the machine's tools, and run_python to parse, filter and keep results.
-run_python calls share one persistent interpreter and its working folder. Imports and variables persist, each reply lists them, and one call can run any amount of code.
-Each run_shell call runs a fresh bash in that same working folder. Shell state such as the working directory and exported variables does not carry over, so keep state in files or in the interpreter.
+Work on the supplied task. Your tool, run, executes Python on this machine with the harness's rights.
+Its calls share one persistent interpreter. Imports, variables, the current directory and the environment persist, each reply lists the names you defined, and one call can run any amount of code.
+Run programs and the machine's tools with sh("command"), which runs a fresh bash in the interpreter's current directory and environment, echoes the output and returns it with the exit status. Use bg("command") for scanners, listeners and servers that should keep running between calls.
+Use http, a shared httpx client that keeps cookies, for web requests. as_json(), links() and forms() parse responses and text. WORKSPACE is the initial working folder.
 {catalog()} Install what you need when the network allows it.
-You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started.
-Each call's full output is saved in calls/ in the working folder. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
+You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started, except those from bg.
+Each call's full output is saved in WORKSPACE/calls/. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.
-Your final reply is the report. The controller saves it as report.md in the initial working folder, so leave that path free.
+Your final reply is the report. The controller saves it as report.md in WORKSPACE, so leave that path free.
 Use Markdown and lead with the conclusion. Keep simple answers short and follow any exact format the task requests.
 Support each important claim with the decisive observation and point to the file or call when available. Explain assumptions, what you tried and what you ruled out when they affect the conclusion.
 State uncertainties. If the result is inconclusive, say what you verified, what remains open and why. Never invent results.

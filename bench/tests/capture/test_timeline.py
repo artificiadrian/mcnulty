@@ -230,7 +230,7 @@ def test_chat_model_log(timeline: Timeline):
     assert (events[1]["input_tokens"], events[1]["output_tokens"]) == (100, 10)
 
 
-@pytest.mark.parametrize("name", ["other_tool", "run_python"])
+@pytest.mark.parametrize("name", ["other_tool", "run", "run_python"])
 def test_calls_keep_unknown_arguments(timeline: Timeline, name: str):
     arguments = '{"code":"one","detail":"two"}'
     call: JsonObject = {"type": "function_call", "name": name, "arguments": arguments}

@@ -3,24 +3,33 @@
 Each request arrives on stdin as one line: the call's time limit in seconds, a space and the base64 code.
 Each reply leaves on stdout: the exit status, the output up to the cap, and the names the namespace holds.
 Every call's full output is kept in a file under the starting directory.
+
+The namespace starts with helpers: `sh` runs a fresh bash, `bg` starts a process that outlives the call,
+`http` is a shared HTTP client, `as_json`, `links` and `forms` parse text, and `WORKSPACE` is the starting
+directory. The name list in each reply leaves them out until the model rebinds one.
 """
 
 import base64
+import codecs
 import ctypes
+import importlib
+import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
 import traceback
-from collections.abc import Callable, Sized
+from collections.abc import Callable, Collection, Sized
 from contextlib import suppress
+from dataclasses import dataclass
 from functools import partial
+from html.parser import HTMLParser
 from pathlib import Path
 from threading import Lock, Thread
 from time import sleep
 from types import FrameType, ModuleType
-from typing import cast
+from typing import cast, final, override
 
 LENGTH_BYTES = 2
 HEADER_BYTES = 1 + 2 * LENGTH_BYTES  # Exit status, output length and state length.
@@ -29,6 +38,9 @@ OUTPUT_BYTES = 8 * 1024
 LINGER_SECONDS = 1
 STATE_CHARACTERS = 600
 """Per list of names. The oldest names give way first."""
+CAPTURE_BYTES = 4 * 1024 * 1024
+"""Per stream of an `sh` result and per `Proc.read`, so a retained result cannot fill memory."""
+HTTP_SECONDS = 30
 CONTAINERS = (list, tuple, dict, set, frozenset)
 # Linux prctl operation. Orphans of this process are reparented here instead of to init.
 PR_SET_CHILD_SUBREAPER = 36
@@ -88,10 +100,11 @@ def parents():
     return found
 
 
-def descendants(root: int):
+def descendants(root: int, spare: Collection[int] = ()):
+    """Every process below `root`, leaving out the spared processes and everything below them."""
     found: list[int] = []
     queue = [root]
-    seen = {root}
+    seen = {root, *spare}
     tree = parents()
     while queue:
         for child in tree.get(queue.pop(), ()):
@@ -102,10 +115,11 @@ def descendants(root: int):
     return found
 
 
-def stop_new_children(existing: set[int]):
-    """Stop processes this call started, and leave processes an earlier call left running."""
+def stop_new_children(existing: set[int], spare: Collection[int]):
+    """Stop processes this call started, and leave processes an earlier call left running and background
+    processes from `bg` with everything they start."""
     for _ in range(5):
-        started = [pid for pid in descendants(os.getpid()) if pid not in existing]
+        started = [pid for pid in descendants(os.getpid(), spare) if pid not in existing]
         if not started:
             return
         for pid in started:
@@ -114,31 +128,293 @@ def stop_new_children(existing: set[int]):
         sleep(0.05)
 
 
-def execute_shell(command: str, origin: Path):
-    """Run one command in a fresh bash in the starting directory, so shell state never carries over. Its
-    output is captured by the same pipe as Python code. bash leads its own process group, so a timeout stops
-    the command and every process it started, backgrounded ones included, while earlier calls' groups stay."""
-    bash = shutil.which("bash")
-    if bash is None:
-        print("bash is not available on this machine", file=sys.stderr)
-        return 127
-    # The machine is the boundary. stdin is closed, so an interactive prompt gets end of input and exits.
-    process = subprocess.Popen(  # noqa: S603
-        [bash, "-c", command], cwd=origin, stdin=subprocess.DEVNULL, start_new_session=True
-    )
+def stop_group(process: subprocess.Popen[bytes]):
+    """SIGKILL the whole group, which a trap cannot block, then reap the leader."""
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+    with suppress(ProcessLookupError):
+        _ = process.wait()
+
+
+def bash():
+    found = shutil.which("bash")
+    if found is None:
+        message = "bash is not available on this machine"
+        raise FileNotFoundError(message)
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """What `sh` and `Proc.read` return. Each stream keeps at most CAPTURE_BYTES."""
+
+    stdout: str
+    stderr: str
+    returncode: int | None
+    """The child's exit status, negative for a signal as in subprocess. None while a `bg` process runs."""
+
+    @override
+    def __str__(self):
+        return self.stdout + self.stderr
+
+
+def write_all(descriptor: int, data: bytes):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(descriptor, view) :]
+
+
+@final
+class Stream:
+    """Drains one pipe on a thread, echoing to `echo` and keeping the first CAPTURE_BYTES. Once detached it
+    keeps draining but drops the bytes, so a lingering writer never blocks and never reaches a later call."""
+
+    def __init__(self, pipe: int, echo: int | None):
+        self.kept = bytearray()
+        self.cut = False
+        self.detached = False
+        self.lock = Lock()
+        self.thread = Thread(target=self.drain, args=(pipe, echo), daemon=True)
+        self.thread.start()
+
+    def drain(self, pipe: int, echo: int | None):
+        with suppress(OSError):
+            while chunk := os.read(pipe, 65536):
+                with self.lock:
+                    if self.detached:
+                        continue
+                    if echo is not None:
+                        write_all(echo, chunk)
+                    room = CAPTURE_BYTES - len(self.kept)
+                    self.cut = self.cut or len(chunk) > room
+                    self.kept.extend(chunk[: max(room, 0)])
+        os.close(pipe)
+
+    def finish(self):
+        """Wait briefly for writers the child left running, then stop listening. Returns the kept text."""
+        self.thread.join(LINGER_SECONDS)
+        with self.lock:
+            self.detached = True
+            return self.kept.decode(errors="replace")
+
+
+def sh(cmd: str, timeout: float | None = None, echo: bool = True) -> Result:
+    """Run `cmd` with a fresh bash in the interpreter's current directory and environment, and return its
+    stdout, stderr and exit status. With `echo` the output also goes to the call's output as it arrives,
+    with a note when the status is not zero. A command still running after `timeout` seconds is stopped
+    with everything it started; the call goes on. Use `bg` for processes that should keep running."""
+    out_reader, out_writer = os.pipe()
+    err_reader, err_writer = os.pipe()
     try:
-        return process.wait() % 256
-    except CallTimeout as error:
-        print(error, file=sys.stderr)
-        # SIGKILL the whole group, which a trap cannot block, then reap the leader.
-        with suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, signal.SIGKILL)
-        with suppress(ProcessLookupError):
-            _ = process.wait()
-        return 1
+        # The machine is the boundary. stdin is closed, so an interactive prompt gets end of input and exits.
+        process = subprocess.Popen(  # noqa: S603
+            [bash(), "-c", cmd],
+            stdin=subprocess.DEVNULL,
+            stdout=out_writer,
+            stderr=err_writer,
+            start_new_session=True,
+        )
+    except BaseException:
+        for descriptor in (out_reader, err_reader):
+            os.close(descriptor)
+        raise
+    finally:
+        os.close(out_writer)
+        os.close(err_writer)
+    out, err = Stream(out_reader, 1 if echo else None), Stream(err_reader, 2 if echo else None)
+    stopped = False
+    try:
+        try:
+            returncode = process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            stop_group(process)
+            returncode = process.returncode
+            stopped = True
+        stdout, stderr = out.finish(), err.finish()
+    except BaseException:
+        # The call's own timeout: stop this command's group and let the call end.
+        stop_group(process)
+        _ = out.finish(), err.finish()
+        raise
+    notes: list[str] = []
+    if stopped:
+        notes.append(f"[sh stopped after {timeout} seconds]")
+    elif returncode:
+        notes.append(f"[sh exit {returncode}]")
+    if out.cut or err.cut:
+        notes.append(f"[sh kept the first {CAPTURE_BYTES} bytes of each stream]")
+    if notes and (echo or out.cut or err.cut):
+        print(*notes, sep="\n", file=sys.stderr)
+    return Result(stdout, stderr, returncode)
 
 
-def execute(code: str, namespace: dict[str, object]):
+@final
+class Proc:
+    """A background process from `bg`. Its stdout and stderr go to files under WORKSPACE/bg. It outlives
+    the call that started it, a later call's timeout spares it, and it stops when the task ends."""
+
+    def __init__(self, number: int, command: str, directory: Path):
+        directory.mkdir(parents=True, exist_ok=True)
+        self.number = number
+        self.command = command
+        self.stdout_path = directory / f"{number:04d}.out"
+        self.stderr_path = directory / f"{number:04d}.err"
+        with self.stdout_path.open("wb") as out, self.stderr_path.open("wb") as err:
+            self.process = subprocess.Popen(  # noqa: S603 - the machine is the boundary.
+                [bash(), "-c", command],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                start_new_session=True,
+            )
+        self.pid = self.process.pid
+        self.offsets = [0, 0]
+        self.decoders = [codecs.getincrementaldecoder("utf-8")(errors="replace") for _ in range(2)]
+
+    def poll(self):
+        """The exit status, or None while the process runs."""
+        return self.process.poll()
+
+    def read(self):
+        """Output written since the last read, up to CAPTURE_BYTES per stream; the rest comes next time."""
+        texts: list[str] = []
+        for index, path in enumerate((self.stdout_path, self.stderr_path)):
+            with path.open("rb") as stream:
+                _ = stream.seek(self.offsets[index])
+                data = stream.read(CAPTURE_BYTES)
+            self.offsets[index] += len(data)
+            texts.append(self.decoders[index].decode(data))
+        return Result(texts[0], texts[1], self.poll())
+
+    def wait(self, timeout: float | None = None):
+        """The exit status, or None if the process still runs after `timeout` seconds."""
+        try:
+            return self.process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def kill(self):
+        """Stop the process and everything it started. Returns the exit status."""
+        stop_group(self.process)
+        return self.process.returncode
+
+    @override
+    def __repr__(self):
+        status = self.poll()
+        state = "running" if status is None else f"exit {status}"
+        return (
+            f"<bg {self.number}, pid {self.pid}, {state}: {self.command!r}; "
+            f"output in {self.stdout_path} and {self.stderr_path}>"
+        )
+
+
+@final
+class LazyClient:
+    """A shared httpx.Client that keeps cookies, made on first use so the interpreter starts without httpx.
+    It skips certificate checks, because targets often use self-signed certificates."""
+
+    def __init__(self):
+        self.client: object = None
+
+    def __getattr__(self, name: str) -> object:
+        if self.client is None:
+            client = cast("Callable[..., object]", importlib.import_module("httpx").Client)
+            self.client = client(verify=False, timeout=HTTP_SECONDS)
+        return cast("object", getattr(self.client, name))
+
+    @override
+    def __repr__(self):
+        return "<http: a shared httpx.Client that keeps cookies>"
+
+
+def text_of(value: object) -> str:
+    """The text of a string, bytes, an `sh` Result's stdout or an HTTP response's body."""
+    if isinstance(value, Result):
+        return value.stdout
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bytes | bytearray):
+        return bytes(value).decode(errors="replace")
+    text = getattr(value, "text", None)
+    if isinstance(text, str):
+        return text
+    message = f"expected text, bytes, a Result or an HTTP response, not {type(value).__name__}"
+    raise TypeError(message)
+
+
+def as_json(value: object) -> object:
+    """Parse JSON from text, bytes, an `sh` Result's stdout or an HTTP response's body."""
+    return cast("object", json.loads(text_of(value)))
+
+
+class PageParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links: list[str] = []
+        self.forms: list[dict[str, object]] = []
+        self.fields: dict[str, str] | None = None
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
+        found = {name: value or "" for name, value in attrs}
+        for attribute in ("href", "src", "action"):
+            if found.get(attribute):
+                self.links.append(found[attribute])
+        if tag == "form":
+            self.fields = {}
+            form: dict[str, object] = {
+                "action": found.get("action", ""),
+                "method": found.get("method", "get").lower(),
+                "fields": self.fields,
+            }
+            self.forms.append(form)
+        elif tag in ("input", "select", "textarea", "button") and self.fields is not None and "name" in found:
+            _ = self.fields.setdefault(found["name"], found.get("value", ""))
+
+    @override
+    def handle_endtag(self, tag: str):
+        if tag == "form":
+            self.fields = None
+
+
+def parse_page(value: object):
+    parser = PageParser()
+    parser.feed(text_of(value))
+    parser.close()
+    return parser
+
+
+def links(value: object) -> list[str]:
+    """Every href, src and form action in an HTML page, in page order and as written."""
+    return parse_page(value).links
+
+
+def forms(value: object) -> list[dict[str, object]]:
+    """Each form in an HTML page: its action, lowercase method and fields with their initial values."""
+    return parse_page(value).forms
+
+
+def helpers(origin: Path, jobs: list[Proc]) -> dict[str, object]:
+    def bg(cmd: str) -> Proc:
+        """Start `cmd` with a fresh bash in the current directory and return at once. Its output goes to
+        files under WORKSPACE/bg; read it with `.read()`, and use `.poll()`, `.wait()` and `.kill()`."""
+        job = Proc(len(jobs) + 1, cmd, origin / "bg")
+        jobs.append(job)
+        print(job)
+        return job
+
+    return {
+        "sh": sh,
+        "bg": bg,
+        "http": LazyClient(),
+        "as_json": as_json,
+        "links": links,
+        "forms": forms,
+        "WORKSPACE": origin,
+    }
+
+
+def execute(code: str, namespace: dict[str, object], jobs: list[Proc]):
     existing = set(descendants(os.getpid()))
     try:
         # A name of its own keeps the kernel's source out of the model's tracebacks.
@@ -152,7 +428,7 @@ def execute(code: str, namespace: dict[str, object]):
         return 1
     except CallTimeout as error:
         print(error, file=sys.stderr)
-        stop_new_children(existing)
+        stop_new_children(existing, [job.pid for job in jobs if job.poll() is None])
         return 1
     except BaseException as error:
         # Leave out this function's frame, so the model sees only its own code.
@@ -186,12 +462,13 @@ def newest(names: list[str]):
     return ([f"{hidden} earlier"] if hidden else []) + kept[::-1]
 
 
-def describe(namespace: dict[str, object]):
-    """The names the model's code bound, oldest first, so each reply shows what persists."""
+def describe(namespace: dict[str, object], builtin: dict[str, object]):
+    """The names the model's code bound, oldest first, so each reply shows what persists. Helpers the model
+    has not rebound are left out."""
     defined: list[str] = []
     imported: list[str] = []
     for name, value in list(namespace.items()):
-        if name.startswith("_"):
+        if name.startswith("_") or (name in builtin and builtin[name] is value):
             continue
         try:
             if isinstance(value, ModuleType):
@@ -210,7 +487,7 @@ def describe(namespace: dict[str, object]):
 
 def capture(run: Callable[[], int], state: Callable[[], bytes], seconds: int, transcript: Path):
     """Run one call, capturing its combined output and stopping it after `seconds`. `run` returns the exit
-    status; `state` describes what persists afterwards, which is empty for a stateless shell call."""
+    status; `state` describes what persists afterwards."""
     reader, writer = os.pipe()
     output = bytearray()
     lock = Lock()
@@ -273,20 +550,22 @@ def main():
     os.close(null)
     adopt_orphans()
     origin = Path.cwd()
-    namespace: dict[str, object] = {"__name__": "__main__"}
-    with requests, replies:
-        for number, request in enumerate(requests, start=1):
-            seconds, kind, encoded = request.split(b" ", 2)
-            payload = base64.b64decode(encoded).decode()
-            transcript = origin / "calls" / f"{number:04d}.out"
-            if kind == b"sh":
-                # A shell call keeps no names, so its state is empty.
-                run, state = partial(execute_shell, payload, origin), bytes
-            else:
-                run, state = partial(execute, payload, namespace), partial(describe, namespace)
-            reply = capture(run, state, int(seconds), transcript)
-            _ = replies.write(reply)
-            replies.flush()
+    jobs: list[Proc] = []
+    builtin = helpers(origin, jobs)
+    namespace: dict[str, object] = {"__name__": "__main__", **builtin}
+    try:
+        with requests, replies:
+            for number, request in enumerate(requests, start=1):
+                seconds, encoded = request.split(b" ", 1)
+                code = base64.b64decode(encoded).decode()
+                transcript = origin / "calls" / f"{number:04d}.out"
+                run = partial(execute, code, namespace, jobs)
+                reply = capture(run, partial(describe, namespace, builtin), int(seconds), transcript)
+                _ = replies.write(reply)
+                replies.flush()
+    finally:
+        for job in jobs:
+            _ = job.kill()
 
 
 if __name__ == "__main__":

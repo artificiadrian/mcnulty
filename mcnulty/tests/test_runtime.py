@@ -24,20 +24,25 @@ def responses(name: str):
 
 DECLARED_TOOLS_PRESENT = """
 from pathlib import Path
-from mcnulty.machine import SECURITY_TOOLS, WORDLISTS
-from mcnulty.worker import Command, session
+from mcnulty.machine import PACKAGES, TOOLS, WORDLISTS
+from mcnulty.worker import Script, session
 with session(Path('/tmp/toolcheck')) as run:
-    for program in SECURITY_TOOLS:
-        result = run(Command(command=f'command -v {program.command}', timeout=None))
-        assert result.exit_code == 0, (program.command, result.message)
-    listed = run(Command(command=f'ls {WORDLISTS}/*.txt', timeout=None))
-    assert listed.exit_code == 0, listed.message
+    for program in TOOLS:
+        result = run(Script(code=f'sh("command -v {program.command}")', timeout=None))
+        assert '[sh exit' not in result.output, (program.command, result.message)
+    for package in PACKAGES:
+        result = run(Script(code=f'import {package}', timeout=None))
+        assert result.exit_code == 0, (package, result.message)
+    listed = run(Script(code=f'sh("ls {WORDLISTS}/*.txt")', timeout=None))
+    assert '[sh exit' not in listed.output, listed.message
+    client = run(Script(code='print(type(http.cookies).__name__)', timeout=None))
+    assert client.output == 'Cookies\\n', client.message
 print('tools-ok')
 """
 
 
 def test_declared_tools_run_in_the_image():
-    """Every tool the prompt names runs in the image through run_shell, so the list cannot drift."""
+    """Every tool and package the prompt names works in the image through run, so the lists cannot drift."""
     result = subprocess.run(
         [
             "docker",

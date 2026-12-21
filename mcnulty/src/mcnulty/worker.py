@@ -8,11 +8,11 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 from pydantic import BaseModel, Field
 
-from mcnulty.kernel import HEADER_BYTES, LENGTH_BYTES, OUTPUT_BYTES
+from mcnulty.kernel import HEADER_BYTES, LENGTH_BYTES, OUTPUT_BYTES, descendants
 
 CALL_SECONDS = 300
 # Longer than any run, so a model's timeout cannot overflow the kernel's alarm.
@@ -32,29 +32,16 @@ def timeout_help(work: str):
     )
 
 
-class Timed(BaseModel, frozen=True, extra="forbid", strict=True):
-    """A tool call with a time limit. Subclasses add the payload the call runs. The timeout is required but
-    nullable, the form strict tool schemas use for an optional value. Tested."""
-
-    timeout: int | None
-
-    @property
-    def seconds(self):
-        return min(max(1, self.timeout or CALL_SECONDS), MAX_CALL_SECONDS)
-
-
-class Script(Timed, frozen=True):
-    """A run_python call: code for the persistent interpreter."""
+class Script(BaseModel, frozen=True, extra="forbid", strict=True):
+    """A run call: code for the persistent interpreter. The timeout is required but nullable, the form
+    strict tool schemas use for an optional value. Tested."""
 
     code: str
     timeout: int | None = Field(description=timeout_help("code"))
 
-
-class Command(Timed, frozen=True):
-    """A run_shell call: a command for a fresh bash in the working folder."""
-
-    command: str
-    timeout: int | None = Field(description=timeout_help("command"))
+    @property
+    def seconds(self):
+        return min(max(1, self.timeout or CALL_SECONDS), MAX_CALL_SECONDS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +82,17 @@ def read_exactly(descriptor: int, size: int, deadline: float):
     return bytes(data)
 
 
+def stop_tree(root: int):
+    for _ in range(5):
+        found = descendants(root)
+        if not found:
+            return
+        for pid in found:
+            with suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
+        sleep(0.05)
+
+
 @contextmanager
 def session(workspace: Path):
     """Start a fresh interpreter in `workspace` and yield a function that runs one script in it."""
@@ -118,13 +116,10 @@ def session(workspace: Path):
     replies = output.fileno()
     calls = 0
 
-    def run(request: Script | Command):
+    def run(request: Script):
         nonlocal calls
         calls += 1
-        # The kernel runs code in the persistent interpreter and a command in a fresh bash. One counter
-        # numbers both kinds, so the saved files in calls/ match the kernel's own numbering.
-        kind, payload = (b"sh", request.command) if isinstance(request, Command) else (b"py", request.code)
-        line = f"{request.seconds} ".encode() + kind + b" " + base64.b64encode(payload.encode()) + b"\n"
+        line = f"{request.seconds} ".encode() + base64.b64encode(request.code.encode()) + b"\n"
         try:
             _ = requests.write(line)
             requests.flush()
@@ -150,8 +145,11 @@ def session(workspace: Path):
     try:
         yield run
     finally:
-        # Stop the interpreter and whatever it started, such as a browser. macOS refuses to signal a
+        # Stop the interpreter and whatever it started, such as a browser or a background process in a
+        # session of its own, which the interpreter's group signal misses. On Linux the interpreter adopts
+        # orphans, so stopping its tree while it lives catches double forks. macOS refuses to signal a
         # group whose leader has exited but is not yet reaped.
+        stop_tree(process.pid)
         with suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
         _ = process.wait()

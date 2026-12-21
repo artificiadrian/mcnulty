@@ -96,6 +96,8 @@ def test_call_text_respects_the_declared_tool():
     args = '{"command":"echo 42","timeout":null}'
     assert call_text("run_shell", args) == "echo 42"
     assert call_text("run_python", args) == args
+    assert call_text("run", args) == args
+    assert call_text("run", '{"code":"sh(\'id\')","timeout":null}') == "sh('id')"
     assert call_text("other", args) == args
     assert call_text("run_shell", '{"command":1}') == '{"command":1}'
     assert call_text("run_shell", "invalid") == "invalid"
