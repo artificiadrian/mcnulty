@@ -307,8 +307,8 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.Monke
             finished = True
         if args[1] == "cp" and args[2].endswith(":/out/."):
             out = Path(args[3])
-            out.mkdir()
-            (out / "answer.txt").write_text("42", encoding="utf-8")
+            (out / "workspace").mkdir(parents=True)
+            (out / "workspace/report.md").write_text("42", encoding="utf-8")
         failed = finished and args[1] == "ps"
         if failed and stall:
             assert timeout

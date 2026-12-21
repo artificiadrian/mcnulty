@@ -28,8 +28,8 @@ STOPPED = json.dumps(
 def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def docker(args: list[str], **_kwargs: object):
         if args[1] == "cp" and args[2].endswith(":/out/."):
-            Path(args[3]).mkdir()
-            (Path(args[3]) / "answer.txt").write_text("42", encoding="utf-8")
+            (Path(args[3]) / "workspace").mkdir(parents=True)
+            (Path(args[3]) / "workspace/report.md").write_text("42", encoding="utf-8")
             (Path(args[3]) / "stop_reason.txt").write_text("error\n", encoding="utf-8")
         stdout = "0\n" if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
@@ -99,8 +99,8 @@ if command == "stop" and args[-1].endswith("-harness"):
     (state / "stopped").write_text("yes")
 if command == "cp" and args[0].endswith(":/out/."):
     out = Path(args[1])
-    out.mkdir()
-    (out / "answer.txt").write_text("42")
+    (out / "workspace").mkdir(parents=True)
+    (out / "workspace/report.md").write_text("42")
     if (state / "stopped").exists():
         (out / "partial").write_text("saved")
 """
@@ -125,6 +125,7 @@ import sys
 from pathlib import Path
 from bench import cli
 cli.RUNS = Path(sys.argv.pop(1))
+cli.CHECKOUTS = cli.RUNS.parent / "empty"
 sys.exit(cli.main())
 """
     arguments = ["run", "arithmetic", "--repeat", "2", "--image", "fixture"]
@@ -188,6 +189,7 @@ import sys
 from pathlib import Path
 from bench import cli
 cli.RUNS = Path(sys.argv.pop(1))
+cli.CHECKOUTS = cli.RUNS.parent / "empty"
 sys.exit(cli.main())
 """
     command = [sys.executable, "-c", script, str(runs), "run", "arithmetic/product", "--image", "fixture"]

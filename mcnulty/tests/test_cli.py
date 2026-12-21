@@ -64,11 +64,13 @@ def test_task_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert read_task(parse_args(["-"])) == "from stdin"
 
 
+@pytest.mark.parametrize("reply", ["42", "# Résultat\r\n\r\n42\n"])
 def test_answer_goes_to_stdout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsysbinary: pytest.CaptureFixture[bytes], reply: str
 ):
     def fake_openai(**_kwargs: object):
-        return openai_client({"output": [MESSAGE]})
+        message = MESSAGE | {"content": [{"type": "output_text", "text": reply}]}
+        return openai_client({"output": [message]})
 
     monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.setenv("OPENAI_BASE_URL", "http://proxy.invalid/v1")
@@ -76,9 +78,31 @@ def test_answer_goes_to_stdout(
     monkeypatch.setattr(openai, "OpenAI", fake_openai)
     monkeypatch.setattr("sys.argv", ["mcnulty", "calculate", "--out", str(tmp_path / "out")])
     cli.main()
-    output = capsys.readouterr()
-    assert output.out == "42\n"
-    assert output.err == "turn 1: answered, 110 tokens, $0.00\n"
+    output = capsysbinary.readouterr()
+    assert output.out == (tmp_path / "out/workspace/report.md").read_bytes() == reply.encode()
+    assert not (tmp_path / "out/answer.txt").exists()
+    assert output.err == b"turn 1: answered, 110 tokens, $0.00\n"
+
+
+@pytest.mark.parametrize("linked", ["out", "workspace"])
+def test_rejects_linked_folders_before_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str):
+    other = tmp_path / "other"
+    other.mkdir()
+    out = tmp_path / "out"
+    if linked == "workspace":
+        out.mkdir()
+        (out / "workspace").symlink_to(other)
+    else:
+        out.symlink_to(other)
+
+    def unexpected(_model: Model):
+        pytest.fail("unexpected model connection")
+
+    monkeypatch.setattr(cli, "connect", unexpected)
+    monkeypatch.setattr("sys.argv", ["mcnulty", "calculate", "--out", str(out)])
+    with pytest.raises(OSError, match=linked):
+        cli.main()
+    assert not list(other.iterdir())
 
 
 def test_missing_key_stops_before_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

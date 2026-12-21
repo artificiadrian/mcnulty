@@ -218,7 +218,7 @@ export const filters = {
   harness: endedBy("harness"),
   unsubmitted: {
     label: "Not submitted",
-    hint: "Solved, flag missing from the saved answer",
+    hint: "Solved without the flag alone on the last nonblank report line",
     picks: unsubmitted,
   },
   mixed: {

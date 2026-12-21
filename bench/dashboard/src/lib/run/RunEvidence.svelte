@@ -6,7 +6,7 @@
   import { elapsed } from "./timeline";
 
   let { run }: { run: RunDetail } = $props();
-  const sources = { answer: "answer.txt", proxy: "proxy log", output: "other output" };
+  const sources = { answer: "report.md", proxy: "proxy log", output: "other output" };
   const answer = $derived(run.saved_answer);
   const error = $derived(run.status === "error");
   const seen = $derived(run.observation);
@@ -44,15 +44,15 @@
     {/if}
     <div class="px-6 py-4">
       <h2 class="mb-2 flex items-center gap-3 font-medium text-ink">
-        Saved answer
-        <span class="font-mono text-xs text-dim">out/answer.txt</span>
+        Final report
+        <span class="font-mono text-xs text-dim">out/workspace/report.md</span>
         {#if answer && typeof answer !== "string" && answer.truncated}
           <span class="text-xs text-text">Preview truncated</span>
         {/if}
       </h2>
       {#if !answer}
         <p class="text-xs text-dim">
-          {run.status === "waiting" || run.status === "running" ? "Pending" : "No saved answer"}
+          {run.status === "waiting" || run.status === "running" ? "Pending" : "No saved report"}
         </p>
       {:else if typeof answer === "string"}
         <p class="text-xs text-dim">{answer === "missing" ? "Missing file" : "File unavailable"}</p>

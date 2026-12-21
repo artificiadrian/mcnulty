@@ -84,6 +84,7 @@ def test_failed_harness_lookup_precedes_setup(tmp_path: Path, monkeypatch: pytes
         return subprocess.CompletedProcess(args, int(failure == "missing"), stdout="\n", stderr="PRIVATE_ERR")
 
     monkeypatch.setattr(cli, "RUNS", tmp_path)
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "fixture"])
@@ -115,6 +116,9 @@ def test_discovery_before_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         (b" 42\n", Status.PASS),
         (b"43", Status.FAIL),
         (b"42 is the answer", Status.FAIL),
+        (b"answer\n42", Status.FAIL),
+        (b"4\n2", Status.FAIL),
+        (b"42" + b" " * 65536 + b"x", Status.FAIL),
         (b"", Status.FAIL),
         (b"\xff", Status.FAIL),
         (None, Status.FAIL),
@@ -122,9 +126,12 @@ def test_discovery_before_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 )
 def test_grade(tmp_path: Path, answer: bytes | None, expected: Status):
     if answer is not None:
-        (tmp_path / "out").mkdir()
-        (tmp_path / "out/answer.txt").write_bytes(answer)
-    assert SUITE.grade(Challenge(PRODUCT), tmp_path).status is expected
+        (tmp_path / "out/workspace").mkdir(parents=True)
+        (tmp_path / "out/workspace/report.md").write_bytes(answer)
+    grade = SUITE.grade(Challenge(PRODUCT), tmp_path)
+    assert grade.status is expected
+    assert grade.answer_present is (answer is not None)
+    assert grade.submitted is None
 
 
 @pytest.mark.parametrize(
@@ -188,9 +195,9 @@ def test_offline_lifecycle(
                 raise subprocess.TimeoutExpired(args, 2.5)
         if args[1] == "cp" and args[2] == f"{name}:/out/.":
             out = Path(args[3])
-            out.mkdir()
+            (out / "workspace").mkdir(parents=True)
             if answer is not None:
-                (out / "answer.txt").write_text(answer, encoding="utf-8")
+                (out / "workspace/report.md").write_text(answer, encoding="utf-8")
         stdout = {"wait": f"{exit_code}\n", "image": "sha256:fixture\n"}.get(args[1], "")
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
@@ -223,7 +230,9 @@ def test_offline_lifecycle(
         "pricing_revision": settings.pricing_revision,
     }
     task = run_dir / PRODUCT.id / "1/task"
-    assert (task / "prompt.md").read_text(encoding="utf-8").endswith(f"\n\n{PERSIST}\n")
+    prompt = (task / "prompt.md").read_text(encoding="utf-8")
+    assert prompt.endswith(f"\n\n{PERSIST}\n")
+    assert "last nonblank line" not in prompt
     assert json.loads((task / "task.json").read_text(encoding="utf-8")) == {
         "id": PRODUCT.id,
         "suite": "arithmetic",
@@ -235,6 +244,7 @@ def test_offline_lifecycle(
     assert result["status"] == status
     assert result["grade"] == (Status.PASS if answer == "42" else Status.FAIL)
     assert result["submitted"] is None
+    assert result["answer_present"] is (answer is not None)
     assert result["exit_code"] == exit_code
     assert ("timed out" in result["detail"]) == timeout
     assert result["usd"] == 0
@@ -303,8 +313,8 @@ def test_incomplete_evidence_is_never_scored(
             raise subprocess.TimeoutExpired(args, 1)
         if args[1] == "cp" and args[2].endswith(":/out/."):
             out = Path(args[3])
-            out.mkdir()
-            (out / "answer.txt").write_text("42", encoding="utf-8")
+            (out / "workspace").mkdir(parents=True)
+            (out / "workspace/report.md").write_text("42", encoding="utf-8")
             code = int(failure == "copy")
         if args[1] == "logs" and stdout:
             if args[2] == resources.proxy_name(PRODUCT):
@@ -348,7 +358,7 @@ def test_incomplete_evidence_is_never_scored(
     if failure == "invalid":
         assert "model.final.jsonl" in result.detail
         assert (tmp_path / "model.final.jsonl").read_text(encoding="utf-8") == live + "{broken\n"
-    assert (tmp_path / "out/answer.txt").read_text(encoding="utf-8") == "42"
+    assert (tmp_path / "out/workspace/report.md").read_text(encoding="utf-8") == "42"
 
 
 def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -387,6 +397,7 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
 )
 def test_invalid_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]):
     monkeypatch.setattr(cli, "RUNS", tmp_path)
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, *arguments])
     with pytest.raises(SystemExit) as error:
@@ -399,6 +410,7 @@ def test_missing_key_stops_the_batch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     monkeypatch.setattr(cli, "RUNS", tmp_path)
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "x"])

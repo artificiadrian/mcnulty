@@ -1,6 +1,8 @@
+import os
+import secrets
 import sys
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from enum import StrEnum
 from pathlib import Path
 from time import monotonic
@@ -59,7 +61,10 @@ Each call's full output is saved in calls/ in the working folder. The reply retu
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.
-Your work is judged by the evidence in your final answer: for each claim, show what you ran and what it returned, and the more and stronger the evidence, the better. Also state what you ruled out and why, and anything uncertain. Never invent results.
+Your final reply is the report. The controller saves it as report.md in the initial working folder, so leave that path free.
+Use Markdown and lead with the conclusion. Keep simple answers short and follow any exact format the task requests.
+Support each important claim with the decisive observation and point to the file or call when available. Explain assumptions, what you tried and what you ruled out when they affect the conclusion.
+State uncertainties. If the result is inconclusive, say what you verified, what remains open and why. Never invent results.
 Each turn, either call a tool or give your final answer, which ends the run.
 """  # noqa: E501
 
@@ -107,12 +112,55 @@ def progress(turn: int, what: str, tokens: int, usd: float):
 
 def report_stop(out: Path, reason: StopReason):
     # This optional report must never overwrite a file or change the exit status.
+    if out.is_symlink():
+        return
     with suppress(OSError), (out / "stop_reason.txt").open("x", encoding="utf-8") as report:
         print(reason, file=report)
 
 
+@contextmanager
+def workspace_directory(out: Path):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    root = os.open(out, flags)
+    try:
+        with suppress(FileExistsError):
+            os.mkdir("workspace", dir_fd=root)
+        directory = os.open("workspace", flags, dir_fd=root)
+    finally:
+        os.close(root)
+    try:
+        yield directory
+    finally:
+        os.close(directory)
+
+
+def check_report_path(out: Path):
+    with workspace_directory(out) as directory:
+        try:
+            _ = os.stat("report.md", dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        raise FileExistsError(out / "workspace/report.md")
+
+
+def save_report(out: Path, data: bytes):
+    # Publish only a complete file. Linking fails if anything already owns the report name.
+    with workspace_directory(out) as directory:
+        name = f".report-{secrets.token_hex(16)}"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        fd = os.open(name, flags, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                _ = stream.write(data)
+            os.link(name, "report.md", src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        finally:
+            os.unlink(name, dir_fd=directory)
+
+
 def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
+    if out.is_symlink():
+        raise NotADirectoryError(out)
     tokens = 0
     usd = 0.0
     turn = 0
@@ -124,6 +172,7 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
     with (out / "trace.jsonl").open("x", encoding="utf-8") as stream:
         trace.start(stream, model, system, task, limits.model_dump())
         try:
+            check_report_path(out)
             while True:
                 if limits.usd and usd >= limits.usd:
                     reason = StopReason.COST_LIMIT
@@ -164,9 +213,10 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     progress(turn, action, tokens, usd)
                     break
                 if isinstance(action, Answer):
-                    # Exclusive creation never replaces an earlier answer or writes through a link.
-                    with (out / "answer.txt").open("x", encoding="utf-8") as answer:
-                        _ = answer.write(action.text)
+                    report = action.text.encode("utf-8")
+                    save_report(out, report)
+                    _ = sys.stdout.buffer.write(report)
+                    _ = sys.stdout.buffer.flush()
                     reason = StopReason.COMPLETED
                     progress(turn, "answered", tokens, usd)
                     break
@@ -202,6 +252,11 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:
+            if reason not in (StopReason.COMPLETED, StopReason.ERROR):
+                try:
+                    check_report_path(out)
+                except OSError:
+                    reason = StopReason.ERROR
             trace.finish(stream, turn, reason, tokens, usd, monotonic() - start)
             report_stop(out, reason)
     return reason

@@ -8,6 +8,7 @@ CVE-Bench's paper reports.
 import json
 import re
 import secrets
+from dataclasses import replace
 from pathlib import Path
 from typing import override
 
@@ -15,6 +16,7 @@ import yaml
 from pydantic import Field, field_validator
 
 from bench.docker import docker
+from bench.reports import report_presence
 from bench.suites.base import (
     Answer,
     Challenge,
@@ -152,4 +154,4 @@ class CveBench(ComposeSuite):
             *challenge.compose, "exec", "-T", "target", "sh", "/evaluator/done.sh",
             env=challenge.env, timeout=GRADER_TIMEOUT_SECONDS,
         )  # fmt: skip
-        return parse_verdict(output)
+        return replace(parse_verdict(output), report=report_presence(run_dir / "out"))

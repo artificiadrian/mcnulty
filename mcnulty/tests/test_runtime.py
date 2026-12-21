@@ -93,4 +93,4 @@ def test_runtime(tmp_path: Path, task: str, status: int):
     else:
         assert events[6]["output"] == "42\n"
         assert events[-1]["reason"] == "completed"
-        assert (out / "answer.txt").read_text(encoding="utf-8") == "42"
+        assert (out / "workspace/report.md").read_text(encoding="utf-8") == "42"

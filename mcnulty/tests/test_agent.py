@@ -55,7 +55,7 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
         session(tmp_path / "workspace") as execute,
     ):
         assert run(respond, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
-    assert (tmp_path / "answer.txt").read_text(encoding="utf-8") == "42"
+    assert (tmp_path / "workspace/report.md").read_text(encoding="utf-8") == "42"
     first, second = capsys.readouterr().err.splitlines()
     assert first.startswith("turn 1: exit 0 in ")
     assert first.endswith(" s, 110 tokens, $0.00")
@@ -93,7 +93,7 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     turns = (chat(CHAT_CALL, "tool_calls", usage=cached), chat(CHAT_MESSAGE, usage=cached))
     with chat_client_for(*turns, sent=sent) as respond, session(tmp_path / "workspace") as execute:
         assert run(respond, GROQ, "calculate", tmp_path, Limits(), execute) == "completed"
-    assert (tmp_path / "answer.txt").read_text(encoding="utf-8") == "42"
+    assert (tmp_path / "workspace/report.md").read_text(encoding="utf-8") == "42"
     first, second = sent
     system = {"role": "system", "content": instructions(Limits())}
     task = {"role": "user", "content": "calculate"}
@@ -149,7 +149,7 @@ def test_groq_resends_the_conversation(tmp_path: Path):
 def test_groq_failed_turn(tmp_path: Path, turn: dict[str, object], reason: StopReason):
     with chat_client_for(turn) as respond:
         assert run(respond, GROQ, "calculate", tmp_path, Limits(), unexpected_call) is reason
-    assert not (tmp_path / "answer.txt").exists()
+    assert not (tmp_path / "workspace/report.md").exists()
 
 
 def test_groq_invalid_arguments(tmp_path: Path):
@@ -261,13 +261,81 @@ def unexpected_call(_request: Script | Command):
 
 def test_answer_never_replaces_a_file(tmp_path: Path):
     target = tmp_path / "elsewhere.txt"
-    (tmp_path / "answer.txt").symlink_to(target)
+    (tmp_path / "workspace").mkdir()
+    (tmp_path / "workspace/report.md").symlink_to(target)
     with client_for({"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
         _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
     assert not target.exists()
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
     assert events[-1]["reason"] == "error"
+
+
+def test_report_preserves_existing_file(tmp_path: Path):
+    report = tmp_path / "workspace/report.md"
+    report.parent.mkdir()
+    _ = report.write_bytes(b"keep")
+    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
+        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    assert report.read_bytes() == b"keep"
+    assert list(report.parent.iterdir()) == [report]
+    assert (tmp_path / "stop_reason.txt").read_bytes() == b"error\n"
+
+
+def test_report_rejects_linked_workspace(tmp_path: Path):
+    other = tmp_path / "other"
+    other.mkdir()
+    (tmp_path / "workspace").symlink_to(other, target_is_directory=True)
+    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(OSError, match="workspace"):
+        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    assert not list(other.iterdir())
+    assert events_of(tmp_path)[-1]["reason"] == "error"
+
+
+def test_interrupted_work_is_preserved_without_a_report(tmp_path: Path):
+    def interrupted(_request: Script | Command) -> Execution:
+        _ = (tmp_path / "workspace/draft").write_bytes(b"unfinished")
+        raise KeyboardInterrupt
+
+    with client_for({"output": [CALL]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), interrupted) == "cancelled"
+    assert (tmp_path / "workspace/draft").read_bytes() == b"unfinished"
+    assert not (tmp_path / "workspace/report.md").exists()
+    assert events_of(tmp_path)[-1]["reason"] == "cancelled"
+
+
+def test_interrupted_worker_cannot_claim_the_report_path(tmp_path: Path):
+    report = tmp_path / "workspace/report.md"
+
+    def interrupted(_request: Script | Command) -> Execution:
+        _ = report.write_bytes(b"draft")
+        raise KeyboardInterrupt
+
+    with client_for({"output": [CALL]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), interrupted) is StopReason.ERROR
+    assert report.read_bytes() == b"draft"
+    assert events_of(tmp_path)[-1]["reason"] == "error"
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_report_collision_after_launch(tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: bool):
+    report = tmp_path / "workspace/report.md"
+    target = tmp_path / "other"
+
+    def occupy(_request: Script | Command):
+        if linked:
+            report.symlink_to(target)
+        else:
+            _ = report.write_bytes(b"draft")
+        return Execution("")
+
+    with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
+        _ = run(respond, MODEL, "test", tmp_path, Limits(), occupy)
+    assert capsys.readouterr().out == ""
+    assert not target.exists()
+    assert list(report.parent.iterdir()) == [report]
+    assert report.is_symlink() if linked else report.read_bytes() == b"draft"
+    assert events_of(tmp_path)[-1]["reason"] == "error"
 
 
 def test_turn_limit(tmp_path: Path):
@@ -377,6 +445,19 @@ def test_refusal(tmp_path: Path):
 SEARCH = {"type": "web_search_call", "id": "ws_test", "status": "completed", "action": {"type": "search"}}
 
 
+def test_report_excludes_intermediate_messages(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    update = MESSAGE | {"phase": "commentary", "content": [{"type": "output_text", "text": "Checking."}]}
+    final = MESSAGE | {"phase": "final_answer"}
+    with client_for({"output": [update, final]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(turns=1), unexpected_call) == "completed"
+    assert capsys.readouterr().out == "42"
+    assert (tmp_path / "workspace/report.md").read_bytes() == b"42"
+    assert events_of(tmp_path)[2]["output"] == [
+        {"type": "output_text", "text": "Checking.", "phase": "commentary", "status": "completed"},
+        {"type": "output_text", "text": "42", "phase": "final_answer", "status": "completed"},
+    ]
+
+
 def test_unknown_output_items_are_recorded(tmp_path: Path):
     with client_for({"output": [MESSAGE, SEARCH]}) as respond:
         assert run(respond, MODEL, "calculate", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
@@ -401,6 +482,9 @@ def test_groq_null_cache_counts_are_zero(tmp_path: Path):
         pytest.param({"usage": INVALID_USAGE, "output": [CALL]}, StopReason.ERROR, id="impossible-cache"),
         pytest.param({"status": "failed"}, StopReason.ERROR, id="failed"),
         pytest.param({"status": "incomplete"}, StopReason.INCOMPLETE, id="incomplete"),
+        ({"output": [MESSAGE | {"phase": "commentary"}]}, StopReason.INCOMPLETE),
+        ({"output": [MESSAGE | {"status": "incomplete"}]}, StopReason.INCOMPLETE),
+        ({"output": [MESSAGE | {"status": "in_progress"}]}, StopReason.INCOMPLETE),
         pytest.param({"output": [MESSAGE, SEARCH]}, StopReason.ERROR, id="unknown-item"),
     ],
 )
@@ -408,7 +492,7 @@ def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopRea
     with client_for({"output": [MESSAGE]} | changes) as respond:
         assert run(respond, MODEL, "calculate", tmp_path, Limits(), unexpected_call) is reason
 
-    assert not (tmp_path / "answer.txt").exists()
+    assert not (tmp_path / "workspace/report.md").exists()
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
     assert [event["event"] for event in events].count("finish") == 1
@@ -465,6 +549,18 @@ def shell_turn(command: str) -> dict[str, object]:
 
 def python_turn(code: str) -> dict[str, object]:
     return {"output": [CALL | {"arguments": json.dumps({"code": code, "timeout": None})}]}
+
+
+def test_report_stays_at_workspace_root(tmp_path: Path):
+    out = tmp_path / "custom"
+    turns: tuple[dict[str, object], ...] = (
+        python_turn("import os; os.mkdir('sub'); os.chdir('sub')"),
+        {"output": [MESSAGE]},
+    )
+    with client_for(*turns) as respond, session(out / "workspace") as execute:
+        assert run(respond, MODEL, "test", out, Limits(turns=2), execute) == "completed"
+    assert (out / "workspace/report.md").read_bytes() == b"42"
+    assert not (out / "workspace/sub/report.md").exists()
 
 
 def test_run_shell_executes_a_command(tmp_path: Path):

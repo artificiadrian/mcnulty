@@ -125,7 +125,7 @@ const run = z
       .nullable(),
     grade: savedStatus.nullable(),
     answer_present: z.boolean().nullable(),
-    /** Whether the saved answer contains the flag. Null when unavailable or inapplicable. */
+    /** Whether the last nonblank report line is the flag. Null when unavailable or inapplicable. */
     submitted: z.boolean().nullable(),
     facts: runFacts,
   })

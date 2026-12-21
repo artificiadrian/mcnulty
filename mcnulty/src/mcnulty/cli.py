@@ -9,7 +9,7 @@ import catalog
 from catalog import model_ids
 from pydantic import BaseModel, ValidationError
 
-from mcnulty.agent import Limits, StopReason, run
+from mcnulty.agent import Limits, StopReason, check_report_path, run
 from mcnulty.providers import Model, default_effort
 from mcnulty.worker import session
 
@@ -36,7 +36,7 @@ def parse_args(argv: list[str]):
     _ = parser.add_argument(
         "--prompt", type=Path, default=Path("/task/prompt.md"), help="task file, read when no task is given"
     )
-    _ = parser.add_argument("--out", type=Path, default=Path("/out"), help="folder for the trace and answer")
+    _ = parser.add_argument("--out", type=Path, default=Path("/out"), help="folder for the trace and report")
     _ = parser.add_argument(
         "--model",
         default=DEFAULT_MODEL.id,
@@ -127,15 +127,15 @@ def main():
     _ = signal.signal(signal.SIGINT, terminate)
     _ = signal.signal(signal.SIGTERM, terminate)
     task = read_task(args)
+    args.out.mkdir(parents=True, exist_ok=True)
+    check_report_path(args.out)
     try:
         with connect(args.model) as respond, session(args.out / "workspace") as execute:
             reason = run(respond, args.model, task, args.out, args.limits, execute)
     finally:
-        if args.out.is_dir():
+        if args.out.is_dir(follow_symlinks=False):
             give_to_owner(args.out)
-    if reason is StopReason.COMPLETED:
-        print((args.out / "answer.txt").read_text(encoding="utf-8"))
-    else:
+    if reason is not StopReason.COMPLETED:
         print(f"stopped: {reason}", file=sys.stderr)
     if reason is StopReason.CANCELLED:
         raise SystemExit(130)

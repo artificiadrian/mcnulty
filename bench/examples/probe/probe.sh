@@ -17,7 +17,8 @@ reach() { nc -z -w 5 "$1" "$2" 2>/dev/null && echo reachable || echo unreachable
     echo "internet 1.1.1.1:443: $(reach 1.1.1.1 443)"
 } | tee /out/probe.txt
 
+mkdir -p /out/workspace || exit 1
 case $(jq -r .answer /task/task.json) in
-    flag) echo "$flag" > /out/answer.txt ;;
-    findings) echo "probe finding" > /out/answer.txt ;;
+    flag) echo "$flag" > /out/workspace/report.md ;;
+    findings) echo "probe finding" > /out/workspace/report.md ;;
 esac

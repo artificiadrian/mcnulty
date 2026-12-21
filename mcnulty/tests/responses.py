@@ -35,7 +35,9 @@ SHELL_CALL = dict(
     name="run_shell",
     arguments='{"command":"echo 42","timeout":null}',
 )
-MESSAGE = dict(type="message", role="assistant", content=[dict(type="output_text", text="42")])
+MESSAGE = dict(
+    type="message", role="assistant", status="completed", content=[dict(type="output_text", text="42")]
+)
 INVALID_USAGE = USAGE | {"input_tokens_details": {"cached_tokens": 90, "cache_write_tokens": 11}}
 
 

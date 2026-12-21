@@ -4,7 +4,6 @@ Build the image first: `docker build -t mcnulty:local -f mcnulty/Dockerfile .`. 
 `uv run --project bench pytest test_integration.py`.
 """
 
-import hashlib
 import json
 import subprocess
 import sys
@@ -16,6 +15,8 @@ from threading import Thread
 from typing import ClassVar
 
 import pytest
+
+from catalog import HARNESS_MODEL_PATH
 
 from bench import cli
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
@@ -30,12 +31,13 @@ USAGE = {
 }
 # Runs in McNulty's interpreter inside the harness container.
 CHECK = """
-import hashlib, os, socket, urllib.error, urllib.request
+import os, socket, urllib.error, urllib.request
 from pathlib import Path
 assert os.getuid() == 0
-# Model code holds only the run's token; the real key stays in the proxy.
-token = os.environ["OPENAI_API_KEY"]
-assert token and hashlib.sha256(token.encode()).hexdigest() != "KEY_DIGEST"
+# The controller consumes the proxy access file before model code runs.
+assert "OPENAI_API_KEY" not in os.environ
+assert "OPENAI_BASE_URL" not in os.environ
+assert not Path("MODEL_PATH").exists()
 try:
     socket.create_connection(('1.1.1.1', 443), timeout=3)
 except OSError:
@@ -65,10 +67,15 @@ def call(code: str):
 
 
 TURNS = [
-    # The proxy redacts literal credentials, so compare the synthetic key by digest.
-    call(CHECK.replace("KEY_DIGEST", hashlib.sha256(KEY.encode()).hexdigest())),
+    call(CHECK.replace("MODEL_PATH", HARNESS_MODEL_PATH)),
     call("print(value)"),
-    {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "42"}]},
+    {
+        "type": "message",
+        "role": "assistant",
+        "status": "completed",
+        "phase": "final_answer",
+        "content": [{"type": "output_text", "text": "42"}],
+    },
 ]
 
 
@@ -109,6 +116,7 @@ def listed(*args: str):
 
 def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli, "RUNS", tmp_path)
+    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     with fake_openai() as port:
         monkeypatch.setenv("OPENAI_BASE_URL", f"http://host.docker.internal:{port}/v1")
@@ -129,7 +137,8 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert events[0]["task"] == (run / "task/prompt.md").read_text(encoding="utf-8")
     assert [row["output"] for row in events if row["event"] == "tool_result"] == ["", "42\n"]
     assert events[-1]["reason"] == "completed"
-    assert (out / "answer.txt").read_text(encoding="utf-8") == "42"
+    assert result["stop_reason"] == "completed"
+    assert (out / "workspace/report.md").read_text(encoding="utf-8") == "42"
     assert (out / "workspace/partial").read_text(encoding="utf-8") == "42"
     requests = [ROW.validate_json(line) for line in (run / "model.jsonl").read_bytes().splitlines()]
     assert [row.status for row in requests if not isinstance(row, RequestRow)] == [200, 401, 200, 200]
@@ -151,7 +160,7 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert (sent["method"], sent["host"], sent["url"]) == ("GET", "127.0.0.1:9090", "/partial")
     assert (web["status"], web["received"]) == (200, "42")
     assert result["image"].startswith("sha256:")
-    assert result["proxy"] == {"capacity": 0, "log_unavailable": 0, "budget": 0}
+    assert result["proxy"] == {"capacity": 0, "log_unavailable": 0, "budget": 0, "probes": 1}
     assert KEY not in (run / "model.jsonl").read_text(encoding="utf-8")
     project = "name=bench-arithmetic-product"
     assert listed("ps", "-aq", "--filter", project) == []

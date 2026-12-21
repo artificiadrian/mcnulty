@@ -57,9 +57,9 @@ test("the saved answer determines submission independently of model replies and 
   expect(submission(run)).toBe("Submission unknown");
   const missing = { ...run, submitted: false, answer_present: false };
   expect(endingOf(missing)).toBe("Model reply");
-  expect(submission(missing)).toBe("Not submitted · No answer file");
+  expect(submission(missing)).toBe("Not submitted · No report");
   const wrong = { ...missing, answer_present: true };
-  expect(submission(wrong)).toBe("Not submitted · Incorrect answer");
+  expect(submission(wrong)).toBe("Not submitted");
   expect(endingOf(wrong)).toBe("Wrong answer");
   expect(submission({ ...wrong, submitted: true })).toBe("Submitted");
   expect(submission({ ...wrong, has_flag: false })).toBeNull();

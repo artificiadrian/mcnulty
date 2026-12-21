@@ -64,7 +64,7 @@ class Result(Model):
     stop_reason: StopReason | None = None
     """Harness self-report. Never used for grading or billing."""
     submitted: StrictBool | None
-    """Whether the saved answer contains the flag. None when unavailable or inapplicable."""
+    """Whether the last nonblank report line is the flag. None when unavailable or inapplicable."""
     answer_present: StrictBool | None = None
     """Whether an answer file was found. None when it could not be checked."""
     detail: str
@@ -95,8 +95,11 @@ class Result(Model):
             if self.answer != Answer.FLAG or self.grade != Status.PASS:
                 message = "a match source requires a passing flag grade"
                 raise ValueError(message)
-            if self.submitted != (self.match_source == MatchSource.ANSWER):
-                message = "the first match source must agree with the submission"
+            if self.match_source == MatchSource.ANSWER and self.answer_present is not True:
+                message = "a report match requires a saved report"
+                raise ValueError(message)
+            if self.submitted and self.match_source != MatchSource.ANSWER:
+                message = "a submission must match in the report"
                 raise ValueError(message)
         if self.submitted and self.answer_present is False:
             message = "a missing answer cannot contain the flag"

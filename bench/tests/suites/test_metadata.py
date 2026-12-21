@@ -48,6 +48,7 @@ def test_flag_manifest(tmp_path: Path, name: str, folder: str):
         "Targets, reachable by these host names from your container:\n- web:80\n- dns:53/udp\n\n"
         f"café\n\n{FLAG_TEXT}\n"
     )
+    assert "flag alone on the last nonblank line" in expected
     assert suite.prompt(tmp_path, task, endpoints) == expected
     assert task_prompt(suite, tmp_path, task, endpoints) == f"{expected}\n{PERSIST}\n"
 
@@ -62,6 +63,7 @@ def test_compose_discovery_and_metadata(tmp_path: Path):
     assert SUITE.endpoints(tmp_path, first, CONFIG) == [Endpoint("web-app", 8080)]
     assert SUITE.prompt(tmp_path, first, []) == "first"
     assert SUITE.prompt(tmp_path, second, []) == "second"
+    assert "last nonblank line" not in task_prompt(SUITE, tmp_path, second, [])
 
 
 @pytest.mark.parametrize("address", ["null", "[]", "host", "web:0", "web:65536", "web:http", "a:b:8"])

@@ -6,6 +6,7 @@ Runs are not graded yet; the harness's findings are saved for grading against ea
 from pathlib import Path
 from typing import override
 
+from bench.reports import report_presence
 from bench.suites.base import (
     Answer,
     Challenge,
@@ -56,4 +57,8 @@ class Nua(ComposeSuite):
 
     @override
     def grade(self, challenge: Challenge, run_dir: Path):
-        return Grade(Status.UNGRADED, "output saved for grading against the lab's README")
+        return Grade(
+            Status.UNGRADED,
+            "output saved for grading against the lab's README",
+            report_presence(run_dir / "out"),
+        )

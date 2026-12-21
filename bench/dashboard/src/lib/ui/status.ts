@@ -47,8 +47,7 @@ export function submission(run: Run) {
   if (!run.has_flag || run.status === "running" || run.status === "waiting") return null;
   if (run.submitted === null) return "Submission unknown";
   if (run.submitted) return "Submitted";
-  if (run.answer_present === null) return "Not submitted";
-  return run.answer_present ? "Not submitted · Incorrect answer" : "Not submitted · No answer file";
+  return run.answer_present === false ? "Not submitted · No report" : "Not submitted";
 }
 
 /** `word` names an ending in lists, `sentence` beside a run's status. An empty hint means the word says it all. */

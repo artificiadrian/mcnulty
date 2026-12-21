@@ -32,7 +32,7 @@ docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.interna
   "Test http://host.docker.internal:3000 for broken access control. Login: demo / demo." --minutes 30 --usd 5
 ```
 
-The final answer goes to stdout and to `runs/first/answer.txt`, and the full record goes to `runs/first/trace.jsonl`. [`mcnulty/README.md`](mcnulty/README.md) shows how to run the same image on an isolated network behind the proxy.
+The final answer goes to stdout and to `runs/first/workspace/report.md`, and the full record goes to `runs/first/trace.jsonl`. [`mcnulty/README.md`](mcnulty/README.md) shows how to run the same image on an isolated network behind the proxy.
 
 ## Measure it
 

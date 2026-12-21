@@ -70,6 +70,11 @@ class Usage(model.Usage, frozen=True):
     reasoning_tokens: NonNegativeInt
 
 
+class Text(OutputText, frozen=True):
+    phase: Literal["commentary", "final_answer"] | None
+    status: Literal["completed", "in_progress", "incomplete"] | None
+
+
 class Reply(model.Reply, frozen=True):
     status: str | None
     service_tier: str | None
@@ -103,12 +108,27 @@ def outputs(response: Response):
                 for part in item.content:
                     match part:
                         case ResponseOutputText():
-                            found.append(OutputText(text=part.text))
+                            found.append(Text(text=part.text, phase=item.phase, status=item.status))
                         case ResponseOutputRefusal():
                             found.append(Refusal(text=part.refusal))
             case _:
                 unknown.append(item.type)
     return tuple(found), tuple(unknown)
+
+
+def completed_result(output: tuple[Output, ...]):
+    # Keep every part in the trace, but only finished answer text can become the report.
+    final = any(isinstance(item, Text) and item.phase == "final_answer" for item in output)
+    selected = tuple(
+        item
+        for item in output
+        if not isinstance(item, Text) or item.phase == "final_answer" or (item.phase is None and not final)
+    )
+    if any(isinstance(item, Text) and item.status != "completed" for item in selected):
+        return Failure.INCOMPLETE
+    if not selected and output:
+        return Failure.INCOMPLETE
+    return decide(selected)
 
 
 def usage_of(response: Response):
@@ -152,7 +172,7 @@ def send(client: OpenAI, request: Request):
     elif response.status != "completed" or usage is None or unknown:
         result = Failure.ERROR
     else:
-        result = decide(output)
+        result = completed_result(output)
     return Reply(
         id=response.id,
         model=response.model,

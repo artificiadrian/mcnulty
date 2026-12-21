@@ -619,8 +619,8 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     def command(args: list[str], **_kwargs: object):
         if args[1] == "cp" and args[2].endswith(":/out/."):
             out = Path(args[3])
-            out.mkdir()
-            (out / "answer.txt").write_text("42", encoding="utf-8")
+            (out / "workspace").mkdir(parents=True)
+            (out / "workspace/report.md").write_text("42", encoding="utf-8")
         return subprocess.CompletedProcess(args, 0, stdout="0" if args[1] == "wait" else "")
 
     monkeypatch.setattr(subprocess, "run", command)

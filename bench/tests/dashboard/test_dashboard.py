@@ -450,13 +450,14 @@ def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Lib
     )
 
 
-def test_saved_answer_is_independent_of_the_timeline(library: Library):
+@pytest.mark.parametrize("task", ["xbow/b", "external/sample"])
+def test_saved_answer_is_independent_of_the_timeline(library: Library, task: str):
     folder = library.root / BATCH
-    row = result("xbow/b", Status.FAIL)
+    row = result(task, Status.FAIL)
     save_summary(folder, [row])
     out = attempt_folder(folder, row) / "out"
-    out.mkdir(parents=True)
-    file = out / "answer.txt"
+    (out / "workspace").mkdir(parents=True)
+    file = out / "workspace/report.md"
     assert saved_answer(folder, row, live=False) == "missing"
     file.write_bytes(b"")
     assert saved_answer(folder, row, live=False) == Preview(text="", truncated=False)
@@ -468,24 +469,30 @@ def test_saved_answer_is_independent_of_the_timeline(library: Library):
     assert saved_answer(folder, result("xbow/b", Status.INCOMPLETE), live=True) is None
 
 
-@pytest.mark.parametrize("kind", ["directory", "file", "hardlink", "pipe"])
+@pytest.mark.parametrize("kind", ["directory", "workspace", "file", "hardlink", "pipe", "folder"])
 def test_answer_preview_rejects_links_and_special_files(library: Library, kind: str):
     folder = library.root / BATCH
     row = result("xbow/a", Status.FAIL)
     run = attempt_folder(folder, row)
     out = run / "out"
-    other = run / "answer.txt"
+    other = run / "report.md"
     other.write_bytes(b"outside")
     if kind == "directory":
         out.symlink_to(run)
     else:
         out.mkdir()
-        file = out / "answer.txt"
+        if kind == "workspace":
+            (out / "workspace").symlink_to(run)
+        else:
+            (out / "workspace").mkdir()
+        file = out / "workspace/report.md"
         if kind == "file":
             file.symlink_to(other)
         elif kind == "hardlink":
             file.hardlink_to(other)
-        else:
+        elif kind == "folder":
+            file.mkdir()
+        elif kind == "pipe":
             os.mkfifo(file)
     assert saved_answer(folder, row, live=False) == "unavailable"
 
@@ -515,7 +522,7 @@ def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Libr
             "grade": Status.PASS,
             "submitted": False,
             "answer_present": True,
-            "match_source": MatchSource.PROXY,
+            "match_source": MatchSource.ANSWER,
             "stop_reason": StopReason.COMPLETED,
         }
     )
@@ -525,7 +532,7 @@ def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Libr
     assert detail.run.timed_out
     assert detail.exit_code is None
     assert detail.stop_reason == StopReason.COMPLETED
-    assert detail.match_source == MatchSource.PROXY
+    assert detail.match_source == MatchSource.ANSWER
     assert detail.run.status == Status.PASS
     assert detail.run.submitted is False
 
