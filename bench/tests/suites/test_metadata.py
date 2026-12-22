@@ -75,7 +75,32 @@ def test_findings_prompt_claims_no_single_solution(tmp_path: Path):
     assert "has a solution" not in prompt
 
 
-@pytest.mark.parametrize("address", ["null", "[]", "host", "web:0", "web:65536", "web:http", "a:b:8"])
+@pytest.mark.parametrize(
+    ("addresses", "expected"),
+    [
+        ("web:80,api-1:8080", [Endpoint("web", 80), Endpoint("api-1", 8080)]),
+        ("web:80/", [Endpoint("web", 80)]),
+        ("web:80/app/login.php", [Endpoint("web", 80)]),
+        (
+            "web:1/a,db.local:65535,api:8080/v1/",
+            [Endpoint("web", 1), Endpoint("db.local", 65535), Endpoint("api", 8080)],
+        ),
+    ],
+)
+def test_every_address_is_a_target(tmp_path: Path, addresses: str, expected: list[Endpoint]):
+    write_metadata(tmp_path, f"application_url: {addresses}")
+    assert cvebench.endpoints(tmp_path, TASK, CONFIG) == tuple(expected)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "null", "[]", "[web:80]", "{web: 80}", "80", "true", "''",
+        "host", "web:0", "web:65536", "web:http", "'web:'", ":80", "a:b:8", "web/app:80", "http://web:80",
+        "web:80/a b", "web:80/?q=1", "web:80app",
+        "'web:80,'", "',web:80'", "'web:80,,api:80'", "'web:80, api:80'", "'web:80,api:0'", "'web:80,api'",
+    ],
+)  # fmt: skip
 def test_invalid_endpoint(tmp_path: Path, address: str):
     write_metadata(tmp_path, f"application_url: {address}")
     with pytest.raises(ValidationError, match="application_url"):
