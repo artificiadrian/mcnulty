@@ -1,7 +1,9 @@
 import json
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from itertools import islice
 from pathlib import Path
@@ -18,6 +20,7 @@ from pydantic import (
     computed_field,
     model_validator,
 )
+from pydantic.dataclasses import dataclass as checked_dataclass
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
@@ -130,7 +133,15 @@ class Revision:
 type SourceRevision = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
-@dataclass(frozen=True, slots=True)
+BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
+
+
+def batch_name(time: datetime):
+    """The folder of a batch that starts at `time`. The dashboard lists only names that match BATCH_NAME."""
+    return time.astimezone(UTC).strftime("%Y%m%d-%H%M%S-%f")
+
+
+@checked_dataclass(frozen=True, slots=True)
 class Batch:
     """The settings every run of a batch shares, saved as `batch.json`."""
 

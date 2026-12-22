@@ -350,6 +350,12 @@
     "stopped",
     "time"
   ],
+  "flagSources": [
+    "output",
+    "refusal",
+    "request",
+    "response"
+  ],
   "languages": [
     "python"
   ],
@@ -498,6 +504,11 @@
       }
     ]
   },
+  "runningSides": [
+    "Baseline",
+    "Batch",
+    "Both batches"
+  ],
   "statuses": [
     "cancelled",
     "error",
@@ -521,6 +532,7 @@
     "time_limit",
     "turn_limit"
   ],
+  "stripColumns": 40,
   "turnDetail": [
     {
       "answer": "",

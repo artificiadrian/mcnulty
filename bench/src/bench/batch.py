@@ -15,6 +15,7 @@ from bench.results import (
     CANCELLED_EXIT,
     SUMMARY,
     Batch,
+    batch_name,
     describe_scores,
     incomplete,
     save_summary,
@@ -71,7 +72,7 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
 
 
 def run(tasks: list[Task], batch: Batch, images: Images):
-    run_dir = paths.RUNS / datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
+    run_dir = paths.RUNS / batch_name(datetime.datetime.now(datetime.UTC))
     run_dir.mkdir(parents=True)
     print(f"logs in {run_dir}", flush=True)
     write_json(run_dir / "batch.json", asdict(batch))

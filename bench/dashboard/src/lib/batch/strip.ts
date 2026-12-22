@@ -1,6 +1,8 @@
 import type { Stretch, StripPart } from "../api/schema";
 import { loopLength, loudness } from "../run/timeline";
 
+/** The most parts the server sends. */
+export const stripColumns = 40;
 const stripFull = 20;
 
 /** SVG paths of a run's strip, one bar per part, two units apart and `height` units high. */

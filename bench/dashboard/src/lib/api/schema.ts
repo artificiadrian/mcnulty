@@ -75,6 +75,9 @@ export type Incident = z.infer<typeof incident>;
 export const ending = z.enum(["reply", "stopped", "time", "budget", "model", "harness"]);
 export type Ending = z.infer<typeof ending>;
 
+/** Which record held the flag first. */
+export const flagSource = z.enum(["request", "response", "output", "refusal"]);
+
 const stretch = z.strictObject({ first: count, last: count });
 export type Stretch = z.infer<typeof stretch>;
 
@@ -88,7 +91,7 @@ const runFacts = z.strictObject({
     .strictObject({
       time,
       turn: count.nullable(),
-      source: z.enum(["request", "response", "output", "refusal"]).nullable(),
+      source: flagSource.nullable(),
       spent: z.number().nullable(),
       uncertain: z.boolean(),
     })
@@ -164,8 +167,10 @@ const outcomes = z.strictObject({
 export type Outcomes = z.infer<typeof outcomes>;
 
 const attempts = z.array(z.strictObject({ attempt: count, status: savedStatus }));
+/** The side that still runs, which makes a comparison provisional. */
+export const runningSide = z.enum(["Baseline", "Batch", "Both batches"]);
 const comparison = z.strictObject({
-  running: z.enum(["Baseline", "Batch", "Both batches"]).nullable(),
+  running: runningSide.nullable(),
   baseline: z.record(z.string(), attempts),
   delivery: z.array(
     z.strictObject({

@@ -19,14 +19,23 @@ from pydantic import ValidationError
 from bench import batch as batches
 from bench import paths
 from bench.capture import events
-from bench.capture.events import EVENT, Kind, Language, TimelineEvent
-from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
+from bench.capture.events import EVENT, FlagSource, Kind, Language, TimelineEvent
+from bench.comparison import (
+    Attempt,
+    Average,
+    Pair,
+    RunningSide,
+    Submissions,
+    SuiteChange,
+    describe_comparison,
+)
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
 from bench.dashboard.answer import PREVIEW_BYTES, Preview, saved_answer
 from bench.dashboard.report import Library, Shown, describe_run
 from bench.dashboard.story import (
     SHOWN_CHARS,
+    STRIP_COLUMNS,
     Digest,
     Ending,
     Stretch,
@@ -1353,6 +1362,9 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         "matchSources": sorted(MatchSource),
         "stopReasons": sorted(StopReason),
         "languages": sorted(Language),
+        "flagSources": sorted(get_args(FlagSource.__value__)),
+        "runningSides": sorted(get_args(RunningSide.__value__)),
+        "stripColumns": STRIP_COLUMNS,
     }
     text = json.dumps(found, indent=2, sort_keys=True) + "\n"
     old = FIXTURE.read_text(encoding="utf-8") if FIXTURE.exists() else ""

@@ -1,7 +1,6 @@
 """What the dashboard shows: saved batches, and each run's timeline grouped into the agent's turns."""
 
 import logging
-import re
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -34,6 +33,7 @@ from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
 from bench.delivery import Spending, delivery, over_budget, spending
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
+    BATCH_NAME,
     Batch,
     Result,
     Score,
@@ -50,7 +50,6 @@ from bench.suites.base import Answer, MatchSource, Model, Status
 
 # The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
 type Shown = Status | Literal["running", "waiting"]
-BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
 
 SETTINGS = TypeAdapter(Batch)
 

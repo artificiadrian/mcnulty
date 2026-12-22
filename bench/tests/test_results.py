@@ -1,23 +1,28 @@
 import json
 import subprocess
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from bench import cli, paths
 from bench.checkouts import checkout_revision
-from bench.dashboard.report import Library, conditions, settings_changes
+from bench.dashboard.report import SETTINGS, Library, conditions, settings_changes
 from bench.delivery import delivery
 from bench.locks import batch_lock, exclusive
 from bench.proxy.records import ROW
 from bench.results import (
+    BATCH_NAME,
     Batch,
     Exclusions,
     Result,
     Revision,
     Snapshot,
+    batch_name,
     describe_difference,
     describe_scores,
     incomplete,
@@ -482,3 +487,22 @@ def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_invalid_saved_path(task: str):
     with pytest.raises(ValueError, match="task"):
         results(task, Status.PASS)
+
+
+@pytest.mark.parametrize("value", [0, -1, "1", None])
+@pytest.mark.parametrize("field", ["cents", "timeout", "repeat"])
+def test_a_batch_checks_its_limits_when_made_and_when_read(field: str, value: object):
+    batch = Batch("agent", ("--turns", "3"), 1, 1.5, 1, revisions=(Revision("s", "a" * 40),))
+    saved = asdict(batch)
+    assert SETTINGS.validate_json(json.dumps(saved)) == batch
+    limits: dict[str, Any] = {"cents": 1, "timeout": 1.5, "repeat": 1, field: value}
+    with pytest.raises(ValidationError, match=field):
+        Batch("agent", (), **limits)
+    with pytest.raises(ValidationError, match=field):
+        SETTINGS.validate_json(json.dumps(saved | {field: value}))
+
+
+def test_the_dashboard_lists_a_new_batchs_name():
+    name = batch_name(datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC))
+    assert name == "20260102-030405-000006"
+    assert BATCH_NAME.fullmatch(name)
