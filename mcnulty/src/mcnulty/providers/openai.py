@@ -20,9 +20,8 @@ from openai.types.responses import (
     ResponseReasoningItem,
 )
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
-from pydantic import NonNegativeInt
+from pydantic import BaseModel, NonNegativeInt
 
-from mcnulty import model
 from mcnulty.model import (
     TOOLS,
     ContextFull,
@@ -37,10 +36,12 @@ from mcnulty.model import (
     QuotaExhausted,
     Reasoning,
     Refusal,
+    Reply,
     Request,
     Respond,
     Terms,
     Tool,
+    Usage,
     decide,
     latest,
 )
@@ -66,16 +67,16 @@ def is_effort(effort: str) -> TypeIs[Effort]:
     return effort in get_args(Effort)
 
 
-class Usage(model.Usage, frozen=True):
+class UsageDetails(BaseModel, frozen=True, strict=True):
     reasoning_tokens: NonNegativeInt
 
 
-class Text(OutputText, frozen=True):
+class TextDetails(BaseModel, frozen=True, strict=True):
     phase: Literal["commentary", "final_answer"] | None
     status: Literal["completed", "in_progress", "incomplete"] | None
 
 
-class Reply(model.Reply, frozen=True):
+class ReplyDetails(BaseModel, frozen=True):
     status: str | None
     service_tier: str | None
     unknown_output: tuple[str, ...] = ()
@@ -108,7 +109,8 @@ def outputs(response: Response):
                 for part in item.content:
                     match part:
                         case ResponseOutputText():
-                            found.append(Text(text=part.text, phase=item.phase, status=item.status))
+                            details = TextDetails(phase=item.phase, status=item.status)
+                            found.append(OutputText(text=part.text, details=details))
                         case ResponseOutputRefusal():
                             found.append(Refusal(text=part.refusal))
             case _:
@@ -116,16 +118,25 @@ def outputs(response: Response):
     return tuple(found), tuple(unknown)
 
 
+def text_details(item: Output):
+    """None for an item that is not text."""
+    if isinstance(item, OutputText) and isinstance(item.details, TextDetails):
+        return item.details
+    return None
+
+
 def completed_result(output: tuple[Output, ...]):
     # Keep every part in the trace, but only finished answer text can become the report.
-    final = any(isinstance(item, Text) and item.phase == "final_answer" for item in output)
-    selected = tuple(
-        item
-        for item in output
-        if not isinstance(item, Text) or item.phase == "final_answer" or (item.phase is None and not final)
-    )
-    if any(isinstance(item, Text) and item.status != "completed" for item in selected):
+    items = [(item, text_details(item)) for item in output]
+    final = any(text and text.phase == "final_answer" for _, text in items)
+    kept = [
+        (item, text)
+        for item, text in items
+        if text is None or text.phase == "final_answer" or (text.phase is None and not final)
+    ]
+    if any(text and text.status != "completed" for _, text in kept):
         return Failure.INCOMPLETE
+    selected = tuple(item for item, _ in kept)
     if not selected and output:
         return Failure.INCOMPLETE
     return decide(selected)
@@ -136,13 +147,9 @@ def usage_of(response: Response):
         return None
     usage = response.usage
     try:
-        counted = count_tokens(Api.RESPONSES, usage.model_dump())
         return Usage(
-            input_tokens=counted.inputs,
-            cached_tokens=counted.cached,
-            cache_write_tokens=counted.written,
-            output_tokens=counted.outputs,
-            reasoning_tokens=usage.output_tokens_details.reasoning_tokens,
+            tokens=count_tokens(Api.RESPONSES, usage.model_dump()),
+            details=UsageDetails(reasoning_tokens=usage.output_tokens_details.reasoning_tokens),
         )
     except ValueError:
         return None
@@ -179,9 +186,9 @@ def send(client: OpenAI, request: Request):
         output=output,
         usage=usage,
         result=result,
-        status=response.status,
-        service_tier=response.service_tier,
-        unknown_output=unknown,
+        details=ReplyDetails(
+            status=response.status, service_tier=response.service_tier, unknown_output=unknown
+        ),
     )
 
 

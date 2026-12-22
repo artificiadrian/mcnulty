@@ -7,8 +7,10 @@ from pathlib import Path
 import httpx
 import httpx2
 import pytest
+from catalog import Tokens
 from groq import BadRequestError as GroqBadRequestError
 from openai import BadRequestError, OpenAI, RateLimitError
+from pydantic import BaseModel
 
 from mcnulty import agent
 from mcnulty.agent import Limits, StopReason, budget_used, instructions, next_action, run
@@ -119,11 +121,15 @@ def test_groq_resends_the_conversation(tmp_path: Path):
         },
     ]
     # Groq's own fields are kept.
-    assert events[2]["x_groq_id"] == "req_test"
+    assert events[2]["details"] == {
+        "finish_reason": "tool_calls", "system_fingerprint": None, "x_groq_id": "req_test",
+    }  # fmt: skip
     assert events[2]["usage"] == {
-        "input_tokens": 100, "cached_tokens": 20, "cache_write_tokens": 0, "output_tokens": 10,
-        "reasoning_tokens": None, "queue_time": 0.01, "prompt_time": None, "completion_time": None,
-        "total_time": None,
+        "tokens": {"inputs": 100, "cached": 20, "written": 0, "outputs": 10},
+        "details": {
+            "reasoning_tokens": None, "queue_time": 0.01, "prompt_time": None, "completion_time": None,
+            "total_time": None,
+        },
     }  # fmt: skip
     # Two turns of 80 fresh, 20 cached and 10 output tokens at Groq's rates.
     assert events[-1]["usd"] == pytest.approx(2 * (80 * 0.33 + 20 * 0.165 + 10 * 0.71) / 1e6)
@@ -226,9 +232,14 @@ def test_openai_keeps_the_conversation(tmp_path: Path):
     )
 
 
+class Details(BaseModel, frozen=True):
+    note: str
+
+
 def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     seen: list[Request] = []
-    usage = Usage(input_tokens=100, cached_tokens=0, cache_write_tokens=0, output_tokens=10)
+    details = Details(note="kept")
+    usage = Usage(tokens=Tokens(inputs=100, cached=0, written=0, outputs=10), details=details)
     call = FunctionCall(call_id="call_test", name="run", arguments="")
     script = Script(code="print(42)", timeout=None)
     called = Reply(
@@ -237,8 +248,11 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
         output=(call,),
         usage=usage,
         result=Call("call_test", ToolName.RUN, script),
+        details=details,
     )
-    refused = Reply(id="second", model="fake", output=(), usage=usage, result=Failure.REFUSAL)
+    refused = Reply(
+        id="second", model="fake", output=(), usage=usage, result=Failure.REFUSAL, details=details
+    )
     replies = iter([called, refused])
 
     def respond(request: Request):
@@ -466,8 +480,16 @@ def test_report_excludes_intermediate_messages(tmp_path: Path, capsys: pytest.Ca
     assert capsys.readouterr().out == "42"
     assert (tmp_path / "workspace/report.md").read_bytes() == b"42"
     assert events_of(tmp_path)[2]["output"] == [
-        {"type": "output_text", "text": "Checking.", "phase": "commentary", "status": "completed"},
-        {"type": "output_text", "text": "42", "phase": "final_answer", "status": "completed"},
+        {
+            "type": "output_text",
+            "text": "Checking.",
+            "details": {"phase": "commentary", "status": "completed"},
+        },
+        {
+            "type": "output_text",
+            "text": "42",
+            "details": {"phase": "final_answer", "status": "completed"},
+        },
     ]
 
 
@@ -477,7 +499,13 @@ def test_unknown_output_items_are_recorded(tmp_path: Path):
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
     [reply] = [event for event in events if event["event"] == "response"]
-    assert reply["unknown_output"] == ["web_search_call"]
+    assert reply["details"] == {
+        "status": "completed", "service_tier": None, "unknown_output": ["web_search_call"],
+    }  # fmt: skip
+    assert reply["usage"] == {
+        "tokens": {"inputs": 100, "cached": 20, "written": 10, "outputs": 10},
+        "details": {"reasoning_tokens": 2},
+    }
 
 
 def test_groq_null_cache_counts_are_zero(tmp_path: Path):

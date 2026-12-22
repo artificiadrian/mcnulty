@@ -20,7 +20,6 @@ from groq.types.chat import (
 )
 from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt, ValidationError
 
-from mcnulty import model
 from mcnulty.model import (
     TOOLS,
     ContextFull,
@@ -35,10 +34,12 @@ from mcnulty.model import (
     QuotaExhausted,
     Reasoning,
     RejectedCall,
+    Reply,
     Request,
     Respond,
     Terms,
     Tool,
+    Usage,
     decide,
 )
 
@@ -59,7 +60,7 @@ def tool_param(tool: Tool) -> ChatCompletionToolParam:
 TOOL_PARAMS: tuple[ChatCompletionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
 
 
-class Usage(model.Usage, frozen=True):
+class UsageDetails(BaseModel, frozen=True, strict=True):
     reasoning_tokens: NonNegativeInt | None
     queue_time: NonNegativeFloat | None
     prompt_time: NonNegativeFloat | None
@@ -67,13 +68,13 @@ class Usage(model.Usage, frozen=True):
     total_time: NonNegativeFloat | None
 
 
-class Reply(model.Reply, frozen=True):
+class ReplyDetails(BaseModel, frozen=True):
     finish_reason: str | None
     system_fingerprint: str | None
     x_groq_id: str | None
 
 
-def assistant_message(reply: model.Reply):
+def assistant_message(reply: Reply):
     message = ChatCompletionAssistantMessageParam(role="assistant")
     if text := "".join(item.text for item in reply.output if isinstance(item, OutputText)):
         message["content"] = text
@@ -100,7 +101,7 @@ def messages(instructions: str, conversation: Conversation) -> Iterator[ChatComp
                 yield ChatCompletionToolMessageParam(
                     role="tool", tool_call_id=entry.call_id, content=entry.output
                 )
-            case model.Reply():
+            case Reply():
                 yield assistant_message(entry)
 
 
@@ -122,17 +123,15 @@ def usage_of(completion: ChatCompletion):
     completion_details = usage.completion_tokens_details
     try:
         # Missing or null cache counts mean zero. Groq does not report cache writes.
-        counted = count_tokens(Api.CHAT, usage.model_dump())
         return Usage(
-            input_tokens=counted.inputs,
-            cached_tokens=counted.cached,
-            cache_write_tokens=counted.written,
-            output_tokens=counted.outputs,
-            reasoning_tokens=completion_details.reasoning_tokens if completion_details else None,
-            queue_time=usage.queue_time,
-            prompt_time=usage.prompt_time,
-            completion_time=usage.completion_time,
-            total_time=usage.total_time,
+            tokens=count_tokens(Api.CHAT, usage.model_dump()),
+            details=UsageDetails(
+                reasoning_tokens=completion_details.reasoning_tokens if completion_details else None,
+                queue_time=usage.queue_time,
+                prompt_time=usage.prompt_time,
+                completion_time=usage.completion_time,
+                total_time=usage.total_time,
+            ),
         )
     except ValueError:
         return None
@@ -169,9 +168,11 @@ def send(client: Groq, request: Request):
         output=output,
         usage=usage,
         result=result,
-        finish_reason=finish[0] if len(finish) == 1 else None,
-        system_fingerprint=completion.system_fingerprint,
-        x_groq_id=completion.x_groq.id if completion.x_groq else None,
+        details=ReplyDetails(
+            finish_reason=finish[0] if len(finish) == 1 else None,
+            system_fingerprint=completion.system_fingerprint,
+            x_groq_id=completion.x_groq.id if completion.x_groq else None,
+        ),
     )
 
 

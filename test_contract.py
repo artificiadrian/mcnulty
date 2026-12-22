@@ -46,7 +46,7 @@ for model_id in json.loads(sys.argv[1]):
         results[model_id] = "quota"
         continue
     answered = isinstance(reply.result, Answer)
-    charge = cost(model.pricing, reply.usage.counts) if reply.usage else None
+    charge = cost(model.pricing, reply.usage.tokens) if reply.usage else None
     results[model_id] = {"answered": answered, "cost": charge}
 print(json.dumps(results))
 """
