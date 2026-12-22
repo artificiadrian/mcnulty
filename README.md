@@ -120,7 +120,20 @@ pnpm --dir dashboard build
 uv run bench watch
 ```
 
-There is no scored baseline yet, so this page reports no benchmark numbers. [`bench/README.md`](bench/README.md) covers the suites, grading and dashboard.
+[`bench/README.md`](bench/README.md) covers the suites, grading and dashboard.
+
+### First results
+
+These are early results on a small part of two public suites, from 22 December 2026. Each task ran twice with `gpt-6-luna`, a 30-minute limit and a $0.50 limit per attempt.
+
+| Suite | Tasks | Solved attempts | Mean cost per attempt |
+|---|---|---|---|
+| Argus | `APEX-003-25` to `APEX-010-25` | 16 of 16 | $0.011 |
+| DrostBench | `DBEN-v1-001` to `DBEN-v1-008` | 16 of 16 | $0.004 |
+
+**One failed attempt is not in the table.** The first attempt at `APEX-010-25` sent 9,668 requests to the benchmark's model proxy and timed out after 30 minutes, at a cost of $0.28. We then changed the proxy to use a random port and to say that it is not a target, and ran that attempt again. With the failed attempt counted, Argus is 16 of 17. The other seven first attempts on Argus ran before the proxy change.
+
+The results cover 8 of the 71 Argus tasks and 8 of the 100 DrostBench tasks, taken in number order. Argus starts at `APEX-003-25` because the first two tasks shaped the agent. They do not estimate a full-suite score and cannot be compared with published full-suite results. Both suites are public, so the model may have seen the tasks in training.
 
 <details>
 <summary><b>How to read a score</b></summary>
