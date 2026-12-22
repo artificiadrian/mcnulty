@@ -40,8 +40,9 @@ await ash(cmd, timeout=None). Pass commands as raw strings, r"...", so backslash
 A job has .done, .read() for new output, .result() and .cancel(), and can be awaited. \
 wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs it waits for all. Each \
 reply lists running jobs and, once, those that finished.
-- web is a shared httpx.Client and web_async an httpx.AsyncClient with the same cookies. They skip \
-certificate checks and do not follow redirects.
+- web is a shared httpx client: web.get(url) waits for the response. In async code use \
+await aweb.get(url), the same client. It keeps cookies, skips certificate checks, does not follow \
+redirects and has no stream().
 - as_json(), find_links() and find_forms() parse text, bytes, a Result or an HTTP response.
 - WORKSPACE is the initial working folder."""
 

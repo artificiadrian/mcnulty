@@ -258,7 +258,8 @@ def test_helpers_are_builtins_that_model_names_only_shadow(tmp_path: Path):
         assert call(worker, "del sh\nsh('echo back')").output == "back\n"
         assert call(worker, "find_links = find_links('<a href=x>')\nfind_links").output == "['x']\n"
         assert call(worker, "del find_links\nfind_links('<a href=y>')").output == "['y']\n"
-        assert call(worker, "import http.server\nweb").output == "<shared httpx.Client that keeps cookies>\n"
+        repr_ = "<web: shared httpx client with cookies; waits for each request>\n"
+        assert call(worker, "import http.server\nweb").output == repr_
 
 
 def test_sh_follows_python_but_its_own_changes_end_with_it(tmp_path: Path):
@@ -440,14 +441,58 @@ def test_parsers(tmp_path: Path):
         assert call(worker, "as_json(sh('echo [1, 2]')), as_json(b'{}')").output == "([1, 2], {})\n"
 
 
-def test_web_clients_share_cookies_and_reopen(tmp_path: Path):
+SERVER = """import http.server, threading, time
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/slow':
+            time.sleep(30)
+        self.send_response(302 if self.path == '/moved' else 200)
+        self.send_header('Set-Cookie', 'session=abc')
+        self.send_header('Location', '/elsewhere')
+        self.end_headers()
+        self.wfile.write(self.headers.get('Cookie', 'none').encode())
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+url = f'http://127.0.0.1:{server.server_address[1]}'"""
+
+
+def test_web_and_aweb_are_one_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 2)
     with session(tmp_path / "workspace") as worker:
-        assert call(worker, "web_async").output == "<shared httpx.AsyncClient that keeps cookies>\n"
-        code = "web.cookies.set('session', 'abc')\nweb_async.cookies['session']"
-        assert call(worker, code).output == "'abc'\n"
-        assert (
-            call(worker, "web.close()\nweb.is_closed, web.cookies.get('session')").output == "(False, None)\n"
+        _ = call(worker, SERVER)
+        assert call(worker, "aweb").output == "<aweb: shared httpx client with cookies; await its methods>\n"
+        assert call(worker, "web.get(url).text").output == "'none'\n"
+        assert call(worker, "(await aweb.get(url)).text").output == "'session=abc'\n"
+        assert call(worker, "web.get(url + '/moved').status_code").output == "302\n"
+        assert call(worker, "web.headers['X-Test'] = '1'\naweb.headers['X-Test']").output == "'1'\n"
+        closed = call(worker, "web.close()\nweb.cookies.get('session'), web.get(url).status_code")
+        assert closed.output == "(None, 200)\n"
+        assert "stopped after 2 seconds" in call(worker, "web.get(url + '/slow')").output
+        assert call(worker, "web.get(url).status_code").output == "200\n"
+        hint = call(worker, "aweb.get(url)").output
+        assert hint == "<coroutine aweb.get(), not started: await it, or pass it to bg()>\n"
+        blocked = call(worker, "async def f():\n    return web.get(url)\nawait f()").output
+        assert blocked.endswith(
+            "RuntimeError: web.get() would block the event loop; use `await aweb.get(…)`\n"
         )
+        assert "kernel.py" not in blocked
+        assert "web.stream() is not available" in call(worker, "web.stream('GET', url)").output
+
+
+def test_a_blocked_model_loop_does_not_stall_the_helpers(tmp_path: Path):
+    code = """import time
+async def hog():
+    time.sleep(5)
+job = bg(hog())
+time.sleep(0.3)
+started = time.monotonic()
+results = sh('echo ok').stdout, web.get(url).status_code
+results, time.monotonic() - started < 2"""
+    with session(tmp_path / "workspace") as worker:
+        _ = call(worker, SERVER)
+        assert call(worker, code).output == "(('ok\\n', 200), True)\n"
 
 
 def test_timeout_ends_threads_waiting_on_children(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

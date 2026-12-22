@@ -5,9 +5,11 @@ Each reply leaves on stdout as one JSON line: the call's number and exit status,
 output with the number of bytes cut between them, the names the namespace holds and the state of
 background jobs. Every call's full output is kept in a file under the starting directory.
 
-An asyncio event loop runs on its own thread for the whole task, so a call can use top-level `await` and
-`bg` jobs keep running between calls. The helpers are builtins, so a model's own name only shadows one and
-`del` brings it back.
+Two asyncio event loops run on their own threads for the whole task. The model loop runs top-level `await`
+and `bg` tasks, which keep running between calls. The helper loop runs every command and web request, for
+the blocking helpers and their async forms alike; model code never runs on it, so a task that blocks the
+model loop cannot stall them. The helpers are builtins, so a model's own name only shadows one and `del`
+brings it back.
 """
 
 import ast
@@ -21,7 +23,6 @@ import inspect
 import io
 import json
 import os
-import selectors
 import shutil
 import signal
 import subprocess
@@ -34,10 +35,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import partial
 from html.parser import HTMLParser
+from itertools import pairwise
 from pathlib import Path
 from threading import Lock, Thread
 from time import monotonic, sleep
-from types import CodeType, FrameType, ModuleType
+from types import CodeType, FrameType, ModuleType, TracebackType
 from typing import BinaryIO, Protocol, cast, final, override
 from urllib.parse import urljoin
 
@@ -61,7 +63,7 @@ CONTAINERS = (list, tuple, dict, set, frozenset)
 # Linux prctl operation. Orphans of this process are reparented here instead of to init.
 PR_SET_CHILD_SUBREAPER = 36
 HELPER_NAMES = (
-    "sh", "ash", "bg", "wait", "web", "web_async", "as_json", "find_links", "find_forms", "WORKSPACE",
+    "sh", "ash", "bg", "wait", "web", "aweb", "as_json", "find_links", "find_forms", "WORKSPACE",
 )  # fmt: skip
 """The builtins the kernel installs. The tool description must name each one."""
 
@@ -226,7 +228,8 @@ def write_all(descriptor: int, data: bytes):
 SINK: ContextVar[tuple[BinaryIO, BinaryIO] | None] = ContextVar("sink", default=None)
 """A `bg` task's log files. Its prints go there instead of into whichever call is current."""
 IN_JOB: ContextVar[bool] = ContextVar("in_job", default=False)
-"""True inside a `bg` task, whose processes a call timeout spares like the task."""
+"""True inside a `bg` task, whose commands a call timeout spares like the task. Read where the helper is
+called, since the command itself runs on the helper loop."""
 
 
 @final
@@ -318,18 +321,6 @@ class Kept:
         return self.data.decode(errors="replace")
 
 
-def discard(descriptor: int):
-    """Drain a pipe a lingering writer still holds, so the writer never blocks or dies of SIGPIPE."""
-
-    def drain():
-        with suppress(OSError):
-            while os.read(descriptor, 65536):
-                pass
-        os.close(descriptor)
-
-    Thread(target=drain, daemon=True).start()
-
-
 LINGERING = "a process it started still writes; its later output is dropped, so use bg() for it"
 
 
@@ -339,83 +330,11 @@ def finish(out: Kept, err: Kept, returncode: int, notes: list[str]):
     return Result(out.text(), err.text(), returncode, "; ".join(notes))
 
 
-def sh(cmd: str, timeout: float | None = None) -> Result:
-    """Run `cmd` with a fresh bash in the interpreter's current directory and environment, and return its
-    stdout, stderr and exit status. A command still running after `timeout` seconds is stopped with every
-    process in its group; the call goes on."""
-    if in_async():
-        message = "sh() would block the event loop; use `await ash(cmd)` in async code"
-        raise RuntimeError(message)
-    out_reader, out_writer = os.pipe()
-    err_reader, err_writer = os.pipe()
-    try:
-        # The machine is the boundary. stdin is closed, so an interactive prompt gets end of input and exits.
-        process = subprocess.Popen(  # noqa: S603
-            [bash(), "-c", cmd],
-            stdin=subprocess.DEVNULL,
-            stdout=out_writer,
-            stderr=err_writer,
-            start_new_session=True,
-        )
-    except BaseException:
-        os.close(out_reader)
-        os.close(err_reader)
-        raise
-    finally:
-        os.close(out_writer)
-        os.close(err_writer)
-    HELPER_GROUPS.add(process.pid)
-    kept = {out_reader: Kept(), err_reader: Kept()}
-    selector = selectors.DefaultSelector()
-    for descriptor in kept:
-        _ = selector.register(descriptor, selectors.EVENT_READ)
-    deadline = None if timeout is None else monotonic() + timeout
-    notes: list[str] = []
-    try:
-        # One loop reads both pipes in arrival order, until they close or a writer outlives the command.
-        linger: float | None = None
-        while selector.get_map():
-            now = monotonic()
-            if linger is None and process.poll() is not None:
-                linger = now + LINGER_SECONDS
-            if linger is None and deadline is not None and now >= deadline:
-                kill_group(process.pid)
-                notes.append(f"stopped after {timeout} seconds")
-                linger = now + LINGER_SECONDS
-            if linger is not None and now >= linger:
-                notes.append(LINGERING)
-                break
-            for key, _events in selector.select(0.1):
-                descriptor = key.fd
-                chunk = os.read(descriptor, 65536)
-                if chunk:
-                    kept[descriptor].add(chunk)
-                else:
-                    _ = selector.unregister(descriptor)
-                    os.close(descriptor)
-        left = None if deadline is None else max(0, deadline - monotonic())
-        try:
-            returncode = process.wait(left)
-        except subprocess.TimeoutExpired:
-            kill_group(process.pid)
-            notes.append(f"stopped after {timeout} seconds")
-            returncode = process.wait()
-    except BaseException:
-        # The call's own timeout: stop this command's group and let the call end.
-        kill_group(process.pid)
-        with suppress(ProcessLookupError):
-            _ = process.wait()
-        raise
-    finally:
-        for key in list(selector.get_map().values()):
-            _ = selector.unregister(key.fd)
-            discard(key.fd)
-        selector.close()
-    return finish(kept[out_reader], kept[err_reader], returncode, notes)
-
-
-async def ash(cmd: str, timeout: float | None = None) -> Result:
-    """`sh` for async code: `await ash(cmd)` runs a fresh bash without blocking the event loop."""
+async def command(cmd: str, timeout: float | None, in_job: bool) -> Result:
+    """Run `cmd` with a fresh bash in the interpreter's current directory and environment. Runs on the
+    helper loop. A command still running after `timeout` seconds is stopped with every process in its group.
+    """
+    # The machine is the boundary. stdin is closed, so an interactive prompt gets end of input and exits.
     process = await asyncio.create_subprocess_exec(
         bash(),
         "-c",
@@ -426,7 +345,7 @@ async def ash(cmd: str, timeout: float | None = None) -> Result:
         start_new_session=True,
     )
     HELPER_GROUPS.add(process.pid)
-    if IN_JOB.get():
+    if in_job:
         BG_GROUPS.add(process.pid)
     out, err = Kept(), Kept()
     detached = False
@@ -451,10 +370,11 @@ async def ash(cmd: str, timeout: float | None = None) -> Result:
             _ = await process.wait()
         _, pending = await asyncio.wait(readers, timeout=LINGER_SECONDS)
     except BaseException:
+        # Cancelled by the caller's timeout or cancellation: the command goes with it.
         kill_group(process.pid)
         raise
     if pending:
-        # The readers keep draining and drop what they read, so the writer never blocks.
+        # The readers keep draining and drop what they read, so a lingering writer never blocks.
         detached = True
         notes.append(LINGERING)
     return finish(out, err, cast("int", process.returncode), notes)
@@ -644,43 +564,76 @@ def short(value: object):
     return text if len(text) <= LABEL_CHARACTERS else text[: LABEL_CHARACTERS - 1] + "…"
 
 
-class Cookies(Protocol):
-    jar: object
-
-
 class Client(Protocol):
-    cookies: Cookies
     is_closed: bool
 
 
 @final
-class LazyClient:
-    """A shared httpx client made on first use, so the interpreter starts without httpx, and made again if
-    the model closes it. It keeps cookies, skips certificate checks, because targets often use self-signed
-    certificates, and does not follow redirects, so the model sees each one."""
+class WebClient:
+    """The one httpx.AsyncClient behind `web` and `aweb`, used only on the helper loop. It is made on first
+    use, so the interpreter starts without httpx, and made again if the model closes it. It keeps cookies,
+    skips certificate checks, because targets often use self-signed certificates, and does not follow
+    redirects, so the model sees each one."""
 
-    def __init__(self, kind: str, shared: LazyClient | None = None):
-        self.kind = kind
-        self.shared = shared
+    def __init__(self):
         self.lock = Lock()
         self.made: Client | None = None
 
     def get(self) -> Client:
         with self.lock:
             if self.made is None or self.made.is_closed:
-                make = cast("Callable[..., Client]", getattr(importlib.import_module("httpx"), self.kind))
+                make = cast("Callable[..., Client]", importlib.import_module("httpx").AsyncClient)
                 self.made = make(verify=False, timeout=HTTP_SECONDS)
-                if self.shared is not None:
-                    # One cookie jar for both clients.
-                    self.made.cookies.jar = self.shared.get().cookies.jar
             return self.made
 
-    def __getattr__(self, name: str) -> object:
-        return cast("object", getattr(self.get(), name))
+
+@final
+class Web:
+    """`web` or `aweb`: the shared client's attributes, with each async method run on the helper loop.
+    `web` blocks until the result is there; `aweb` returns a coroutine to await."""
+
+    def __init__(self, client: WebClient, runtime: Runtime, name: str):
+        object.__setattr__(self, "parts", (client, runtime, name))
+
+    def __getattr__(self, attribute: str) -> object:
+        client, runtime, name = cast("tuple[WebClient, Runtime, str]", object.__getattribute__(self, "parts"))
+        if attribute == "stream":
+            message = f"{name}.stream() is not available; read whole responses, or stream with sh('curl …')"
+            raise AttributeError(message)
+        blocking = name == "web"
+        method = "aclose" if blocking and attribute == "close" else attribute
+        value = cast("object", getattr(client.get(), method))
+        if not inspect.iscoroutinefunction(value):
+            return value
+        work = cast("Callable[..., Coroutine[object, object, object]]", value)
+        if blocking:
+
+            def call(*args: object, **kwargs: object):
+                return runtime.block(
+                    work,
+                    f"web.{attribute}() would block the event loop; use `await aweb.{attribute}(…)`",
+                    *args,
+                    **kwargs,
+                )
+
+            return call
+
+        async def bridged(*args: object, **kwargs: object):
+            return await asyncio.wrap_future(runtime.submit(work(*args, **kwargs)))
+
+        bridged.__qualname__ = f"aweb.{attribute}"
+        return bridged
+
+    @override
+    def __setattr__(self, attribute: str, value: object):
+        client = cast("WebClient", object.__getattribute__(self, "parts")[0])
+        setattr(client.get(), attribute, value)
 
     @override
     def __repr__(self):
-        return f"<shared httpx.{self.kind} that keeps cookies>"
+        name = cast("str", object.__getattribute__(self, "parts")[2])
+        use = "waits for each request" if name == "web" else "await its methods"
+        return f"<{name}: shared httpx client with cookies; {use}>"
 
 
 def text_of(value: object) -> str:
@@ -799,14 +752,18 @@ def find_forms(value: object) -> list[dict[str, object]]:
 
 @final
 class Runtime:
-    """The interpreter's long-lived state: the event loop thread, the jobs and the helpers."""
+    """The interpreter's long-lived state: the two event loop threads, the jobs and the helpers."""
 
     def __init__(self, origin: Path):
         self.origin = origin
         self.jobs: list[ProcessJob | TaskJob] = []
         self.loop = asyncio.new_event_loop()
+        """The model loop: top-level await and `bg` tasks."""
+        self.helper_loop = asyncio.new_event_loop()
+        """Commands and web requests. Model code never runs here."""
         self.beat = monotonic()
-        Thread(target=self.loop.run_forever, daemon=True).start()
+        for loop in (self.loop, self.helper_loop):
+            Thread(target=loop.run_forever, daemon=True).start()
         _ = self.loop.call_soon_threadsafe(self.heartbeat)
 
     def heartbeat(self):
@@ -846,15 +803,42 @@ class Runtime:
             sleep(POLL_SECONDS)
         return targets
 
+    def submit(self, work: Coroutine[object, object, object]) -> Future[object]:
+        return asyncio.run_coroutine_threadsafe(work, self.helper_loop)
+
+    def block[**P](
+        self,
+        work: Callable[P, Coroutine[object, object, object]],
+        hint: str,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ):
+        """Run a helper's work on the helper loop and wait for it. A timeout cancels the work."""
+        if in_async():
+            raise RuntimeError(hint)
+        return wait_for(self.submit(work(*args, **kwargs)))
+
     def helpers(self):
-        web = LazyClient("Client")
+        def sh(cmd: str, timeout: float | None = None) -> Result:
+            """Run `cmd` with a fresh bash in the interpreter's current directory and environment, and return
+            its stdout, stderr and exit status. A command still running after `timeout` seconds is stopped
+            with every process in its group; the call goes on."""
+            hint = "sh() would block the event loop; use `await ash(cmd)` in async code"
+            return cast("Result", self.block(command, hint, cmd, timeout, IN_JOB.get()))
+
+        async def ash(cmd: str, timeout: float | None = None) -> Result:
+            """`sh` for async code: `await ash(cmd)`."""
+            work = command(cmd, timeout, IN_JOB.get())
+            return cast("Result", await asyncio.wrap_future(self.submit(work)))
+
+        client = WebClient()
         found: dict[str, object] = {
             "sh": sh,
             "ash": ash,
             "bg": self.bg,
             "wait": self.wait,
-            "web": web,
-            "web_async": LazyClient("AsyncClient", web),
+            "web": Web(client, self, "web"),
+            "aweb": Web(client, self, "aweb"),
             "as_json": as_json,
             "find_links": find_links,
             "find_forms": find_forms,
@@ -878,28 +862,48 @@ class Runtime:
         return "; ".join(newest(parts))
 
     def run(self, coroutine: Coroutine[object, object, object]):
-        """Run a call's coroutine on the loop and wait for it. A timeout cancels it at its next await."""
-        future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
-        try:
-            return future.result()
-        except BaseException:
-            _ = future.cancel()
-            raise
+        """Run a call's coroutine on the model loop and wait for it."""
+        return wait_for(asyncio.run_coroutine_threadsafe(coroutine, self.loop))
 
     def close(self):
         for job in self.jobs:
             job.cancel()
 
 
+def wait_for(future: Future[object]):
+    """A timeout that interrupts the wait cancels the work at its next await."""
+    try:
+        return future.result()
+    except BaseException:
+        _ = future.cancel()
+        raise
+
+
 TOP_LEVEL_AWAIT = ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
 
 
+MACHINERY = (__file__, str(Path(asyncio.__file__).parent), str(Path(inspect.getfile(Future)).parent))
+"""The kernel and the event loop plumbing between the model's code and the libraries it calls."""
+
+
 def model_frames(error: BaseException):
-    """Leave out the kernel's and asyncio's frames before the model's own, so it sees only its code."""
+    """Keep the model's frames and the libraries it called, without the kernel and the loop plumbing, so the
+    traceback shows only what the model can act on."""
+    kept: list[TracebackType] = []
     frame = error.__traceback__
-    while frame is not None and frame.tb_frame.f_code.co_filename != "<call>":
+    started = False
+    while frame is not None:
+        name = frame.tb_frame.f_code.co_filename
+        started = started or name == "<call>"
+        if started and not name.startswith(MACHINERY):
+            kept.append(frame)
         frame = frame.tb_next
-    return error.with_traceback(frame)
+    if not kept:
+        return error.with_traceback(None)
+    for current, following in pairwise(kept):
+        current.tb_next = following
+    kept[-1].tb_next = None
+    return error.with_traceback(kept[0])
 
 
 def evaluate(code: ast.Module | ast.Expression, namespace: dict[str, object], runtime: Runtime):
