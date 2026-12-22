@@ -75,7 +75,7 @@ def request(stream: TextIO, turn: int, sent: Request):
 
 
 def response(stream: TextIO, turn: int, reply: Reply, tokens: int, usd: float):
-    # Includes provider-specific fields of Reply and Usage subclasses.
+    # `details` is declared as a plain BaseModel, so without `serialize_as_any` its fields would be dropped.
     fields: dict[str, object] = reply.model_dump(mode="json", exclude={"result"}, serialize_as_any=True)
     record(
         stream,

@@ -266,7 +266,9 @@ class Projection:
                 events.append(Refused(time=row.time, status=row.status, code=row.code, text=row.refused))
             case RequestRow():
                 source, origin = "request", row.id
-                events.append(Asked(time=row.time, turn=row.id, provider=row.provider, model=row.model))
+                events.append(
+                    Asked(time=row.time, turn=row.id, provider=row.key.provider, model=row.key.model)
+                )
                 try:
                     origins = self.outputs(row, events)
                 except ValidationError:
@@ -300,15 +302,15 @@ class Projection:
         return events
 
     def outputs(self, row: RequestRow, events: list[TimelineEvent]):
-        request = REQUESTS[row.api].model_validate(row.request, from_attributes=True)
+        request = REQUESTS[row.key.api].model_validate(row.request, from_attributes=True)
         outputs = list(request.outputs())
         anonymous = sum(not key for key, _ in outputs)
         origins: set[int | None] = set()
         for call_id, text in outputs:
             identity = sha256(call_id.encode()).digest() if call_id else None
-            key = (row.api, identity)
+            key = (row.key.api, identity)
             if identity:
-                observation = (row.api, identity, sha256(text.encode()).digest())
+                observation = (row.key.api, identity, sha256(text.encode()).digest())
                 if observation in self.seen:
                     continue
                 self.seen.add(observation)
@@ -341,11 +343,11 @@ class Projection:
                 input_tokens=row.usage.inputs, output_tokens=row.usage.outputs,
             )
         )  # fmt: skip
-        reply = REPLIES[row.api].model_validate(row.response, from_attributes=True)
+        reply = REPLIES[row.key.api].model_validate(row.response, from_attributes=True)
         index = 0
         for part in reply.parts(row.time, row.id):
             if isinstance(part, Call):
-                key = (row.api, sha256(part.call_id.encode()).digest() if part.call_id else None)
+                key = (row.key.api, sha256(part.call_id.encode()).digest() if part.call_id else None)
                 self.calls[key] = None if key in self.calls else (row.id, index)
                 index += 1
             events.append(part)

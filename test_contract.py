@@ -34,10 +34,10 @@ import json, sys
 from catalog import cost
 from mcnulty.cli import connect
 from mcnulty.model import Answer, Message, QuotaExhausted, Request
-from mcnulty.providers import Model
+from mcnulty.providers import choose
 results = {}
 for model_id in json.loads(sys.argv[1]):
-    model = Model(id=model_id)
+    model = choose(model_id)
     request = Request(model.name, model.effort, model.terms.max_output_tokens, "test", (Message(content="hi"),))
     try:
         with connect(model) as respond:
@@ -46,7 +46,7 @@ for model_id in json.loads(sys.argv[1]):
         results[model_id] = "quota"
         continue
     answered = isinstance(reply.result, Answer)
-    charge = cost(model.pricing, reply.usage.counts) if reply.usage else None
+    charge = cost(model.pricing, reply.usage.tokens) if reply.usage else None
     results[model_id] = {"answered": answered, "cost": charge}
 print(json.dumps(results))
 """
@@ -56,10 +56,10 @@ CALL_MCNULTY = """
 import json, sys
 from mcnulty.cli import connect
 from mcnulty.model import Call, Message, Request
-from mcnulty.providers import Model
+from mcnulty.providers import choose
 results = {}
 for model_id in json.loads(sys.argv[1]):
-    model = Model(id=model_id)
+    model = choose(model_id)
     request = Request(model.name, model.effort, model.terms.max_output_tokens, "test", (Message(content="run id"),))
     with connect(model) as respond:
         reply = respond(request)
@@ -248,7 +248,7 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     charged = {}
     for row in replies:
         assert row.cost is not None
-        charged[f"{row.provider}/{row.model}"] = row.cost
+        charged[f"{row.key.provider}/{row.key.model}"] = row.cost
     assert {row.status for row in replies} == {200}
     assert {
         model: result["answered"] for model, result in results.items()

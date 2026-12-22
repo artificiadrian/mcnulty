@@ -213,7 +213,7 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     conversation = (*conversation, Message(content=f"{REJECTED} {used}"))
                     continue
                 if reply.usage:
-                    tokens += reply.usage.tokens
+                    tokens += reply.usage.total
                     usd += reply.usage.usd(model.pricing)
                 trace.response(stream, turn, reply, tokens, usd)
                 action = next_action(reply.result, turn, limits)

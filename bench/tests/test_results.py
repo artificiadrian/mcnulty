@@ -1,23 +1,28 @@
 import json
 import subprocess
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from bench import cli, paths
 from bench.checkouts import checkout_revision
-from bench.dashboard.report import Library, conditions, settings_changes
+from bench.dashboard.report import SETTINGS, Library, conditions, settings_changes
 from bench.delivery import delivery
 from bench.locks import batch_lock, exclusive
 from bench.proxy.records import ROW
 from bench.results import (
+    BATCH_NAME,
     Batch,
     Exclusions,
     Result,
     Revision,
     Snapshot,
+    batch_name,
     describe_difference,
     describe_scores,
     incomplete,
@@ -307,7 +312,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
         )
     before, after = snapshot(tmp_path / "before"), snapshot(tmp_path / "after")
     batch = Library(tmp_path).describe(after, before)
-    assert batch.settings == right
+    assert batch.batch.settings == right
     assert batch.comparison
     assert batch.comparison.conditions == (
         "Budget in cents 50 → 100",
@@ -334,7 +339,8 @@ def test_excluded_tasks_are_not_selected(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def test_proxy_accounting_requires_complete_matching_pairs():
-    fields = dict(id=1, path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    key = dict(path="/", provider="openai", api="responses", model="m")
+    fields = dict(id=1, key=key, time="2026-01-01T00:00:00Z")
     request = json.dumps(dict(fields, event="request", request={"model": "m"}))
     response = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
     reply = json.dumps(response)
@@ -346,10 +352,10 @@ def test_proxy_accounting_requires_complete_matching_pairs():
         ("unmatched model response", [request, json.dumps(dict(response, id=2))]),
         ("expected model request", [request, request, reply]),
         ("unmatched model response", [request, reply, reply]),
-        ("unmatched model response", [request, json.dumps(dict(response, provider="groq"))]),
-        ("unmatched model response", [request, json.dumps(dict(response, api="chat"))]),
-        ("unmatched model response", [request, json.dumps(dict(response, path="/other"))]),
-        ("unmatched model response", [request, json.dumps(dict(response, model="other"))]),
+        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, provider="groq")))]),
+        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, api="chat")))]),
+        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, path="/other")))]),
+        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, model="other")))]),
         ("spending disagrees", [request, json.dumps(dict(response, spent=1))]),
     ):
         with pytest.raises(ValueError, match=reason):
@@ -357,7 +363,8 @@ def test_proxy_accounting_requires_complete_matching_pairs():
 
 
 def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
-    fields = dict(path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    key = dict(path="/", provider="openai", api="responses", model="m")
+    fields = dict(key=key, time="2026-01-01T00:00:00Z")
     request = dict(fields, event="request", request={"model": "m"})
     usage = dict(inputs=1, cached=0, written=0, outputs=1)
     reply = dict(fields, event="response", response={}, status=200, usage=usage, cost=7)
@@ -375,7 +382,8 @@ def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
 def test_ledger_memory_is_independent_of_missed_body_count():
     import tracemalloc
 
-    fields = dict(path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    key = dict(path="/", provider="openai", api="responses", model="m")
+    fields = dict(key=key, time="2026-01-01T00:00:00Z")
     request = dict(fields, event="request", request={"model": "m", "text": "a" * 32768})
     reply = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
     lines = (json.dumps(dict(row, id=i)) for i in range(1, 257) for row in (request, reply))
@@ -389,7 +397,8 @@ def test_ledger_memory_is_independent_of_missed_body_count():
 
 
 def test_unicode_in_proxy_records():
-    fields = dict(id=1, path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    key = dict(path="/", provider="openai", api="responses", model="m")
+    fields = dict(id=1, key=key, time="2026-01-01T00:00:00Z")
     request = dict(fields, event="request", request={"model": "m", "text": "a\u2028b"})
     usage = dict(inputs=1, cached=0, written=0, outputs=1)
     reply = dict(
@@ -478,3 +487,22 @@ def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_invalid_saved_path(task: str):
     with pytest.raises(ValueError, match="task"):
         results(task, Status.PASS)
+
+
+@pytest.mark.parametrize("value", [0, -1, "1", None])
+@pytest.mark.parametrize("field", ["cents", "timeout", "repeat"])
+def test_a_batch_checks_its_limits_when_made_and_when_read(field: str, value: object):
+    batch = Batch("agent", ("--turns", "3"), 1, 1.5, 1, revisions=(Revision("s", "a" * 40),))
+    saved = asdict(batch)
+    assert SETTINGS.validate_json(json.dumps(saved)) == batch
+    limits: dict[str, Any] = {"cents": 1, "timeout": 1.5, "repeat": 1, field: value}
+    with pytest.raises(ValidationError, match=field):
+        Batch("agent", (), **limits)
+    with pytest.raises(ValidationError, match=field):
+        SETTINGS.validate_json(json.dumps(saved | {field: value}))
+
+
+def test_the_dashboard_lists_a_new_batchs_name():
+    name = batch_name(datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC))
+    assert name == "20260102-030405-000006"
+    assert BATCH_NAME.fullmatch(name)

@@ -304,12 +304,11 @@ def test_incomplete_evidence_is_never_scored(
     log = tmp_path / "model.jsonl"
     fields = {
         "time": "2026-01-01T00:00:00Z",
-        "path": "/openai/v1/responses",
         "id": 1,
-        "provider": "openai",
-        "api": "responses",
-        "model": "gpt-6-luna",
-    }
+        "key": {
+            "provider": "openai", "api": "responses", "path": "/openai/v1/responses", "model": "gpt-6-luna",
+        },
+    }  # fmt: skip
     request = json.dumps(dict(fields, event="request", request={"model": "gpt-6-luna"})) + "\n"
     usage = {"inputs": 100, "cached": 0, "written": 0, "outputs": 0}
     response = dict(fields, event="response", status=200, usage=usage, cost=10000, spent=10000, response={})

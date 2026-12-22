@@ -14,13 +14,9 @@ from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.kernel import Runtime
 from mcnulty.model import RUN_HELP, TOOLS, Tool
-from mcnulty.providers import DEFAULT_ID, PROVIDERS, Model, default_effort, groq, openai
+from mcnulty.providers import PROVIDERS, Model, choose, groq, openai
 from mcnulty.worker import CALL_SECONDS, MAX_CALL_SECONDS, Script
-from tests.responses import GROQ, MESSAGE, openai_client
-
-
-def test_default_effort_is_the_default_models_own():
-    assert Model().effort == default_effort(DEFAULT_ID)
+from tests.responses import GROQ, MESSAGE, MODEL, openai_client
 
 
 def test_defaults_and_overrides():
@@ -29,9 +25,10 @@ def test_defaults_and_overrides():
     assert defaults.prompt == Path("/task/prompt.md")
     assert defaults.out == Path("/out")
     assert defaults.limits == Limits()
-    assert defaults.model == Model()
-    assert parse_args(["--effort", "high"]).model == Model(effort="high")
-    assert parse_args(["--model", GROQ.id]).model == Model(id=GROQ.id, effort="high")
+    assert defaults.model == MODEL
+    assert parse_args(["--effort", "high"]).model == choose(MODEL.id, "high")
+    assert parse_args(["--effort", "low"]).model == Model(id=MODEL.id, effort="low")
+    assert parse_args(["--model", GROQ.id]).model == GROQ
     assert parse_args(["--turns", "4"]).limits == Limits(turns=4)
     assert parse_args(["--minutes", "30", "--usd", "2.5"]).limits == Limits(minutes=30, usd=2.5)
     assert parse_args(["--prompt", "task", "--out", "out"]).out == Path("out")
@@ -123,7 +120,7 @@ def test_model_access_reads_and_deletes_the_file(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(path))
     monkeypatch.setenv("OPENAI_BASE_URL", "http://env.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "env-key")
-    assert cli.model_access(Model()) == (access.base_url, access.key)
+    assert cli.model_access(MODEL) == (access.base_url, access.key)
     assert not path.exists()
 
 
@@ -132,6 +129,19 @@ def test_mcnulty_has_terms_for_exactly_the_catalogs_models():
     ours = [f"{name}/{model}" for name, provider in PROVIDERS.items() for model in provider.models]
     assert sorted(ours) == sorted(catalog.model_ids())
     assert sorted(PROVIDERS) == sorted(catalog.PROVIDERS)
+
+
+@pytest.mark.parametrize("model", [MODEL, GROQ], ids=["openai", "groq"])
+def test_without_a_url_setting_the_catalog_decides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: Model
+):
+    provider = catalog.PROVIDERS[model.provider_name]
+    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
+    monkeypatch.setenv(provider.key_variable, "fixture")
+    monkeypatch.delenv(provider.url_variable, raising=False)
+    assert cli.model_access(model) == (provider.base_url, "fixture")
+    monkeypatch.setenv(provider.url_variable, "")
+    assert cli.model_access(model) == (provider.base_url, "fixture")
 
 
 def test_groq_base_url_is_the_api_base_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -190,11 +200,14 @@ def test_the_tool_description_names_every_helper(tmp_path: Path):
         assert re.search(rf"\b{name}\b", RUN_HELP), name
 
 
-def test_every_default_effort_is_accepted():
-    for provider in PROVIDERS.values():
-        for terms in provider.models.values():
-            assert terms.default_effort in terms.efforts
-    assert Model().effort == Model().terms.default_effort
+def test_every_default_effort_is_accepted_and_shown(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit):
+        _ = parse_args(["--help"])
+    shown = " ".join(capsys.readouterr().out.split())
+    for model_id in catalog.model_ids():
+        model = choose(model_id)
+        assert model.effort == model.terms.default_effort
+        assert f"{model.effort} for {model_id}" in shown
 
 
 def test_a_call_timeout_defaults_and_is_clamped():

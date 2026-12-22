@@ -1,7 +1,6 @@
 """What the dashboard shows: saved batches, and each run's timeline grouped into the agent's turns."""
 
 import logging
-import re
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -34,6 +33,7 @@ from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
 from bench.delivery import Spending, delivery, over_budget, spending
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
+    BATCH_NAME,
     Batch,
     Result,
     Score,
@@ -50,7 +50,6 @@ from bench.suites.base import Answer, MatchSource, Model, Status
 
 # The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
 type Shown = Status | Literal["running", "waiting"]
-BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
 
 SETTINGS = TypeAdapter(Batch)
 
@@ -411,7 +410,8 @@ class BatchRow(Model):
     scores: tuple[Score, ...]
 
 
-class BatchSummary(BatchRow):
+class BatchSummary(Model):
+    batch: BatchRow
     counts: dict[Status, int]
     spending: Spending
     seconds: float
@@ -419,12 +419,13 @@ class BatchSummary(BatchRow):
     @computed_field
     @property
     def stopped(self) -> bool:
-        return not self.live and any(
+        return not self.batch.live and any(
             self.counts.get(status) for status in (Status.INCOMPLETE, Status.CANCELLED)
         )
 
 
-class BatchDetail(BatchRow):
+class BatchDetail(Model):
+    batch: BatchRow
     tasks: dict[str, TaskScore]
     cost: dict[str, Average]
     turns: dict[str, Average]
@@ -471,10 +472,12 @@ class Library:
         for name in names:
             if batch := self.find(name):
                 yield BatchSummary(
-                    name=name,
-                    live=batch.live,
-                    settings=read_settings(batch.folder),
-                    scores=scores(batch.rows).suites,
+                    batch=BatchRow(
+                        name=name,
+                        live=batch.live,
+                        settings=read_settings(batch.folder),
+                        scores=scores(batch.rows).suites,
+                    ),
                     counts=Counter(row.status for row in batch.rows),
                     spending=spending(row.usd for row in batch.rows),
                     seconds=sum(row.seconds for row in batch.rows),
@@ -520,10 +523,7 @@ class Library:
                 conditions=tuple(notes),
             )
         return BatchDetail(
-            name=batch.folder.name,
-            live=batch.live,
-            settings=settings,
-            scores=scored.suites,
+            batch=BatchRow(name=batch.folder.name, live=batch.live, settings=settings, scores=scored.suites),
             tasks=dict(scored.tasks),
             cost=suite_means(cost),
             turns=suite_means(turns),

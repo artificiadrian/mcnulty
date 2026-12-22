@@ -1,4 +1,5 @@
-"""Provider-neutral model types. Provider modules subclass `Usage` and `Reply` to keep their extra fields."""
+"""Provider-neutral model types. A `details` field holds the provider's own record, which only that
+provider and the trace read."""
 
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
@@ -7,7 +8,7 @@ from enum import StrEnum
 from typing import Literal
 
 from catalog import Pricing, Tokens, cost
-from pydantic import BaseModel, NonNegativeInt, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from mcnulty.worker import Script
 
@@ -83,6 +84,8 @@ class FunctionCall(Item, frozen=True):
 class OutputText(Item, frozen=True):
     type: Literal["output_text"] = "output_text"
     text: str
+    details: BaseModel | None = None
+    """None for a provider that adds nothing to the text."""
 
 
 class Refusal(Item, frozen=True):
@@ -127,29 +130,15 @@ class Terms:
 
 
 class Usage(BaseModel, frozen=True, strict=True):
-    """Built from `catalog.count_tokens`, which checks the counts."""
-
-    input_tokens: NonNegativeInt
-    cached_tokens: NonNegativeInt
-    cache_write_tokens: NonNegativeInt
-    output_tokens: NonNegativeInt
-    """Includes reasoning tokens."""
+    tokens: Tokens
+    details: BaseModel
 
     @property
-    def tokens(self):
-        return self.input_tokens + self.output_tokens
-
-    @property
-    def counts(self):
-        return Tokens(
-            inputs=self.input_tokens,
-            cached=self.cached_tokens,
-            written=self.cache_write_tokens,
-            outputs=self.output_tokens,
-        )
+    def total(self):
+        return self.tokens.inputs + self.tokens.outputs
 
     def usd(self, pricing: Pricing):
-        return cost(pricing, self.counts) / 1e9
+        return cost(pricing, self.tokens) / 1e9
 
 
 class Reply(BaseModel, frozen=True):
@@ -160,6 +149,7 @@ class Reply(BaseModel, frozen=True):
     usage: Usage | None
     """None if missing or invalid."""
     result: Call | Answer | Failure
+    details: BaseModel
 
 
 type Conversation = tuple[Input | Reply, ...]
@@ -222,5 +212,5 @@ type Respond = Callable[[Request], Reply]
 class Provider:
     models: Mapping[str, Terms]
     """Keyed by the provider's model name."""
-    connect: Callable[[str | None, str], AbstractContextManager[Respond]]
-    """Opens an SDK client for the given base URL (None for the provider's default) and key."""
+    connect: Callable[[str, str], AbstractContextManager[Respond]]
+    """Opens an SDK client for the given API base URL and key."""

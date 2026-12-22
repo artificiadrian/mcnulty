@@ -1,12 +1,11 @@
 <script lang="ts">
   import type { Run } from "../api/schema";
-  import { stripIndex, stripPaths } from "./strip";
+  import { stripColumns, stripIndex, stripPaths } from "./strip";
 
   /** A run in small: one bar per turn (several turns in long runs), its height the number of requests. */
   let { run, class: size }: { run: Pick<Run, "strip" | "observation" | "longest_repeat">; class: string } =
     $props();
 
-  const columns = 40;
   const height = 13;
   const mark = 4;
 
@@ -15,7 +14,7 @@
 </script>
 
 <svg
-  viewBox="0 {-mark} {columns * 2} {height + mark}"
+  viewBox="0 {-mark} {stripColumns * 2} {height + mark}"
   preserveAspectRatio="none"
   shape-rendering="crispEdges"
   class={["shrink-0", size]}

@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import Annotated, Literal
 
 from catalog import ProviderName
-from pydantic import Field, NonNegativeInt, TypeAdapter, field_serializer
+from pydantic import Field, NonNegativeInt, PlainSerializer, TypeAdapter
 
 from bench.proxy.records import RefusalCode
 from bench.suites.base import Model, Status
@@ -36,12 +36,15 @@ def now():
     return datetime.now(UTC)
 
 
-class Event(Model):
-    time: datetime = Field(default_factory=now)
+def milliseconds(time: datetime):
+    return time.astimezone(UTC).isoformat(timespec="milliseconds")
 
-    @field_serializer("time")
-    def milliseconds(self, time: datetime):
-        return time.astimezone(UTC).isoformat(timespec="milliseconds")
+
+type EventTime = Annotated[datetime, PlainSerializer(milliseconds)]
+
+
+class Event(Model):
+    time: EventTime = Field(default_factory=now)
 
 
 class Loss(Event):
@@ -107,17 +110,13 @@ class Replied(TurnEvent):
     output_tokens: NonNegativeInt
 
 
-class ReplyDetail(Event):
-    turn: int
-
-
-class Thought(ReplyDetail):
+class Thought(TurnEvent):
     choice: int | None = None
     kind: Literal[Kind.THOUGHT] = Kind.THOUGHT
     text: str
 
 
-class Answer(ReplyDetail):
+class Answer(TurnEvent):
     choice: int | None = None
     kind: Literal[Kind.ANSWER] = Kind.ANSWER
     text: str
@@ -141,7 +140,7 @@ class Language(StrEnum):
     PYTHON = "python"
 
 
-class Call(ReplyDetail):
+class Call(TurnEvent):
     choice: int | None = None
     kind: Literal[Kind.CALL] = Kind.CALL
     name: str
@@ -151,7 +150,7 @@ class Call(ReplyDetail):
     """The language of `text`, declared by the tool. None for unknown tools and malformed arguments."""
 
 
-class Output(ReplyDetail):
+class Output(TurnEvent):
     kind: Literal[Kind.OUTPUT] = Kind.OUTPUT
     call_index: int | None = None
     """Zero-based call within the originating turn, absent for unmatched observations."""

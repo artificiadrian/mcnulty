@@ -19,14 +19,23 @@ from pydantic import ValidationError
 from bench import batch as batches
 from bench import paths
 from bench.capture import events
-from bench.capture.events import EVENT, Kind, Language, TimelineEvent
-from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
+from bench.capture.events import EVENT, FlagSource, Kind, Language, TimelineEvent
+from bench.comparison import (
+    Attempt,
+    Average,
+    Pair,
+    RunningSide,
+    Submissions,
+    SuiteChange,
+    describe_comparison,
+)
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
 from bench.dashboard.answer import PREVIEW_BYTES, Preview, saved_answer
 from bench.dashboard.report import Library, Shown, describe_run
 from bench.dashboard.story import (
     SHOWN_CHARS,
+    STRIP_COLUMNS,
     Digest,
     Ending,
     Stretch,
@@ -40,6 +49,7 @@ from bench.execution.resources import Images
 from bench.locks import batch_lock, exclusive
 from bench.results import (
     Batch,
+    Difference,
     Result,
     StopReason,
     attempt_folder,
@@ -166,10 +176,10 @@ def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[
         data = settings | bad if folder == OLDER else settings
         (library.root / folder / "batch.json").write_text(json.dumps(data), encoding="utf-8")
     new, old = library.batches()
-    assert new.settings
-    assert old.settings is None
-    assert new.scores[0].solved == 1
-    assert old.scores[0].solved == 0
+    assert new.batch.settings
+    assert old.batch.settings is None
+    assert new.batch.scores[0].solved == 1
+    assert old.batch.scores[0].solved == 0
 
 
 @pytest.mark.parametrize("field", ["status", "received_bytes", "bytes", "ms"])
@@ -187,7 +197,7 @@ def test_invalid_traffic_keeps_other_turn_detail(field: str):
     story = tell(report.read_events((line.encode() for line in lines), live=False))
     assert story.coverage == ("Invalid events.jsonl line 2",)
     assert len(story.turns[0].requests) == 1
-    assert story.turns[0].usd == 0.5
+    assert story.turns[0].facts.usd == 0.5
 
 
 def test_events_become_turns():
@@ -197,8 +207,8 @@ def test_events_become_turns():
     [step] = first.steps
     assert step.call is not None
     assert (step.call.name, step.call.text, step.output) == ("python", "print(1)", "the flag")
-    assert first.ended == second.asked
-    assert (second.answer, second.ended) == ("done", story.harness_ended)
+    assert first.facts.ended == second.facts.asked
+    assert (second.answer, second.facts.ended) == ("done", story.harness_ended)
     assert story.incidents[0].turn == 1
 
 
@@ -222,11 +232,13 @@ def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():
     first, second = story.turns
     [step] = first.steps
     assert step.call is not None
-    assert (first.number, first.thought, step.call.text, step.output) == (1, "first thought", "print(1)", "1")
-    assert (second.number, second.answer, second.failure, second.usd) == (2, "second", "", 0.5)
-    assert first.ended is not None
-    assert first.replied is not None
-    assert first.ended >= first.replied
+    assert (first.facts.number, first.facts.thought) == (1, "first thought")
+    assert (step.call.text, step.output) == ("print(1)", "1")
+    assert (second.facts.number, second.answer) == (2, "second")
+    assert (second.facts.failure, second.facts.usd) == ("", 0.5)
+    assert first.facts.ended is not None
+    assert first.facts.replied is not None
+    assert first.facts.ended >= first.facts.replied
     assert story.observation
     assert story.observation.turn == 1
     facts = digest(story)
@@ -242,20 +254,20 @@ def test_exit_position_does_not_change_turns(cut: int, charge: int | None, secon
     ended = harness_ended(7, 0)
     story = tell([*rows[:cut], ended, *rows[cut:]])
     first, last = story.turns
-    assert first.ended == last.asked
-    assert last.ended == max(ended.time, failure.time)
-    assert last.replied == failure.time
+    assert first.facts.ended == last.facts.asked
+    assert last.facts.ended == max(ended.time, failure.time)
+    assert last.facts.replied == failure.time
 
 
 def test_late_failure_belongs_to_the_earlier_request():
     story = tell([asked(1), asked(2, 2), replied(3, 2), event(4, "failed", turn=1, status=502, text="late")])
     first, second = story.turns
-    assert (first.failure, second.failure) == ("502: late", "")
+    assert (first.facts.failure, second.facts.failure) == ("502: late", "")
 
 
 def test_missing_request_keeps_known_spending_without_charging_another_turn():
     story = tell([asked(1, 2), replied(2, 1)])
-    assert story.turns[0].usd is None
+    assert story.turns[0].facts.usd is None
     assert digest(story).spent == 0.5
 
 
@@ -326,11 +338,11 @@ def test_free_unknown_and_pending_are_distinct_after_another_reply():
     )
     assert story.facts.model_errors == 2
     free, unknown, pending, _ = story.turns
-    assert free.usd == 0
-    assert unknown.usd is None
-    assert unknown.failure
-    assert pending.usd is None
-    assert not pending.failure
+    assert free.facts.usd == 0
+    assert unknown.facts.usd is None
+    assert unknown.facts.failure
+    assert pending.facts.usd is None
+    assert not pending.facts.failure
     row = describe_run(running, story.facts, live=True)
     assert row.usd is None
     assert row.facts.spent == 0.5
@@ -369,7 +381,7 @@ def test_every_kind_has_one_event_that_tell_handles():
 def test_a_refused_call_of_model_code_is_not_the_turns_failure():
     refused = event(4, "refused", status=401, code="bench_proxy", text="wrong token")
     story = tell([*EVENTS[:5], refused, *EVENTS[5:]])
-    assert (story.turns[0].failure, story.budget_spent) == ("", False)
+    assert (story.turns[0].facts.failure, story.budget_spent) == ("", False)
 
 
 def test_turns_that_print_nothing_new():
@@ -378,7 +390,7 @@ def test_turns_that_print_nothing_new():
     for second, text in enumerate(outputs, start=1):
         events += [event(second, "output", turn=second, text=text), asked(second, second + 1)]
     story = tell(events)
-    assert [turn.repeats for turn in story.turns] == [None, None, 1, 2, None, None, None, 1, None]
+    assert [turn.facts.repeats for turn in story.turns] == [None, None, 1, 2, None, None, None, 1, None]
     facts = digest(story)
     assert (facts.repeated, facts.longest_repeat) == (3, Stretch(first=3, last=4))
 
@@ -397,16 +409,12 @@ def test_batch_facts_and_comparison(library: Library):
     )
     assert batch.comparison.suites == (
         SuiteChange(
-            suite="xbow",
-            before=0,
-            after=1,
-            error=None,
-            shared=1,
+            score=Difference(
+                suite="xbow", before=0, after=1, error=None, shared=1, before_runs=1, after_runs=1
+            ),
             cost=cost,
             turns=turns,
             submissions=Submissions(sample=None, before_unknown=1, after_unknown=1),
-            before_runs=1,
-            after_runs=1,
         ),
     )
     assert batch.comparison.cost == cost
@@ -445,7 +453,7 @@ def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Lib
     [gap] = batch.comparison.delivery
     assert gap.bounds
     assert gap.bounds.low == pytest.approx(-1 / 3)
-    assert batch.comparison.suites[0].change == pytest.approx(1 / 3)
+    assert batch.comparison.suites[0].score.change == pytest.approx(1 / 3)
     assert any(
         "0/3 → 2/3, possible change -33.3 to +33.3 points" in line
         for line in describe_comparison(batch.comparison)
@@ -613,15 +621,15 @@ def test_dashboard_and_cli_weight_tasks_equally(library: Library):
     assert batch.comparison is not None
     assert (batch.tasks["xbow/a"].rate, batch.tasks["xbow/a"].change) == (0.5, -0.5)
     assert batch.tasks["xbow/c"].rate is None
-    [score] = batch.scores
+    [score] = batch.batch.scores
     [change] = batch.comparison.suites
     assert (score.solved, score.error, score.tasks, score.scored) == (0.25, 0.25, 3, 2)
-    assert (change.change, change.error, change.shared) == (-0.25, 0.25, 2)
+    assert (change.score.change, change.score.error, change.score.shared) == (-0.25, 0.25, 2)
     assert describe_scores(after) == [
         "xbow: 25.0 ± 25.0% solved (SE across tasks), 2 tasks, 3 runs, 2 runs not scored"
     ]
     assert (
-        describe_difference(change)
+        describe_difference(change.score)
         == "xbow: 50.0% → 25.0%, -25.0 ± 25.0 points over 2 shared scored tasks (SE across tasks)"
     )
 
@@ -656,7 +664,7 @@ def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
     assert batch is not None
     assert batch.comparison is not None
     assert batch.comparison.turns is not None
-    assert (batch.comparison.suites[0].shared, batch.comparison.turns.shared) == (2, 1)
+    assert (batch.comparison.suites[0].score.shared, batch.comparison.turns.shared) == (2, 1)
 
 
 def test_small_charges_remain_visible_in_both_directions(library: Library):
@@ -724,8 +732,8 @@ def test_missing_timeline_shrinks_one_usage_sample(library: Library):
     assert batch.comparison
     assert "Model comparison covers 1/1 paired tasks, 2/2 → 1/2 scored runs" in batch.comparison.conditions
     [change] = batch.comparison.suites
-    assert change.before == change.after == 1
-    assert change.before_runs == change.after_runs == 2
+    assert change.score.before == change.score.after == 1
+    assert change.score.before_runs == change.score.after_runs == 2
     assert change.cost is not None
     assert change.cost.before == change.cost.after == Average(value=5, solved=1, runs=2)
     assert change.turns is not None
@@ -753,7 +761,7 @@ def test_priced_sample_keeps_its_own_score_and_excluded_spend(library: Library):
     assert batch
     assert batch.comparison
     [change] = batch.comparison.suites
-    assert change.before == change.after == 0.5
+    assert change.score.before == change.score.after == 0.5
     assert change.cost
     assert change.cost.after == Average(value=1, solved=1, runs=1)
     assert change.cost.before == Average(value=5, solved=0.5, runs=2)
@@ -822,7 +830,7 @@ def test_a_batch_names_what_it_tries(library: Library, tmp_path: Path):
     (tmp_path / OLDER / "batch.json").write_text(json.dumps(settings))
     (tmp_path / BATCH / "batch.json").write_text(json.dumps(settings | {"name": "shorter prompt"}))
     batches = [library.batch(name, None) for name in (OLDER, BATCH)]
-    names = [batch.settings.name for batch in batches if batch and batch.settings]
+    names = [batch.batch.settings.name for batch in batches if batch and batch.batch.settings]
     assert names == ["", "shorter prompt"]
 
 
@@ -832,7 +840,7 @@ def test_unfinished_runs_of_a_live_batch(library: Library):
         batch = library.batch(BATCH, None)
         assert not next(library.batches()).stopped
     assert batch is not None
-    assert (batch.live, batch.runs[1].status) == (True, "waiting")
+    assert (batch.batch.live, batch.runs[1].status) == (True, "waiting")
 
 
 def test_only_listed_runs_are_found(library: Library):
@@ -924,7 +932,7 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
         seen.append([row["status"] for row in json.loads((folder / "summary.json").read_bytes())])
         batch = Library(tmp_path).batch(folder.name, None)
         assert batch is not None
-        assert batch.live
+        assert batch.batch.live
         return result("xbow/a", Status.PASS, attempt)
 
     monkeypatch.setattr(paths, "RUNS", tmp_path)
@@ -1013,7 +1021,7 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
     assert batch
     assert batch.runs[0].facts.coverage
     assert batch.runs[1].facts.turns == 2
-    assert batch.scores[0].solved == 0.5
+    assert batch.batch.scores[0].solved == 0.5
     assert batch.turns["xbow"] == Average(value=2, solved=1, runs=1)
 
 
@@ -1146,7 +1154,7 @@ def test_recorded_loss_excludes_usage(library: Library):
     assert batch.cost["xbow"].value == 1
     assert batch.comparison
     assert batch.comparison.turns is None
-    assert batch.scores[0].solved == 1
+    assert batch.batch.scores[0].solved == 1
 
 
 @pytest.mark.parametrize("linked", ["directory", "file"])
@@ -1354,6 +1362,9 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         "matchSources": sorted(MatchSource),
         "stopReasons": sorted(StopReason),
         "languages": sorted(Language),
+        "flagSources": sorted(get_args(FlagSource.__value__)),
+        "runningSides": sorted(get_args(RunningSide.__value__)),
+        "stripColumns": STRIP_COLUMNS,
     }
     text = json.dumps(found, indent=2, sort_keys=True) + "\n"
     old = FIXTURE.read_text(encoding="utf-8") if FIXTURE.exists() else ""

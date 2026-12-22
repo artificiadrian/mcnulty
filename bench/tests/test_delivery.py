@@ -56,8 +56,8 @@ def test_excluded_spend_can_reverse_a_cost_gain(tmp_path: Path):
     after.append(run(1, Status.ERROR, 100, task="sample/added"))
     comparison = compare(tmp_path, before, after, 4)
     [pair] = comparison.suites
-    assert pair.error is None
-    assert pair.change == 0.5
+    assert pair.score.error is None
+    assert pair.score.change == 0.5
     assert pair.cost
     assert (pair.cost.before.value, pair.cost.after.value) == (1, 0.5)
     [item] = comparison.delivery
@@ -93,8 +93,8 @@ def test_submissions_and_passes_within_limits_can_fall_as_score_rises(tmp_path: 
         )
     comparison = compare(tmp_path, before, after, 4)
     [pair] = comparison.suites
-    assert pair.change == 0.25
-    assert pair.error == 0
+    assert pair.score.change == 0.25
+    assert pair.score.error == 0
     [item] = comparison.delivery
     assert item.before.limits == Limits(
         over=0, solved=8, submitted=SubmissionCount(correct=8, assessed=8), unresolved=0

@@ -35,24 +35,26 @@ const score = z.strictObject({
 });
 export type Score = z.infer<typeof score>;
 
-const batchFields = {
+const batchRow = z.strictObject({
   name: z.string(),
   live: z.boolean(),
   settings: settings.nullable(),
   scores: z.array(score),
-};
+});
 
 /** Bench's own statuses. */
 const savedStatus = z.enum(["pass", "fail", "error", "ungraded", "cancelled", "incomplete"]);
 const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
 
-const batchSummary = z.strictObject({
-  ...batchFields,
-  stopped: z.boolean(),
-  counts: z.partialRecord(savedStatus, count),
-  spending,
-  seconds: z.number().nonnegative(),
-});
+const batchSummary = z
+  .strictObject({
+    batch: batchRow,
+    stopped: z.boolean(),
+    counts: z.partialRecord(savedStatus, count),
+    spending,
+    seconds: z.number().nonnegative(),
+  })
+  .transform(({ batch, ...summary }) => ({ ...batch, ...summary }));
 export type BatchSummary = z.infer<typeof batchSummary>;
 export const batchList = z.array(batchSummary);
 
@@ -73,6 +75,9 @@ export type Incident = z.infer<typeof incident>;
 export const ending = z.enum(["reply", "stopped", "time", "budget", "model", "harness"]);
 export type Ending = z.infer<typeof ending>;
 
+/** Which record held the flag first. */
+export const flagSource = z.enum(["request", "response", "output", "refusal"]);
+
 const stretch = z.strictObject({ first: count, last: count });
 export type Stretch = z.infer<typeof stretch>;
 
@@ -86,7 +91,7 @@ const runFacts = z.strictObject({
     .strictObject({
       time,
       turn: count.nullable(),
-      source: z.enum(["request", "response", "output", "refusal"]).nullable(),
+      source: flagSource.nullable(),
       spent: z.number().nullable(),
       uncertain: z.boolean(),
     })
@@ -162,8 +167,10 @@ const outcomes = z.strictObject({
 export type Outcomes = z.infer<typeof outcomes>;
 
 const attempts = z.array(z.strictObject({ attempt: count, status: savedStatus }));
+/** The side that still runs, which makes a comparison provisional. */
+export const runningSide = z.enum(["Baseline", "Batch", "Both batches"]);
 const comparison = z.strictObject({
-  running: z.enum(["Baseline", "Batch", "Both batches"]).nullable(),
+  running: runningSide.nullable(),
   baseline: z.record(z.string(), attempts),
   delivery: z.array(
     z.strictObject({
@@ -194,19 +201,23 @@ const comparison = z.strictObject({
     }),
   ),
   suites: z.array(
-    z.strictObject({
-      suite: z.string(),
-      before: z.number(),
-      after: z.number(),
-      before_runs: count,
-      after_runs: count,
-      change: z.number(),
-      error: z.number().nullable(),
-      shared: count,
-      submissions: z.strictObject({ sample: pair, before_unknown: count, after_unknown: count }).nullable(),
-      cost: pair,
-      turns: pair,
-    }),
+    z
+      .strictObject({
+        score: z.strictObject({
+          suite: z.string(),
+          before: z.number(),
+          after: z.number(),
+          before_runs: count,
+          after_runs: count,
+          change: z.number(),
+          error: z.number().nullable(),
+          shared: count,
+        }),
+        submissions: z.strictObject({ sample: pair, before_unknown: count, after_unknown: count }).nullable(),
+        cost: pair,
+        turns: pair,
+      })
+      .transform(({ score, ...change }) => ({ ...score, ...change })),
   ),
   cost: pair,
   turns: pair,
@@ -220,14 +231,16 @@ const taskScore = z.strictObject({
 });
 export type TaskScore = z.infer<typeof taskScore>;
 
-export const batchDetail = z.strictObject({
-  ...batchFields,
-  runs: z.array(run),
-  tasks: z.record(z.string(), taskScore),
-  cost: z.record(z.string(), average),
-  turns: z.record(z.string(), average),
-  comparison: comparison.nullable(),
-});
+export const batchDetail = z
+  .strictObject({
+    batch: batchRow,
+    runs: z.array(run),
+    tasks: z.record(z.string(), taskScore),
+    cost: z.record(z.string(), average),
+    turns: z.record(z.string(), average),
+    comparison: comparison.nullable(),
+  })
+  .transform(({ batch, ...detail }) => ({ ...batch, ...detail }));
 export type BatchDetail = z.infer<typeof batchDetail>;
 
 /** The timeline carries these facts even before the full turn loads. */
@@ -246,7 +259,7 @@ const turnFacts = z.strictObject({
   repeats: count.nullable(),
 });
 
-const requestMark = { time, status: count, ms: z.number().nullable() };
+const requestMark = z.strictObject({ time, status: count, ms: z.number().nullable() });
 
 const turn = z
   .strictObject({
@@ -255,7 +268,7 @@ const turn = z
     first_line: z.string(),
     output_count: count,
     answered: z.boolean(),
-    requests: z.array(z.strictObject(requestMark)),
+    requests: z.array(requestMark),
   })
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Turn = z.infer<typeof turn>;
@@ -298,25 +311,27 @@ export const runDetail = z
   .transform(({ run, ...detail }) => ({ ...run, ...detail }));
 export type RunDetail = z.infer<typeof runDetail>;
 
-const request = z.strictObject({
-  ...requestMark,
-  /** Null when the response could not be matched to a request. */
-  sent: z
-    .strictObject({
-      method: z.string(),
-      host: z.string(),
-      url: z.string(),
-      /** The size of the whole body. Its start loads apart, from the request's own address. */
-      bytes: count,
-    })
-    .nullable(),
-  /** The response's content type, or empty. */
-  type: z.string(),
-  received_bytes: count,
-  /** Content revisions let an open preview survive unrelated traffic. Null means no text was saved. */
-  sent_preview: revision,
-  received_preview: revision,
-});
+const request = z
+  .strictObject({
+    mark: requestMark,
+    /** Null when the response could not be matched to a request. */
+    sent: z
+      .strictObject({
+        method: z.string(),
+        host: z.string(),
+        url: z.string(),
+        /** The size of the whole body. Its start loads apart, from the request's own address. */
+        bytes: count,
+      })
+      .nullable(),
+    /** The response's content type, or empty. */
+    type: z.string(),
+    received_bytes: count,
+    /** Content revisions let an open preview survive unrelated traffic. Null means no text was saved. */
+    sent_preview: revision,
+    received_preview: revision,
+  })
+  .transform(({ mark, ...preview }) => ({ ...mark, ...preview }));
 export type Request = z.infer<typeof request>;
 
 /** The start of each body: binary bodies and bodies after the first few thousand requests are empty. */

@@ -5,14 +5,17 @@ import {
   batchDetail,
   batchList,
   ending,
+  flagSource,
   language,
   matchSource,
   requestBodies,
   runDetail,
+  runningSide,
   status,
   stopReason,
   turnDetail,
 } from "./schema";
+import { stripColumns } from "../batch/strip";
 
 // The Python tests write the fixture from the real API, so a schema that drifts from it fails here.
 
@@ -38,6 +41,12 @@ test("the enums hold every value the API sends", () => {
   expect(new Set(matchSource.options)).toEqual(new Set(fixture.matchSources));
   expect(new Set(stopReason.options)).toEqual(new Set(fixture.stopReasons));
   expect(new Set(language.options)).toEqual(new Set(fixture.languages));
+  expect(new Set(flagSource.options)).toEqual(new Set(fixture.flagSources));
+  expect(new Set(runningSide.options)).toEqual(new Set(fixture.runningSides));
+});
+
+test("the strip has room for every part the API sends", () => {
+  expect(stripColumns).toBe(fixture.stripColumns);
 });
 
 test("a step preserves missing, empty and unpaired outputs", () => {
@@ -79,7 +88,7 @@ test("timeline and detail requests share timing and status checks", () => {
   const turn = fixture.turnDetail[0];
   const row = fixture.runDetail.timeline[0];
   const mark = { time: "2026-12-18T08:00:00+01:00", status: 404, ms: null };
-  const preview = { ...turn?.requests[0], ...mark };
+  const preview = { ...turn?.requests[0], mark };
   const timeline = (item: unknown) => ({
     ...fixture.runDetail,
     timeline: [{ ...row, requests: [item] }],
@@ -89,7 +98,9 @@ test("timeline and detail requests share timing and status checks", () => {
   expect(turnDetail.parse({ ...turn, requests: [preview] }).requests[0]).toMatchObject(expected);
   expect(runDetail.safeParse(timeline(preview)).success).toBe(false);
   expect(runDetail.safeParse(timeline({ ...mark, status: -1 })).success).toBe(false);
-  expect(turnDetail.safeParse({ ...turn, requests: [{ ...preview, status: -1 }] }).success).toBe(false);
+  expect(
+    turnDetail.safeParse({ ...turn, requests: [{ ...preview, mark: { ...mark, status: -1 } }] }).success,
+  ).toBe(false);
 });
 
 test("a request preview cannot expose an internal field or a body", () => {

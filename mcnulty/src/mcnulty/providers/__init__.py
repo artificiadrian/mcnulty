@@ -16,19 +16,10 @@ PROVIDERS: dict[ProviderName, Provider] = {
 DEFAULT_ID = "openai/gpt-6-luna"
 
 
-def default_effort(model_id: str):
-    """None for an unknown model, which Model then rejects."""
-    provider, _, name = model_id.partition("/")
-    if provider not in ProviderName or name not in PROVIDERS[ProviderName(provider)].models:
-        return None
-    return PROVIDERS[ProviderName(provider)].models[name].default_effort
-
-
 class Model(BaseModel, frozen=True, strict=True):
-    id: str = DEFAULT_ID
+    id: str
     """Split at the first slash. The model part may contain slashes."""
-    effort: str = "high"
-    """The default model's default effort. Tested."""
+    effort: str
 
     @model_validator(mode="after")
     def check(self):
@@ -64,3 +55,17 @@ class Model(BaseModel, frozen=True, strict=True):
     @property
     def terms(self):
         return self.provider.models[self.name]
+
+
+def default_efforts():
+    """Each model id's own default effort."""
+    return {
+        f"{name}/{model}": terms.default_effort
+        for name, provider in PROVIDERS.items()
+        for model, terms in provider.models.items()
+    }
+
+
+def choose(model_id: str, effort: str = ""):
+    """An empty effort means the model's own default. Raises ValueError for an unknown id or effort."""
+    return Model(id=model_id, effort=effort or default_efforts().get(model_id, ""))

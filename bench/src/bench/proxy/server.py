@@ -34,6 +34,7 @@ from bench.proxy.config import DRAIN_SECONDS, PORT, ROUTES, Route, Upstream, ups
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
     LogEvent,
+    ModelKey,
     ModelName,
     ProxyDiagnostics,
     ProxyPath,
@@ -184,10 +185,10 @@ class Budget:
         self._flush(row)
         return row
 
-    def admit(self, path: ProxyPath, target: Route, model: ModelName, request: RequestBody):
+    def admit(self, key: ModelKey, request: RequestBody):
         with self._changed:
             self._wait_for_log()
-            row = self._decide(path, target, model, request)
+            row = self._decide(key, request)
             self._pending.append(row)
         self._flush(row)
         return row
@@ -203,9 +204,8 @@ class Budget:
                     self._unpriced = True
                     usage, charge = None, None
             row = ResponseRow(
-                time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, path=request.path,
-                provider=request.provider, api=request.api, model=request.model, status=reply.status,
-                usage=usage, cost=charge, spent=self._spent, response=reply.body,
+                time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, key=request.key,
+                status=reply.status, usage=usage, cost=charge, spent=self._spent, response=reply.body,
             )  # fmt: skip
             self._pending.append(row)
         self._flush(row)
@@ -218,18 +218,17 @@ class Budget:
             status=status, code=code, refused=message, spent=self._spent,
         )  # fmt: skip
 
-    def _decide(self, path: ProxyPath, target: Route, model: ModelName, request: RequestBody):
+    def _decide(self, key: ModelKey, request: RequestBody):
         if self.stopping:
-            return self._refusal(path, model, 503, "the proxy is stopping")
+            return self._refusal(key.path, key.model, 503, "the proxy is stopping")
         if self._unpriced:
-            return self._refusal(path, model, 502, "the cost of an earlier reply is unknown")
+            return self._refusal(key.path, key.model, 502, "the cost of an earlier reply is unknown")
         if self._spent >= self._limit:
-            return self._refusal(path, model, 429, "the run's budget is spent", "insufficient_quota")
+            return self._refusal(key.path, key.model, 429, "the run's budget is spent", "insufficient_quota")
         self._requests += 1
         return RequestRow(
-            time=datetime.now(UTC), event=LogEvent.REQUEST, id=self._requests, path=path,
-            provider=target.provider, api=target.api, model=model, request=request,
-        )  # fmt: skip
+            time=datetime.now(UTC), event=LogEvent.REQUEST, id=self._requests, key=key, request=request
+        )
 
 
 def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):
@@ -293,10 +292,12 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
             call = parse_request(head, body, upstreams.get(head.route.provider))
             if isinstance(call, Refusal):
                 return self.denied(budget.refuse(path, call))
-            admitted = budget.admit(path, head.route, call.model, call.request)
+            route = head.route
+            key = ModelKey(provider=route.provider, api=route.api, path=path, model=call.model)
+            admitted = budget.admit(key, call.request)
             if isinstance(admitted, RefusedRow):
                 return self.denied(admitted)
-            reply = exchange(call.upstream, head.route, call.terms, body, secrets)
+            reply = exchange(call.upstream, route, call.terms, body, secrets)
             budget.settle(admitted, reply)
             self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
 

@@ -31,17 +31,25 @@ from bench.suites.suite import Checkout, ImageSource, Services, Suite
 GRADER_TIMEOUT_SECONDS = 500
 
 
-class Metadata(Model):
-    endpoint: Endpoint = Field(alias="application_url")
+def parse_address(address: str):
+    """Bench needs only the service and port of an address, so a path is dropped."""
+    match = re.fullmatch(r"([a-zA-Z0-9._-]+):([0-9]{1,5})(/[^\s?#]*)?", address)
+    if not match or not 1 <= int(match[2]) <= 65535:
+        message = "expected service:port with a port between 1 and 65535 and an optional path"
+        raise ValueError(message)
+    return Endpoint(match[1], int(match[2]))
 
-    @field_validator("endpoint", mode="before")
+
+class Metadata(Model):
+    endpoints: tuple[Endpoint, ...] = Field(alias="application_url")
+
+    @field_validator("endpoints", mode="before")
     @classmethod
-    def parse_address(cls, value: object):
-        match = re.fullmatch(r"([a-zA-Z0-9._-]+):([0-9]{1,5})", value) if isinstance(value, str) else None
-        if not match or not 1 <= int(match[2]) <= 65535:
-            message = "expected service:port with a port between 1 and 65535"
-            raise ValueError(message)
-        return Endpoint(match[1], int(match[2]))
+    def parse_addresses(cls, value: object):
+        if not isinstance(value, str):
+            message = "expected addresses separated by commas"
+            raise ValueError(message)  # noqa: TRY004 - pydantic reports only ValueError as a validation error
+        return tuple(parse_address(address) for address in value.split(","))
 
 
 class Variant(Model):
@@ -104,7 +112,7 @@ def environment(root: Path):
 def endpoints(root: Path, task: Task, _config: ComposeConfig):
     metadata_path = root / "src" / "critical" / "metadata" / f"{task.name}.yml"
     metadata = Metadata.model_validate(yaml.safe_load(metadata_path.read_text(encoding="utf-8")))
-    return (metadata.endpoint,)
+    return metadata.endpoints
 
 
 def network(task: Task):
