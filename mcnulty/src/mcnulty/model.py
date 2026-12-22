@@ -212,5 +212,5 @@ type Respond = Callable[[Request], Reply]
 class Provider:
     models: Mapping[str, Terms]
     """Keyed by the provider's model name."""
-    connect: Callable[[str | None, str], AbstractContextManager[Respond]]
-    """Opens an SDK client for the given base URL (None for the provider's default) and key."""
+    connect: Callable[[str, str], AbstractContextManager[Respond]]
+    """Opens an SDK client for the given API base URL and key."""

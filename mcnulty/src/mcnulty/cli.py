@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from mcnulty.agent import Limits, StopReason, check_report_path, run
 from mcnulty.kernel import PR_SET_DUMPABLE, prctl
-from mcnulty.providers import Model, default_effort
+from mcnulty.providers import DEFAULT_ID, Model, choose, default_efforts
 from mcnulty.worker import session
 
 
@@ -25,7 +25,6 @@ class Arguments(BaseModel, frozen=True, extra="forbid"):
 
 
 DEFAULTS = Limits()
-DEFAULT_MODEL = Model()
 
 
 def parse_args(argv: list[str]):
@@ -40,24 +39,24 @@ def parse_args(argv: list[str]):
     _ = parser.add_argument("--out", type=Path, default=Path("/out"), help="folder for the trace and report")
     _ = parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL.id,
-        help=f"one of {', '.join(model_ids())} (default {DEFAULT_MODEL.id})",
+        default=DEFAULT_ID,
+        help=f"one of {', '.join(model_ids())} (default {DEFAULT_ID})",
     )
+    efforts = ", ".join(f"{effort} for {model}" for model, effort in default_efforts().items())
     _ = parser.add_argument(
-        "--effort", default="", help="reasoning effort (default the model's own: high for both models)"
+        "--effort", default="", help=f"reasoning effort (default the model's own: {efforts})"
     )
     _ = parser.add_argument("--turns", type=int, help=f"model turns (default {DEFAULTS.turns})")
     _ = parser.add_argument("--minutes", type=int, help="stop between turns after this time (default none)")
     _ = parser.add_argument("--usd", type=float, help="stop between turns at this spending (default none)")
     fields: dict[str, object] = vars(parser.parse_args(argv))
-    model_id = str(fields.pop("model"))
     try:
         return Arguments.model_validate(
             {
                 "task": fields.pop("task", None),
                 "prompt": fields.pop("prompt"),
                 "out": fields.pop("out"),
-                "model": {"id": model_id, "effort": fields.pop("effort") or default_effort(model_id)},
+                "model": choose(str(fields.pop("model")), str(fields.pop("effort"))),
                 "limits": fields,
             }
         )
@@ -109,11 +108,12 @@ def model_access(model: Model):
             message = f"no proxy access for {model.provider_name}"
             raise SystemExit(message)
         return access.base_url, access.key
+    provider = catalog.PROVIDERS[model.provider_name]
     key = os.environ.get(model.key_variable)
     if not key:
         message = f"{model.key_variable} is not set"
         raise SystemExit(message)
-    return os.environ.get(catalog.PROVIDERS[model.provider_name].url_variable), key
+    return os.environ.get(provider.url_variable) or provider.base_url, key
 
 
 def connect(model: Model):

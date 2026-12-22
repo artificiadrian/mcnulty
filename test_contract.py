@@ -34,10 +34,10 @@ import json, sys
 from catalog import cost
 from mcnulty.cli import connect
 from mcnulty.model import Answer, Message, QuotaExhausted, Request
-from mcnulty.providers import Model
+from mcnulty.providers import choose
 results = {}
 for model_id in json.loads(sys.argv[1]):
-    model = Model(id=model_id)
+    model = choose(model_id)
     request = Request(model.name, model.effort, model.terms.max_output_tokens, "test", (Message(content="hi"),))
     try:
         with connect(model) as respond:
@@ -56,10 +56,10 @@ CALL_MCNULTY = """
 import json, sys
 from mcnulty.cli import connect
 from mcnulty.model import Call, Message, Request
-from mcnulty.providers import Model
+from mcnulty.providers import choose
 results = {}
 for model_id in json.loads(sys.argv[1]):
-    model = Model(id=model_id)
+    model = choose(model_id)
     request = Request(model.name, model.effort, model.terms.max_output_tokens, "test", (Message(content="run id"),))
     with connect(model) as respond:
         reply = respond(request)

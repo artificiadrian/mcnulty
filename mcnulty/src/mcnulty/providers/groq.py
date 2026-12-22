@@ -214,10 +214,9 @@ API_PATH = "/openai/v1"
 
 
 @contextmanager
-def connect(base_url: str | None, api_key: str) -> Generator[Respond]:
-    # The base URL is the API base URL, as for OpenAI. The SDK adds API_PATH itself, so it gets the URL
-    # without it.
-    url = (base_url or f"https://api.groq.com{API_PATH}").rstrip("/")
+def connect(base_url: str, api_key: str) -> Generator[Respond]:
+    # The SDK adds API_PATH itself, so it gets the URL without it.
+    url = base_url.rstrip("/")
     if not url.endswith(API_PATH):
         message = f"base URL must end with {API_PATH}"
         raise ValueError(message)
