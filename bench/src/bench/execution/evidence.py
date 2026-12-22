@@ -1,7 +1,11 @@
+import os
 import subprocess
+import tarfile
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
 
 from bench.capture.model_events import ModelStream
 from bench.docker import DockerError, docker, run_docker
@@ -12,6 +16,8 @@ from bench.results import ledger
 from bench.suites.base import Task
 
 TRANSFER_SECONDS = 120
+OUTPUT_BYTES = 1024**3
+"""The most harness output copied. Each file counts its declared size, so a sparse file counts in full."""
 
 
 def fetch_log(name: str, live: Path, *, include_stderr: bool):
@@ -81,6 +87,67 @@ class Failures:
             self.details.append(message)
 
 
+class OverBudget(Exception):
+    pass
+
+
+def extract_output(stream: IO[bytes], destination: Path):
+    """Extract a tar stream of harness output. Skips device nodes, FIFOs, absolute paths and links that leave
+    `destination`, which a model can create, and stops at OUTPUT_BYTES. Returns whether everything fit."""
+    copied = 0
+
+    def kept(member: tarfile.TarInfo, path: str):
+        nonlocal copied
+        try:
+            safe = tarfile.data_filter(member, path)
+        except tarfile.FilterError:
+            return None
+        copied += safe.size
+        if copied > OUTPUT_BYTES:
+            raise OverBudget
+        return safe
+
+    try:
+        with tarfile.open(fileobj=stream, mode="r|") as archive:
+            archive.extractall(destination, filter=kept)  # noqa: S202 - `kept` applies the data filter.
+    except OverBudget:
+        return False
+    return True
+
+
+def copy_output(name: str, run_dir: Path, model: ModelStream):
+    """Copy the harness's /out to `run_dir/out`. A plain `docker cp` writes sparse files in full and fails on
+    device nodes, so the tar it streams is extracted here instead."""
+    reader, writer = os.pipe()
+    outcome: list[bool | BaseException] = []
+
+    def extract():
+        # Closing the reader early ends docker with a broken pipe.
+        with os.fdopen(reader, "rb") as stream:
+            try:
+                outcome.append(extract_output(stream, run_dir))
+            except (OSError, tarfile.TarError) as error:
+                outcome.append(error)
+
+    thread = threading.Thread(target=extract)
+    thread.start()
+    try:
+        result = run_docker("cp", f"{name}:/out", "-", stdout=writer, timeout=TRANSFER_SECONDS)
+    finally:
+        os.close(writer)
+        thread.join()
+    [complete] = outcome
+    if complete is False:
+        model.timeline.loss(f"harness output over {OUTPUT_BYTES} bytes; the rest was not copied")
+        return
+    if result.returncode:
+        message = f"docker cp failed with exit code {result.returncode}"
+        raise DockerError(message)
+    if isinstance(complete, BaseException):
+        message = f"harness output could not be extracted: {complete}"
+        raise DockerError(message)
+
+
 def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Failures):
     usd = None
     diagnostics = None
@@ -91,7 +158,7 @@ def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Fa
         verify_prefix(live, final)
         final.replace(live)
     with failures.collect("copy harness output"):
-        docker("cp", f"{name}:/out/.", str(run_dir / "out"), timeout=TRANSFER_SECONDS)
+        copy_output(name, run_dir, model)
     drained = False
     with failures.collect("drain proxy"):
         grace = proxy.DRAIN_SECONDS + 2

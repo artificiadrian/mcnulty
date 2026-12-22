@@ -5,6 +5,7 @@ import {
   batchDetail,
   batchList,
   ending,
+  language,
   matchSource,
   requestBodies,
   runDetail,
@@ -36,6 +37,7 @@ test("the enums hold every value the API sends", () => {
   expect(new Set(ending.options)).toEqual(new Set(fixture.endings));
   expect(new Set(matchSource.options)).toEqual(new Set(fixture.matchSources));
   expect(new Set(stopReason.options)).toEqual(new Set(fixture.stopReasons));
+  expect(new Set(language.options)).toEqual(new Set(fixture.languages));
 });
 
 test("a step preserves missing, empty and unpaired outputs", () => {
@@ -56,13 +58,13 @@ test("batch summaries and details keep their own fields", () => {
   expect(batchDetail.safeParse({ ...fixture.batchDetail, stopped: false }).success).toBe(false);
 });
 
-test("proxy counts distinguish an unmeasured value from zero", () => {
+test("proxy counts are whole numbers", () => {
   const detail = (probes: number | null) => ({
     ...fixture.runDetail,
     run: { ...fixture.runDetail.run, proxy: { capacity: 2, log_unavailable: 1, budget: 0, probes } },
   });
-  for (const probes of [null, 0, 3]) expect(runDetail.parse(detail(probes)).proxy?.probes).toBe(probes);
-  expect(runDetail.safeParse(detail(-1)).success).toBe(false);
+  for (const probes of [0, 3]) expect(runDetail.parse(detail(probes)).proxy?.probes).toBe(probes);
+  for (const probes of [null, -1]) expect(runDetail.safeParse(detail(probes)).success).toBe(false);
 });
 
 test("experiment counts are nonnegative and use saved outcomes", () => {

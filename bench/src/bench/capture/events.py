@@ -108,8 +108,7 @@ class Replied(TurnEvent):
 
 
 class ReplyDetail(Event):
-    turn: int | None = None
-    """Sequential recordings group details under the preceding reply without repeating its ID."""
+    turn: int
 
 
 class Thought(ReplyDetail):
@@ -140,7 +139,6 @@ class Refused(Event):
 
 class Language(StrEnum):
     PYTHON = "python"
-    SHELL = "shell"
 
 
 class Call(ReplyDetail):

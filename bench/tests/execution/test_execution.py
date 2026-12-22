@@ -6,6 +6,7 @@ from pathlib import Path
 import catalog
 import pytest
 from catalog import ProviderName
+from conftest import WriteOutput
 
 from bench import cli
 from bench.dashboard.report import Library
@@ -61,7 +62,11 @@ def test_private_failure(
 @pytest.mark.parametrize("valid_ledger", [True, False])
 @pytest.mark.parametrize("valid_report", [True, False])
 def test_proxy_report_is_independent_of_grading_and_charges(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, valid_ledger: bool, valid_report: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    write_output: WriteOutput,
+    valid_ledger: bool,
+    valid_report: bool,
 ):
     task = Task("arithmetic", "product")
     counts = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=0)
@@ -69,8 +74,10 @@ def test_proxy_report_is_independent_of_grading_and_charges(
     folder = tmp_path / "20261218-121212-000000"
     run_dir = folder / task.id / "1"
 
-    def command(args: list[str], **_kwargs: object):
+    def command(args: list[str], **kwargs: object):
         stderr = ""
+        if args[1] == "cp" and args[2].endswith(":/out"):
+            write_output(kwargs["stdout"], {})
         if args[1] == "logs" and args[2] == resources.proxy_name(task):
             stderr = f"PRIVATE\n{DIAGNOSTICS_PREFIX}{report}\n"
             if not valid_ledger:
@@ -96,13 +103,17 @@ def test_proxy_report_is_independent_of_grading_and_charges(
 
 
 @pytest.mark.parametrize("stage", ["proxy", "grader"])
-def test_partial_results_survive_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str):
+def test_partial_results_survive_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput, stage: str
+):
     task = Task("arithmetic", "product")
     suite = cli.SUITES[task.suite]
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     removed: list[Task] = []
 
-    def command(args: list[str], **_kwargs: object):
+    def command(args: list[str], **kwargs: object):
+        if args[1] == "cp" and args[2].endswith(":/out"):
+            write_output(kwargs["stdout"], {})
         failed = stage == "proxy" and args[1] == "create"
         value = "0" if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, int(failed), stdout=value)
@@ -198,7 +209,7 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
         seen.append(action)
         if action == "wait" and stage == "wait":
             raise KeyboardInterrupt
-        if action == "cp" and args[2].endswith(":/out/."):
+        if action == "cp" and args[2].endswith(":/out"):
             seen.append("output")
             if stage == "transfer":
                 raise KeyboardInterrupt
@@ -240,7 +251,7 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
             assert timeout
             assert 0 < timeout <= evidence.TRANSFER_SECONDS
             transfers.append(args[1])
-            if args[1] == "logs" or args[2].endswith(":/out/."):
+            if args[1] == "logs" or args[2].endswith(":/out"):
                 raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
         return subprocess.CompletedProcess(args, 0, stdout="")
 
@@ -297,7 +308,9 @@ def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 
 
 @pytest.mark.parametrize("stall", [False, True])
-def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stall: bool):
+def test_cleanup_failure_keeps_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput, stall: bool
+):
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     finished = False
 
@@ -305,10 +318,8 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, monkeypatch: pytest.Monke
         nonlocal finished
         if args[1] == "wait":
             finished = True
-        if args[1] == "cp" and args[2].endswith(":/out/."):
-            out = Path(args[3])
-            (out / "workspace").mkdir(parents=True)
-            (out / "workspace/report.md").write_text("42", encoding="utf-8")
+        if args[1] == "cp" and args[2].endswith(":/out"):
+            write_output(_kwargs["stdout"], {"workspace/report.md": "42"})
         failed = finished and args[1] == "ps"
         if failed and stall:
             assert timeout

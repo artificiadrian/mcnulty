@@ -340,6 +340,9 @@
     "stopped",
     "time"
   ],
+  "languages": [
+    "python"
+  ],
   "matchSources": [
     "answer",
     "output",

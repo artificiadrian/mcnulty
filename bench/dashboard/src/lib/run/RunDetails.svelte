@@ -55,7 +55,7 @@
           <dt class="text-dim">Budget exhausted</dt>
           <dd class="text-right">{count(run.proxy.budget)}</dd>
           <dt class="text-dim">Probed</dt>
-          <dd class="text-right">{run.proxy.probes === null ? "Unknown" : count(run.proxy.probes)}</dd>
+          <dd class="text-right">{count(run.proxy.probes)}</dd>
         </dl>
       {:else}
         <p class="text-dim">Unknown</p>

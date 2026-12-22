@@ -92,9 +92,6 @@ class _Turn:
     def add_output(self, event: events.Output):
         calls = [index for index, step in enumerate(self.steps) if step.call]
         index = event.call_index
-        # The sequential writer recorded output before the next request, without an ID or index.
-        if event.turn is None and len(calls) == 1:
-            index = 0
         if index is not None and 0 <= index < len(calls) and self.steps[calls[index]].output is None:
             slot = calls[index]
             self.steps[slot] = Step(call=self.steps[slot].call, output=event.text)
@@ -173,13 +170,10 @@ def tell(timeline: Iterable[TimelineEvent]):
     traffic: list[events.Request | State] = []
     turns: list[_Turn] = []
     by_id: dict[int, _Turn] = {}
-    reply: _Turn | None = None
     for event in timeline:
         time = event.time
         if isinstance(event, events.Replied | events.Failed | events.ReplyDetail):
-            turn = by_id.get(event.turn) if event.turn is not None else reply
-            if event.turn is None and not turn:
-                coverage.append("Unassigned reply detail")
+            turn = by_id.get(event.turn)
             if turn and turn.ended and time > turn.ended:
                 # A concurrent reply or its output can arrive after the next question.
                 turn.ended = time
@@ -207,7 +201,6 @@ def tell(timeline: Iterable[TimelineEvent]):
                         uncertain=event.uncertain,
                     )
             case events.Asked():
-                reply = None
                 if event.provider is not None and event.model is not None:
                     models.add(f"{event.provider}/{event.model}")
                 if turn:
@@ -216,7 +209,6 @@ def tell(timeline: Iterable[TimelineEvent]):
                 by_id[event.turn] = current
                 turns.append(current)
             case events.Replied():
-                reply = turn
                 # The proxy includes known charges even if the recorder missed a request.
                 spent = event.total_usd
                 if turn:
@@ -228,7 +220,6 @@ def tell(timeline: Iterable[TimelineEvent]):
                 if turn:
                     turn.answers.append(labelled(event.text, event.choice))
             case events.Failed():
-                reply = None
                 uncertain |= event.usd is None
                 if turn:
                     turn.failure = event

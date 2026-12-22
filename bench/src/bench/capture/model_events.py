@@ -82,30 +82,19 @@ class PythonArguments(Model, extra="forbid", strict=True):
     timeout: int | None = None
 
 
-class ShellArguments(Model, extra="forbid", strict=True):
-    command: str
-    timeout: int | None = None
-
-
-TOOL_LANGUAGES: dict[str, tuple[type[PythonArguments | ShellArguments], Language]] = {
-    "run": (PythonArguments, Language.PYTHON),
-    "run_python": (PythonArguments, Language.PYTHON),
-    "run_shell": (ShellArguments, Language.SHELL),
-}
-"""McNulty's tools by name: `run` is current, and `run_python` and `run_shell` are in older records."""
+RUN = "run"
+"""McNulty's one tool, which takes Python. Bench must not import McNulty, so the root integration test checks
+that the two agree."""
 
 
 def arguments_text(name: str, arguments: str) -> tuple[str, Language | None]:
-    """The code or command a call sends. Unknown tools and bad arguments stay as sent, without a language."""
-    tool = TOOL_LANGUAGES.get(name)
-    if tool is None:
+    """The code a call sends. Unknown tools and bad arguments stay as sent, without a language."""
+    if name != RUN:
         return arguments, None
-    shape, language = tool
     try:
-        parsed = shape.model_validate_json(arguments)
+        return PythonArguments.model_validate_json(arguments).code, Language.PYTHON
     except ValidationError:
         return arguments, None
-    return (parsed.code if isinstance(parsed, PythonArguments) else parsed.command), language
 
 
 def call(

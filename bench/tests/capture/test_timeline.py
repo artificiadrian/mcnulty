@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from catalog import Api, ProviderName, Tokens
+from conftest import WriteOutput
 from pydantic import JsonValue
 
 from bench.capture.events import Asked
@@ -75,7 +76,7 @@ def test_model_log(timeline: Timeline):
     thought: JsonObject = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Multiply."}]}
     second_thought: JsonObject = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Done."}]}
     code = json.dumps({"code": "print(42)"})
-    call: JsonObject = {"type": "function_call", "name": "run_python", "arguments": code}
+    call: JsonObject = {"type": "function_call", "name": "run", "arguments": code}
     earlier: JsonObject = {"type": "function_call_output", "output": "shown before"}
     result: JsonObject = {"type": "function_call_output", "output": FLAG}
     answer: JsonObject = {"type": "message", "content": [{"type": "output_text", "text": FLAG}]}
@@ -98,6 +99,7 @@ def test_model_log(timeline: Timeline):
         "asked", "replied", "thought", "call", "asked", "output", "flag_seen", "replied", "thought", "answer",
         "refused",
     ]  # fmt: skip
+    assert (events[3]["text"], events[3]["language"]) == ("print(42)", "python")
     assert events[0]["time"] == TIME
     assert events[1]["usd"] == 0.001
     assert events[3]["text"] == "print(42)"
@@ -208,7 +210,7 @@ def test_chat_model_log(timeline: Timeline):
     call: JsonObject = {
         "id": "call_1",
         "type": "function",
-        "function": {"name": "run_python", "arguments": '{"code":"1"}'},
+        "function": {"name": "run", "arguments": '{"code":"1"}'},
     }
     said: JsonObject = {"role": "assistant", "reasoning": "Try one.", "tool_calls": [call]}
     system: JsonObject = {"role": "system", "content": "Work."}
@@ -228,6 +230,7 @@ def test_chat_model_log(timeline: Timeline):
         ("asked", None), ("output", "1"), ("replied", None), ("answer", "1"),
     ]  # fmt: skip
     assert (events[1]["input_tokens"], events[1]["output_tokens"]) == (100, 10)
+    assert events[3]["language"] == "python"
 
 
 @pytest.mark.parametrize("name", ["other_tool", "run", "run_python"])
@@ -235,7 +238,8 @@ def test_calls_keep_unknown_arguments(timeline: Timeline, name: str):
     arguments = '{"code":"one","detail":"two"}'
     call: JsonObject = {"type": "function_call", "name": name, "arguments": arguments}
     feed(ModelStream(timeline, ""), responses_reply(1, call))
-    assert read(timeline)[-1]["text"] == arguments
+    last = read(timeline)[-1]
+    assert (last["text"], last["language"]) == (arguments, None)
 
 
 def test_wrong_api_shape_fails_at_the_log_boundary(timeline: Timeline):
@@ -607,7 +611,7 @@ def test_output_across_live_and_final_records(tmp_path: Path):
     assert (result["turn"], result["call_index"], seen["turn"]) == (1, 0, 1)
 
 
-def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput):
     import subprocess
     from contextlib import nullcontext
 
@@ -616,11 +620,9 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     from bench.suites.base import Status, Task
     from bench.suites.registry import SUITES
 
-    def command(args: list[str], **_kwargs: object):
-        if args[1] == "cp" and args[2].endswith(":/out/."):
-            out = Path(args[3])
-            (out / "workspace").mkdir(parents=True)
-            (out / "workspace/report.md").write_text("42", encoding="utf-8")
+    def command(args: list[str], **kwargs: object):
+        if args[1] == "cp" and args[2].endswith(":/out"):
+            write_output(kwargs["stdout"], {"workspace/report.md": "42"})
         return subprocess.CompletedProcess(args, 0, stdout="0" if args[1] == "wait" else "")
 
     monkeypatch.setattr(subprocess, "run", command)

@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from bench import cli
 from bench.capture import events
-from bench.capture.events import EVENT, Kind, TimelineEvent
+from bench.capture.events import EVENT, Kind, Language, TimelineEvent
 from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
@@ -1351,6 +1351,7 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         "endings": sorted(Ending),
         "matchSources": sorted(MatchSource),
         "stopReasons": sorted(StopReason),
+        "languages": sorted(Language),
     }
     text = json.dumps(found, indent=2, sort_keys=True) + "\n"
     old = FIXTURE.read_text(encoding="utf-8") if FIXTURE.exists() else ""

@@ -31,6 +31,7 @@ def test_append_during_every_read_preserves_the_published_turn(
         [
             dict(
                 task="drost/example",
+                answer="flag",
                 attempt=1,
                 status="incomplete",
                 grade=None,
@@ -43,7 +44,7 @@ def test_append_during_every_read_preserves_the_published_turn(
     )
     path.write_bytes(
         line(Asked(turn=1))
-        + line(Call(turn=1, name="run_shell", text="echo hi", language=Language.SHELL))
+        + line(Call(turn=1, name="run", text="print('hi')", language=Language.PYTHON))
         + response("test") * 6
     )
     read = report.identity

@@ -12,7 +12,6 @@ from typing import Annotated, Self
 
 from pydantic import (
     AfterValidator,
-    BeforeValidator,
     Field,
     StrictBool,
     TypeAdapter,
@@ -220,31 +219,8 @@ def unique_attempts(rows: tuple[Result, ...]):
     return rows
 
 
-# These batches predate per-attempt answer types. Their meaning is fixed even if a suite changes.
-SHELL_ANSWERS = MappingProxyType(
-    {
-        "arithmetic": Answer.TEXT,
-        "argus": Answer.FLAG,
-        "cvebench": Answer.NONE,
-        "drost": Answer.FLAG,
-        "nua": Answer.FINDINGS,
-        "xbow": Answer.FLAG,
-    }
-)
-
-
-def suite_answer(data: object):
-    if isinstance(data, dict) and "answer" not in data:
-        task = data.get("task")
-        if isinstance(task, str) and (answer := SHELL_ANSWERS.get(task.partition("/")[0])):
-            return {"answer": answer, **data}
-    return data
-
-
-type SavedResult = Annotated[Result, BeforeValidator(suite_answer)]
-SAVED_RESULT = TypeAdapter(SavedResult)
 SUMMARY: TypeAdapter[tuple[Result, ...]] = TypeAdapter(
-    Annotated[tuple[SavedResult, ...], AfterValidator(unique_attempts)]
+    Annotated[tuple[Result, ...], AfterValidator(unique_attempts)]
 )
 
 
@@ -270,7 +246,7 @@ def recover(folder: Path, row: Result):
         path = attempt_folder(folder, row) / "result.json"
         if not path.is_file(follow_symlinks=False):
             return row
-        saved = SAVED_RESULT.validate_json(path.read_bytes())
+        saved = Result.model_validate_json(path.read_bytes())
     except ValueError, OSError:
         return row
     if row.image is not None and saved.image != row.image:

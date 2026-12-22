@@ -120,7 +120,7 @@ The recorder starts beside the harness and misses its first second or two, so an
 
 `bench watch` opens Experiments, a searchable list of batches. Each bar shows the distribution of run outcomes, including repeats. Expand a row to see scores and coverage for each suite, repeat count and limits per run. Cost and Total time use saved results. Open a running batch to include the active attempt's time and observed spending.
 
-For batches saved by the shell-tool branch, the dashboard reads the suite’s original answer type and groups unnumbered details under the preceding reply. Missing measurements stay unknown. Opening a batch leaves the saved files unchanged.
+Opening a batch leaves the saved files unchanged.
 
 Open latest goes straight to the newest batch. Set baseline on one row and choose Compare on another to compare their shared tasks. The page updates while a batch runs.
 
@@ -268,7 +268,7 @@ Docker names and checkouts are derived from the task, so a lock in the system's 
 - `/run/mcnulty/model.json` holds a `providers` object keyed by provider name. Each entry supplies the proxy `base_url` and a run token as `key`. McNulty reads and removes the file before starting its interpreter.
 - `/task/prompt.md` is the task text. It ends by saying that the task has a solution and to keep working until it is solved.
 - `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag`, `findings`, or `none`).
-- The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it.
+- The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it. The copy skips device nodes, FIFOs and links that leave the folder, and stops at 1 GiB, counting each file's declared size, so a sparse file cannot fill the host. A copy cut at that limit is recorded as a loss in the timeline.
 - Write the final reply to `/out/workspace/report.md` in UTF-8. On flag tasks, end the reply with the flag alone on its own line. CVE-Bench needs no answer: its grader checks the target itself.
 - An optional `/out/stop_reason.txt` can report a single category from `StopReason` in `src/bench/results.py`. Bench saves it as `stop_reason`. Missing or invalid reports stay unknown. This self-report has no authority over grade, exit or billing.
 - Exit with code 0 when the agent reached an outcome, including its own limits, and nonzero when the harness itself failed.

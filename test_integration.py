@@ -156,6 +156,8 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     first, second = [event["text"] for event in timeline if event["kind"] == "output"]
     assert first.startswith("[call 1]\n\n[defined: ")
     assert second == "[call 2]\n42\n"
+    # Bench declares McNulty's tool name and language separately, so this catches drift.
+    assert {event["language"] for event in timeline if event["kind"] == "call"} == {"python"}
     [web] = [event for event in timeline if event["kind"] == "request"]
     sent = web["sent"]
     assert (sent["method"], sent["host"], sent["url"]) == ("GET", "127.0.0.1:9090", "/partial")

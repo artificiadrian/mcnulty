@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import pytest
+from conftest import WriteOutput
 
 from bench import cli
 from bench.dashboard.report import read_settings
@@ -146,7 +147,12 @@ def test_grade(tmp_path: Path, answer: bytes | None, expected: Status):
     ],
 )
 def test_offline_lifecycle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int | None, answer: str | None, status: Status
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    write_output: WriteOutput,
+    exit_code: int | None,
+    answer: str | None,
+    status: Status,
 ):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     timeout = exit_code is None
@@ -193,11 +199,8 @@ def test_offline_lifecycle(
             assert _kwargs["timeout"] == 2.5
             if timeout:
                 raise subprocess.TimeoutExpired(args, 2.5)
-        if args[1] == "cp" and args[2] == f"{name}:/out/.":
-            out = Path(args[3])
-            (out / "workspace").mkdir(parents=True)
-            if answer is not None:
-                (out / "workspace/report.md").write_text(answer, encoding="utf-8")
+        if args[1] == "cp" and args[2] == f"{name}:/out":
+            write_output(_kwargs["stdout"], {} if answer is None else {"workspace/report.md": answer})
         stdout = {"wait": f"{exit_code}\n", "image": "sha256:fixture\n"}.get(args[1], "")
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
@@ -287,7 +290,11 @@ def test_offline_lifecycle(
     ],
 )
 def test_incomplete_evidence_is_never_scored(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, exit_code: int | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    write_output: WriteOutput,
+    failure: str,
+    exit_code: int | None,
 ):
     log = tmp_path / "model.jsonl"
     fields = {
@@ -311,10 +318,8 @@ def test_incomplete_evidence_is_never_scored(
         code = 0
         if args[1] == "wait" and exit_code is None:
             raise subprocess.TimeoutExpired(args, 1)
-        if args[1] == "cp" and args[2].endswith(":/out/."):
-            out = Path(args[3])
-            (out / "workspace").mkdir(parents=True)
-            (out / "workspace/report.md").write_text("42", encoding="utf-8")
+        if args[1] == "cp" and args[2].endswith(":/out"):
+            write_output(stdout, {"workspace/report.md": "42"})
             code = int(failure == "copy")
         if args[1] == "logs" and stdout:
             if args[2] == resources.proxy_name(PRODUCT):

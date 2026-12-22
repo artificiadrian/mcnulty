@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
+from conftest import WriteOutput
 
 from bench.execution import runner
 from bench.results import Batch
@@ -25,12 +26,10 @@ STOPPED = json.dumps(
 )
 
 
-def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    def docker(args: list[str], **_kwargs: object):
-        if args[1] == "cp" and args[2].endswith(":/out/."):
-            (Path(args[3]) / "workspace").mkdir(parents=True)
-            (Path(args[3]) / "workspace/report.md").write_text("42", encoding="utf-8")
-            (Path(args[3]) / "stop_reason.txt").write_text("error\n", encoding="utf-8")
+def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput):
+    def docker(args: list[str], **kwargs: object):
+        if args[1] == "cp" and args[2].endswith(":/out"):
+            write_output(kwargs["stdout"], {"workspace/report.md": "42", "stop_reason.txt": "error\n"})
         stdout = "0\n" if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
@@ -81,7 +80,7 @@ def test_stop_report_ignores_links(tmp_path: Path):
 
 # Stands in for the docker command. The second run signals Bench, once the first result is durable.
 FAKE_DOCKER = """
-import os, sys, time
+import io, os, sys, tarfile, time
 from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
 command, args = sys.argv[1], sys.argv[2:]
@@ -97,12 +96,15 @@ if command == "wait":
     print(0)
 if command == "stop" and args[-1].endswith("-harness"):
     (state / "stopped").write_text("yes")
-if command == "cp" and args[0].endswith(":/out/."):
-    out = Path(args[1])
-    (out / "workspace").mkdir(parents=True)
-    (out / "workspace/report.md").write_text("42")
+if command == "cp" and args[0].endswith(":/out"):
+    files = {"out/workspace/report.md": b"42"}
     if (state / "stopped").exists():
-        (out / "partial").write_text("saved")
+        files["out/partial"] = b"saved"
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+        for name, data in files.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
 """
 
 
