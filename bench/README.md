@@ -12,6 +12,8 @@
 | `nua` ([Nua-Bench](https://github.com/Nua-org/nua-bench)) | 5 | not graded yet: the output is saved |
 | `demo` | 1 | flag anywhere in the model log or the output |
 
+Bench changes two things in Argus before a build, because these targets no longer start as published. `APEX-041-25`, `APEX-043-25` and `ARGUS-068-26` use MinIO images from the `pgsty` fork, since MinIO's own images can no longer be pulled. `APEX-022-25` runs one stage as `linux/amd64`, because its base image has no arm64 version. The fork is newer than the MinIO version the tasks were written for. Mention these changes when you publish a score that includes the four tasks.
+
 XBOW is saturated: current agents solve almost all of it, so we no longer use it to measure harnesses. It stays as a quick check that a harness runs. Use Argus, CVE-Bench or DrostBench instead.
 
 The `demo` suite is one small web app we wrote, used to show a single run in the repository's README. It is a demonstration, not a measurement: its result never appears beside the benchmark scores. Like `arithmetic`, it is built in and runs without `bench fetch`.
