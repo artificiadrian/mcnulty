@@ -65,7 +65,7 @@ uv run bench run argus --image mcnulty:local --timeout 1800 --cents 300 --repeat
 uv run bench watch
 ```
 
-The `argus` command caps each run at $3. Running all 60 tasks three times could therefore cost up to about $540. To start small, name one task, such as `argus/APEX-003-25`.
+The `argus` command caps each run at $3. Running all 71 tasks three times could therefore cost up to about $640. To start small, name one task, such as `argus/APEX-003-25`.
 
 There is no scored baseline yet, so this repository reports no suite numbers. Read any score you produce with these limits in mind:
 
