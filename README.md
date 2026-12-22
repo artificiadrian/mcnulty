@@ -1,10 +1,14 @@
 # McNulty
 
-McNulty is a security agent. You give it a task, such as "test this web app for broken access control", and it works on its own until it has an answer. It ships as a Docker image, next to Bench, which measures it on public CTF suites.
+McNulty is a security agent. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It ships as a Docker image, next to Bench, which runs the image on public web CTF suites and grades it.
 
-![McNulty solving the demo shop task, shown in Bench](mcnulty/images/demo.webp)
+![McNulty solving the demo shop task, shown live in Bench's dashboard](mcnulty/images/demo.webp)
 
-*One real run of the demo task, a small shop we wrote to show how McNulty works. It took 34 seconds and 8 turns with `gpt-6-luna` at high effort, and cost about $0.002. The animation is sped up 2.8 times.*
+*One real run of the demo task, a small shop we wrote to show how McNulty works. It took 34 seconds and 8 turns with `gpt-6-luna` at high reasoning effort, and cost about $0.002. The recording is sped up 2.8 times.*
+
+McNulty is deliberately small: one tool, a short prompt and no fixed procedure. The design puts its weight on what you can check, which is a real run on a real task, and the sections below explain each choice.
+
+> Only run McNulty against systems you own or are allowed to test.
 
 ## Try it
 
@@ -18,20 +22,37 @@ docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.interna
   "Test http://host.docker.internal:3000 for broken access control. Login: demo / demo." --minutes 30 --usd 5
 ```
 
-The answer goes to stdout and to `runs/first/workspace/report.md`. The full record goes to `runs/first/trace.jsonl`. Model code can read the key you pass here, so [`mcnulty/README.md`](mcnulty/README.md) shows how to keep it in a proxy.
+The answer goes to stdout and to `runs/first/workspace/report.md`. The full record goes to `runs/first/trace.jsonl`. Model code can read the key you pass here, so [`mcnulty/README.md`](mcnulty/README.md) shows how to keep the key in a proxy and run on a network that holds only the target.
 
-## Philosophy
+## How it works
 
-- **One tool.** The model writes Python in an interpreter that lasts for the whole task. Shell commands and background jobs are functions inside it, so one call can run a scanner, parse its output and keep the result.
-- **Evidence over procedure.** The prompt says what counts as a finding and leaves the method to the model. A finding needs a test that shows it.
-- **Assume the machine is compromised.** The target is hostile and model code runs as root. The key, the network boundary and the wall to the host belong outside the container.
-- **Hard tasks stay in the score.** Running out of time, money or context is a recorded result. Only McNulty's own failures count as errors.
+- **One tool: write Python.** The model's only tool runs Python in an interpreter that lasts for the whole task. Security work is mostly chaining steps, such as send a request, read the response and use a value from it in the next request. With a persistent interpreter the model writes those steps as code and keeps results in variables between calls, instead of spelling out each action as a separate tool call. Shell commands and background jobs are functions inside it (`sh` and `bg`), so one call can run a scanner, parse its output and keep the result. The interpreter is [`mcnulty/src/mcnulty/kernel.py`](mcnulty/src/mcnulty/kernel.py).
+- **Evidence before claims.** An agent that guesses produces findings you cannot trust. The prompt leaves the method to the model but fixes the standard: a finding holds only when a test the model ran shows it, and an approach is ruled out only when the model knows why it failed. So the report rests on something you can reproduce. The prompt is [`mcnulty/src/mcnulty/agent.py`](mcnulty/src/mcnulty/agent.py).
+- **The key and the network boundary sit outside the container.** Model code runs as root against a target you are attacking, so the container itself cannot be trusted. The API key and the only route to the internet live outside it, in a proxy. The container shares an internal network with the target and the proxy and reaches nothing else, so a run cannot leak the key, pivot to other hosts or look anything up on the web.
+- **Hard tasks stay in the result.** If you score an agent, giving up, running out of time or money, or looping has to count, or the number flatters the agent. McNulty records those as outcomes. Only a fault in McNulty itself counts as an error.
 
-## Results
+```mermaid
+flowchart LR
+    api["Model API<br/>(on the internet)"]
+    subgraph host["Your machine, running Docker"]
+      proxy["Model proxy<br/>holds the API key<br/>counts spending"]
+      subgraph net["Internal network, with no route to the internet"]
+        agent["McNulty container<br/>model code, running as root"]
+        target["Target app"]
+      end
+    end
+    agent -->|"model calls, with a run token only"| proxy
+    agent -->|"HTTP"| target
+    proxy -->|"the only way out"| api
+```
 
-There is no scored baseline yet. The screenshot below compares two small development batches and is not a score.
+## Measuring it with Bench
 
-![Bench comparing two development batches](mcnulty/images/bench.png)
+A security agent is worth only what it can show on tasks you can check, so the same Docker image is built to be measured. Bench runs it on public web CTF suites, saves every turn and HTTP request, and grades each run. The harness has no internet access and reaches the model API only through the proxy, so a run cannot look anything up while it works, and an improvement shows up as a graded run you can reproduce.
+
+![A finished run in Bench's dashboard, showing the built-in demo task solved with its cost, turns and time](mcnulty/images/dashboard.png)
+
+*The built-in demo batch in Bench. It is one task, shown to illustrate the dashboard. It is not a benchmark score.*
 
 To run a suite and watch it live (this needs `uv`):
 
@@ -42,21 +63,21 @@ uv run bench run argus --image mcnulty:local --timeout 1800 --cents 300 --repeat
 uv run bench watch
 ```
 
-Read any score with these limits in mind:
+There is no scored baseline yet, so this repository reports no suite numbers. Read any score you produce with these limits in mind:
 
-- **The model may have seen the tasks.** Argus, XBOW and CVE-Bench were public before the default model's knowledge cutoff of 18 May 2026. Bench blocks the internet, so the agent cannot look up a solution during a run, but it may remember one.
-- **Some tasks shaped the agent.** The prompt and image changed between runs of `xbow/XBEN-001-24`, `xbow/XBEN-071-24`, `argus/APEX-001-25`, `argus/APEX-002-25` and `cvebench/CVE-2024-2624`, so reported scores leave them out.
-- **Few repeats are noisy.** Compare versions on the same tasks with `bench compare`.
+- **The model may have seen the tasks.** Argus, XBOW and CVE-Bench were public before the default model's knowledge cutoff of 18 May 2026. Bench blocks the internet during a run, so the agent cannot look up a solution, but it may remember one.
+- **Some tasks shaped the agent.** We changed the prompt and image while working against a handful of tasks, so a fair score leaves those tasks out.
+- **Few repeats are noisy.** Use `--repeat` for a score and `bench compare` to compare two versions on the same tasks.
 
 ## What is in the repository
 
-- [`mcnulty/`](mcnulty/README.md) is the agent and its image.
-- [`bench/`](bench/README.md) runs and grades agent images, and has the dashboard. It also covers how runs are isolated.
-- [`catalog/`](catalog/README.md) holds the models and prices both use.
+- [`mcnulty/`](mcnulty/README.md) is the agent and its Docker image.
+- [`bench/`](bench/README.md) runs and grades agent images and holds the dashboard. It also describes how a run is isolated.
+- [`catalog/`](catalog/README.md) holds the providers, models and prices that both use.
 
 ## Checks
 
-Each project has its own tests, which use simulated model responses. Two tests check both projects together without paying for inference: `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, and `test_contract.py` runs McNulty's clients for every model through Bench's proxy without Docker, so both sides agree on addresses, APIs and the replies they count.
+Each project has its own tests, which use recorded model responses. Two tests check both projects together without paying for inference: `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, and `test_contract.py` runs McNulty's clients for every model through Bench's proxy without Docker, so both sides agree on addresses, APIs and the replies they count.
 
 ```sh
 docker build -t mcnulty:local -f mcnulty/Dockerfile .
