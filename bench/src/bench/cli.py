@@ -22,6 +22,7 @@ from bench.dashboard import api as dashboard
 from bench.dashboard.report import Library
 from bench.docker import DockerError, child_environment
 from bench.execution.resources import (
+    ProxyAccess,
     build_images,
     build_proxy,
     create_proxy,
@@ -35,7 +36,7 @@ from bench.execution.resources import (
 )
 from bench.execution.runner import task_prompt
 from bench.locks import BusyError, exclusive
-from bench.proxy.config import upstreams
+from bench.proxy.config import MANUAL_PORT, upstreams
 from bench.results import (
     CANCELLED_EXIT,
     Batch,
@@ -135,20 +136,20 @@ def serve_proxy(network: str, cents: int):
     The settings go to stderr and the proxy's record to stdout, so the record can be redirected to a file.
     """
     name = f"bench-proxy-{network}"
-    token = secrets.token_urlsafe(32)
+    access = ProxyAccess(MANUAL_PORT)
     with exclusive(name, wait=False):
         image = build_proxy()
         label = f"bench.proxy-owner={secrets.token_hex(16)}"
         container = None
         try:
-            container = create_proxy(name, cents, token, image=image, label=label)
+            container = create_proxy(name, cents, access, image=image, label=label)
             if not container:
                 message = "docker create returned no proxy ID"
                 raise RuntimeError(message)
-            start_proxy(container, network)
+            start_proxy(container, network, access.port)
             print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
             print(
-                "  " + " ".join(f"-e {key}={value}" for key, value in proxy_settings(token).items()),
+                "  " + " ".join(f"-e {key}={value}" for key, value in proxy_settings(access).items()),
                 file=sys.stderr,
             )
             print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)

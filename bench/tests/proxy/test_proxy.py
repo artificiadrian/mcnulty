@@ -32,7 +32,7 @@ from bench.proxy.records import (
     Row,
     read_diagnostics,
 )
-from bench.proxy.server import Budget, ProxyServer, main
+from bench.proxy.server import NOTICE, Budget, ProxyServer, main
 from bench.results import ledger
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
@@ -234,14 +234,14 @@ def test_refusals(request_args: dict[str, object], status: int):
         code, body = post(port, **request_args)  # pyright: ignore[reportArgumentType]
     assert code == status
     assert body["error"]["code"] == "bench_proxy"
+    assert (body["error"]["message"] == NOTICE) == (status == 401)
     assert seen == []
 
 
 @pytest.mark.parametrize("method", ["GET", "HEAD", "PUT", "OPTIONS"])
-def test_non_model_requests_find_no_target(method: str):
-    # A port scan of the model network must not find a web service here: anything but a model call
-    # gets a bare 404 with no body and no Server banner to fingerprint, and never reaches upstream.
-    # The poke is still counted so Bench can see it.
+def test_non_model_requests_say_this_is_no_target(method: str):
+    # An agent that finds the proxy must learn that it is not a target. The request never reaches
+    # upstream and is counted, so Bench can see it.
     probed = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=1)
     with proxy(cents=1, expected=probed) as port:
         connection = HTTPConnection("127.0.0.1", port, timeout=5)
@@ -252,7 +252,7 @@ def test_non_model_requests_find_no_target(method: str):
         finally:
             connection.close()
     assert response.status == 404
-    assert body == b""
+    assert body.decode() == ("" if method == "HEAD" else f"{NOTICE}\n")
     assert not response.getheader("Server")
     assert seen == []
 
@@ -512,15 +512,19 @@ def test_unknown_paths_name_the_proxy_paths():
 @pytest.mark.parametrize(
     ("environment", "message"),
     [
-        ({"PROXY_TOKEN": "", "CENTS": "1"}, "PROXY_TOKEN is empty"),
-        ({"PROXY_TOKEN": "run-token", "CENTS": "0"}, "CENTS must be a positive integer"),
-        ({"PROXY_TOKEN": "run-token", "CENTS": "-1"}, "CENTS must be a positive integer"),
+        ({"PROXY_TOKEN": ""}, "PROXY_TOKEN is empty"),
+        ({"CENTS": "0"}, "CENTS must be a positive integer"),
+        ({"CENTS": "-1"}, "CENTS must be a positive integer"),
+        ({"PROXY_PORT": "0"}, "PROXY_PORT must be between"),
+        ({"PROXY_PORT": "65536"}, "PROXY_PORT must be between"),
+        ({"PROXY_PORT": "http"}, "PROXY_PORT must be between"),
     ],
 )
 def test_proxy_checks_its_settings_at_startup(
     monkeypatch: pytest.MonkeyPatch, environment: dict[str, str], message: str
 ):
-    for name, value in environment.items():
+    valid = {"PROXY_TOKEN": "run-token", "CENTS": "1", "PROXY_PORT": "8000"}
+    for name, value in (valid | environment).items():
         monkeypatch.setenv(name, value)
     with pytest.raises(SystemExit, match=message):
         main()

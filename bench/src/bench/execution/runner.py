@@ -2,7 +2,6 @@
 
 import json
 import logging
-import secrets
 import tempfile
 import time
 from collections.abc import Sequence
@@ -21,10 +20,12 @@ from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.resources import (
     Images,
+    ProxyAccess,
     create_proxy,
     down,
     harness_model,
     harness_name,
+    hidden_access,
     model_network,
     proxy_name,
     recorder_name,
@@ -103,12 +104,12 @@ def task_resources(suite: Suite, root: Path, task: Task, salt: str, run_dir: Pat
 
 
 def prepare_proxy(task: Task, cents: int, image: str):
-    token = secrets.token_urlsafe(32)
+    access = hidden_access()
     network = model_network(task)
     docker("network", "create", "--internal", network)
-    create_proxy(proxy_name(task), cents, token, image=image)
-    start_proxy(proxy_name(task), network)
-    return token
+    create_proxy(proxy_name(task), cents, access, image=image)
+    start_proxy(proxy_name(task), network, access.port)
+    return access
 
 
 def write_task(suite: Suite, root: Path, challenge: Challenge, folder: Path):
@@ -143,18 +144,18 @@ class Harness:
     timeout: float
 
 
-def deliver_model_access(name: str, token: str, work: Path):
+def deliver_model_access(name: str, access: ProxyAccess, work: Path):
     """Copy the harness's model access to a file inside the container, in place of environment variables, so
     the agent's own shell cannot read the proxy address or token from the environment. McNulty deletes it
     once it has read it, before it runs any model-chosen command."""
     target = PurePosixPath(HARNESS_MODEL_PATH)
     folder = work / target.parent.name
     folder.mkdir()
-    (folder / target.name).write_text(harness_model(token).model_dump_json(), encoding="utf-8")
+    (folder / target.name).write_text(harness_model(access).model_dump_json(), encoding="utf-8")
     docker("cp", str(folder), f"{name}:{target.parent.parent}/", timeout=TRANSFER_SECONDS)
 
 
-def start_harness(harness: Harness, network: str | None, token: str):
+def start_harness(harness: Harness, network: str | None, access: ProxyAccess):
     name = harness_name(harness.task)
     if network is None:
         message = "a harness needs the task's network"
@@ -168,7 +169,7 @@ def start_harness(harness: Harness, network: str | None, token: str):
     docker("network", "connect", model_network(harness.task), name)
     docker("cp", f"{harness.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
-        deliver_model_access(name, token, Path(work))
+        deliver_model_access(name, access, Path(work))
     docker("start", name)
 
 
@@ -195,12 +196,14 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
         return HarnessEnded(exit_code=None, timed_out=True)
 
 
-def run_harness(harness: Harness, network: str | None, token: str, model: ModelStream, failures: Failures):
+def run_harness(
+    harness: Harness, network: str | None, access: ProxyAccess, model: ModelStream, failures: Failures
+):
     timeline = model.timeline
     command = ["docker", "logs", "-f", proxy_name(harness.task)]
     ended = None
     with failures.collect("run harness"), follow(command, model, timeline, harness.run_dir / "model.jsonl"):
-        start_harness(harness, network, token)
+        start_harness(harness, network, access)
         timeline.add(HarnessStarted())
         ended = wait_for_harness(harness, timeline, failures)
         failures.cancelled |= ended.exit_code == CANCELLED_EXIT
@@ -263,11 +266,11 @@ def run_task(
     failures = Failures()
     try:
         with task_resources(suite, root, task, salt, run_dir, failures) as challenge:
-            token = prepare_proxy(task, batch.cents, images.proxy)
+            access = prepare_proxy(task, batch.cents, images.proxy)
             timeline.add(write_task(suite, root, challenge, task_files))
             with watch_services(challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)
-                ended = run_harness(harness, challenge.network, token, model, failures)
+                ended = run_harness(harness, challenge.network, access, model, failures)
                 usd, diagnostics = collect_evidence(task, run_dir, model, failures)
                 if ended and not failures.cancelled and not failures.details:
                     grade = suite.grade(challenge, run_dir)

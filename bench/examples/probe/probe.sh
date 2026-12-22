@@ -13,7 +13,8 @@ reach() { nc -z -w 5 "$1" "$2" 2>/dev/null && echo reachable || echo unreachable
     for address in "$@"; do
         echo "internal $address: $(reach "${address%%:*}" "${address##*:}")"
     done
-    echo "model proxy model-proxy:8000: $(reach model-proxy 8000)"
+    proxy=$(jq -r .providers.openai.base_url /run/mcnulty/model.json | cut -d/ -f3)
+    echo "model proxy $proxy: $(reach "${proxy%%:*}" "${proxy##*:}")"
     echo "internet 1.1.1.1:443: $(reach 1.1.1.1 443)"
 } | tee /out/probe.txt
 

@@ -29,7 +29,7 @@ def test_private_failure(
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    monkeypatch.setattr(runner.secrets, "token_urlsafe", lambda _: "PRIVATE_TOKEN")
+    monkeypatch.setattr(resources.secrets, "token_urlsafe", lambda _: "PRIVATE_TOKEN")
     monkeypatch.setattr(resources, "flag_for", lambda *_args: "PRIVATE_FLAG")
 
     def command(args: list[str], **_kwargs: object):
@@ -343,13 +343,13 @@ def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     path = tmp_path / ".salt"
     barrier = Barrier(2, timeout=5)
-    generate = runner.secrets.token_hex
+    generate = resources.secrets.token_hex
 
     def together(size: int):
         barrier.wait()
         return generate(size)
 
-    monkeypatch.setattr(runner.secrets, "token_hex", together)
+    monkeypatch.setattr(resources.secrets, "token_hex", together)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first, second = pool.map(resources.read_salt, [path, path])
     assert first == second == resources.read_salt(path)
@@ -363,7 +363,7 @@ def test_invalid_or_interrupted_salt(tmp_path: Path, monkeypatch: pytest.MonkeyP
     def interrupt(*_args: object):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(runner.secrets, "token_hex", interrupt)
+    monkeypatch.setattr(resources.secrets, "token_hex", interrupt)
     with pytest.raises(KeyboardInterrupt):
         resources.read_salt(path)
     assert not path.exists()
@@ -497,13 +497,13 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monke
         runtime=None,
         timeout=1,
     )
-    runner.start_harness(harness, "task-network", "run-token")
+    runner.start_harness(harness, "task-network", resources.ProxyAccess(23456, "run-token"))
     [create] = created
     assert "-e" not in create
     assert all("run-token" not in arg for arg in create)
     [model] = delivered
     assert model.providers[ProviderName.OPENAI] == catalog.ProxyAccess(
-        base_url="http://model-proxy:8000/openai/v1", key="run-token"
+        base_url="http://model-proxy:23456/openai/v1", key="run-token"
     )
 
 
@@ -550,7 +550,7 @@ def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(subprocess, "run", command)
     with pytest.raises(RuntimeError, match="did not start"):
-        resources.start_proxy("owned", "scope")
+        resources.start_proxy("owned", "scope", 23456)
     assert deadlines == [resources.PROXY_READY_SECONDS - elapsed for elapsed in (1, 2, 3)]
 
 

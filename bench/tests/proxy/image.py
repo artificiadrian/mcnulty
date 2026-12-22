@@ -17,7 +17,6 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.util import find_spec
 from threading import Thread
 
-from bench.proxy.config import PORT
 from bench.proxy.records import ROW, ProxyDiagnostics, RequestRow, ResponseRow, read_diagnostics
 
 assert sys.flags.isolated
@@ -38,10 +37,11 @@ with HTTPServer(("127.0.0.1", 0), Provider) as provider:
     thread = Thread(target=provider.handle_request, daemon=True)
     thread.start()
     env = dict(os.environ, OPENAI_BASE_URL=f"http://127.0.0.1:{provider.server_port}/v1",
-               OPENAI_API_KEY="synthetic-provider", PROXY_TOKEN="synthetic-token", CENTS="1")
+               OPENAI_API_KEY="synthetic-provider", PROXY_TOKEN="synthetic-token", CENTS="1",
+               PROXY_PORT="8000")
     with subprocess.Popen(sys.argv[1:], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proxy:
         try:
-            client = HTTPConnection("127.0.0.1", PORT, timeout=5)
+            client = HTTPConnection("127.0.0.1", 8000, timeout=5)
             for _ in range(100):
                 try:
                     client.connect()

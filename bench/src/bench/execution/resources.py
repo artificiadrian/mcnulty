@@ -5,7 +5,7 @@ import secrets
 import subprocess
 import tempfile
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -21,6 +21,8 @@ CLEANUP_SECONDS = 30
 PROXY_IMAGE = "bench-proxy"
 PROXY_HOST = "model-proxy"
 PROXY_READY_SECONDS = 30
+# Above the usual service ports, and below the range Linux uses for outgoing connections.
+PROXY_PORTS = range(10_000, 32_768)
 RECORDER_IMAGE = "bench-recorder"
 RECORDER_FOLDER = paths.PACKAGE / "recorder"
 
@@ -241,23 +243,41 @@ def start_clean(suite: Suite, root: Path, task: Task):
         raise RuntimeError(message)
 
 
-def proxy_settings(token: str):
+@dataclass(frozen=True, slots=True)
+class ProxyAccess:
+    """Where one proxy listens and the token it accepts."""
+
+    port: int
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(32), repr=False)
+
+    @property
+    def url(self):
+        return f"http://{PROXY_HOST}:{self.port}"
+
+
+def hidden_access():
+    """A random port, so a scan of common ports misses the proxy."""
+    return ProxyAccess(secrets.choice(PROXY_PORTS))
+
+
+def proxy_settings(access: ProxyAccess):
     """Harness environment for every provider's SDK to use the proxy. Used for a hand-started machine."""
-    return proxy.harness_variables(f"http://{PROXY_HOST}:{proxy.PORT}", token)
+    return proxy.harness_variables(access.url, access.token)
 
 
-def harness_model(token: str):
+def harness_model(access: ProxyAccess):
     """The harness's model access, delivered as a file so it stays out of the environment."""
-    return proxy.harness_model(f"http://{PROXY_HOST}:{proxy.PORT}", token)
+    return proxy.harness_model(access.url, access.token)
 
 
-def create_proxy(name: str, cents: int, token: str, *, image: str, label: str | None = None):
+def create_proxy(name: str, cents: int, access: ProxyAccess, *, image: str, label: str | None = None):
     return docker(
         "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
         *(("--label", label) if label else ()),
         # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
         *(arg for variable in PROVIDER_VARIABLES for arg in ("-e", variable)),
-        "-e", f"PROXY_TOKEN={token}",
+        "-e", f"PROXY_TOKEN={access.token}",
+        "-e", f"PROXY_PORT={access.port}",
         "-e", f"CENTS={cents}", image, env=os.environ.copy(),
     ).strip()  # fmt: skip
 
@@ -276,7 +296,7 @@ def remove_manual_proxy(container: str | None, label: str):
         raise DockerError(message) from None
 
 
-def start_proxy(name: str, network: str):
+def start_proxy(name: str, network: str, port: int):
     deadline = monotonic() + PROXY_READY_SECONDS
     message = "the model proxy did not start"
 
@@ -288,7 +308,7 @@ def start_proxy(name: str, network: str):
 
     docker("network", "connect", "--alias", PROXY_HOST, network, name, timeout=remaining())
     docker("start", name, timeout=remaining())
-    probe = f"import socket; socket.create_connection(('127.0.0.1', {proxy.PORT}), timeout=1)"
+    probe = f"import socket; socket.create_connection(('127.0.0.1', {port}), timeout=1)"
     while True:
         try:
             docker("exec", name, "python", "-c", probe, timeout=remaining())

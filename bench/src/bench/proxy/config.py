@@ -6,7 +6,8 @@ from urllib.parse import SplitResult, urlsplit
 
 from catalog import PROVIDERS, Api, HarnessModel, ProviderName, ProxyAccess
 
-PORT = 8000
+MANUAL_PORT = 8000
+"""The port for a hand-started machine. An automated run picks a random one."""
 DRAIN_SECONDS = 5
 
 

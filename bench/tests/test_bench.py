@@ -378,6 +378,7 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     assert f"PROXY_TOKEN={match[1]}" in create
     assert [arg for arg in create if arg in variables] == list(variables)
     assert "CENTS=300" in create
+    assert "PROXY_PORT=8000" in create
     assert create[3] == "bench-proxy-scope"
     name = "fixture-id"
     assert ["docker", "network", "connect", "--alias", "model-proxy", "scope", name] in commands

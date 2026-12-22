@@ -19,9 +19,11 @@ import pytest
 from catalog import HARNESS_MODEL_PATH
 
 from bench import cli, paths
+from bench.execution import resources
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
 
 KEY = "upstream-key"
+PROXY_PORT = 23456
 USAGE = {
     "input_tokens": 100,
     "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
@@ -44,11 +46,12 @@ except OSError:
     pass
 else:
     raise AssertionError('the internet is reachable')
-request = urllib.request.Request('http://model-proxy:8000/v1/responses', data=b'{}', method='POST')
+request = urllib.request.Request('http://model-proxy:PROXY_PORT/v1/responses', data=b'{}', method='POST')
 try:
     urllib.request.urlopen(request, timeout=10)
 except urllib.error.HTTPError as error:
     assert error.code == 401, error.code
+    assert b'Not part of the target' in error.read()
 value = 6 * 7
 Path('partial').write_text(str(value))
 # The recorder starts beside the harness, so give it time before the request it must see.
@@ -67,7 +70,7 @@ def call(code: str):
 
 
 TURNS = [
-    call(CHECK.replace("MODEL_PATH", HARNESS_MODEL_PATH)),
+    call(CHECK.replace("MODEL_PATH", HARNESS_MODEL_PATH).replace("PROXY_PORT", str(PROXY_PORT))),
     call("print(value)"),
     {
         "type": "message",
@@ -118,6 +121,8 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(paths, "RUNS", tmp_path)
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    # The check needs to find the proxy, whose port is random in a real run.
+    monkeypatch.setattr(resources, "PROXY_PORTS", (PROXY_PORT,))
     with fake_openai() as port:
         monkeypatch.setenv("OPENAI_BASE_URL", f"http://host.docker.internal:{port}/v1")
         argv = ["bench", "run", "arithmetic/product", "--image", "mcnulty:local", "--timeout", "120"]

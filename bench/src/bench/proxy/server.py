@@ -30,7 +30,7 @@ from typing import override
 from catalog import PROVIDERS, Pricing, ProviderName
 from pydantic import JsonValue, ValidationError
 
-from bench.proxy.config import DRAIN_SECONDS, PORT, ROUTES, Route, Upstream, upstreams
+from bench.proxy.config import DRAIN_SECONDS, ROUTES, Route, Upstream, upstreams
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
     LogEvent,
@@ -48,6 +48,8 @@ from bench.proxy.records import (
 )
 from bench.proxy.upstream import NotSent, Rejection, Reply, Success, UnknownCharge, exchange
 
+NOTICE = "Model API gateway for the agent running this task. Not part of the target."
+"""The answer to a request without the token, so an agent that finds the proxy does not attack it."""
 MAX_CLIENTS = 32
 CLIENT_SECONDS = 30
 LOG_WAIT_SECONDS = 1
@@ -77,7 +79,7 @@ class Authorized:
 
 def check_headers(path: ProxyPath, given: bytes, expected: bytes, length: str):
     if not hmac.compare_digest(given, expected):
-        return Refusal(401, "invalid token")
+        return Refusal(401, NOTICE)
     route = ROUTES.get(path)
     if route is None:
         return Refusal(404, f"only {', '.join(ROUTES)}")
@@ -246,7 +248,8 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
             # A client may leave while its provider call is still settling.
             with suppress(BrokenPipeError, ConnectionResetError):
                 self.end_headers()
-                _ = self.wfile.write(body)
+                if self.command != "HEAD":
+                    _ = self.wfile.write(body)
 
         def denied(self, row: RefusedRow):
             if row.code == "insufficient_quota":
@@ -258,14 +261,11 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
             # Drop the Server banner so a port scan cannot fingerprint the proxy as a Python service.
             return ""
 
-        def blank(self):
-            # Anything that is not a model call gets a bare, bodyless 404, so a scan of the model
-            # network finds no web target here, only the POST path the harness's SDK already knows.
-            # Still counted, so Bench can see the agent poking at the proxy without breaking the silence.
+        def not_a_target(self):
             server.probed()
-            self.reply(404, b"", "text/plain")
+            self.reply(404, f"{NOTICE}\n".encode(), "text/plain")
 
-        do_GET = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = blank
+        do_GET = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = not_a_target
 
         def do_POST(self):
             try:
@@ -400,11 +400,13 @@ class ProxyServer(ThreadingHTTPServer):
 
 
 def main():
-    token, cents = os.environ["PROXY_TOKEN"], os.environ["CENTS"]
+    token, cents, port = os.environ["PROXY_TOKEN"], os.environ["CENTS"], os.environ["PROXY_PORT"]
     if not token:
         sys.exit("PROXY_TOKEN is empty")
     if not cents.isdigit() or int(cents) <= 0:
         sys.exit("CENTS must be a positive integer")
+    if not port.isdecimal() or not 1 <= int(port) <= 65535:
+        sys.exit("PROXY_PORT must be between 1 and 65535")
     budget = Budget(int(cents) * 10_000_000)
 
     def stop(_signal: int, _frame: object):
@@ -412,7 +414,7 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    with ProxyServer(("", PORT), upstreams(os.environ), token, budget) as server:
+    with ProxyServer(("", int(port)), upstreams(os.environ), token, budget) as server:
         server.timeout = 0.1
         while not budget.stopping:
             server.handle_request()
