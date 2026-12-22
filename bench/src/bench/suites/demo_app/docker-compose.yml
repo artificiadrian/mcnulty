@@ -1,0 +1,16 @@
+# The demo shop. Bench passes the salted flag as the FLAG build argument and strips the host port,
+# so the harness reaches the shop only as `shop:80` on the run's internal network.
+services:
+  shop:
+    build:
+      context: .
+      args:
+        FLAG: ${FLAG:-FLAG{demo}}
+    ports:
+      - "8080:80"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:80/api/products')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 1s

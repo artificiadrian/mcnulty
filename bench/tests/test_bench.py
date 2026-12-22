@@ -26,7 +26,7 @@ TASKS = [XBEN, CVE_ZERO, CVE_ONE, APEX]
 
 def test_registry_keys_are_suite_names():
     assert list(CHECKOUT_SUITES) == ["xbow", "argus", "drost", "cvebench", "nua"]
-    assert list(SUITES) == [*CHECKOUT_SUITES, "arithmetic"]
+    assert list(SUITES) == [*CHECKOUT_SUITES, "arithmetic", "demo"]
 
 
 def test_ids_and_projects():

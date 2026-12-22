@@ -19,6 +19,7 @@ from bench.suites.base import Challenge, Status, Task
 from bench.suites.registry import SUITES
 
 PRODUCT = Task("arithmetic", "product")
+DEMO = Task("demo", "coupon-shop")
 SUITE = SUITES[PRODUCT.suite]
 BATCH = Batch("fixture", (), 1, 1, 1)
 IMAGES = resources.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
@@ -103,8 +104,10 @@ def test_empty_build_id_stops_before_creation(monkeypatch: pytest.MonkeyPatch):
 
 def test_discovery_before_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "missing")
-    assert cli.all_tasks() == [PRODUCT]
+    # The built-in tasks need no checkout, so both appear before any fetch.
+    assert cli.all_tasks() == [PRODUCT, DEMO]
     assert cli.selected(["arithmetic"]) == [PRODUCT]
+    assert cli.selected([DEMO.id]) == [DEMO]
     assert cli.selected([PRODUCT.id]) == [PRODUCT]
     with pytest.raises(SystemExit, match="no services"):
         cli.start_by_hand(PRODUCT)

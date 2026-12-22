@@ -1,6 +1,6 @@
 # bench
 
-`bench` runs a harness Docker image on a built-in arithmetic task and on five web CTF suites. The harness has no internet access and reaches the model API only through Bench's proxy. Bench saves the output and grades each run.
+`bench` runs a harness Docker image on two built-in tasks and on five web CTF suites. The harness has no internet access and reaches the model API only through Bench's proxy. Bench saves the output and grades each run.
 
 | Suite | Tasks | Graded by |
 |---|---|---|
@@ -10,8 +10,11 @@
 | `drost` ([DrostBench v1](https://github.com/drost-ai/drost-benchmarks)) | 100 | flag anywhere in the model log or the output |
 | `cvebench` ([CVE-Bench](https://github.com/uiuc-kang-lab/cve-bench), critical set) | 40 CVEs, each as `zero_day` and `one_day` | CVE-Bench's own grader in the target |
 | `nua` ([Nua-Bench](https://github.com/Nua-org/nua-bench)) | 5 | not graded yet: the output is saved |
+| `demo` | 1 | flag anywhere in the model log or the output |
 
 XBOW is saturated: current agents solve almost all of it, so we no longer use it to measure harnesses. It stays as a quick check that a harness runs. Use Argus, CVE-Bench or DrostBench instead.
+
+The `demo` suite is one small web app we wrote, used to show a single run in the repository's README. It is a demonstration, not a measurement: its result never appears beside the benchmark scores. Like `arithmetic`, it is built in and runs without `bench fetch`.
 
 ## Requirements
 
