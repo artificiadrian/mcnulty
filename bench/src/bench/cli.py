@@ -15,7 +15,7 @@ from catalog import PROVIDERS
 from pydantic import TypeAdapter, ValidationError
 
 from bench import paths, settings
-from bench.batch import preview, run
+from bench.batch import ContinueError, continue_batch, preview, run
 from bench.checkouts import checkout_revision, fetch
 from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
@@ -251,6 +251,21 @@ def main():
     )
     preview_parser.add_argument("--against", type=Path, help="compare with a saved batch folder")
 
+    continue_parser = commands.add_parser(
+        "continue",
+        help="finish a stopped batch in its own folder",
+        description="Runs the attempts that were cancelled, never ran or failed before the harness ran to an "
+        "end. Every other result stays. Settings and harness image come from the batch.",
+    )
+    continue_parser.add_argument(
+        "--again",
+        action="append",
+        default=[],
+        metavar="TASK/ATTEMPT",
+        help="also run this attempt again, whatever its result; repeatable",
+    )
+    continue_parser.add_argument("batch", type=Path, help="folder under runs/")
+
     compare_parser = commands.add_parser("compare", help="compare two batches on the tasks both scored")
     compare_parser.add_argument("before", type=Path, help="folder under runs/")
     compare_parser.add_argument("after", type=Path, help="folder under runs/")
@@ -307,6 +322,15 @@ def main():
         comparison = Library(args.after.parent).describe(after, before).comparison
         if comparison:
             print(*describe_comparison(comparison), sep="\n")
+    elif args.command == "continue":
+        check_upstreams(continue_parser)
+        try:
+            with cancellation_handler():
+                return continue_batch(args.batch, all_tasks(), args.again)
+        except (BusyError, ContinueError, DockerError) as error:
+            sys.exit(str(error))
+        except KeyboardInterrupt:
+            return CANCELLED_EXIT
     elif args.command == "watch":
         return dashboard.watch(paths.RUNS, args.port, browser=not args.no_browser)
     elif args.command == "proxy":

@@ -156,6 +156,7 @@ class Batch:
     """Empty for Docker's default. None when the runtime was not recorded."""
     revisions: tuple[Revision, ...] = ()
     runner_revision: SourceRevision | None = None
+    """None when unknown, or when the batch was continued with other code."""
     pricing_revision: SourceRevision | None = None
 
     def __post_init__(self):

@@ -214,6 +214,14 @@ Bench writes the batch's settings to `batch.json`, and `result.json` and the bat
 
 Ctrl+C or SIGTERM gives a running harness up to 30 seconds to save its output. Bench records `cancelled`, stops the batch and exits with code 130. A second Ctrl+C neither cuts this short nor skips cleanup, because Bench runs its Docker commands in their own session, out of the terminal's reach. Harness exit code 130 also requests cancellation. Bench's `--timeout` gives the harness the same 30 seconds. A hard kill cannot run cleanup. Existing files are retained, but the task's containers keep running until its next run or `bench down` removes them.
 
+Continue a stopped batch in its own folder:
+
+```sh
+uv run bench continue runs/<run id>
+```
+
+This runs every attempt that was cancelled, never ran, or failed before its harness ran to an end, in the original order. These have no outcome of the agent, so running them again does not favour it. Passes, fails and errors with a harness exit code or timeout stay as they are. Add `--again argus/APEX-001-25/2` to run one of those again too. Replacing results by hand can skew a score, so apply one rule to every attempt and mention it when you publish. The settings and the exact harness image come from the batch, and each suite checkout must still be at the batch's commit. The earlier files of a repeated attempt move to `replaced/<task id>/<attempt>/<n>/` in the batch, and its earlier spending no longer counts in the batch's totals. If Bench's own code or the model catalog changed in between, Bench says so and saves that revision as unknown, because the attempts ran on different versions.
+
 Bench records an agent outcome when the harness exits with code 0, including when it stops at the spent budget, and when Bench's timeout stops it. A timed-out run is graded on what it saved, and its result has `timed_out: true` and a null exit code. Other nonzero exits or a grader failure produce `error`. Bench keeps the output's grade separately when available. Only `pass` and `fail` count toward a score. A failed task or error makes the batch exit with code 1. A clean ungraded run exits with code 0.
 
 ## Service health
