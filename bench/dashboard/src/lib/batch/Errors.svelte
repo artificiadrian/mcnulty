@@ -2,7 +2,7 @@
   import { resolve } from "$app/paths";
   import { here, search, setView } from "../navigation/here.svelte";
   import { count, duration, money, plural, totalCost } from "../ui/format";
-  import { gradeNote } from "../ui/status";
+  import { gradeNote, resultText } from "../ui/status";
   import type { Run } from "../api/schema";
   import { attemptId, errorGroups } from "./tasks";
   import Notice from "../ui/Notice.svelte";
@@ -92,8 +92,8 @@
                 </th>
                 <td class="text-center">{run.attempt}</td>
                 <td class="py-2 pl-4">
-                  <p class="line-clamp-2 wrap-anywhere" title={run.detail}>
-                    {run.detail || "No error detail"}
+                  <p class="line-clamp-2 wrap-anywhere" title={resultText(run)}>
+                    {resultText(run) || "No error detail"}
                   </p>
                   {#if gradeNote(run)}<p class="text-dim">{gradeNote(run)}</p>{/if}
                 </td>

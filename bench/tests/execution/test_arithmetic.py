@@ -68,7 +68,7 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
     assert first.exit_code == 0
     if removed:
         assert second.status == Status.ERROR
-        assert "docker create failed" in second.detail
+        assert "docker create failed" in second.summary
     else:
         assert second.exit_code == 0
     expected = ["sha256:proxy", "sha256:harness", "sha256:recorder"] * 2
@@ -254,7 +254,7 @@ def test_offline_lifecycle(
     assert result["submitted"] is None
     assert result["answer_present"] is (answer is not None)
     assert result["exit_code"] == exit_code
-    assert ("timed out" in result["detail"]) == timeout
+    assert (result["reason"] == "timed out") == timeout
     assert result["usd"] == 0
     assert result["image"] == "sha256:fixture"
     assert (run_dir / PRODUCT.id / "1/model.jsonl").exists()
@@ -357,7 +357,7 @@ def test_incomplete_evidence_is_never_scored(
     assert result.usd == (0.00001 if failure in {"copy", "harness", "short harness"} else None)
     if failure == "unknown":
         assert not log.exists()
-        assert "model.final.jsonl" in result.detail
+        assert "model.final.jsonl" in result.summary
         assert '"cost": null' in (tmp_path / "model.final.jsonl").read_text(encoding="utf-8")
     else:
         assert log.read_text(encoding="utf-8") == live
@@ -366,7 +366,7 @@ def test_incomplete_evidence_is_never_scored(
     else:
         assert harness.read_text(encoding="utf-8") == "live and more"
     if failure == "invalid":
-        assert "model.final.jsonl" in result.detail
+        assert "model.final.jsonl" in result.summary
         assert (tmp_path / "model.final.jsonl").read_text(encoding="utf-8") == live + "{broken\n"
     assert (tmp_path / "out/workspace/report.md").read_text(encoding="utf-8") == "42"
 
@@ -387,12 +387,12 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
 
     result = run("a")
     assert result.status is Status.ERROR
-    assert "could not remove an earlier run's container c0ffee" in result.detail
+    assert "could not remove an earlier run's container c0ffee" in result.summary
     assert "create" not in commands
     with exclusive(PRODUCT.project, wait=False):
         result = run("b")
     assert result.status is Status.ERROR
-    assert "another run" in result.detail
+    assert "another run" in result.summary
 
 
 @pytest.mark.parametrize(

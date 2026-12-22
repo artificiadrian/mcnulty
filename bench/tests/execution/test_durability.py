@@ -57,8 +57,8 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     assert result.stop_reason == "error"
     assert result.grade == Status.PASS
     assert result.status == Status.PASS
-    assert "fixture stopped with exit code 137" in result.detail
-    assert "ran out of memory" not in result.detail
+    assert "fixture stopped with exit code 137" in result.summary
+    assert "ran out of memory" not in result.summary
 
 
 @pytest.mark.parametrize("data", [b"", b"future", b"\xff", b"completed\nprivate", b"error" + b"\n" * 100])
@@ -202,7 +202,7 @@ sys.exit(cli.main())
     assert completed.returncode == 130, completed.stderr
     [batch] = runs.iterdir()
     [result] = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
-    assert result["status"] == "cancelled", result["detail"]
+    assert result["status"] == "cancelled", result["reason"]
     done = (tmp_path / "done").read_text(encoding="utf-8").splitlines()
     assert "stop --timeout" in done
     assert "network rm" in done

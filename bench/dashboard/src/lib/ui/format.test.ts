@@ -2,7 +2,6 @@ import { expect, test } from "vitest";
 import {
   argPairs,
   bytes,
-  cause,
   clock,
   count,
   duration,
@@ -83,12 +82,6 @@ test("unknown charges never round a lower bound upward or an observed charge to 
 test("limits leave out empty minutes", () => {
   expect(limits({ cents: 1000, timeout: 3600 })).toBe("$10.00, 1h");
   expect(limits({ cents: 1000, timeout: 5400 })).toBe("$10.00, 1h 30m");
-});
-
-test("cause keeps the first part of a detail", () => {
-  expect(cause("timed out. no answer submitted")).toBe("Timed out");
-  expect(cause("answer is wrong; service incident: web is unhealthy")).toBe("Answer is wrong");
-  expect(cause("")).toBe("");
 });
 
 test("a task's name can hold slashes", () => {

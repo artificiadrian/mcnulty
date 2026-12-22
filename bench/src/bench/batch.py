@@ -97,7 +97,7 @@ def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, images: Images):
         )
         results[index] = result
         save_summary(run_dir, results)
-        print(f"{result.status:9} {result.seconds:7.0f}s  {result.task}  {result.detail[:120]}")
+        print(f"{result.status:9} {result.seconds:7.0f}s  {result.task}  {result.summary[:120]}")
         if result.status is Status.CANCELLED:
             return CANCELLED_EXIT
     print(*describe_scores(results), sep="\n")

@@ -51,7 +51,7 @@ Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the o
 
 A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both variants), or a glob. `--exclude PATTERN` leaves tasks out and can be repeated. `run` handles tasks one after another and writes each to `runs/<run id>/<task id>/<attempt>/`:
 
-- `result.json` records the status, the grade the output earned, whether `workspace/report.md` was present (`answer_present`) and whether its last nonblank line matched the flag (`submitted`), the detail, the harness exit code, the elapsed seconds, the model spending in US dollars (`usd`) and the harness image's ID (`image`).
+- `result.json` records the status, the grade the output earned, whether `workspace/report.md` was present (`answer_present`) and whether its last nonblank line matched the flag (`submitted`), the `reason` that decided the status, a `detail` with anything else that happened, the harness exit code, the elapsed seconds, the model spending in US dollars (`usd`) and the harness image's ID (`image`).
 - `task/`: the files the harness got.
 - `out/`: what the harness wrote.
 - `harness.log`: the harness's standard output and standard error.

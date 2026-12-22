@@ -51,14 +51,27 @@ logger = logging.getLogger(__name__)
 STOP_SECONDS = 30
 
 
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    status: Status
+    reason: str
+    """What decided the status."""
+    notes: tuple[str, ...] = ()
+    """Anything else that happened, such as the grade of a harness that crashed."""
+
+    @property
+    def detail(self):
+        return "; ".join(filter(None, self.notes))
+
+
 def outcome(grade: Grade, exit_code: int | None):
     """A harness exits 0 when the agent reached an outcome, and Bench's timeout is the agent's outcome
     too. Any other exit is the harness's own failure, so the run is an error and does not count."""
     if exit_code == 0:
-        return grade
+        return Outcome(grade.status, grade.detail)
     if exit_code is None:
-        return replace(grade, detail=f"timed out. {grade.detail}")
-    return replace(grade, status=Status.ERROR, detail=f"harness exited with code {exit_code}. {grade.detail}")
+        return Outcome(grade.status, "timed out", (grade.detail,))
+    return Outcome(Status.ERROR, f"harness exited with code {exit_code}", (grade.detail,))
 
 
 def record_traffic(task: Task, timeline: Timeline, recorder: str):
@@ -195,16 +208,13 @@ def run_harness(harness: Harness, network: str | None, token: str, model: ModelS
     return ended
 
 
-def finish(task: Task, timeline: Timeline, overall: Grade, failures: tuple[str, ...]):
-    detail = "; ".join(filter(None, (overall.detail, *failures)))
-    if failures:
-        logger.error("%s: %s", task.id, detail)
-    if timeline.first_incident:
-        # An attack can stop the service it targets, so an incident never changes the status.
-        detail = f"{detail}; service incident: {timeline.first_incident}"
-    event = Finished(status=overall.status, text=detail)
-    timeline.add(event)
-    return event
+def finish(timeline: Timeline, decided: Outcome, failures: tuple[str, ...]):
+    # An attack can stop the service it targets, so an incident never changes the status.
+    incident = (f"service incident: {timeline.first_incident}",) if timeline.first_incident else ()
+    finished = replace(decided, notes=(*decided.notes, *failures, *incident))
+    text = "; ".join(filter(None, (finished.reason, finished.detail)))
+    timeline.add(Finished(status=finished.status, text=text))
+    return finished
 
 
 def reported_stop(out: Path):
@@ -267,13 +277,19 @@ def run_task(
         # Never publish validation inputs or chained exceptions from a suite.
         detail = str(error) if isinstance(error, (BusyError, RuntimeError)) else type(error).__name__
         failures.details.insert(0, detail)
+    if failures.details:
+        logger.error("%s: %s", task.id, "; ".join(failures.details))
     exit_code = ended.exit_code if ended else None
     if failures.cancelled:
-        overall = Grade(Status.CANCELLED, "cancelled")
+        decided, others = Outcome(Status.CANCELLED, "cancelled"), failures.details
         grade = None
+    elif grade:
+        decided, others = outcome(grade, exit_code), failures.details
     else:
-        overall = outcome(grade, exit_code) if grade else Grade(Status.ERROR, "")
-    finished = finish(task, timeline, overall, tuple(failures.details))
+        # Without a grade, the first failure is what stopped the run.
+        first, *others = failures.details or ("",)
+        decided = Outcome(Status.ERROR, first)
+    finished = finish(timeline, decided, tuple(others))
     seconds = round(time.monotonic() - started, 1)
     result = Result(
         task=task.id,
@@ -286,7 +302,8 @@ def run_task(
         stop_reason=reported_stop(run_dir / "out") if ended else None,
         submitted=grade.submitted if grade else None,
         answer_present=grade.answer_present if grade else None,
-        detail=finished.text,
+        reason=finished.reason,
+        detail=finished.detail,
         seconds=seconds,
         exit_code=exit_code,
         usd=usd,

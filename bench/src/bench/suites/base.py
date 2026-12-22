@@ -50,6 +50,11 @@ class Task:
         return f"bench-{self.suite}-{self.name.lower()}"
 
 
+def suite_of(task_id: str):
+    """The suite in a saved `Task.id`."""
+    return task_id.partition("/")[0]
+
+
 @dataclass(frozen=True, slots=True)
 class Endpoint:
     service: str

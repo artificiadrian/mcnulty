@@ -238,6 +238,7 @@ class RunRow(Model):
     task: str
     attempt: int
     status: Shown
+    reason: str
     detail: str
     seconds: float
     usd: float | None
@@ -257,12 +258,14 @@ def describe_run(saved: Result, facts: Digest, *, live: bool, settings: Batch | 
     if status == Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
         status = "running" if facts.started else "waiting"
+    unfinished = status in ("running", "waiting")
     return RunRow(
         facts=facts,
         task=saved.task,
         attempt=saved.attempt,
         status=status,
-        detail=saved.detail if status not in ("running", "waiting") else "",
+        reason="" if unfinished else saved.reason,
+        detail="" if unfinished else saved.detail,
         seconds=saved.seconds,
         usd=facts.spent if status == "running" and not facts.coverage and not facts.uncertain else saved.usd,
         grade=saved.grade,

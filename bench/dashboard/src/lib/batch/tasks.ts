@@ -1,4 +1,4 @@
-import { cause, splitTask } from "../ui/format";
+import { sentence, splitTask } from "../ui/format";
 import type { BatchDetail, Ending, Run, Status, TaskScore } from "../api/schema";
 import {
   startupError,
@@ -37,7 +37,7 @@ function mean(values: (number | null)[]) {
 function errorLabel(run: Run) {
   if (startupFailure(run)) return startupError;
   return (
-    cause(run.detail) ||
+    sentence(run.reason) ||
     (run.ending === "model" || run.ending === "harness" ? endings[run.ending].word : "No error detail")
   );
 }
@@ -69,7 +69,7 @@ export function endingOf(run: Run) {
   if (errored(run)) return errorLabel(run);
   if (run.timed_out) return endings.time.word;
   if (wrongAnswer(run)) return "Wrong answer";
-  if (lost(run)) return run.ending ? endings[run.ending].word : cause(run.detail);
+  if (lost(run)) return run.ending ? endings[run.ending].word : sentence(run.reason);
   if (unsubmitted(run)) return "Not submitted";
   return run.over_budget ? "Over budget" : null;
 }
@@ -140,7 +140,7 @@ export function runMatch(filter: Filter, query: string) {
   return (run: Run) => {
     if ("picks" in test && !test.picks(run)) return false;
     if (!words.length) return true;
-    const text = [run.task, endingOf(run), run.detail, ...run.coverage].join(" ").toLowerCase();
+    const text = [run.task, endingOf(run), run.reason, run.detail, ...run.coverage].join(" ").toLowerCase();
     return words.every((word) => text.includes(word));
   };
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cause, count, duration, money, plural, sentence } from "../ui/format";
+  import { count, duration, money, plural, sentence } from "../ui/format";
   import type { Run } from "../api/schema";
   import {
     startupError,
@@ -43,8 +43,8 @@
     <AnswerMark /> Flag first observed{run.observation.turn ? `, turn ${run.observation.turn}` : ""}
   </p>
 {/if}
-{#if run.detail && run.status !== "pass" && (!run.has_flag || run.status === "error")}
-  <p class="line-clamp-3 wrap-anywhere">{cause(run.detail)}</p>
+{#if run.reason && run.status !== "pass" && (!run.has_flag || run.status === "error")}
+  <p class="line-clamp-3 wrap-anywhere">{sentence(run.reason)}</p>
 {/if}
 {#if run.coverage.length}<p class="text-trouble">{run.coverage.join(" · ")}</p>{/if}
 {#if run.turns || run.seconds || run.usd !== null}

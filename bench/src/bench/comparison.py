@@ -16,7 +16,7 @@ from bench.results import (
     points,
     scored,
 )
-from bench.suites.base import Answer, Model, Status
+from bench.suites.base import Answer, Model, Status, suite_of
 
 
 class Average(Model):
@@ -106,7 +106,7 @@ def costs(rows: Iterable[Result]):
 def suite_means(tasks: dict[str, Average]):
     grouped: defaultdict[str, list[Average]] = defaultdict(list)
     for task, value in tasks.items():
-        grouped[task.partition("/")[0]].append(value)
+        grouped[suite_of(task)].append(value)
     return {suite: average(group) for suite, group in grouped.items()}
 
 
@@ -125,7 +125,7 @@ def excluded_spend(rows: Iterable[Result]):
     grouped: defaultdict[tuple[str, Status], list[float | None]] = defaultdict(list)
     for row in rows:
         if row.status in (Status.ERROR, Status.CANCELLED):
-            grouped[row.task.partition("/")[0], row.status].append(row.usd)
+            grouped[suite_of(row.task), row.status].append(row.usd)
     return {key: spending(group) for key, group in grouped.items()}
 
 

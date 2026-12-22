@@ -133,11 +133,6 @@ export function sentence(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** The first part of a saved detail. The grade or a service incident can follow it. */
-export function cause(detail: string) {
-  return sentence(detail.split(/\. |; /, 1)[0] ?? detail);
-}
-
 export function lineCount(text: string) {
   return text.split("\n").length;
 }

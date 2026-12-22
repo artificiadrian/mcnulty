@@ -114,6 +114,7 @@ const run = z
     task: z.string(),
     attempt: count,
     status,
+    reason: z.string(),
     detail: z.string(),
     seconds: z.number(),
     usd: z.number().nullable(),

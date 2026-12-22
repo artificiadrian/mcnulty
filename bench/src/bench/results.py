@@ -21,7 +21,7 @@ from pydantic import (
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
-from bench.suites.base import Answer, MatchSource, Model, Status, Task
+from bench.suites.base import Answer, MatchSource, Model, Status, Task, suite_of
 from bench.suites.suite import Suite
 
 CANCELLED_EXIT = 130
@@ -68,7 +68,10 @@ class Result(Model):
     """Whether the last nonblank report line is the flag. None when unavailable or inapplicable."""
     answer_present: StrictBool | None = None
     """Whether an answer file was found. None when it could not be checked."""
+    reason: str = ""
+    """What decided the status, used to group runs. Empty in older results."""
     detail: str
+    """Whatever else happened."""
     seconds: float = Field(strict=True, ge=0, allow_inf_nan=False)
     exit_code: int | None = Field(strict=True, ge=0, le=255)
     # Spending totals convert each charge to nanodollars before summing.
@@ -80,6 +83,10 @@ class Result(Model):
     coverage: tuple[str, ...] = ()
     timed_out: StrictBool = False
     """Bench's timeout stopped the harness. `exit_code` is then None."""
+
+    @property
+    def summary(self):
+        return "; ".join(filter(None, (self.reason, self.detail)))
 
     @model_validator(mode="after")
     def consistent_verdict(self) -> Self:
@@ -149,7 +156,7 @@ class Batch:
 def incomplete(task: Task, attempt: int, suite: Suite, *, image: str | None = None):
     return Result(
         task=task.id, answer=suite.answer, has_grader=suite.has_grader, attempt=attempt,
-        status=Status.INCOMPLETE, grade=None, submitted=None, detail="no final result yet",
+        status=Status.INCOMPLETE, grade=None, submitted=None, reason="no final result yet", detail="",
         seconds=0, exit_code=None, image=image,
     )  # fmt: skip
 
@@ -355,7 +362,7 @@ def standard_error(values: list[float]):
 def by_suite(results: Iterable[Result]):
     groups: defaultdict[str, list[Result]] = defaultdict(list)
     for result in results:
-        groups[result.task.partition("/")[0]].append(result)
+        groups[suite_of(result.task)].append(result)
     return groups
 
 

@@ -50,6 +50,7 @@ function makeRun(facts: Partial<RunDetail>): RunDetail {
     task: "s/a",
     attempt: 1,
     status: "pass",
+    reason: "",
     detail: "",
     seconds: 60,
     usd: 0,

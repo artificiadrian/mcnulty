@@ -21,6 +21,7 @@ function makeRun(task: string, attempt: number, status: Status, facts: Partial<R
     task,
     attempt,
     status,
+    reason: "",
     detail: "",
     seconds: 10,
     usd: 0.1,
@@ -86,25 +87,27 @@ const down = { time: 0, service: "web", text: "is unhealthy", bad: true, turn: 1
 const runs = [
   makeRun("s/solved", 1, "pass", { submitted: false }),
   makeRun("s/failed", 1, "fail", {
-    detail: "timed out. no answer submitted",
+    reason: "timed out",
+    detail: "no answer submitted",
     turns: 10,
     ending: "time",
     timed_out: true,
     longest_repeat: { first: 2, last: 9 },
   }),
   makeRun("s/mixed", 1, "pass"),
-  makeRun("s/error", 1, "error", { detail: "harness exited with code 1. no answer submitted" }),
+  makeRun("s/error", 1, "error", { reason: "harness exited with code 1", detail: "no answer submitted" }),
   makeRun("s/waiting", 1, "waiting"),
   makeRun("s/solved", 2, "pass"),
   makeRun("s/failed", 2, "fail", {
-    detail: "timed out. answer is wrong",
+    reason: "timed out",
+    detail: "answer is wrong",
     turns: 20,
     ending: "time",
     timed_out: true,
     incidents: [down],
   }),
   makeRun("s/mixed", 2, "fail", {
-    detail: "answer is wrong",
+    reason: "answer is wrong",
     ending: "reply",
     grade: "fail",
     submitted: false,
@@ -161,7 +164,11 @@ describe("groupTasks", () => {
   });
 
   test("takes the ending of a run without a timeline from its detail", () => {
-    const old = makeRun("s/old", 1, "fail", { started: null, detail: "answer is wrong; web stopped" });
+    const old = makeRun("s/old", 1, "fail", {
+      started: null,
+      reason: "answer is wrong",
+      detail: "web stopped",
+    });
     expect(endingOf(old)).toBe("Answer is wrong");
   });
 
@@ -239,9 +246,9 @@ test("an errored run contributes to its ending and repeated output", () => {
 });
 
 test("a harness exit with no model call reads as a startup error, apart from an agent-time crash", () => {
-  const detail = "harness exited with code 1. flag not found";
-  const startup = makeRun("s/boot", 1, "error", { ending: "harness", requests: 0, turns: 0, detail });
-  const crash = makeRun("s/crash", 1, "error", { ending: "harness", requests: 7, turns: 3, detail });
+  const reason = "harness exited with code 1";
+  const startup = makeRun("s/boot", 1, "error", { ending: "harness", requests: 0, turns: 0, reason });
+  const crash = makeRun("s/crash", 1, "error", { ending: "harness", requests: 0, turns: 3, reason });
   expect(endingOf(startup)).toBe("Startup error");
   expect(endingOf(crash)).toBe("Harness exited with code 1");
   const labels = errorGroups([startup, crash])
@@ -258,8 +265,8 @@ test("a row opens the run its filter asks for, else the first that failed", () =
 
 test("errors group by cause and search opens the repeat with that error", () => {
   const runs = [
-    makeRun("s/test", 1, "error", { detail: "setup failed; image missing" }),
-    makeRun("s/test", 2, "error", { detail: "setup failed; service missing" }),
+    makeRun("s/test", 1, "error", { reason: "setup failed", detail: "image missing" }),
+    makeRun("s/test", 2, "error", { reason: "setup failed", detail: "service missing" }),
     makeRun("s/other", 1, "error"),
   ];
   expect(errorGroups(runs)).toEqual([
@@ -462,14 +469,14 @@ test("repeated bad events count once until their service recovers", () => {
 
 test("selecting an error group never uses substring search", () => {
   const runs = [10, 1].map((code, index) =>
-    makeRun("s/test", index + 1, "error", { detail: `harness exited with code ${code}` }),
+    makeRun("s/test", index + 1, "error", { reason: `harness exited with code ${code}` }),
   );
   const group = errorGroups(runs).find((group) => group.label === "Harness exited with code 1");
   expect(group?.attempts).toEqual([runs[1]]);
 });
 
 test("an error link still selects its cause after an earlier attempt joins it", () => {
-  const runs = [1, 2].map((attempt) => makeRun("s/test", attempt, "error", { detail: "offline" }));
+  const runs = [1, 2].map((attempt) => makeRun("s/test", attempt, "error", { reason: "offline" }));
   expect(errorGroups(runs, "s/test/2")[0]?.id).toBe("s/test/2");
   expect(errorGroups(runs, "s/test/3")[0]?.id).toBe("s/test/1");
 });

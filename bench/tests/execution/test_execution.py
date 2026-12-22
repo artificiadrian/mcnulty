@@ -15,7 +15,7 @@ from bench.dashboard.report import Library
 from bench.execution import evidence, resources, runner
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.results import Batch
-from bench.suites.base import Challenge, Status, Task
+from bench.suites.base import Challenge, Grade, Status, Task
 from bench.suites.grading import TargetState
 
 IMAGES = resources.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
@@ -143,7 +143,7 @@ def test_partial_results_survive_failure(
     assert result.exit_code == (0 if stage == "grader" else None)
     assert result.usd == (0 if stage == "grader" else None)
     failure = "ValueError" if stage == "grader" else "docker create failed with exit code 1"
-    assert result.detail == f"{failure}; cleanup left resource"
+    assert result.summary == f"{failure}; cleanup left resource"
 
 
 @pytest.mark.parametrize(
@@ -192,8 +192,8 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
     assert first.image == IMAGES.harness
     assert first.usd == (0 if stage.startswith("harness") else None)
     assert not first.timed_out
-    assert "timed out" in first.detail
-    assert "PRIVATE_" not in first.detail
+    assert "timed out" in first.summary
+    assert "PRIVATE_" not in first.summary
     assert second.exit_code == 0
 
 
@@ -231,11 +231,11 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
     first = cli.snapshot(tmp_path).rows[0]
     assert first.grade is None
     if stage == "multiple":
-        assert "docker cp" in first.detail
-        assert "harness.final.log" in first.detail
-        assert "model.final.jsonl" in first.detail
+        assert "docker cp" in first.summary
+        assert "harness.final.log" in first.summary
+        assert "model.final.jsonl" in first.summary
     if stage == "wait":
-        assert "docker stop" in first.detail
+        assert "docker stop" in first.summary
 
 
 @pytest.mark.parametrize("cancelled", [False, True])
@@ -264,8 +264,8 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
     [result] = cli.snapshot(tmp_path).rows
     assert result.grade is None
     assert result.usd is None
-    assert result.detail.count("timed out") == 3
-    assert "PRIVATE_" not in result.detail
+    assert result.summary.count("timed out") == 3
+    assert "PRIVATE_" not in result.summary
 
 
 @pytest.mark.parametrize("failure", ["ps", "status", "image", "dirty", "clean", "inspect", "rm", "checkout"])
@@ -332,9 +332,9 @@ def test_cleanup_failure_keeps_verdict(
     task = Task("arithmetic", "product")
     assert run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES) == 0
     [saved] = cli.snapshot(tmp_path).rows
-    assert "product matches" in saved.detail
-    assert ("docker ps timed out" if stall else "docker ps failed") in saved.detail
-    assert "PRIVATE_" not in saved.detail
+    assert "product matches" in saved.summary
+    assert ("docker ps timed out" if stall else "docker ps failed") in saved.summary
+    assert "PRIVATE_" not in saved.summary
 
 
 def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -552,3 +552,17 @@ def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
     with pytest.raises(RuntimeError, match="did not start"):
         resources.start_proxy("owned", "scope")
     assert deadlines == [resources.PROXY_READY_SECONDS - elapsed for elapsed in (1, 2, 3)]
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "reason", "detail"),
+    [
+        (0, "half right. try again; or not", ""),
+        (1, "harness exited with code 1", "half right. try again; or not"),
+        (None, "timed out", "half right. try again; or not"),
+    ],
+)
+def test_reason_is_kept_apart_from_the_rest(exit_code: int | None, reason: str, detail: str):
+    """The dashboard groups runs by reason, so punctuation in a grade must not change it."""
+    decided = runner.outcome(Grade(Status.FAIL, "half right. try again; or not"), exit_code)
+    assert (decided.reason, decided.detail) == (reason, detail)

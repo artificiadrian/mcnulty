@@ -30,8 +30,13 @@ export const startupError = "Startup error";
 
 /** A run that exited non-zero before it ever called the model: a startup or config failure (a stale image,
  * missing credentials, a bad argument), not model behaviour. */
-export function startupFailure(run: Pick<Run, "status" | "ending" | "requests">) {
-  return errored(run) && run.ending === "harness" && run.requests === 0;
+export function startupFailure(run: Pick<Run, "status" | "ending" | "turns">) {
+  return errored(run) && run.ending === "harness" && run.turns === 0;
+}
+
+/** What decided the status, then whatever else happened. */
+export function resultText(run: Pick<Run, "reason" | "detail">) {
+  return [run.reason, run.detail].filter(Boolean).join("; ");
 }
 
 export function refusals({ proxy }: Run) {

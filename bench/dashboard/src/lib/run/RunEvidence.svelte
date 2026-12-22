@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { RunDetail } from "../api/schema";
   import { duration, money } from "../ui/format";
-  import { statuses } from "../ui/status";
+  import { resultText, statuses } from "../ui/status";
   import Value from "../ui/Value.svelte";
   import { elapsed } from "./timeline";
 
@@ -15,12 +15,12 @@
 
 <section aria-label="Run evidence" class="min-h-0 flex-1 scroll-stable overflow-y-auto">
   <div class="min-h-full divide-y divide-line border-r border-line">
-    {#if run.detail}
+    {#if resultText(run)}
       <div class="px-6 py-4">
         <h2 class={["mb-2 font-medium", error ? statuses.error.color : "text-ink"]}>
           {error ? "Error detail" : "Result detail"}
         </h2>
-        <pre class="font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap">{run.detail}</pre>
+        <pre class="font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap">{resultText(run)}</pre>
       </div>
     {/if}
     {#if run.match_source || seen}

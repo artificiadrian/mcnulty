@@ -20,6 +20,7 @@
     gradeNote,
     refusals,
     startupFailure,
+    resultText,
     statuses,
     submission,
   } from "#lib/ui/status.ts";
@@ -141,7 +142,7 @@
         {#if run.over_budget}<span class="text-ink">Over budget</span>{/if}
         {#if run.has_flag && live && run.turns && !run.observation}Flag not observed yet{/if}
       </div>
-      {#if run.detail}
+      {#if resultText(run)}
         <button
           type="button"
           disabled={section === "output"}
@@ -151,7 +152,7 @@
           ]}
           onclick={() => void setView({ panel: "output" })}
         >
-          <span class="truncate">{run.detail}</span>
+          <span class="truncate">{resultText(run)}</span>
           {#if section !== "output"}<span class="shrink-0 text-dim">View output →</span>{/if}
         </button>
       {/if}
