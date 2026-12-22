@@ -1,12 +1,10 @@
 # McNulty
 
-McNulty is a security agent. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It ships as a Docker image.
+McNulty is a minimal autonomous agent for web pentesting. It has one tool, a Python interpreter that stays open for the whole task, and a short prompt that asks for a test behind every finding.
 
 ![McNulty solving the demo shop task, shown live in Bench's dashboard](mcnulty/images/demo.webp)
 
 *One real run of the demo task, a small shop we wrote to show how McNulty works. It took 34 seconds and 8 turns with `gpt-6-luna` at high reasoning effort, and cost about $0.002. The recording is sped up 2.8 times.*
-
-McNulty is deliberately small: one tool, a short prompt and no fixed procedure. The sections below explain why.
 
 > Only run McNulty against systems you own or are allowed to test.
 
