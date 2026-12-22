@@ -338,8 +338,8 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     variables = {
         "OPENAI_API_KEY": "openai-key",
         "OPENAI_BASE_URL": "https://example.test/v1",
-        "GROQ_API_KEY": "groq-key",
-        "GROQ_BASE_URL": "https://example.test/openai/v1",
+        "DEEPINFRA_API_KEY": "deepinfra-key",
+        "DEEPINFRA_BASE_URL": "https://example.test/v1/openai",
     }
     for key, value in variables.items():
         monkeypatch.setenv(key, value)
@@ -368,7 +368,9 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     assert output.out == ""
     settings = output.err
     match = re.search(r"OPENAI_BASE_URL=http://model-proxy:8000/openai/v1 -e OPENAI_API_KEY=(\S+)", settings)
-    assert "-e GROQ_BASE_URL=http://model-proxy:8000/groq/openai/v1 -e GROQ_API_KEY=" in settings
+    assert (
+        "-e DEEPINFRA_BASE_URL=http://model-proxy:8000/deepinfra/v1/openai -e DEEPINFRA_API_KEY=" in settings
+    )
     assert match
     [create] = [command for command in commands if command[1] == "create"]
     [build] = [command for command in commands if command[1] == "build"]

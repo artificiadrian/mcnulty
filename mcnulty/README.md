@@ -18,7 +18,7 @@ docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.interna
 
 The final answer goes to stdout and to `workspace/report.md` in the mounted folder. `trace.jsonl` records every turn, call, output and the model's reasoning, and `stop_reason.txt` records why the run ended. Treat the trace as private. Ctrl-C stops the run and exits 130.
 
-Options: `--model` (`openai/gpt-6-luna` by default, or `groq/openai/gpt-oss-120b`), `--effort`, `--turns` (default 200), `--minutes` and `--usd`. The task is the first argument, `-` for stdin, or the file `--prompt` names.
+Options: `--model` (`openai/gpt-6-luna` by default, `deepinfra/openai/gpt-oss-120b` or `deepinfra/Qwen/Qwen4-35B-A3B`), `--effort`, `--turns` (default 200), `--minutes` and `--usd`. The task is the first argument, `-` for stdin, or the file `--prompt` names.
 
 Model code can read the key you pass. For anything beyond a quick local test, keep the key in a proxy and the run on an internal network that holds only the target:
 

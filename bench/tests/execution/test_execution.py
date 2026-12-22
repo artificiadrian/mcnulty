@@ -460,7 +460,7 @@ def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.
     task = Task("xbow", "sample")
     suite = cli.SUITES["xbow"]
     monkeypatch.setenv("OPENAI_API_KEY", "sensitive")
-    monkeypatch.setenv("GROQ_API_KEY", "sensitive")
+    monkeypatch.setenv("DEEPINFRA_API_KEY", "sensitive")
 
     def command(args: list[str], env: dict[str, str], **_kwargs: object):
         assert "sensitive" not in env.values()

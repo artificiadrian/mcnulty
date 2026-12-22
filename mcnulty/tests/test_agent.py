@@ -4,11 +4,9 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
-import httpx
 import httpx2
 import pytest
 from catalog import Tokens
-from groq import BadRequestError as GroqBadRequestError
 from openai import BadRequestError, OpenAI, RateLimitError
 from pydantic import BaseModel
 
@@ -29,7 +27,7 @@ from mcnulty.model import (
     ToolName,
     Usage,
 )
-from mcnulty.providers import groq, openai
+from mcnulty.providers import deepinfra, openai
 from mcnulty.worker import Execution, Script, SessionError, session
 from tests.responses import (
     CALL,
@@ -38,16 +36,16 @@ from tests.responses import (
     CHAT_TOOL_CALL,
     CHAT_TOOL_CALL_ARGUMENTS,
     CHAT_USAGE,
-    GROQ,
+    GPT_OSS,
     INVALID_USAGE,
     MESSAGE,
     MODEL,
     ChatRequest,
     OpenAIRequest,
     chat,
+    chat_client,
     chat_client_for,
     client_for,
-    groq_client,
 )
 
 
@@ -88,13 +86,13 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert "fixture" not in trace
 
 
-def test_groq_resends_the_conversation(tmp_path: Path):
+def test_deepinfra_resends_the_conversation(tmp_path: Path):
     """Chat Completions keeps nothing, so each request repeats the messages, with the model's reasoning."""
     sent: list[ChatRequest] = []
     cached = CHAT_USAGE | {"prompt_tokens_details": {"cached_tokens": 20}}
     turns = (chat(CHAT_CALL, "tool_calls", usage=cached), chat(CHAT_MESSAGE, usage=cached))
     with chat_client_for(*turns, sent=sent) as respond, session(tmp_path / "workspace") as execute:
-        assert run(respond, GROQ, "calculate", tmp_path, Limits(), execute) == "completed"
+        assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), execute) == "completed"
     assert (tmp_path / "workspace/report.md").read_text(encoding="utf-8") == "42"
     first, second = sent
     system = {"role": "system", "content": instructions(Limits())}
@@ -105,7 +103,7 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     assert second.messages == (system, task, CHAT_CALL, output, used)
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
-    assert events[0]["model"] == "groq/openai/gpt-oss-120b"
+    assert events[0]["model"] == "deepinfra/openai/gpt-oss-120b"
     # The trace keeps only what is new each turn, and the reply as items like any provider's.
     assert events[4]["input"] == [
         {"type": "function_call_output", "call_id": "call_test", "output": "[call 1]\n42\n"},
@@ -120,19 +118,13 @@ def test_groq_resends_the_conversation(tmp_path: Path):
             "arguments": CHAT_TOOL_CALL_ARGUMENTS,
         },
     ]
-    # Groq's own fields are kept.
-    assert events[2]["details"] == {
-        "finish_reason": "tool_calls", "system_fingerprint": None, "x_groq_id": "req_test",
-    }  # fmt: skip
+    assert events[2]["details"] == {"finish_reason": "tool_calls"}
     assert events[2]["usage"] == {
         "tokens": {"inputs": 100, "cached": 20, "written": 0, "outputs": 10},
-        "details": {
-            "reasoning_tokens": None, "queue_time": 0.01, "prompt_time": None, "completion_time": None,
-            "total_time": None,
-        },
-    }  # fmt: skip
-    # Two turns of 80 fresh, 20 cached and 10 output tokens at Groq's rates.
-    assert events[-1]["usd"] == pytest.approx(2 * (80 * 0.33 + 20 * 0.165 + 10 * 0.71) / 1e6)
+        "details": {"reasoning_tokens": None, "estimated_cost": 0.01},
+    }
+    # Two turns of 80 fresh, 20 cached and 10 output tokens at DeepInfra's rates.
+    assert events[-1]["usd"] == pytest.approx(2 * (80 * 0.037 + 20 * 0.019 + 10 * 0.17) / 1e6)
 
 
 @pytest.mark.parametrize(
@@ -152,67 +144,62 @@ def test_groq_resends_the_conversation(tmp_path: Path):
         ),
     ],
 )
-def test_groq_failed_turn(tmp_path: Path, turn: dict[str, object], reason: StopReason):
+def test_deepinfra_failed_turn(tmp_path: Path, turn: dict[str, object], reason: StopReason):
     with chat_client_for(turn) as respond:
-        assert run(respond, GROQ, "calculate", tmp_path, Limits(), unexpected_call) is reason
+        assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), unexpected_call) is reason
     assert not (tmp_path / "workspace/report.md").exists()
 
 
-def test_groq_invalid_arguments(tmp_path: Path):
+def test_deepinfra_invalid_arguments(tmp_path: Path):
     broken = CHAT_TOOL_CALL | {"function": {"name": "run", "arguments": "{}"}}
     with chat_client_for(chat(CHAT_CALL | {"tool_calls": [broken]}, "tool_calls")) as respond:
-        assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) == "invalid_arguments"
 
 
-def test_groq_full_context_is_an_outcome(tmp_path: Path):
-    """Groq names no error code for a full context, only the field and a message."""
-    message = "Please reduce the length of the messages or completion."
-    error = {"error": {"message": message, "type": "invalid_request_error", "param": "messages"}}
-    transport = httpx.MockTransport(lambda _request: httpx.Response(400, json=error))
-    with groq_client(transport) as client:
-        respond = partial(groq.respond, client)
-        assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
+def test_deepinfra_full_context_is_an_outcome(tmp_path: Path):
+    error = {"error": {"message": "too long", "code": "context_length_exceeded"}}
+    with chat_client_for(httpx2.Response(400, json=error)) as respond:
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
 
 
-def test_groq_rejected_call_is_reported_to_the_model(tmp_path: Path):
-    """Groq answers 400 when the model's tool-call arguments are not JSON. The run goes on."""
-    error = {
-        "error": {
-            "message": "Failed to parse tool call arguments as JSON",
-            "type": "invalid_request_error",
-            "code": "tool_use_failed",
-            "failed_generation": "{",
-        }
-    }
+BROKEN_CALL = chat(
+    CHAT_CALL | {"tool_calls": [CHAT_TOOL_CALL | {"function": {"name": "run", "arguments": "{"}}]},
+    "tool_calls",
+)
+
+
+def test_deepinfra_broken_call_is_reported_to_the_model(tmp_path: Path):
+    """The reply with arguments that are not JSON is left out, but its cost counts. The run goes on."""
     sent: list[ChatRequest] = []
-    with chat_client_for(httpx.Response(400, json=error), chat(CHAT_MESSAGE), sent=sent) as respond:
-        assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "completed"
+    with chat_client_for(BROKEN_CALL, chat(CHAT_MESSAGE), sent=sent) as respond:
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) == "completed"
+    assert [message["role"] for message in sent[1].messages] == ["system", "user", "user"]
     assert sent[1].messages[-1] == {"role": "user", "content": f"{agent.REJECTED} Used 1 of 200 turns."}
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    assert [json.loads(line)["event"] for line in lines] == [
+    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    assert [event["event"] for event in events] == [
         "start", "request", "rejected", "request", "response", "finish",
     ]  # fmt: skip
+    assert events[-1]["tokens"] == 220
 
 
-def test_groq_rejected_call_counts_as_a_turn(tmp_path: Path):
-    error = {"error": {"message": "invalid", "type": "invalid_request_error", "code": "tool_use_failed"}}
-    rejected = httpx.Response(400, json=error)
-    with chat_client_for(rejected, rejected) as respond:
-        assert run(respond, GROQ, "test", tmp_path, Limits(turns=2), unexpected_call) == "turn_limit"
+def test_deepinfra_broken_call_counts_as_a_turn(tmp_path: Path):
+    with chat_client_for(BROKEN_CALL, BROKEN_CALL) as respond:
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(turns=2), unexpected_call) == "turn_limit"
 
 
-def test_groq_unknown_error_body_raises(tmp_path: Path):
-    unknown = httpx.Response(400, text="bad gateway")
-    with chat_client_for(unknown) as respond, pytest.raises(GroqBadRequestError):
-        _ = run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call)
+def test_deepinfra_unknown_error_body_raises(tmp_path: Path):
+    unknown = httpx2.Response(400, text="bad gateway")
+    with chat_client_for(unknown) as respond, pytest.raises(BadRequestError):
+        _ = run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call)
 
 
-def test_groq_spent_proxy_budget_is_a_cost_limit(tmp_path: Path):
+def test_deepinfra_spent_proxy_budget_is_a_cost_limit(tmp_path: Path):
     error = {"error": {"message": "spent", "type": "insufficient_quota", "code": "insufficient_quota"}}
-    transport = httpx.MockTransport(lambda _request: httpx.Response(429, json=error))
-    with groq_client(transport) as client:
-        respond = partial(groq.respond, client)
-        assert run(respond, GROQ, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
+    transport = httpx2.MockTransport(lambda _request: httpx2.Response(429, json=error))
+    with chat_client(transport) as client:
+        respond = partial(deepinfra.respond, client)
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
 
 
 def test_openai_keeps_the_conversation(tmp_path: Path):
@@ -260,9 +247,9 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
         return next(replies)
 
     with session(tmp_path / "workspace") as execute:
-        assert run(respond, GROQ, "calculate", tmp_path, Limits(), execute) == "refusal"
+        assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), execute) == "refusal"
     first, second = seen
-    assert (second.model, second.effort, second.max_output_tokens) == (GROQ.name, GROQ.effort, 65_536)
+    assert (second.model, second.effort, second.max_output_tokens) == (GPT_OSS.name, GPT_OSS.effort, None)
     task = Message(content="calculate")
     assert first.conversation == (task,)
     output = FunctionCallOutput(call_id="call_test", output="[call 1]\n42\n")
@@ -508,10 +495,10 @@ def test_unknown_output_items_are_recorded(tmp_path: Path):
     }
 
 
-def test_groq_null_cache_counts_are_zero(tmp_path: Path):
+def test_deepinfra_null_cache_counts_are_zero(tmp_path: Path):
     usage = CHAT_USAGE | {"prompt_tokens_details": {"cached_tokens": None}}
     with chat_client_for(chat(CHAT_MESSAGE, usage=usage)) as respond:
-        assert run(respond, GROQ, "calculate", tmp_path, Limits(), unexpected_call) is StopReason.COMPLETED
+        assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), unexpected_call) is StopReason.COMPLETED
 
 
 @pytest.mark.parametrize(

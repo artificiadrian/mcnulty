@@ -40,7 +40,7 @@ class Provider:
 
 class ProviderName(StrEnum):
     OPENAI = "openai"
-    GROQ = "groq"
+    DEEPINFRA = "deepinfra"
 
 
 PROVIDERS = {
@@ -52,13 +52,16 @@ PROVIDERS = {
         # Cache writes at the default 30-minute retention. McNulty does not ask for longer.
         models={"gpt-6-luna": Pricing(fresh=100, cached=10, written=125, output=500, long_context=272_000)},
     ),
-    ProviderName.GROQ: Provider(
-        base_url="https://api.groq.com/openai/v1",
-        key_variable="GROQ_API_KEY",
-        url_variable="GROQ_BASE_URL",
+    ProviderName.DEEPINFRA: Provider(
+        base_url="https://api.deepinfra.com/v1/openai",
+        key_variable="DEEPINFRA_API_KEY",
+        url_variable="DEEPINFRA_BASE_URL",
         paths={"/chat/completions": Api.CHAT},
-        # No cache writes, so the write price equals the input price.
-        models={"openai/gpt-oss-120b": Pricing(fresh=330, cached=165, written=330, output=710)},
+        # Cache writes cost nothing extra, so the write price equals the input price.
+        models={
+            "openai/gpt-oss-120b": Pricing(fresh=37, cached=19, written=37, output=170),
+            "Qwen/Qwen4-35B-A3B": Pricing(fresh=60, cached=3, written=60, output=360),
+        },
     ),
 }
 
@@ -105,7 +108,7 @@ class Tokens(BaseModel, frozen=True, strict=True):
 
 
 class Details(BaseModel, frozen=True, strict=True):
-    # Missing or null cache counts mean zero. Groq sends null.
+    # Missing or null cache counts mean zero.
     cached_tokens: int | None = None
     cache_write_tokens: int | None = None
 

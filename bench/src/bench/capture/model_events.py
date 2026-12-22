@@ -173,8 +173,8 @@ class ChatToolCall(Model):
 
 class ChatReplyMessage(Model):
     content: str | None = None
-    reasoning: str | None = None
-    """Groq adds the model's whole reasoning."""
+    reasoning_content: str | None = None
+    """DeepInfra adds the model's whole reasoning."""
     tool_calls: list[ChatToolCall] | None = None
 
 
@@ -189,8 +189,8 @@ class ChatReply(Model):
         for position, alternative in enumerate(self.choices, 1):
             choice = position if len(self.choices) > 1 else None
             message = alternative.message
-            if message.reasoning:
-                yield Thought(time=time, turn=turn, text=message.reasoning, choice=choice)
+            if message.reasoning_content:
+                yield Thought(time=time, turn=turn, text=message.reasoning_content, choice=choice)
             for tool_call in message.tool_calls or []:
                 function = tool_call.function
                 yield call(time, turn, tool_call.id, function.name, function.arguments, choice)

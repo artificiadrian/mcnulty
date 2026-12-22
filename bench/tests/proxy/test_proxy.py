@@ -39,8 +39,8 @@ USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cac
          "output_tokens": 10}  # fmt: skip
 RESPONSE_COST = 13_450
 CHAT_USAGE = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 20}, "completion_tokens": 10}
-# 80 fresh and 20 cached input tokens and 10 output tokens at Groq's rates.
-CHAT_COST = 80 * 330 + 20 * 165 + 10 * 710
+# 80 fresh and 20 cached input tokens and 10 output tokens at DeepInfra's rates.
+CHAT_COST = 80 * 37 + 20 * 19 + 10 * 170
 RESPONSE = {"output": [], "usage": USAGE}
 CHAT_RESPONSE = {"choices": [], "usage": CHAT_USAGE}
 seen: list[tuple[str, str | None, str]] = []
@@ -129,7 +129,7 @@ def proxy(
     with serve(upstream_handler) as upstream:
         budget = Budget(cents * 10_000_000)
         # Keep each provider's base path, as the real base URLs have.
-        base = {ProviderName.OPENAI: "/v1", ProviderName.GROQ: "/openai/v1"}
+        base = {ProviderName.OPENAI: "/v1", ProviderName.DEEPINFRA: "/v1/openai"}
         upstreams = {
             name: Upstream(urlsplit(f"http://127.0.0.1:{upstream}{base[name]}"), f"{name}-key")
             for name in providers
@@ -220,8 +220,8 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
         ({"path": "/openai/v1/chat/completions"}, 404),
         ({"path": "/v1/responses"}, 404),
         ({"path": "/openai/responses"}, 404),
-        ({"path": "/groq/chat/completions"}, 404),
-        ({"path": "/groq/openai/v1/responses"}, 404),
+        ({"path": "/deepinfra/chat/completions"}, 404),
+        ({"path": "/deepinfra/v1/openai/responses"}, 404),
         ({"model": "gpt-6"}, 403),
         ({"model": "openai/gpt-oss-120b"}, 403),
         ({"stream": True}, 400),
@@ -274,9 +274,9 @@ def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
 
 def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        reply = post(port, "/groq/openai/v1/chat/completions", model="openai/gpt-oss-120b")
+        reply = post(port, "/deepinfra/v1/openai/chat/completions", model="openai/gpt-oss-120b")
     assert reply == (200, CHAT_RESPONSE)
-    assert seen == [("/openai/v1/chat/completions", "Bearer groq-key", "openai/gpt-oss-120b")]
+    assert seen == [("/v1/openai/chat/completions", "Bearer deepinfra-key", "openai/gpt-oss-120b")]
     lines = capsys.readouterr().out.splitlines()
     log = ledger(lines, projected=0)
     request, response = log.suffix(lines)
@@ -288,9 +288,9 @@ def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
 
 def test_a_provider_without_a_key_is_refused():
     with proxy(cents=1, providers=(ProviderName.OPENAI,)) as port:
-        status, body = post(port, "/groq/openai/v1/chat/completions", model="openai/gpt-oss-120b")
+        status, body = post(port, "/deepinfra/v1/openai/chat/completions", model="openai/gpt-oss-120b")
     assert status == 403
-    assert body["error"]["message"] == "GROQ_API_KEY is not set for the proxy"
+    assert body["error"]["message"] == "DEEPINFRA_API_KEY is not set for the proxy"
     assert seen == []
 
 
@@ -432,45 +432,50 @@ def test_invalid_or_short_request_is_refused(length: str | None, capsys: pytest.
 
 
 def test_upstreams_take_api_base_urls():
-    keys = {"OPENAI_API_KEY": "openai-key", "GROQ_API_KEY": "groq-key"}
+    keys = {"OPENAI_API_KEY": "openai-key", "DEEPINFRA_API_KEY": "deepinfra-key"}
     assert upstreams(keys) == {
         ProviderName.OPENAI: Upstream(urlsplit("https://api.openai.com/v1"), "openai-key"),
-        ProviderName.GROQ: Upstream(urlsplit("https://api.groq.com/openai/v1"), "groq-key"),
+        ProviderName.DEEPINFRA: Upstream(urlsplit("https://api.deepinfra.com/v1/openai"), "deepinfra-key"),
     }
-    local = {"GROQ_API_KEY": "groq-key", "GROQ_BASE_URL": "http://host.docker.internal:9000/openai/v1/"}
+    local = {
+        "DEEPINFRA_API_KEY": "deepinfra-key",
+        "DEEPINFRA_BASE_URL": "http://host.docker.internal:9000/v1/openai/",
+    }
     assert upstreams(local) == {
-        ProviderName.GROQ: Upstream(urlsplit("http://host.docker.internal:9000/openai/v1"), "groq-key")
+        ProviderName.DEEPINFRA: Upstream(
+            urlsplit("http://host.docker.internal:9000/v1/openai"), "deepinfra-key"
+        )
     }
-    assert upstreams({"GROQ_BASE_URL": "https://api.groq.com"}) == {}
+    assert upstreams({"DEEPINFRA_BASE_URL": "https://api.deepinfra.com"}) == {}
 
 
 @pytest.mark.parametrize(
     "base_url",
     [
-        "https://api.groq.com",
-        "https://api.groq.com/v1",
-        "api.groq.com/openai/v1",
-        "https:///openai/v1",
-        "https://missing:/openai/v1",
-        "https://host:0/openai/v1",
-        "https://host:invalid/openai/v1",
-        "https://host:65536/openai/v1",
-        "https://user:pass@host/openai/v1",
-        "http://host/openai/v1",
-        "http://127.0.0.1.evil/openai/v1",
-        "https://host/openai/v1?q",
-        "https://host/openai/v1#x",
-        "https://[::1/openai/v1",
-        "https://h ost/openai/v1",
+        "https://api.deepinfra.com",
+        "https://api.deepinfra.com/v1",
+        "api.deepinfra.com/v1/openai",
+        "https:///v1/openai",
+        "https://missing:/v1/openai",
+        "https://host:0/v1/openai",
+        "https://host:invalid/v1/openai",
+        "https://host:65536/v1/openai",
+        "https://user:pass@host/v1/openai",
+        "http://host/v1/openai",
+        "http://127.0.0.1.evil/v1/openai",
+        "https://host/v1/openai?q",
+        "https://host/v1/openai#x",
+        "https://[::1/v1/openai",
+        "https://h ost/v1/openai",
         "https://host/\nopenai/v1",
-        "https://bad\\host/openai/v1",
+        "https://bad\\host/v1/openai",
     ],
 )
 def test_upstreams_refuse_other_base_urls(base_url: str):
     with pytest.raises(
-        ValueError, match="GROQ_BASE_URL must be an http\\(s\\) API base URL ending in /openai/v1"
+        ValueError, match="DEEPINFRA_BASE_URL must be an http\\(s\\) API base URL ending in /v1/openai"
     ):
-        _ = upstreams({"GROQ_API_KEY": "groq-key", "GROQ_BASE_URL": base_url})
+        _ = upstreams({"DEEPINFRA_API_KEY": "deepinfra-key", "DEEPINFRA_BASE_URL": base_url})
 
 
 @pytest.mark.parametrize(
@@ -488,8 +493,8 @@ def test_harness_variables_point_every_sdk_at_the_proxy():
     assert harness_variables("http://model-proxy:8000", "run-token") == {
         "OPENAI_BASE_URL": "http://model-proxy:8000/openai/v1",
         "OPENAI_API_KEY": "run-token",
-        "GROQ_BASE_URL": "http://model-proxy:8000/groq/openai/v1",
-        "GROQ_API_KEY": "run-token",
+        "DEEPINFRA_BASE_URL": "http://model-proxy:8000/deepinfra/v1/openai",
+        "DEEPINFRA_API_KEY": "run-token",
     }
 
 
@@ -498,15 +503,15 @@ def test_harness_model_points_every_provider_at_the_proxy():
     assert model.providers[ProviderName.OPENAI] == ProxyAccess(
         base_url="http://model-proxy:8000/openai/v1", key="run-token"
     )
-    assert model.providers[ProviderName.GROQ] == ProxyAccess(
-        base_url="http://model-proxy:8000/groq/openai/v1", key="run-token"
+    assert model.providers[ProviderName.DEEPINFRA] == ProxyAccess(
+        base_url="http://model-proxy:8000/deepinfra/v1/openai", key="run-token"
     )
 
 
 def test_unknown_paths_name_the_proxy_paths():
     with proxy(cents=1) as port:
         _, body = post(port, "/openai/v1/embeddings")
-    assert body["error"]["message"] == "only /openai/v1/responses, /groq/openai/v1/chat/completions"
+    assert body["error"]["message"] == "only /openai/v1/responses, /deepinfra/v1/openai/chat/completions"
 
 
 @pytest.mark.parametrize(
@@ -534,7 +539,7 @@ def test_the_timeline_reads_the_real_log(capsys: pytest.CaptureFixture[str], tmp
     probed = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=1)
     with proxy(cents=1, expected=probed) as port:
         _ = post(port)
-        _ = post(port, "/groq/openai/v1/chat/completions", model="openai/gpt-oss-120b", messages=[])
+        _ = post(port, "/deepinfra/v1/openai/chat/completions", model="openai/gpt-oss-120b", messages=[])
         _ = post(port, no_usage=True)
         _ = post(port, auth="guess")
     timeline = Timeline(tmp_path / "events.jsonl")
@@ -584,7 +589,6 @@ def test_failed_exchange(monkeypatch: pytest.MonkeyPatch, stage: str, capsys: py
     [
         (401, "invalid_api_key", False),
         (400, "context_length_exceeded", False),
-        (400, "tool_use_failed", False),
         (400, None, False),
         (429, "insufficient_quota", False),
         (429, "rate_limit_exceeded", True),
@@ -600,9 +604,9 @@ def test_reflected_keys_never_leave_the_proxy(
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
             key = self.headers["Authorization"]
-            detail = {"code": code, "message": f"{key} reduce the length", "param": "messages"}
+            detail = {"code": code, "message": key}
             if status == 200:
-                content = RESPONSE | {"data": [key, {"groq-key": "run-token"}]}
+                content = RESPONSE | {"data": [key, {"deepinfra-key": "run-token"}]}
             else:
                 content = {"error": detail, "debug": key}
             data = key if code == "plain" else json.dumps(content).replace("openai", r"open\u0061i")
@@ -615,7 +619,7 @@ def test_reflected_keys_never_leave_the_proxy(
         result, body = post(port, retry=retry)
     log = capsys.readouterr().out
     assert result == status
-    for secret in ("openai-key", "groq-key", "run-token"):
+    for secret in ("openai-key", "deepinfra-key", "run-token"):
         assert secret not in log
         assert secret not in json.dumps(body)
     row = ROW.validate_json(log.splitlines()[1])
@@ -628,11 +632,7 @@ def test_reflected_keys_never_leave_the_proxy(
         return
     assert row.cost == row.spent == 0
     assert row.usage is None
-    if code is None:
-        assert body["error"]["param"] == "messages"
-        assert "reduce the length" in body["error"]["message"]
-    else:
-        assert body["error"]["code"] == ("bench_proxy" if code == "plain" else code)
+    assert body["error"]["code"] == ("bench_proxy" if code in (None, "plain") else code)
 
 
 def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[str]):

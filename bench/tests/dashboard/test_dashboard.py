@@ -679,13 +679,13 @@ def test_small_charges_remain_visible_in_both_directions(library: Library):
 
 def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
     path = library.root / OLDER / "xbow/a/1/events.jsonl"
-    baseline = event(2, "asked", turn=1, provider="groq", model="other")
+    baseline = event(2, "asked", turn=1, provider="deepinfra", model="other")
     lines = (e.model_dump_json() for e in [EVENTS[0], baseline, replied(3), finished(Status.FAIL)])
     path.write_text("\n".join(lines), encoding="utf-8")
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
-    assert "Observed models on paired tasks groq/other → openai/sample" in batch.comparison.conditions
+    assert "Observed models on paired tasks deepinfra/other → openai/sample" in batch.comparison.conditions
 
 
 def test_mixed_models_survive_equal_aggregate_sets(library: Library):

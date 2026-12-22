@@ -2,8 +2,8 @@
 budget.
 
 Routes by path prefix. The harness gets `<PROVIDER>_BASE_URL=http://<proxy>/<provider><base path>`, such as
-`http://model-proxy:8000/groq/openai/v1`, and the proxy forwards `<path>` under it to the provider's API base
-URL. Model names pass through unchanged.
+`http://model-proxy:8000/deepinfra/v1/openai`, and the proxy forwards `<path>` under it to the provider's
+API base URL. Model names pass through unchanged.
 
 Runs alone in a container built from `proxy.Dockerfile`, with `catalog` for providers, prices and usage
 counting. The harness holds a per-run token, never the key. Each request is

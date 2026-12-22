@@ -67,7 +67,7 @@ class FunctionCallOutput(Item, frozen=True):
 
 
 class Reasoning(Item, frozen=True):
-    """Reasoning summary (OpenAI) or full reasoning text (Groq)."""
+    """Reasoning summary (OpenAI) or full reasoning text (DeepInfra)."""
 
     type: Literal["reasoning"] = "reasoning"
     text: str
@@ -121,8 +121,8 @@ class Failure(StrEnum):
 class Terms:
     """McNulty's own facts about a model. Prices are in `catalog`."""
 
-    max_output_tokens: int
-    """Per reply, reasoning included."""
+    max_output_tokens: int | None
+    """Per reply, reasoning included. None leaves the limit to the provider."""
     efforts: tuple[str, ...]
     """Accepted reasoning efforts."""
     default_effort: str
@@ -169,7 +169,7 @@ class Request:
     model: str
     """Provider's model name."""
     effort: str
-    max_output_tokens: int
+    max_output_tokens: int | None
     instructions: str
     conversation: Conversation
 
@@ -201,7 +201,11 @@ class ContextFull(Exception):
 
 
 class RejectedCall(Exception):
-    """The provider rejected the model's tool call instead of returning it, so there is no reply."""
+    """The model's tool call was not valid JSON, so its reply cannot join the conversation."""
+
+    def __init__(self, usage: Usage):
+        super().__init__()
+        self.usage: Usage = usage
 
 
 type Respond = Callable[[Request], Reply]

@@ -1,5 +1,5 @@
-"""Groq Chat Completions through the official SDK. The API is stateless, so each request resends the whole
-conversation. Groq's Responses API is not used: it is stateless too and rejects reasoning summaries."""
+"""DeepInfra Chat Completions through OpenAI's SDK. The API is stateless, so each request resends the whole
+conversation."""
 
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
@@ -7,18 +7,19 @@ from functools import partial
 from typing import Literal, TypeIs, get_args
 
 from catalog import Api, count_tokens
-from groq import BadRequestError, Groq, RateLimitError
-from groq.types.chat import (
+from openai import BadRequestError, OpenAI, RateLimitError
+from openai.types.chat import (
     ChatCompletion,
     ChatCompletionAssistantMessageParam,
+    ChatCompletionFunctionToolParam,
+    ChatCompletionMessageFunctionToolCall,
+    ChatCompletionMessageFunctionToolCallParam,
     ChatCompletionMessageParam,
-    ChatCompletionMessageToolCallParam,
     ChatCompletionSystemMessageParam,
     ChatCompletionToolMessageParam,
-    ChatCompletionToolParam,
     ChatCompletionUserMessageParam,
 )
-from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt, ValidationError
+from pydantic import BaseModel, JsonValue, NonNegativeFloat, NonNegativeInt, TypeAdapter, ValidationError
 
 from mcnulty.model import (
     TOOLS,
@@ -43,47 +44,62 @@ from mcnulty.model import (
     decide,
 )
 
-Effort = Literal["none", "default", "low", "medium", "high"]
+Effort = Literal["none", "low", "medium", "high", "xhigh"]
 
 
 def is_effort(effort: str) -> TypeIs[Effort]:
     return effort in get_args(Effort)
 
 
-def tool_param(tool: Tool) -> ChatCompletionToolParam:
+def tool_param(tool: Tool) -> ChatCompletionFunctionToolParam:
     return {
         "type": "function",
         "function": {"name": tool.name, "description": tool.description, "parameters": tool.parameters},
     }
 
 
-TOOL_PARAMS: tuple[ChatCompletionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
+TOOL_PARAMS: tuple[ChatCompletionFunctionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
+
+
+class CompletionDetails(BaseModel, frozen=True, strict=True):
+    reasoning_tokens: NonNegativeInt | None = None
+
+
+class ChatUsage(BaseModel, frozen=True, strict=True):
+    completion_tokens_details: CompletionDetails | None = None
+    estimated_cost: NonNegativeFloat | None = None
 
 
 class UsageDetails(BaseModel, frozen=True, strict=True):
     reasoning_tokens: NonNegativeInt | None
-    queue_time: NonNegativeFloat | None
-    prompt_time: NonNegativeFloat | None
-    completion_time: NonNegativeFloat | None
-    total_time: NonNegativeFloat | None
+    estimated_cost: NonNegativeFloat | None
+    """DeepInfra's own price for the reply in USD, to compare with the catalog's."""
 
 
 class ReplyDetails(BaseModel, frozen=True):
     finish_reason: str | None
-    system_fingerprint: str | None
-    x_groq_id: str | None
+
+
+class AssistantMessage(ChatCompletionAssistantMessageParam, total=False):
+    """OpenAI's message plus the field in which DeepInfra sends and accepts reasoning."""
+
+    reasoning_content: str
+
+
+class ReasoningMessage(BaseModel, frozen=True):
+    reasoning_content: str | None = None
 
 
 def assistant_message(reply: Reply):
-    message = ChatCompletionAssistantMessageParam(role="assistant")
+    message = AssistantMessage(role="assistant")
     if text := "".join(item.text for item in reply.output if isinstance(item, OutputText)):
         message["content"] = text
     # Without its earlier reasoning the model loses track across tool calls.
     if reasoning := "\n\n".join(item.text for item in reply.output if isinstance(item, Reasoning)):
-        message["reasoning"] = reasoning
+        message["reasoning_content"] = reasoning
     if calls := [item for item in reply.output if isinstance(item, FunctionCall)]:
         message["tool_calls"] = [
-            ChatCompletionMessageToolCallParam(
+            ChatCompletionMessageFunctionToolCallParam(
                 id=call.call_id, type="function", function={"name": call.name, "arguments": call.arguments}
             )
             for call in calls
@@ -108,9 +124,13 @@ def messages(instructions: str, conversation: Conversation) -> Iterator[ChatComp
 def outputs(completion: ChatCompletion) -> Iterator[Output]:
     for choice in completion.choices:
         message = choice.message
-        if message.reasoning:
-            yield Reasoning(text=message.reasoning)
+        # The SDK's message type has no field for reasoning.
+        extra = ReasoningMessage.model_validate(message.model_dump())
+        if extra.reasoning_content:
+            yield Reasoning(text=extra.reasoning_content)
         for call in message.tool_calls or []:
+            if not isinstance(call, ChatCompletionMessageFunctionToolCall):
+                continue
             yield FunctionCall(call_id=call.id, name=call.function.name, arguments=call.function.arguments)
         if message.content:
             yield OutputText(text=message.content)
@@ -119,39 +139,48 @@ def outputs(completion: ChatCompletion) -> Iterator[Output]:
 def usage_of(completion: ChatCompletion):
     if completion.usage is None:
         return None
-    usage = completion.usage
-    completion_details = usage.completion_tokens_details
+    usage = completion.usage.model_dump()
     try:
-        # Missing or null cache counts mean zero. Groq does not report cache writes.
+        details = ChatUsage.model_validate(usage)
         return Usage(
-            tokens=count_tokens(Api.CHAT, usage.model_dump()),
+            tokens=count_tokens(Api.CHAT, usage),
             details=UsageDetails(
-                reasoning_tokens=completion_details.reasoning_tokens if completion_details else None,
-                queue_time=usage.queue_time,
-                prompt_time=usage.prompt_time,
-                completion_time=usage.completion_time,
-                total_time=usage.total_time,
+                reasoning_tokens=details.completion_tokens_details.reasoning_tokens
+                if details.completion_tokens_details
+                else None,
+                estimated_cost=details.estimated_cost,
             ),
         )
     except ValueError:
         return None
 
 
-def send(client: Groq, request: Request):
+JSON = TypeAdapter(JsonValue)
+
+
+def is_json(text: str):
+    try:
+        _ = JSON.validate_json(text)
+    except ValidationError:
+        return False
+    return True
+
+
+def send(client: OpenAI, request: Request):
     if not is_effort(request.effort):
-        message = f"Groq does not accept effort {request.effort!r}"
+        message = f"DeepInfra does not accept effort {request.effort!r}"
         raise ValueError(message)
     completion = client.chat.completions.create(
         model=request.model,
         messages=list(messages(request.instructions, request.conversation)),
         tools=list(TOOL_PARAMS),
+        # DeepInfra's docs do not list this parameter, so a reply can still hold several calls.
         parallel_tool_calls=False,
         reasoning_effort=request.effort,
-        max_completion_tokens=request.max_output_tokens,
     )
     usage = usage_of(completion)
     output = tuple(outputs(completion))
-    # The SDK does not validate replies, and its type lacks content_filter.
+    # The SDK does not validate replies, so any string can arrive here.
     finish: list[str] = [choice.finish_reason for choice in completion.choices]
     match finish:
         case ["length"]:
@@ -160,6 +189,11 @@ def send(client: Groq, request: Request):
             result = Failure.REFUSAL
         case ["stop" | "tool_calls"] if usage is not None:
             result = decide(output)
+            # DeepInfra passes on arguments that are not JSON. Resending them could fail every later request.
+            if result is Failure.INVALID_ARGUMENTS and not all(
+                is_json(item.arguments) for item in output if isinstance(item, FunctionCall)
+            ):
+                raise RejectedCall(usage)
         case _:
             result = Failure.ERROR
     return Reply(
@@ -168,64 +202,35 @@ def send(client: Groq, request: Request):
         output=output,
         usage=usage,
         result=result,
-        details=ReplyDetails(
-            finish_reason=finish[0] if len(finish) == 1 else None,
-            system_fingerprint=completion.system_fingerprint,
-            x_groq_id=completion.x_groq.id if completion.x_groq else None,
-        ),
+        details=ReplyDetails(finish_reason=finish[0] if len(finish) == 1 else None),
     )
 
 
-class Error(BaseModel, frozen=True):
-    message: str
-    code: str | None = None
-    """Groq sends none for a full context."""
-    param: str | None = None
-
-
-class ErrorBody(BaseModel, frozen=True):
-    """Groq's SDK keeps the error body unparsed, unlike OpenAI's, which reads `code` and `param` itself."""
-
-    error: Error
-
-
-def respond(client: Groq, request: Request):
+def respond(client: OpenAI, request: Request):
     try:
         return send(client, request)
-    except (RateLimitError, BadRequestError) as error:
-        try:
-            detail = ErrorBody.model_validate(error.body).error
-        except ValidationError:
-            # A body of another shape keeps the SDK's error.
-            raise error from None
+    except RateLimitError as error:
         # Bench's proxy uses OpenAI's code for a spent budget.
-        if detail.code == "insufficient_quota":
+        if error.code == "insufficient_quota":
             raise QuotaExhausted from error
-        # Groq checks the model's tool-call arguments and answers with this code when they are not JSON.
-        if detail.code == "tool_use_failed":
-            raise RejectedCall from error
-        # Groq sends no error code for a full context.
-        if detail.param == "messages" and "reduce the length" in detail.message:
+        raise
+    except BadRequestError as error:
+        if error.code == "context_length_exceeded":
             raise ContextFull from error
         raise
 
 
-API_PATH = "/openai/v1"
-
-
 @contextmanager
 def connect(base_url: str, api_key: str) -> Generator[Respond]:
-    # The SDK adds API_PATH itself, so it gets the URL without it.
-    url = base_url.rstrip("/")
-    if not url.endswith(API_PATH):
-        message = f"base URL must end with {API_PATH}"
-        raise ValueError(message)
-    with Groq(api_key=api_key, base_url=url.removesuffix(API_PATH)) as client:
+    with OpenAI(api_key=api_key, base_url=base_url) as client:
         yield partial(respond, client)
 
 
+# High effort: at medium gpt-oss planned too little to follow up on what it found.
 PROVIDER = Provider(
-    # Max output tokens is 65,536. High effort: at medium it planned too little to follow up on what it found.
-    models={"openai/gpt-oss-120b": Terms(65_536, ("low", "medium", "high"), "high")},
+    models={
+        "openai/gpt-oss-120b": Terms(None, ("low", "medium", "high"), "high"),
+        "Qwen/Qwen4-35B-A3B": Terms(None, ("none", "low", "high", "xhigh"), "high"),
+    },
     connect=connect,
 )

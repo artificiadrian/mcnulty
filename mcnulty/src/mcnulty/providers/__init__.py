@@ -5,11 +5,11 @@ from catalog import ProviderName, model_ids
 from pydantic import BaseModel, model_validator
 
 from mcnulty.model import Provider
-from mcnulty.providers import groq, openai
+from mcnulty.providers import deepinfra, openai
 
 PROVIDERS: dict[ProviderName, Provider] = {
     ProviderName.OPENAI: openai.PROVIDER,
-    ProviderName.GROQ: groq.PROVIDER,
+    ProviderName.DEEPINFRA: deepinfra.PROVIDER,
 }
 
 

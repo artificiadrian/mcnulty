@@ -191,7 +191,7 @@ def test_offline_lifecycle(
         if args[1] == "create" and args[3] == name:
             network = args[args.index("--network") + 1]
             assert network == edge_network(PRODUCT)
-            assert not any(arg.startswith(("OPENAI_", "GROQ_")) for arg in args)
+            assert not any(arg.startswith(("OPENAI_", "DEEPINFRA_")) for arg in args)
             assert args[args.index("--runtime") + 1] == "runsc"
             # Use the ID from inspect even if a concurrent build moves the tag before create.
             assert list(args[-3:]) == ["sha256:fixture", "--timeout", "5"]
@@ -421,9 +421,9 @@ def test_missing_key_stops_the_batch(
     monkeypatch.setattr(paths, "RUNS", tmp_path)
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPINFRA_API_KEY", raising=False)
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "x"])
     with pytest.raises(SystemExit):
         cli.main()
-    assert "set OPENAI_API_KEY or GROQ_API_KEY" in capsys.readouterr().err
+    assert "set OPENAI_API_KEY or DEEPINFRA_API_KEY" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())

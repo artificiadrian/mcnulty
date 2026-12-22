@@ -2,17 +2,15 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from functools import partial
 
-import httpx
 import httpx2
-from groq import Groq
 from openai import OpenAI
 from pydantic import BaseModel
 
 from mcnulty.model import Respond
-from mcnulty.providers import DEFAULT_ID, choose, groq, openai
+from mcnulty.providers import DEFAULT_ID, choose, deepinfra, openai
 
 MODEL = choose(DEFAULT_ID)
-GROQ = choose("groq/openai/gpt-oss-120b")
+GPT_OSS = choose("deepinfra/openai/gpt-oss-120b")
 
 USAGE = {
     "input_tokens": 100,
@@ -75,14 +73,14 @@ def client_for(*turns: dict[str, object], sent: list[OpenAIRequest] | None = Non
         yield partial(openai.respond, client)
 
 
-CHAT_USAGE = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110, "queue_time": 0.01}
+CHAT_USAGE = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110, "estimated_cost": 0.01}
 CHAT_TOOL_CALL_ARGUMENTS = '{"code":"print(42)","timeout":null}'
 CHAT_TOOL_CALL = {
     "id": "call_test",
     "type": "function",
     "function": {"name": "run", "arguments": CHAT_TOOL_CALL_ARGUMENTS},
 }
-CHAT_CALL = {"role": "assistant", "reasoning": "Multiply.", "tool_calls": [CHAT_TOOL_CALL]}
+CHAT_CALL = {"role": "assistant", "reasoning_content": "Multiply.", "tool_calls": [CHAT_TOOL_CALL]}
 CHAT_MESSAGE = {"role": "assistant", "content": "42"}
 
 
@@ -97,37 +95,40 @@ class ChatRequest(BaseModel, frozen=True):
     tools: tuple[dict[str, object], ...]
     parallel_tool_calls: bool
     reasoning_effort: str
-    max_completion_tokens: int
+    max_tokens: int | None = None
+    max_completion_tokens: int | None = None
 
 
-def groq_client(handle: httpx.MockTransport):
-    return Groq(api_key="fixture", http_client=httpx.Client(transport=handle), max_retries=0)
+def chat_client(handle: httpx2.MockTransport):
+    http = httpx2.Client(transport=handle)
+    return OpenAI(
+        api_key="fixture", base_url="http://proxy.invalid/v1/openai", http_client=http, max_retries=0
+    )
 
 
 @contextmanager
 def chat_client_for(
-    *turns: dict[str, object] | httpx.Response, sent: list[ChatRequest] | None = None
+    *turns: dict[str, object] | httpx2.Response, sent: list[ChatRequest] | None = None
 ) -> Generator[Respond]:
     """Each turn is a completion's fields or a whole response, such as an error."""
     replies = iter(turns)
 
-    def respond(request: httpx.Request):
-        assert request.url.path == "/openai/v1/chat/completions"
+    def respond(request: httpx2.Request):
+        assert request.url.path == "/v1/openai/chat/completions"
         body = ChatRequest.model_validate_json(request.content)
         if sent is not None:
             sent.append(body)
         assert body.messages[0]["role"] == "system"
-        assert body.model == GROQ.name
-        assert body.tools == groq.TOOL_PARAMS
+        assert body.model == GPT_OSS.name
+        assert body.tools == deepinfra.TOOL_PARAMS
         assert not body.parallel_tool_calls
-        assert body.reasoning_effort == GROQ.effort
-        assert body.max_completion_tokens == GROQ.terms.max_output_tokens
+        assert body.reasoning_effort == GPT_OSS.effort
+        assert body.max_tokens is body.max_completion_tokens is None
         reply = dict(
-            id="chatcmpl_test", object="chat.completion", created=0, model=GROQ.name, usage=CHAT_USAGE,
-            x_groq={"id": "req_test"},
+            id="chatcmpl_test", object="chat.completion", created=0, model=GPT_OSS.name, usage=CHAT_USAGE,
         )  # fmt: skip
         turn = next(replies)
-        return turn if isinstance(turn, httpx.Response) else httpx.Response(200, json=reply | turn)
+        return turn if isinstance(turn, httpx2.Response) else httpx2.Response(200, json=reply | turn)
 
-    with groq_client(httpx.MockTransport(respond)) as client:
-        yield partial(groq.respond, client)
+    with chat_client(httpx2.MockTransport(respond)) as client:
+        yield partial(deepinfra.respond, client)

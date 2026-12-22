@@ -55,8 +55,6 @@ type Reply = Success | Rejection | NotSent | UnknownCharge
 
 class ProviderError(BaseModel, frozen=True, strict=True):
     code: str | None = None
-    param: str | None = None
-    message: str = ""
 
 
 def rejection(status: int, data: bytes):
@@ -71,12 +69,9 @@ def rejection(status: int, data: bytes):
         "context_length_exceeded",
         "invalid_api_key",
         "rate_limit_exceeded",
-        "tool_use_failed",
     }:
         code = "bench_proxy"
     error: dict[str, JsonValue] = {"message": f"provider returned HTTP {status}", "type": code, "code": code}
-    if detail.param == "messages" and "reduce the length" in detail.message:
-        error.update(param="messages", message="reduce the length of the messages")
     retry = code != "insufficient_quota" and (status in (408, 409, 429) or status >= 500)
     return Rejection(status, ResponseBody(error=error), retry=retry)
 

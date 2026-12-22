@@ -202,8 +202,10 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                 except ContextFull:
                     reason = StopReason.CONTEXT_LIMIT
                     break
-                except RejectedCall:
-                    # No reply exists to add, so the model learns of its call only from this message.
+                except RejectedCall as error:
+                    # The reply is left out, so the model learns of its call only from this message.
+                    tokens += error.usage.total
+                    usd += error.usage.usd(model.pricing)
                     trace.rejected(stream, turn, REJECTED)
                     progress(turn, "call rejected", tokens, usd)
                     if turn >= limits.turns:

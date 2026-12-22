@@ -6,7 +6,6 @@ from typing import Literal
 import catalog
 import pytest
 from catalog import ProviderName
-from groq import Groq
 from pydantic import BaseModel, ValidationError
 
 from mcnulty import cli
@@ -14,9 +13,9 @@ from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.kernel import Runtime
 from mcnulty.model import RUN_HELP, TOOLS, Tool
-from mcnulty.providers import PROVIDERS, Model, choose, groq, openai
+from mcnulty.providers import PROVIDERS, Model, choose, deepinfra, openai
 from mcnulty.worker import CALL_SECONDS, MAX_CALL_SECONDS, Script
-from tests.responses import GROQ, MESSAGE, MODEL, openai_client
+from tests.responses import GPT_OSS, MESSAGE, MODEL, openai_client
 
 
 def test_defaults_and_overrides():
@@ -28,7 +27,7 @@ def test_defaults_and_overrides():
     assert defaults.model == MODEL
     assert parse_args(["--effort", "high"]).model == choose(MODEL.id, "high")
     assert parse_args(["--effort", "low"]).model == Model(id=MODEL.id, effort="low")
-    assert parse_args(["--model", GROQ.id]).model == GROQ
+    assert parse_args(["--model", GPT_OSS.id]).model == GPT_OSS
     assert parse_args(["--turns", "4"]).limits == Limits(turns=4)
     assert parse_args(["--minutes", "30", "--usd", "2.5"]).limits == Limits(minutes=30, usd=2.5)
     assert parse_args(["--prompt", "task", "--out", "out"]).out == Path("out")
@@ -43,8 +42,8 @@ def test_defaults_and_overrides():
         ["--usd", "-1"],
         ["--model", "unknown"],
         ["--model", "gpt-6-luna"],
-        ["--model", "groq/gpt-6-luna"],
-        ["--model", "groq/openai/gpt-oss-120b", "--effort", "xhigh"],
+        ["--model", "deepinfra/gpt-6-luna"],
+        ["--model", "deepinfra/openai/gpt-oss-120b", "--effort", "xhigh"],
         ["--effort", "unknown"],
     ],
 )
@@ -106,9 +105,9 @@ def test_rejects_linked_folders_before_launch(tmp_path: Path, monkeypatch: pytes
 
 def test_missing_key_stops_before_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    with pytest.raises(SystemExit, match="GROQ_API_KEY is not set"):
-        _ = connect(GROQ)
+    monkeypatch.delenv("DEEPINFRA_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="DEEPINFRA_API_KEY is not set"):
+        _ = connect(GPT_OSS)
 
 
 def test_model_access_reads_and_deletes_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -131,7 +130,7 @@ def test_mcnulty_has_terms_for_exactly_the_catalogs_models():
     assert sorted(PROVIDERS) == sorted(catalog.PROVIDERS)
 
 
-@pytest.mark.parametrize("model", [MODEL, GROQ], ids=["openai", "groq"])
+@pytest.mark.parametrize("model", [MODEL, GPT_OSS], ids=["openai", "deepinfra"])
 def test_without_a_url_setting_the_catalog_decides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: Model
 ):
@@ -144,29 +143,7 @@ def test_without_a_url_setting_the_catalog_decides(
     assert cli.model_access(model) == (provider.base_url, "fixture")
 
 
-def test_groq_base_url_is_the_api_base_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    base_urls: list[str] = []
-
-    def client(*, api_key: str, base_url: str):
-        base_urls.append(base_url)
-        return Groq(api_key=api_key, base_url=base_url)
-
-    monkeypatch.setattr(groq, "Groq", client)
-    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
-    monkeypatch.setenv("GROQ_API_KEY", "fixture")
-    monkeypatch.delenv("GROQ_BASE_URL", raising=False)
-    with connect(GROQ):
-        pass
-    monkeypatch.setenv("GROQ_BASE_URL", "http://model-proxy:8000/groq/openai/v1")
-    with connect(GROQ):
-        pass
-    assert base_urls == ["https://api.groq.com", "http://model-proxy:8000/groq"]
-    monkeypatch.setenv("GROQ_BASE_URL", "https://api.groq.com")
-    with pytest.raises(ValueError, match="must end with /openai/v1"), connect(GROQ):
-        pass
-
-
-SDK_EFFORTS = {ProviderName.OPENAI: openai.is_effort, ProviderName.GROQ: groq.is_effort}
+SDK_EFFORTS = {ProviderName.OPENAI: openai.is_effort, ProviderName.DEEPINFRA: deepinfra.is_effort}
 
 
 def test_every_listed_effort_is_one_the_sdk_accepts():
@@ -203,11 +180,12 @@ def test_the_tool_description_names_every_helper(tmp_path: Path):
 def test_every_default_effort_is_accepted_and_shown(capsys: pytest.CaptureFixture[str]):
     with pytest.raises(SystemExit):
         _ = parse_args(["--help"])
-    shown = " ".join(capsys.readouterr().out.split())
+    # The help breaks lines at spaces and at hyphens in model names.
+    shown = "".join(capsys.readouterr().out.split())
     for model_id in catalog.model_ids():
         model = choose(model_id)
         assert model.effort == model.terms.default_effort
-        assert f"{model.effort} for {model_id}" in shown
+        assert f"{model.effort}for{model_id}" in shown
 
 
 def test_a_call_timeout_defaults_and_is_clamped():

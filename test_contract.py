@@ -92,12 +92,11 @@ class Upstream(BaseHTTPRequestHandler):
             body = {
                 "id": "chatcmpl_test", "object": "chat.completion", "created": 0, "model": request["model"],
                 "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "42"}}],
-                # Groq may send null cache counts.
+                # A host may send null cache counts.
                 "usage": {
                     "prompt_tokens": self.inputs, "completion_tokens": OUTPUTS,
                     "total_tokens": self.inputs + OUTPUTS, "prompt_tokens_details": {"cached_tokens": None},
                 },
-                "x_groq": {"id": "req_test"},
             }  # fmt: skip
         data = json.dumps(body).encode()
         self.send_response(200)
@@ -136,7 +135,6 @@ class CallUpstream(Upstream):
         else:
             body = {
                 "id": "chatcmpl_test", "object": "chat.completion", "created": 0, "model": request["model"],
-                "x_groq": {"id": "req_test"},
                 "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant",
                     "tool_calls": [{"id": "call_1", "type": "function",
                         "function": {"name": "run", "arguments": CALL_ARGUMENTS}}]}}],

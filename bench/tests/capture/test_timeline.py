@@ -52,7 +52,11 @@ def asked(turn: int, request: JsonObject, api: Api = Api.RESPONSES):
     if api is Api.RESPONSES:
         path, provider, model = "/openai/v1/responses", ProviderName.OPENAI, "gpt-6-luna"
     else:
-        path, provider, model = "/groq/openai/v1/chat/completions", ProviderName.GROQ, "openai/gpt-oss-120b"
+        path, provider, model = (
+            "/deepinfra/v1/openai/chat/completions",
+            ProviderName.DEEPINFRA,
+            "openai/gpt-oss-120b",
+        )
     return RequestRow(
         event=LogEvent.REQUEST, id=turn, time=datetime.fromisoformat(TIME),
         key=ModelKey(provider=provider, api=api, path=ProxyPath(path), model=ModelName(model)),
@@ -213,7 +217,7 @@ def test_chat_model_log(timeline: Timeline):
         "type": "function",
         "function": {"name": "run", "arguments": '{"code":"1"}'},
     }
-    said: JsonObject = {"role": "assistant", "reasoning": "Try one.", "tool_calls": [call]}
+    said: JsonObject = {"role": "assistant", "reasoning_content": "Try one.", "tool_calls": [call]}
     system: JsonObject = {"role": "system", "content": "Work."}
     task: JsonObject = {"role": "user", "content": "the task"}
     result: JsonObject = {"role": "tool", "tool_call_id": "call_1", "content": "1"}

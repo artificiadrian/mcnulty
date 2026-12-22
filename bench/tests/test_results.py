@@ -352,7 +352,10 @@ def test_proxy_accounting_requires_complete_matching_pairs():
         ("unmatched model response", [request, json.dumps(dict(response, id=2))]),
         ("expected model request", [request, request, reply]),
         ("unmatched model response", [request, reply, reply]),
-        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, provider="groq")))]),
+        (
+            "unmatched model response",
+            [request, json.dumps(dict(response, key=dict(key, provider="deepinfra")))],
+        ),
         ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, api="chat")))]),
         ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, path="/other")))]),
         ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, model="other")))]),
