@@ -1,13 +1,13 @@
-"""The suites `bench` knows. To add one, write its module in `bench/suites/` and list it here."""
+"""The suites `bench` knows. To add one, write its record in `bench/suites/` and list it here."""
 
-from bench.suites.argus import Argus
-from bench.suites.arithmetic import Arithmetic
-from bench.suites.base import CheckoutSuite, Suite
-from bench.suites.cvebench import CveBench
-from bench.suites.demo import Demo
-from bench.suites.drost import Drost
-from bench.suites.nua import Nua
-from bench.suites.xbow import Xbow
+from bench.suites.argus import ARGUS
+from bench.suites.arithmetic import ARITHMETIC
+from bench.suites.cvebench import CVEBENCH
+from bench.suites.demo import DEMO
+from bench.suites.drost import DROST
+from bench.suites.nua import NUA
+from bench.suites.suite import Checkout, Suite
+from bench.suites.xbow import XBOW
 
 
 def registry(*suites: Suite):
@@ -18,5 +18,5 @@ def registry(*suites: Suite):
     return registered
 
 
-SUITES = registry(Xbow(), Argus(), Drost(), CveBench(), Nua(), Arithmetic(), Demo())
-CHECKOUT_SUITES = {name: suite for name, suite in SUITES.items() if isinstance(suite, CheckoutSuite)}
+SUITES = registry(XBOW, ARGUS, DROST, CVEBENCH, NUA, ARITHMETIC, DEMO)
+PINS = {name: suite.source.pin for name, suite in SUITES.items() if isinstance(suite.source, Checkout)}

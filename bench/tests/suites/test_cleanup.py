@@ -1,37 +1,23 @@
 import subprocess
+from dataclasses import replace
 from pathlib import Path
-from typing import override
 
 import pytest
 
 from bench.execution import resources
-from bench.suites.base import Challenge, CheckoutSuite, ComposeSuite, Endpoint, Grade, Pin, Status, Task
+from bench.suites.base import Pin, Task
+from bench.suites.grading import Ungraded
+from bench.suites.suite import BuiltIn, Checkout, Services, Suite
 
 TASK = Task("sample", "task")
-
-
-class Services(ComposeSuite):
-    name = "sample"
-
-    @override
-    def tasks(self, root: Path):
-        return [TASK]
-
-    @override
-    def task_dir(self, root: Path, task: Task):
-        return root / task.name
-
-    @override
-    def prompt(self, root: Path, task: Task, endpoints: list[Endpoint]):
-        return ""
-
-    @override
-    def grade(self, challenge: Challenge, run_dir: Path):
-        return Grade(Status.FAIL, "")
-
-
-class Checkout(Services, CheckoutSuite):
-    pin = Pin("https://example.com/suite", "0" * 40)
+BUILT_IN = Suite(
+    name="sample",
+    source=BuiltIn((TASK,)),
+    services=Services("{task}/docker-compose.yml"),
+    grading=Ungraded("saved"),
+    prompt=lambda _folder, _task, _endpoints: "",
+)
+FETCHED = replace(BUILT_IN, source=Checkout(Pin("https://example.com/suite", "0" * 40)))
 
 
 @pytest.fixture
@@ -61,10 +47,15 @@ def contents(root: Path):
 
 def test_cleanup_keeps_the_files_of_a_suite_that_is_not_a_checkout(repository: Path):
     before = contents(repository)
-    assert resources.down(Services(), repository, TASK) == []
+    assert resources.down(BUILT_IN, repository, TASK) == []
     assert contents(repository) == before
 
 
 def test_cleanup_resets_a_checkout(repository: Path):
-    assert resources.down(Checkout(), repository, TASK) == []
+    assert resources.down(FETCHED, repository, TASK) == []
     assert contents(repository) == {"app.py": "committed"}
+
+
+def test_a_checkout_needs_services():
+    with pytest.raises(ValueError, match="needs services"):
+        replace(FETCHED, services=None)

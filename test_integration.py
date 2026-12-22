@@ -18,7 +18,7 @@ import pytest
 
 from catalog import HARNESS_MODEL_PATH
 
-from bench import cli
+from bench import cli, paths
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
 
 KEY = "upstream-key"
@@ -115,8 +115,8 @@ def listed(*args: str):
 
 
 def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli, "RUNS", tmp_path)
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "empty")
+    monkeypatch.setattr(paths, "RUNS", tmp_path)
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     with fake_openai() as port:
         monkeypatch.setenv("OPENAI_BASE_URL", f"http://host.docker.internal:{port}/v1")

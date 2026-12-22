@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import WriteOutput
 
-from bench.execution import runner
+from bench.execution import resources, runner
 from bench.results import Batch
 from bench.suites.base import Challenge, Endpoint, Status, Task
 from bench.suites.registry import SUITES
@@ -34,7 +34,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    monkeypatch.setattr(runner, "create_edge", lambda _task: CHALLENGE)
+    monkeypatch.setattr(resources, "create_edge", lambda _task: CHALLENGE)
 
     def follow(
         command: list[str], handle: Callable[[str], None], _timeline: object, _copy: Path | None = None
@@ -125,9 +125,9 @@ def test_interrupted_batch(tmp_path: Path, sig: signal.Signals):
     script = """
 import sys
 from pathlib import Path
-from bench import cli
-cli.RUNS = Path(sys.argv.pop(1))
-cli.CHECKOUTS = cli.RUNS.parent / "empty"
+from bench import cli, paths
+paths.RUNS = Path(sys.argv.pop(1))
+paths.CHECKOUTS = paths.RUNS.parent / "empty"
 sys.exit(cli.main())
 """
     arguments = ["run", "arithmetic", "--repeat", "2", "--image", "fixture"]
@@ -189,9 +189,9 @@ def test_repeated_ctrl_c_keeps_cleanup(tmp_path: Path):
     script = """
 import sys
 from pathlib import Path
-from bench import cli
-cli.RUNS = Path(sys.argv.pop(1))
-cli.CHECKOUTS = cli.RUNS.parent / "empty"
+from bench import cli, paths
+paths.RUNS = Path(sys.argv.pop(1))
+paths.CHECKOUTS = paths.RUNS.parent / "empty"
 sys.exit(cli.main())
 """
     command = [sys.executable, "-c", script, str(runs), "run", "arithmetic/product", "--image", "fixture"]

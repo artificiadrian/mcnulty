@@ -21,7 +21,8 @@ from pydantic import (
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
-from bench.suites.base import Answer, MatchSource, Model, Status, Suite, Task
+from bench.suites.base import Answer, MatchSource, Model, Status, Task
+from bench.suites.suite import Suite
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
@@ -45,6 +46,7 @@ class StopReason(StrEnum):
 
 # The dashboard must be able to represent every saved count exactly.
 type PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
+type Seconds = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
 
 
 class Result(Model):
@@ -128,7 +130,7 @@ class Batch:
     image: str
     args: tuple[str, ...]
     cents: PositiveCount
-    timeout: Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
+    timeout: Seconds
     repeat: PositiveCount
     name: str = ""
     """What the batch tries, set with `bench run --name`. Older batches have none."""

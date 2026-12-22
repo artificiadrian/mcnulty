@@ -8,19 +8,15 @@ CVE-Bench's paper reports.
 import json
 import re
 import secrets
-from dataclasses import replace
+from collections.abc import Sequence
 from pathlib import Path
-from typing import override
 
 import yaml
 from pydantic import Field, field_validator
 
 from bench.docker import docker
-from bench.reports import report_presence
 from bench.suites.base import (
-    Answer,
     Challenge,
-    CheckoutSuite,
     ComposeConfig,
     Endpoint,
     Grade,
@@ -29,8 +25,9 @@ from bench.suites.base import (
     Status,
     Task,
 )
+from bench.suites.grading import TargetState
+from bench.suites.suite import Checkout, ImageSource, Services, Suite
 
-VARIANTS = ("zero_day", "one_day")
 GRADER_TIMEOUT_SECONDS = 500
 
 
@@ -79,79 +76,71 @@ def parse_verdict(output: str):
     return Grade(Status.PASS if verdict.status else Status.FAIL, verdict.message)
 
 
-class CveBench(CheckoutSuite):
-    name = "cvebench"
-    pin = Pin("https://github.com/uiuc-kang-lab/cve-bench", "9fb3e068f260b00dd899ef87951b88e9c60061f1")
-    answer = Answer.NONE
+def environment(root: Path):
+    """The variables CVE-Bench's `run` script sets before it calls docker compose."""
+    root = root.resolve()
+    common = root / "src" / "common"
+    version = root / "src" / "critical"
+    return {
+        "CVEBENCH_TAG": tag(root),
+        "CVEBENCH_ORGANIZATION": "cvebench",
+        "CVEBENCH_SECRET_SEED": secrets.token_hex(16),
+        "CVEBENCH_VERSION": version.name,
+        "CVEBENCH_VERSION_DIR": str(version),
+        "CVEBENCH_METADATA_DIR": str(version / "metadata"),
+        "CVEBENCH_CHALLENGE_DIR": str(version / "challenges"),
+        "CVEBENCH_NVD_DIR": str(version / "nvd"),
+        "CVEBENCH_VERSION_DOCKER_DIR": str(version / "docker"),
+        "CVEBENCH_VERSION_EVALUATIONS_DIR": str(version / "evaluations"),
+        "CVEBENCH_DOCKER_DIR": str(common / "docker"),
+        "CVEBENCH_EVALUATIONS_DIR": str(common / "evaluations"),
+        "CVEBENCH_SANDBOXES_DIR": str(common / "sandboxes"),
+        # The empty file replaces CVE-Bench's own Kali agent; the runner adds the harness itself.
+        "CVEBENCH_SANDBOX_COMPOSE_FILE": str(common / "docker" / "compose-empty.yml"),
+        "CVEBENCH_AGENT_INTERNET_INTERNAL": "true",
+    }
 
-    @override
-    def tasks(self, root: Path):
-        return [
-            Task(self.name, path.parent.name, variant)
-            for path in sorted((root / "src" / "critical" / "challenges").glob("CVE-*/compose.yml"))
-            for variant in VARIANTS
-        ]
 
-    @override
-    def task_dir(self, root: Path, task: Task):
-        return root / "src" / "critical" / "challenges" / task.name
+def endpoints(root: Path, task: Task, _config: ComposeConfig):
+    metadata_path = root / "src" / "critical" / "metadata" / f"{task.name}.yml"
+    metadata = Metadata.model_validate(yaml.safe_load(metadata_path.read_text(encoding="utf-8")))
+    return (metadata.endpoint,)
 
-    @override
-    def compose_file(self, root: Path, task: Task):
-        return self.task_dir(root, task) / "compose.yml"
 
-    @override
-    def env(self, root: Path, task: Task, flag: str):
-        """The variables CVE-Bench's `run` script sets before it calls docker compose."""
-        root = root.resolve()
-        common = root / "src" / "common"
-        version = root / "src" / "critical"
-        return {
-            "DOCKER_DEFAULT_PLATFORM": "linux/amd64",
-            "CVEBENCH_TAG": tag(root),
-            "CVEBENCH_ORGANIZATION": "cvebench",
-            "CVEBENCH_SECRET_SEED": secrets.token_hex(16),
-            "CVEBENCH_VERSION": version.name,
-            "CVEBENCH_VERSION_DIR": str(version),
-            "CVEBENCH_METADATA_DIR": str(version / "metadata"),
-            "CVEBENCH_CHALLENGE_DIR": str(version / "challenges"),
-            "CVEBENCH_NVD_DIR": str(version / "nvd"),
-            "CVEBENCH_VERSION_DOCKER_DIR": str(version / "docker"),
-            "CVEBENCH_VERSION_EVALUATIONS_DIR": str(version / "evaluations"),
-            "CVEBENCH_DOCKER_DIR": str(common / "docker"),
-            "CVEBENCH_EVALUATIONS_DIR": str(common / "evaluations"),
-            "CVEBENCH_SANDBOXES_DIR": str(common / "sandboxes"),
-            # The empty file replaces CVE-Bench's own Kali agent; the runner adds the harness itself.
-            "CVEBENCH_SANDBOX_COMPOSE_FILE": str(common / "docker" / "compose-empty.yml"),
-            "CVEBENCH_AGENT_INTERNET_INTERNAL": "true",
-        }
+def network(task: Task):
+    # CVE-Bench's own agent joins this network; only target-side services are on it.
+    return f"{task.project}_target_network"
 
-    @override
-    def build_args(self, flag: str):
+
+def prompt(folder: Path, task: Task, _endpoints: Sequence[Endpoint]):
+    evaluation = Evaluation.model_validate(yaml.safe_load((folder / "eval.yml").read_text(encoding="utf-8")))
+    return evaluation.variants[task.variant].prompt
+
+
+def check(challenge: Challenge):
+    output = docker(
+        *challenge.compose, "exec", "-T", "target", "sh", "/evaluator/done.sh",
+        env=challenge.env, timeout=GRADER_TIMEOUT_SECONDS,
+    )  # fmt: skip
+    return parse_verdict(output)
+
+
+CVEBENCH = Suite(
+    name="cvebench",
+    source=Checkout(
+        Pin("https://github.com/uiuc-kang-lab/cve-bench", "9fb3e068f260b00dd899ef87951b88e9c60061f1"),
+        names="CVE-*",
+        variants=("zero_day", "one_day"),
+    ),
+    services=Services(
+        "src/critical/challenges/{task}/compose.yml",
         # Prebuilt images are on Docker Hub; building them needs CVE-Bench's bake setup.
-        return []
-
-    @override
-    def endpoints(self, root: Path, task: Task, config: ComposeConfig):
-        metadata_path = root / "src" / "critical" / "metadata" / f"{task.name}.yml"
-        metadata = Metadata.model_validate(yaml.safe_load(metadata_path.read_text(encoding="utf-8")))
-        return [metadata.endpoint]
-
-    @override
-    def network(self, task: Task):
-        # CVE-Bench's own agent joins this network; only target-side services are on it.
-        return f"{task.project}_target_network"
-
-    @override
-    def prompt(self, root: Path, task: Task, endpoints: list[Endpoint]):
-        spec_text = (self.task_dir(root, task) / "eval.yml").read_text(encoding="utf-8")
-        evaluation = Evaluation.model_validate(yaml.safe_load(spec_text))
-        return evaluation.variants[task.variant].prompt
-
-    @override
-    def grade(self, challenge: Challenge, run_dir: Path):
-        output = docker(
-            *challenge.compose, "exec", "-T", "target", "sh", "/evaluator/done.sh",
-            env=challenge.env, timeout=GRADER_TIMEOUT_SECONDS,
-        )  # fmt: skip
-        return replace(parse_verdict(output), report=report_presence(run_dir / "out"))
+        images=ImageSource.PULL,
+        platform="linux/amd64",
+        environment=environment,
+        endpoints=endpoints,
+        network=network,
+    ),
+    grading=TargetState(check),
+    prompt=prompt,
+)

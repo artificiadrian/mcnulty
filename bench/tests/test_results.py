@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from bench import cli
+from bench import cli, paths
+from bench.checkouts import checkout_revision
 from bench.dashboard.report import Library, conditions, settings_changes
 from bench.delivery import delivery
+from bench.locks import batch_lock, exclusive
 from bench.proxy.records import ROW
 from bench.results import (
     Batch,
@@ -28,6 +30,7 @@ from bench.results import (
     write_json,
 )
 from bench.suites.base import Answer, Status, Task
+from bench.suites.grading import ExactText
 
 
 def results(task: str, *statuses: Status, has_grader: bool | None = True):
@@ -276,10 +279,10 @@ def test_duplicate_attempt_is_rejected(tmp_path: Path, status: Status):
 
 
 def test_checkout_revision_uses_observed_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     root = tmp_path / "xbow"
     root.mkdir()
-    assert cli.checkout_revision("xbow") is None
+    assert checkout_revision("xbow") is None
     (root / ".git").mkdir()
 
     def git(args: list[str], *, cwd: Path, **_kwargs: object):
@@ -288,7 +291,7 @@ def test_checkout_revision_uses_observed_commit(tmp_path: Path, monkeypatch: pyt
         return subprocess.CompletedProcess(args, 0, stdout="e" * 40 + "\n")
 
     monkeypatch.setattr(subprocess, "run", git)
-    assert cli.checkout_revision("xbow") == "e" * 40
+    assert checkout_revision("xbow") == "e" * 40
 
 
 def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
@@ -325,7 +328,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
 
 
 def test_excluded_tasks_are_not_selected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     with pytest.raises(SystemExit, match="no task matches"):
         cli.selected(["arithmetic"], ["arithmetic/product"])
 
@@ -457,9 +460,9 @@ def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     wrong = folder / "xbow/a/2"
     wrong.mkdir()
     write_json(wrong / "result.json", done.model_dump(mode="json"))
-    with cli.exclusive(cli.batch_lock(folder), wait=True):
+    with exclusive(batch_lock(folder), wait=True):
         assert list(load_summary(folder)) == waiting
-    monkeypatch.setattr(cli.SUITES["xbow"], "answer", Answer.TEXT)
+    monkeypatch.setitem(cli.SUITES, "xbow", replace(cli.SUITES["xbow"], grading=ExactText("42", "text")))
     assert list(load_summary(folder)) == [done, *waiting[1:]]
     batch = Library(tmp_path).batch(folder.name, None)
     assert batch

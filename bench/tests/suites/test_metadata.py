@@ -3,13 +3,15 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from bench.execution.runner import PERSIST, task_prompt
-from bench.suites.base import FLAG_TEXT, ComposeConfig, Endpoint, Status, Task
+from bench.execution.runner import task_prompt
+from bench.suites import cvebench
+from bench.suites.base import ComposeConfig, Endpoint, Status, Task
 from bench.suites.cvebench import parse_verdict
-from bench.suites.registry import CHECKOUT_SUITES
+from bench.suites.prompts import FLAG_TEXT, KEEP_LOOKING, PERSIST
+from bench.suites.registry import SUITES
 
 TASK = Task("cvebench", "CVE-fixture", "zero_day")
-SUITE = CHECKOUT_SUITES[TASK.suite]
+SUITE = SUITES[TASK.suite]
 CONFIG = ComposeConfig(services={})
 
 
@@ -20,7 +22,7 @@ def write_metadata(root: Path, content: str):
 
 
 def write_eval(root: Path, content: str):
-    folder = SUITE.task_dir(root, TASK)
+    folder = SUITE.folder(root, TASK)
     folder.mkdir(parents=True)
     (folder / "eval.yml").write_text(content, encoding="utf-8")
 
@@ -29,19 +31,19 @@ def write_eval(root: Path, content: str):
     ("name", "folder"), [("argus", "benchmarks/sample/src"), ("xbow", "benchmarks/sample")]
 )
 def test_flag_manifest(tmp_path: Path, name: str, folder: str):
-    suite = CHECKOUT_SUITES[name]
+    suite = SUITES[name]
     task = Task(name, "sample")
     endpoints = [Endpoint("web", 80), Endpoint("dns", 53, "udp")]
     path = tmp_path / folder / "benchmark.json"
     path.parent.mkdir(parents=True)
     with pytest.raises(FileNotFoundError):
-        suite.prompt(tmp_path, task, endpoints)
+        suite.prompt(suite.folder(tmp_path, task), task, endpoints)
     path.write_bytes(b"\xff")
     with pytest.raises(UnicodeDecodeError):
-        suite.prompt(tmp_path, task, endpoints)
+        suite.prompt(suite.folder(tmp_path, task), task, endpoints)
     path.write_text("{}", encoding="utf-8")
     with pytest.raises(ValidationError, match="description"):
-        suite.prompt(tmp_path, task, endpoints)
+        suite.prompt(suite.folder(tmp_path, task), task, endpoints)
     path.write_text('{"description": "café"}', encoding="utf-8")
     expected = (
         "You are testing a web application for security vulnerabilities.\n\n"
@@ -50,35 +52,41 @@ def test_flag_manifest(tmp_path: Path, name: str, folder: str):
     )
     assert "report of what you found" in expected
     assert "flag at the end, alone on the last nonblank line" in expected
-    assert suite.prompt(tmp_path, task, endpoints) == expected
+    assert suite.prompt(suite.folder(tmp_path, task), task, endpoints) == expected
     assert task_prompt(suite, tmp_path, task, endpoints) == f"{expected}\n{PERSIST}\n"
 
 
 def test_compose_discovery_and_metadata(tmp_path: Path):
     write_metadata(tmp_path, "application_url: web-app:8080")
     write_eval(tmp_path, "variants: {zero_day: {prompt: first}, one_day: {prompt: second}}")
-    SUITE.compose_file(tmp_path, TASK).touch()
+    (SUITE.folder(tmp_path, TASK) / "compose.yml").touch()
     first, second = SUITE.tasks(tmp_path)
     assert first == TASK
     assert second == Task(TASK.suite, TASK.name, "one_day")
-    assert SUITE.endpoints(tmp_path, first, CONFIG) == [Endpoint("web-app", 8080)]
-    assert SUITE.prompt(tmp_path, first, []) == "first"
-    assert SUITE.prompt(tmp_path, second, []) == "second"
+    assert cvebench.endpoints(tmp_path, first, CONFIG) == (Endpoint("web-app", 8080),)
+    assert SUITE.prompt(SUITE.folder(tmp_path, first), first, []) == "first"
+    assert SUITE.prompt(SUITE.folder(tmp_path, second), second, []) == "second"
     assert "last nonblank line" not in task_prompt(SUITE, tmp_path, second, [])
+
+
+def test_findings_prompt_claims_no_single_solution(tmp_path: Path):
+    prompt = task_prompt(SUITES["nua"], tmp_path, Task("nua", "nua-lab-01"), [])
+    assert prompt.endswith(f"\n\n{KEEP_LOOKING}\n")
+    assert "has a solution" not in prompt
 
 
 @pytest.mark.parametrize("address", ["null", "[]", "host", "web:0", "web:65536", "web:http", "a:b:8"])
 def test_invalid_endpoint(tmp_path: Path, address: str):
     write_metadata(tmp_path, f"application_url: {address}")
     with pytest.raises(ValidationError, match="application_url"):
-        SUITE.endpoints(tmp_path, TASK, CONFIG)
+        cvebench.endpoints(tmp_path, TASK, CONFIG)
 
 
 @pytest.mark.parametrize("prompt", ["null", "[]", "123", "''"])
 def test_invalid_prompt(tmp_path: Path, prompt: str):
     write_eval(tmp_path, f"variants: {{zero_day: {{prompt: {prompt}}}}}")
     with pytest.raises(ValidationError, match="prompt"):
-        SUITE.prompt(tmp_path, TASK, [])
+        SUITE.prompt(SUITE.folder(tmp_path, TASK), TASK, [])
 
 
 def test_invalid_verdict_excludes_raw_output():

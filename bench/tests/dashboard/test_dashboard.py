@@ -16,7 +16,8 @@ from litestar import Litestar
 from litestar.testing import TestClient
 from pydantic import ValidationError
 
-from bench import cli
+from bench import batch as batches
+from bench import paths
 from bench.capture import events
 from bench.capture.events import EVENT, Kind, Language, TimelineEvent
 from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
@@ -35,6 +36,7 @@ from bench.dashboard.story import (
     show_turn,
     tell,
 )
+from bench.execution.resources import Images
 from bench.locks import batch_lock, exclusive
 from bench.results import (
     Batch,
@@ -925,11 +927,11 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
         assert batch.live
         return result("xbow/a", Status.PASS, attempt)
 
-    monkeypatch.setattr(cli, "RUNS", tmp_path)
-    monkeypatch.setattr(cli, "SALT_PATH", tmp_path / ".salt")
-    monkeypatch.setattr(cli, "run_task", run_task)
-    images = cli.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
-    assert cli.run(tasks, Batch("image", (), 1, 1, 1), images) == 0
+    monkeypatch.setattr(paths, "RUNS", tmp_path)
+    monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
+    monkeypatch.setattr(batches, "run_task", run_task)
+    images = Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), images) == 0
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
 
 

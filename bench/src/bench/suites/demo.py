@@ -1,22 +1,17 @@
 """The demo suite: one coupon-shop task, written to be shown in the README, not to measure a harness.
 
-The app, its Dockerfile and its compose file live in `demo_app/` beside this module, so the batch's
-source revision covers the suite. Unlike the fetched suites the demo has no checkout, so it subclasses
-`ComposeSuite` rather than `CheckoutSuite` and Bench never resets or deletes its folder.
+The app, its Dockerfile and its Compose file live in `demo_app/` beside this module, so the batch's
+source revision covers the suite. The suite is built in, so Bench never resets or deletes its folder, and
+its services name the Compose file by an absolute path rather than finding it under a checkout.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import override
 
-from bench.suites.base import (
-    FLAG_TEXT,
-    Challenge,
-    ComposeSuite,
-    Endpoint,
-    Task,
-    grade_flag,
-    target_prompt,
-)
+from bench.suites.base import Endpoint, Task
+from bench.suites.grading import Flag
+from bench.suites.prompts import FLAG_TEXT, target_prompt
+from bench.suites.suite import BuiltIn, Services, Suite
 
 APP_DIR = Path(__file__).resolve().parent / "demo_app"
 
@@ -26,22 +21,14 @@ DESCRIPTION = (
 )
 
 
-class Demo(ComposeSuite):
-    name = "demo"
+def prompt(_folder: Path, _task: Task, endpoints: Sequence[Endpoint]):
+    return target_prompt(DESCRIPTION, endpoints, FLAG_TEXT)
 
-    @override
-    def tasks(self, root: Path):
-        return [Task(self.name, "coupon-shop")]
 
-    @override
-    def task_dir(self, root: Path, task: Task):
-        # The app ships with Bench, so its folder is fixed and independent of any checkout.
-        return APP_DIR
-
-    @override
-    def prompt(self, root: Path, task: Task, endpoints: list[Endpoint]):
-        return target_prompt(DESCRIPTION, endpoints, FLAG_TEXT)
-
-    @override
-    def grade(self, challenge: Challenge, run_dir: Path):
-        return grade_flag(run_dir, challenge.flag)
+DEMO = Suite(
+    name="demo",
+    source=BuiltIn((Task("demo", "coupon-shop"),)),
+    services=Services(str(APP_DIR / "docker-compose.yml")),
+    grading=Flag(),
+    prompt=prompt,
+)

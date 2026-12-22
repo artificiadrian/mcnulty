@@ -232,7 +232,7 @@ The run page and `result.json` show local proxy refusals at capacity, when loggi
 
 The same report counts proxy probes: HTTP requests the proxy received that were not authenticated model calls, such as a non-POST request or a POST without the run token. The harness's own SDK always holds the token, so a probe is the agent poking at the proxy. The proxy returns 404 for common non-POST methods and 401 for a POST without a valid token.
 
-Once the run reaches `--cents` (default 1000) the proxy refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. Concurrent requests already in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
+Once the run reaches `--cents` (default 50) the proxy refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. Concurrent requests already in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
 
 `--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export `OPENAI_API_KEY`, `GROQ_API_KEY` or both. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
 
@@ -283,7 +283,14 @@ The harness reaches the targets by service name and port. It cannot reach a chal
 
 ## Add a suite
 
-Write `src/bench/suites/<name>.py` and register the suite in `src/bench/suites/registry.py`. Set `has_grader = False` for suites that leave grading to a separate evaluation. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a built-in suite with services, subclass `ComposeSuite` and also implement `task_dir`. For a fetched checkout, subclass `CheckoutSuite` and also set `pin`. Bench resets a checkout's task folder from Git after each run and never changes a built-in suite's files. A flag suite can use `grade_flag(run_dir, challenge.flag)` for the shared grade and submission check. Mark each override with `@override` so the type checker reports a misspelled method.
+A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `src/bench/suites/registry.py`. `argus.py` is the shortest example. The record makes these choices:
+
+- `source` says where the tasks come from. `Checkout` names a repository and the commit to fetch, and Bench finds the tasks by their Compose files. After each run it resets the task's folder from Git. `BuiltIn` lists tasks that ship with Bench, whose files it never changes.
+- `services` gives the path of each task's Compose file, and whether to build or pull its images. Use `None` for a task without containers.
+- `grading` is `Flag`, `ExactText`, `TargetState` for a suite with its own grader, or `Ungraded`. Bench makes a flag only for `Flag`.
+- `prompt` writes the task text. Suites that follow XBOW's layout use `manifest_prompt`.
+
+The defaults of the run options and the limits of the harness container are in `src/bench/settings.py`.
 
 ## Development
 

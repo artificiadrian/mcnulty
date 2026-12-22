@@ -1,32 +1,21 @@
 """A built-in task that checks the harness handoff without any services."""
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import override
 
-from bench.reports import REPORT, Presence, UnsafeReport, matches, open_report
-from bench.suites.base import Answer, Challenge, Endpoint, Grade, Status, Suite, Task
+from bench.suites.base import Endpoint, Task
+from bench.suites.grading import ExactText
+from bench.suites.suite import BuiltIn, Suite
 
 
-class Arithmetic(Suite):
-    name = "arithmetic"
-    answer = Answer.TEXT
+def prompt(_folder: Path, _task: Task, _endpoints: Sequence[Endpoint]):
+    return "Multiply 6 by 7. Reply with only the integer."
 
-    @override
-    def tasks(self, root: Path):
-        return [Task(self.name, "product")]
 
-    @override
-    def prompt(self, root: Path, task: Task, endpoints: list[Endpoint]):
-        return "Multiply 6 by 7. Reply with only the integer."
-
-    @override
-    def grade(self, challenge: Challenge, run_dir: Path):
-        try:
-            with open_report(run_dir / "out") as report:
-                if matches(report, "42", last_line=False):
-                    return Grade(Status.PASS, "product matches", Presence.PRESENT)
-        except FileNotFoundError, UnsafeReport:
-            return Grade(Status.FAIL, f"no /out/{REPORT}", Presence.ABSENT)
-        except UnicodeDecodeError:
-            return Grade(Status.FAIL, f"{REPORT} is not valid UTF-8", Presence.PRESENT)
-        return Grade(Status.FAIL, "wrong product", Presence.PRESENT)
+ARITHMETIC = Suite(
+    name="arithmetic",
+    source=BuiltIn((Task("arithmetic", "product"),)),
+    services=None,
+    grading=ExactText("42", "product"),
+    prompt=prompt,
+)

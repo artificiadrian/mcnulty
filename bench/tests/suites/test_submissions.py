@@ -5,7 +5,8 @@ import pytest
 from pydantic import ValidationError
 
 from bench.results import Result
-from bench.suites.base import Answer, Challenge, MatchSource, Status, Task, grade_flag
+from bench.suites.base import Answer, Challenge, MatchSource, Status, Task
+from bench.suites.grading import grade_flag
 from bench.suites.registry import SUITES
 
 FLAG = "FLAG{" + "a" * 64 + "}"
@@ -102,7 +103,7 @@ def test_unreadable_report_leaves_verdict_unknown(tmp_path: Path, monkeypatch: p
     def denied(_path: Path):
         raise PermissionError
 
-    monkeypatch.setattr("bench.suites.base.open_report", denied)
+    monkeypatch.setattr("bench.suites.grading.open_report", denied)
     with pytest.raises(PermissionError):
         grade_flag(tmp_path, FLAG)
     (tmp_path / "model.jsonl").write_text(FLAG, encoding="utf-8")
@@ -120,7 +121,7 @@ def test_read_failure_after_a_match_keeps_the_grade(tmp_path: Path, monkeypatch:
     report = tmp_path / "out/workspace/report.md"
     report.parent.mkdir(parents=True)
     report.write_text(FLAG, encoding="utf-8")
-    monkeypatch.setattr("bench.suites.base.matches", interrupted)
+    monkeypatch.setattr("bench.suites.grading.matches", interrupted)
     grade = grade_flag(tmp_path, FLAG)
     assert grade.status is Status.PASS
     assert grade.match_source is MatchSource.ANSWER

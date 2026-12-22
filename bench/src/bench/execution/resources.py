@@ -9,28 +9,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, sleep
 
+from bench import paths
+from bench.checkouts import reset_folder
 from bench.docker import PROVIDER_VARIABLES, DockerError, DockerTimeout, child_environment, docker, run_docker
-from bench.locks import exclusive
 from bench.proxy import config as proxy
-from bench.suites.base import (
-    Answer,
-    Challenge,
-    CheckoutSuite,
-    ComposeConfig,
-    ComposeSuite,
-    Suite,
-    Task,
-)
+from bench.suites.base import Challenge, ComposeConfig, Task, published_endpoints
+from bench.suites.suite import Checkout, ImageSource, Services, Suite
 
 UP_TIMEOUT_SECONDS = 600
 CLEANUP_SECONDS = 30
-ROOT = Path(__file__).resolve().parents[4]
-"""The repository, whose root is the proxy image's build context."""
 PROXY_IMAGE = "bench-proxy"
 PROXY_HOST = "model-proxy"
 PROXY_READY_SECONDS = 30
 RECORDER_IMAGE = "bench-recorder"
-RECORDER_FOLDER = Path(__file__).resolve().parents[1] / "recorder"
+RECORDER_FOLDER = paths.PACKAGE / "recorder"
 
 
 def read_salt(path: Path):
@@ -124,7 +116,7 @@ def build_images(harness: str):
 
 
 def build_proxy():
-    return build_image(PROXY_IMAGE, "-f", str(ROOT / "bench/proxy.Dockerfile"), str(ROOT))
+    return build_image(PROXY_IMAGE, "-f", str(paths.PROXY_DOCKERFILE), str(paths.REPOSITORY))
 
 
 def create_edge(task: Task):
@@ -134,27 +126,39 @@ def create_edge(task: Task):
     return Challenge(task, network=network)
 
 
-def up(suite: ComposeSuite, root: Path, task: Task, salt: str, work_dir: Path):
+def compose_environment(services: Services, root: Path, flags: dict[str, str]):
+    """Variables for docker compose, on top of the runner's own environment."""
+    platform = {"DOCKER_DEFAULT_PLATFORM": services.platform} if services.platform else {}
+    return platform | dict(services.environment(root) if services.environment else {}) | flags
+
+
+def up(suite: Suite, root: Path, task: Task, salt: str, work_dir: Path):
     """Start the challenge and the network the harness joins. Call `down` afterwards, also on error."""
-    flag = flag_for(salt, task) if suite.answer is Answer.FLAG else ""
-    env = child_environment() | suite.env(root, task, flag)
-    base = ("compose", "-p", task.project, "-f", str(suite.compose_file(root, task).resolve()))
+    services = suite.services
+    if services is None:
+        return create_edge(task)
+    flag = flag_for(salt, task) if suite.flag_variables else ""
+    flags = dict.fromkeys(suite.flag_variables, flag)
+    env = child_environment() | compose_environment(services, root, flags)
+    base = ("compose", "-p", task.project, "-f", str(services.path(root, task).resolve()))
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
     override = work_dir / "isolated.yml"
     override.write_text(isolated(config), encoding="utf-8")
     compose = (*base, "-f", str(override))
 
-    if isinstance(suite, CheckoutSuite):
-        suite.prepare(root, task)
-    if build_args := suite.build_args(flag):
+    if isinstance(suite.source, Checkout) and suite.source.patch:
+        suite.source.patch(suite.folder(root, task))
+    # Without a build here, the next command pulls the images.
+    if services.images is ImageSource.BUILD:
+        build_args = [part for name in flags for part in ("--build-arg", f"{name}={flag}")]
         docker(*compose, "build", *build_args, env=env, timeout=None)
     docker(
         *compose, "up", "-d", "--wait", "--wait-timeout", str(UP_TIMEOUT_SECONDS),
         env=env, timeout=UP_TIMEOUT_SECONDS + 60,
     )  # fmt: skip
 
-    endpoints = suite.endpoints(root, task, config)
-    network = suite.network(task)
+    endpoints = services.endpoints(root, task, config) if services.endpoints else published_endpoints(config)
+    network = services.network(task) if services.network else None
     if network is None:
         network = edge_network(task)
         docker("network", "create", "--internal", network)
@@ -200,32 +204,9 @@ def inventory(task: Task, *, compose: bool):
     return found
 
 
-def reset_checkout(suite: CheckoutSuite, root: Path, task: Task):
-    folder = str(suite.task_dir(root, task).relative_to(root))
-
-    def git(*args: str):
-        result = subprocess.run(
-            ["git", "-C", str(root), *args, "--", folder],
-            timeout=CLEANUP_SECONDS,
-            capture_output=True,
-            text=True,
-            check=False,
-            start_new_session=True,
-        )
-        if result.returncode:
-            message = f"git {args[0]} failed with exit code {result.returncode}"
-            raise RuntimeError(message)
-        return result.stdout
-
-    with exclusive(f"bench-{task.suite}-checkout", wait=True):
-        git("checkout")
-        git("clean", "-fdx")
-        return git("status", "--porcelain", "--ignored")
-
-
 def down(suite: Suite, root: Path, task: Task):
     """Remove only identified resources. A failed inspection never means an empty inventory."""
-    compose = isinstance(suite, ComposeSuite)
+    compose = suite.services is not None
     try:
         owned = inventory(task, compose=compose)
         if containers := owned["container"]:
@@ -242,7 +223,8 @@ def down(suite: Suite, root: Path, task: Task):
             quiet("image", "rm", "-f", *images)
         remaining = inventory(task, compose=compose)
         left = [f"{kind} {item}" for kind, items in remaining.items() for item in items]
-        if isinstance(suite, CheckoutSuite) and reset_checkout(suite, root, task):
+        checkout = isinstance(suite.source, Checkout)
+        if checkout and reset_folder(root, suite.folder(root, task), suite.name):
             left.append("dirty checkout")
     except RuntimeError as error:
         return [str(error)]

@@ -8,14 +8,16 @@ from typing import BinaryIO
 import pytest
 from conftest import WriteOutput
 
-from bench import cli
+from bench import cli, paths
+from bench.batch import run_batch
 from bench.dashboard.report import read_settings
 from bench.execution import resources, runner
 from bench.execution.resources import edge_network, harness_name, model_network
-from bench.execution.runner import PERSIST, run_task
+from bench.execution.runner import run_task
 from bench.locks import exclusive
 from bench.results import CANCELLED_EXIT, Batch, scores
 from bench.suites.base import Challenge, Status, Task
+from bench.suites.prompts import PERSIST
 from bench.suites.registry import SUITES
 
 PRODUCT = Task("arithmetic", "product")
@@ -60,7 +62,7 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(runner, "follow", follow)
     images = resources.build_images(BATCH.image)
     tags.update(dict.fromkeys(tags, "sha256:other"))
-    cli.run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), images)
+    run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), images)
     first, second = cli.snapshot(tmp_path).rows
     assert first.image == second.image == "sha256:harness"
     assert first.exit_code == 0
@@ -85,8 +87,8 @@ def test_failed_harness_lookup_precedes_setup(tmp_path: Path, monkeypatch: pytes
             raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
         return subprocess.CompletedProcess(args, int(failure == "missing"), stdout="\n", stderr="PRIVATE_ERR")
 
-    monkeypatch.setattr(cli, "RUNS", tmp_path)
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "empty")
+    monkeypatch.setattr(paths, "RUNS", tmp_path)
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "fixture"])
@@ -103,7 +105,7 @@ def test_empty_build_id_stops_before_creation(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_discovery_before_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "missing")
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "missing")
     # The built-in tasks need no checkout, so both appear before any fetch.
     assert cli.all_tasks() == [PRODUCT, DEMO]
     assert cli.selected(["arithmetic"]) == [PRODUCT]
@@ -162,9 +164,9 @@ def test_offline_lifecycle(
     sentinel = tmp_path / "arithmetic" / "local.txt"
     sentinel.parent.mkdir()
     sentinel.write_text("keep", encoding="utf-8")
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr(cli, "RUNS", tmp_path / "runs")
-    monkeypatch.setattr(cli, "SALT_PATH", tmp_path / ".salt")
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     commands: list[str] = []
     name = harness_name(PRODUCT)
 
@@ -216,8 +218,8 @@ def test_offline_lifecycle(
     monkeypatch.setattr(sys, "argv", arguments)
     assert cli.main() == (0 if status is Status.PASS else 1)
     assert sentinel.read_text(encoding="utf-8") == "keep"
-    assert not cli.SALT_PATH.exists()
-    [run_dir] = cli.RUNS.iterdir()
+    assert not paths.SALT.exists()
+    [run_dir] = paths.RUNS.iterdir()
     settings = read_settings(run_dir)
     assert settings
     assert settings.runner_revision
@@ -404,8 +406,8 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
     ],
 )
 def test_invalid_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]):
-    monkeypatch.setattr(cli, "RUNS", tmp_path)
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "empty")
+    monkeypatch.setattr(paths, "RUNS", tmp_path)
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, *arguments])
     with pytest.raises(SystemExit) as error:
@@ -417,8 +419,8 @@ def test_invalid_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argument
 def test_missing_key_stops_the_batch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    monkeypatch.setattr(cli, "RUNS", tmp_path)
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path / "empty")
+    monkeypatch.setattr(paths, "RUNS", tmp_path)
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "x"])

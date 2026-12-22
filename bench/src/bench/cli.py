@@ -1,30 +1,27 @@
 import argparse
-import datetime
 import fnmatch
-import hashlib
 import logging
-import math
 import os
 import secrets
 import signal
 import subprocess
 import sys
-from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
-from itertools import product
 from pathlib import Path
 from types import FrameType
 
 from catalog import PROVIDERS
+from pydantic import TypeAdapter, ValidationError
 
+from bench import paths, settings
+from bench.batch import preview, run
+from bench.checkouts import checkout_revision, fetch
 from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
-from bench.dashboard.report import Library, read_settings, settings_changes
+from bench.dashboard.report import Library
 from bench.docker import DockerError, child_environment
 from bench.execution.resources import (
-    Images,
     build_images,
     build_proxy,
     create_proxy,
@@ -36,49 +33,28 @@ from bench.execution.resources import (
     start_proxy,
     up,
 )
-from bench.execution.runner import run_task, task_prompt
-from bench.locks import BusyError, batch_lock, exclusive
+from bench.execution.runner import task_prompt
+from bench.locks import BusyError, exclusive
 from bench.proxy.config import upstreams
 from bench.results import (
     CANCELLED_EXIT,
-    SUMMARY,
     Batch,
+    PositiveCount,
     Revision,
-    describe_scores,
+    Seconds,
     incomplete,
-    save_summary,
     snapshot,
     unique_attempts,
-    write_json,
 )
-from bench.suites.base import Answer, ComposeSuite, Status, Task
-from bench.suites.registry import CHECKOUT_SUITES, SUITES
+from bench.revisions import pricing_revision, runner_revision
+from bench.suites.base import Task
+from bench.suites.registry import PINS, SUITES
 
-ROOT = Path(__file__).resolve().parents[2]
-CHECKOUTS = ROOT / "checkouts"
-RUNS = ROOT / "runs"
-SALT_PATH = ROOT / ".salt"
 KEY_VARIABLES = tuple(provider.key_variable for provider in PROVIDERS.values())
 
 
-def fetch(name: str):
-    """Check out the suite at its pinned commit, downloading only that commit."""
-    pin = CHECKOUT_SUITES[name].pin
-    target = CHECKOUTS / name
-    git = ["git", "-C", str(target)]
-    if not target.exists():
-        target.mkdir(parents=True)
-        subprocess.run([*git, "init", "-q"], check=True, text=True)
-        subprocess.run([*git, "remote", "add", "origin", pin.url], check=True, text=True)
-    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, check=False, text=True)
-    if head.stdout.strip() != pin.commit:
-        subprocess.run([*git, "fetch", "-q", "--depth", "1", "origin", pin.commit], check=True, text=True)
-        subprocess.run([*git, "checkout", "-q", "--detach", pin.commit], check=True, text=True)
-    print(f"{name}: {pin.commit[:8]}")
-
-
 def all_tasks():
-    return [task for name, suite in SUITES.items() for task in suite.tasks(CHECKOUTS / name)]
+    return [task for name, suite in SUITES.items() for task in suite.tasks(paths.CHECKOUTS / name)]
 
 
 def select(tasks: list[Task], patterns: list[str], exclude: list[str] | None = None):
@@ -99,7 +75,7 @@ def select(tasks: list[Task], patterns: list[str], exclude: list[str] | None = N
 def selected(patterns: list[str], exclude: list[str] | None = None, *, preview: bool = False):
     inventory = all_tasks()
     if preview:
-        for name in sorted(CHECKOUT_SUITES.keys() - {task.suite for task in inventory}):
+        for name in sorted(PINS.keys() - {task.suite for task in inventory}):
             if any(fnmatch.fnmatchcase(name, pattern.partition("/")[0]) for pattern in patterns):
                 print(f"no inventory for {name}. Run 'bench fetch {name}'", file=sys.stderr)
         for pattern in patterns:
@@ -117,17 +93,17 @@ def selected(patterns: list[str], exclude: list[str] | None = None, *, preview: 
 
 
 def start_by_hand(task: Task):
-    suite, root = SUITES[task.suite], CHECKOUTS / task.suite
-    if not isinstance(suite, ComposeSuite):
+    suite, root = SUITES[task.suite], paths.CHECKOUTS / task.suite
+    if suite.services is None:
         sys.exit(f"{task.id} has no services to start. Use `bench run`.")
-    work_dir = RUNS / "up" / task.id
+    work_dir = paths.RUNS / "up" / task.id
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
         with exclusive(task.project, wait=False):
             start_clean(suite, root, task)
             try:
-                challenge = up(suite, root, task, read_salt(SALT_PATH), work_dir)
-                prompt = task_prompt(suite, root, task, list(challenge.endpoints))
+                challenge = up(suite, root, task, read_salt(paths.SALT), work_dir)
+                prompt = task_prompt(suite, root, task, challenge.endpoints)
                 (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
             except BaseException:
                 if left := down(suite, root, task):
@@ -183,131 +159,6 @@ def serve_proxy(network: str, cents: int):
             remove_manual_proxy(container, label)
 
 
-def checkout_revision(name: str):
-    root = CHECKOUTS / name
-    # Git would otherwise walk up to the Bench repository.
-    if not (root / ".git").exists():
-        return None
-    try:
-        head = subprocess.run(
-            ["git", "--git-dir=.git", "rev-parse", "--verify", "HEAD^{commit}"],
-            cwd=root,
-            capture_output=True,
-            check=True,
-            text=True,
-            timeout=5,
-        )
-    except OSError, subprocess.SubprocessError:
-        return None
-    return head.stdout.strip() or None
-
-
-def iter_sources(folder: Path, exclude: tuple[str, ...] = ()) -> Iterator[Path]:
-    for path in sorted(folder.iterdir()):
-        if path.name in exclude or path.name == "__pycache__":
-            continue
-        if path.is_dir(follow_symlinks=False):
-            yield from iter_sources(path)
-        elif path.suffix == ".py" or path.is_symlink():
-            yield path
-
-
-def source_revision(package: Path, *, exclude: tuple[str, ...] = ()):
-    """Include local edits. Never publish a partial fingerprint for an unreadable package."""
-    if not (package / "__init__.py").is_file(follow_symlinks=False):
-        return None
-    digest = hashlib.sha256()
-    try:
-        for path in iter_sources(package, exclude):
-            if not path.is_file(follow_symlinks=False):
-                return None
-            digest.update(os.fsencode(path.relative_to(package)) + b"\0")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
-    except OSError:
-        return None
-    return digest.hexdigest()
-
-
-@dataclass(frozen=True, slots=True)
-class Plan:
-    """Store one round, so previewing a large repeat count stays cheap."""
-
-    tasks: tuple[Task, ...]
-    repeat: int
-
-    def __iter__(self):
-        return product(range(1, self.repeat + 1), self.tasks)
-
-    @property
-    def attempts(self):
-        return len(self.tasks) * self.repeat
-
-
-def preview(tasks: list[Task], batch: Batch, against: Path | None):
-    plan = Plan(tuple(tasks), batch.repeat)
-    changes: list[str] = []
-    if against is not None:
-        # The saved summary already contains the entire plan. Recovery would create a lock file.
-        try:
-            rows = SUMMARY.validate_json((against / "summary.json").read_bytes())
-        except OSError, ValueError:
-            message = f"unreadable or invalid summary.json in {against}"
-            raise ValueError(message) from None
-        changes.append(f"Baseline attempts  {len(rows)}")
-        old = {row.task for row in rows}
-        new = {task.id for task in plan.tasks}
-        changes.extend(f"Added {task}" for task in sorted(new - old))
-        changes.extend(f"Removed {task}" for task in sorted(old - new))
-        changes.extend(settings_changes(read_settings(against), batch))
-
-    count = plan.attempts
-    print(f"Attempts  {count}   Tasks  {len(plan.tasks)}   Rounds  {plan.repeat}")
-    for suite, total in Counter(task.suite for task in plan.tasks).items():
-        print(f"Attempts in {suite}  {total * plan.repeat}")
-    dollars, cents = divmod(count * batch.cents, 100)
-    print(f"Combined soft limit ${dollars}.{cents:02} (in-flight calls can exceed it)")
-    print(f"Combined harness timeouts {count * batch.timeout:g}s")
-    for line in changes:
-        print(line if line.isprintable() else ascii(line))
-    print("Order per round")
-    for task in plan.tasks:
-        print(f"  {task.id}")
-
-
-def run(tasks: list[Task], batch: Batch, images: Images):
-    run_dir = RUNS / datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S-%f")
-    run_dir.mkdir(parents=True)
-    print(f"logs in {run_dir}", flush=True)
-    write_json(run_dir / "batch.json", asdict(batch))
-    with exclusive(batch_lock(run_dir), wait=True):
-        return run_batch(run_dir, tasks, batch, images)
-
-
-def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, images: Images):
-    plan = Plan(tuple(tasks), batch.repeat)
-    results = [incomplete(task, attempt, SUITES[task.suite], image=images.harness) for attempt, task in plan]
-    save_summary(run_dir, results)
-    for index, (attempt, task) in enumerate(plan):
-        suite = SUITES[task.suite]
-        result = run_task(
-            suite,
-            CHECKOUTS / task.suite,
-            task,
-            batch=batch,
-            images=images,
-            salt=read_salt(SALT_PATH) if suite.answer is Answer.FLAG else "",
-            run_dir=run_dir / task.id / str(attempt),
-            attempt=attempt,
-        )
-        results[index] = result
-        save_summary(run_dir, results)
-        print(f"{result.status:9} {result.seconds:7.0f}s  {result.task}  {result.detail[:120]}")
-        if result.status is Status.CANCELLED:
-            return CANCELLED_EXIT
-    print(*describe_scores(results), sep="\n")
-    return int(any(result.status not in (Status.PASS, Status.UNGRADED) for result in results))
-
-
 @contextmanager
 def cancellation_handler():
     # A wrapper may forward a signal twice. Leave the handler installed throughout cleanup.
@@ -327,13 +178,32 @@ def cancellation_handler():
             signal.signal(sig, handler)
 
 
+def option[T: (int, float)](adapter: TypeAdapter[T], convert: Callable[[str], T]):
+    """An argparse type that applies the limits a saved batch declares for the field."""
+
+    def parse(text: str):
+        try:
+            return adapter.validate_python(convert(text))
+        except ValidationError as error:
+            raise argparse.ArgumentTypeError(error.errors()[0]["msg"]) from None
+        except ValueError:
+            message = f"invalid number: {text!r}"
+            raise argparse.ArgumentTypeError(message) from None
+
+    return parse
+
+
+count = option(TypeAdapter[int](PositiveCount), int)
+seconds = option(TypeAdapter[float](Seconds), float)
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     parser = argparse.ArgumentParser(prog="bench", description="Run a harness against benchmarks.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     fetch_parser = commands.add_parser("fetch", help="check out suites at their pinned commits")
-    names = list(CHECKOUT_SUITES)
+    names = list(PINS)
     fetch_parser.add_argument("suites", nargs="*", choices=names, default=names)
 
     list_parser = commands.add_parser("list", help="print task ids")
@@ -350,10 +220,17 @@ def main():
     options.add_argument(
         "--exclude", action="append", default=[], metavar="PATTERN", help="leave these tasks out; repeatable"
     )
-    options.add_argument("--repeat", type=int, default=1, help="runs per task")
+    options.add_argument("--repeat", type=count, default=settings.REPEAT, help="runs per task")
     options.add_argument("--image", required=True, help="harness Docker image")
-    options.add_argument("--timeout", type=float, default=3600, help="harness seconds per task")
-    options.add_argument("--cents", type=int, default=1000, help="model spending soft limit per attempt")
+    options.add_argument(
+        "--timeout", type=seconds, default=settings.TIMEOUT_SECONDS, help="harness seconds per task"
+    )
+    options.add_argument(
+        "--cents",
+        type=count,
+        default=settings.CENTS,
+        help="model spending soft limit per attempt (default %(default)s)",
+    )
     options.add_argument("--runtime", help="Docker runtime for the harness container, such as runsc")
     options.add_argument("--name", default="", help="what this batch tries, shown in the dashboard")
 
@@ -387,7 +264,9 @@ def main():
         epilog=f"The proxy uses {' and '.join(KEY_VARIABLES)} from this environment.",
     )
     proxy_parser.add_argument("--network", required=True, help="existing Docker network of the machine")
-    proxy_parser.add_argument("--cents", type=int, default=1000, help="model spending cap")
+    proxy_parser.add_argument(
+        "--cents", type=count, default=settings.CENTS, help="model spending cap (default %(default)s)"
+    )
 
     argv = sys.argv[1:]
     image_args: tuple[str, ...] = ()
@@ -412,7 +291,7 @@ def main():
         for task in selected(args.patterns):
             try:
                 with exclusive(task.project, wait=False):
-                    left = down(SUITES[task.suite], CHECKOUTS / task.suite, task)
+                    left = down(SUITES[task.suite], paths.CHECKOUTS / task.suite, task)
             except BusyError as error:
                 left = [str(error)]
             if left:
@@ -428,10 +307,8 @@ def main():
         if comparison:
             print(*describe_comparison(comparison), sep="\n")
     elif args.command == "watch":
-        return dashboard.watch(RUNS, args.port, browser=not args.no_browser)
+        return dashboard.watch(paths.RUNS, args.port, browser=not args.no_browser)
     elif args.command == "proxy":
-        if args.cents <= 0:
-            proxy_parser.error("--cents must be positive")
         check_upstreams(proxy_parser)
         try:
             with cancellation_handler():
@@ -443,12 +320,6 @@ def main():
     elif args.command in ("run", "preview"):
         planning = args.command == "preview"
         command = preview_parser if planning else run_parser
-        if not math.isfinite(args.timeout) or args.timeout <= 0:
-            command.error("--timeout must be positive and finite")
-        if args.cents <= 0:
-            command.error("--cents must be positive")
-        if args.repeat <= 0:
-            command.error("--repeat must be positive")
         if not planning:
             check_upstreams(run_parser)
         tasks = selected(args.patterns, args.exclude, preview=planning)
@@ -456,7 +327,7 @@ def main():
             unique_attempts(tuple(incomplete(task, 1, SUITES[task.suite]) for task in tasks))
         except ValueError:
             command.error("selected tasks have invalid or duplicate IDs")
-        suites = sorted({task.suite for task in tasks} & CHECKOUT_SUITES.keys())
+        suites = sorted({task.suite for task in tasks} & PINS.keys())
         batch = Batch(
             args.image,
             image_args,
@@ -466,10 +337,8 @@ def main():
             args.name,
             runtime=args.runtime or "",
             revisions=tuple(Revision(name, checkout_revision(name)) for name in suites),
-            runner_revision=source_revision(
-                ROOT / "src/bench", exclude=("comparison.py", "dashboard", "delivery.py", "page")
-            ),
-            pricing_revision=source_revision(ROOT.parent / "catalog/src/catalog"),
+            runner_revision=runner_revision(),
+            pricing_revision=pricing_revision(),
         )
         if planning:
             try:

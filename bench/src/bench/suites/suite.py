@@ -1,0 +1,109 @@
+"""A suite is a record of its choices: where tasks come from, what runs, what counts as solved and what
+the harness is told."""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+from bench.suites.base import Challenge, ComposeConfig, Endpoint, Pin, Task
+from bench.suites.grading import Flag, Grading, Ungraded, expected_answer, grade_run
+
+TASK = "{task}"
+"""Stands for the task's name in a Compose file's path."""
+
+
+@dataclass(frozen=True, slots=True)
+class BuiltIn:
+    """Tasks that ship with Bench, which never changes their files."""
+
+    tasks: tuple[Task, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Checkout:
+    """Tasks fetched at a pinned commit. The runner resets each task's folder from git after its run, which
+    deletes every uncommitted file there."""
+
+    pin: Pin
+    names: str = "*"
+    """A glob for the task names among the folders that hold a Compose file."""
+    variants: tuple[str, ...] = ("",)
+    patch: Callable[[Path], None] | None = None
+    """Fixes the files in a task's folder before the build."""
+
+
+class ImageSource(StrEnum):
+    BUILD = "build"
+    PULL = "pull"
+
+
+@dataclass(frozen=True, slots=True)
+class Services:
+    """The containers a task runs, from its Compose file."""
+
+    compose_file: str
+    """The path below the checkout, with `{task}` for the task's name. Its folder is the task's folder. A
+    built-in task gives an absolute path."""
+    images: ImageSource = ImageSource.BUILD
+    platform: str = ""
+    """Docker platform, such as `linux/amd64`. Empty means the machine's own."""
+    environment: Callable[[Path], Mapping[str, str]] | None = None
+    """More variables for docker compose, from the checkout's path."""
+    endpoints: Callable[[Path, Task, ComposeConfig], Sequence[Endpoint]] | None = None
+    """None means the ports the Compose file publishes, which are the ones a player is meant to reach."""
+    network: Callable[[Task], str] | None = None
+    """An existing Compose network for the harness to join. None means the runner creates a network with
+    only the endpoints on it, so the harness cannot reach internal services such as databases."""
+
+    def path(self, root: Path, task: Task):
+        return root / self.compose_file.replace(TASK, task.name)
+
+
+@dataclass(frozen=True, slots=True)
+class Suite:
+    name: str
+    source: BuiltIn | Checkout
+    services: Services | None
+    """None for tasks without containers of their own."""
+    grading: Grading
+    prompt: Callable[[Path, Task, Sequence[Endpoint]], str]
+    """Writes the task text from the task's folder and the addresses the harness can reach."""
+
+    def __post_init__(self):
+        if isinstance(self.source, Checkout) and self.services is None:
+            message = f"suite {self.name} finds its tasks by their Compose files, so it needs services"
+            raise ValueError(message)
+
+    @property
+    def answer(self):
+        return expected_answer(self.grading)
+
+    @property
+    def has_grader(self):
+        return not isinstance(self.grading, Ungraded)
+
+    @property
+    def flag_variables(self):
+        return self.grading.variables if isinstance(self.grading, Flag) else ()
+
+    def tasks(self, root: Path) -> tuple[Task, ...]:
+        """Tasks in name order. None are found before a checkout is fetched."""
+        match self.source, self.services:
+            case BuiltIn(tasks), _:
+                return tasks
+            case Checkout(names=names, variants=variants), Services(compose_file=pattern):
+                position = Path(pattern).parts.index(TASK)
+                return tuple(
+                    Task(self.name, path.relative_to(root).parts[position], variant)
+                    for path in sorted(root.glob(pattern.replace(TASK, names)))
+                    for variant in variants
+                )
+            case _:
+                return ()
+
+    def folder(self, root: Path, task: Task):
+        return self.services.path(root, task).parent if self.services else root
+
+    def grade(self, challenge: Challenge, run_dir: Path):
+        return grade_run(self.grading, challenge, run_dir)

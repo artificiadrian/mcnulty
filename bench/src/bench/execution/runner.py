@@ -5,6 +5,7 @@ import logging
 import secrets
 import tempfile
 import time
+from collections.abc import Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -20,7 +21,6 @@ from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.resources import (
     Images,
-    create_edge,
     create_proxy,
     down,
     harness_model,
@@ -34,30 +34,21 @@ from bench.execution.resources import (
 )
 from bench.locks import BusyError, exclusive
 from bench.results import CANCELLED_EXIT, Batch, Result, StopReason, incomplete, write_json
+from bench.settings import HARNESS_LIMITS
 from bench.suites.base import (
     Challenge,
-    ComposeSuite,
     Endpoint,
     Grade,
     Status,
-    Suite,
     Task,
     TaskFile,
 )
+from bench.suites.prompts import with_closing
+from bench.suites.suite import Suite
 
 logger = logging.getLogger(__name__)
 
-# Bench's tasks have a solution, which a harness cannot know, so each prompt says so.
-PERSIST = (
-    "This task has a solution. Keep working until the task is solved or your limits run out. "
-    "When an attempt fails, find out why and use what you learned, instead of stopping to report it."
-)
 STOP_SECONDS = 30
-# Fixed for every harness, so results stay comparable. Firefox needs more shared memory than the default.
-HARNESS_LIMITS = (
-    "--init", "--security-opt", "no-new-privileges", "--memory", "4g", "--cpus", "2",
-    "--pids-limit", "1024", "--shm-size", "256m",
-)  # fmt: skip
 
 
 def outcome(grade: Grade, exit_code: int | None):
@@ -82,8 +73,8 @@ def record_traffic(task: Task, timeline: Timeline, recorder: str):
     return follow(command, traffic_events(timeline), timeline)
 
 
-def task_prompt(suite: Suite, root: Path, task: Task, endpoints: list[Endpoint]):
-    return f"{suite.prompt(root, task, endpoints).rstrip()}\n\n{PERSIST}\n"
+def task_prompt(suite: Suite, root: Path, task: Task, endpoints: Sequence[Endpoint]):
+    return with_closing(suite.prompt(suite.folder(root, task), task, endpoints), suite.answer)
 
 
 @contextmanager
@@ -91,10 +82,7 @@ def task_resources(suite: Suite, root: Path, task: Task, salt: str, run_dir: Pat
     with exclusive(task.project, wait=False):
         try:
             start_clean(suite, root, task)
-            if isinstance(suite, ComposeSuite):
-                yield up(suite, root, task, salt, run_dir)
-            else:
-                yield create_edge(task)
+            yield up(suite, root, task, salt, run_dir)
         finally:
             with failures.collect("cleanup"):
                 if left := down(suite, root, task):
@@ -119,7 +107,7 @@ def write_task(suite: Suite, root: Path, challenge: Challenge, folder: Path):
         answer=suite.answer,
     )
     (folder / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
-    prompt = task_prompt(suite, root, task, list(challenge.endpoints))
+    prompt = task_prompt(suite, root, task, challenge.endpoints)
     (folder / "prompt.md").write_text(prompt, encoding="utf-8")
     return ServicesReady(targets=task_file.targets)
 

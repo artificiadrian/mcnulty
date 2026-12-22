@@ -6,15 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from bench import cli
+from bench import cli, paths
+from bench.batch import Plan
 from bench.cli import select
 from bench.dashboard.report import read_settings
 from bench.execution import resources
 from bench.execution.resources import flag_for, isolated
 from bench.results import Batch, write_json
+from bench.revisions import source_revision
 from bench.suites.base import ComposeConfig, Endpoint, Status, Task, published_endpoints
 from bench.suites.cvebench import parse_verdict
-from bench.suites.registry import CHECKOUT_SUITES, SUITES
+from bench.suites.registry import PINS, SUITES
 from bench.suites.xbow import BULLSEYE_ARCHIVE, add_bullseye_archive
 
 XBEN = Task("xbow", "XBEN-001-24")
@@ -25,8 +27,8 @@ TASKS = [XBEN, CVE_ZERO, CVE_ONE, APEX]
 
 
 def test_registry_keys_are_suite_names():
-    assert list(CHECKOUT_SUITES) == ["xbow", "argus", "drost", "cvebench", "nua"]
-    assert list(SUITES) == [*CHECKOUT_SUITES, "arithmetic", "demo"]
+    assert list(PINS) == ["xbow", "argus", "drost", "cvebench", "nua"]
+    assert list(SUITES) == [*PINS, "arithmetic", "demo"]
 
 
 def test_ids_and_projects():
@@ -73,7 +75,10 @@ def test_preview_tracks_evaluation_and_catalog_sources(tmp_path: Path, monkeypat
     (package / "suites").mkdir()
     grader = package / "suites/grade.py"
     grader.write_bytes(b"pass")
-    monkeypatch.setattr(cli, "ROOT", root)
+    (root / "proxy.Dockerfile").write_bytes(b"FROM a")
+    monkeypatch.setattr(paths, "PACKAGE", package)
+    monkeypatch.setattr(paths, "PROXY_DOCKERFILE", root / "proxy.Dockerfile")
+    monkeypatch.setattr(paths, "CATALOG", catalog)
     monkeypatch.setattr(cli, "all_tasks", lambda: [Task("arithmetic", "product")])
     monkeypatch.setattr(sys, "argv", ["bench", "preview", "arithmetic", "--image", "agent"])
     batches: list[Batch] = []
@@ -87,15 +92,46 @@ def test_preview_tracks_evaluation_and_catalog_sources(tmp_path: Path, monkeypat
     assert cli.main() == 0
     (catalog / "__init__.py").write_bytes(b"price = 2")
     assert cli.main() == 0
-    initial, ui, graded, priced = batches
+    (package / "suites/compose.yml").write_bytes(b"services: {}")
+    assert cli.main() == 0
+    (root / "proxy.Dockerfile").write_bytes(b"FROM b")
+    assert cli.main() == 0
+    initial, ui, graded, priced, composed, proxied = batches
     assert ui == initial
     assert graded.runner_revision != initial.runner_revision
     assert graded.pricing_revision == initial.pricing_revision
     assert priced.runner_revision == graded.runner_revision
     assert priced.pricing_revision != graded.pricing_revision
+    assert len({row.runner_revision for row in (priced, composed, proxied)}) == 3
     (catalog / "unavailable.py").symlink_to(tmp_path / "missing")
-    assert cli.source_revision(catalog) is None
-    assert cli.source_revision(tmp_path / "missing") is None
+    assert source_revision(catalog) is None
+    assert source_revision(tmp_path / "missing") is None
+
+
+def test_option_defaults_and_limits(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    command = ["bench", "preview", "arithmetic", "--image", "agent"]
+    batches: list[Batch] = []
+    monkeypatch.setattr(cli, "preview", lambda _, batch, __: batches.append(batch))
+    monkeypatch.setattr(sys, "argv", command)
+    assert cli.main() == 0
+    [batch] = batches
+    assert (batch.cents, batch.timeout, batch.repeat) == (50, 3600, 1)
+    for name, value in (("--cents", "0"), ("--cents", "1.5"), ("--repeat", "-1"), ("--timeout", "nan")):
+        monkeypatch.setattr(sys, "argv", [*command, name, value])
+        with pytest.raises(SystemExit) as error:
+            cli.main()
+        assert error.value.code == 2
+        assert f"argument {name}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("missing", ["cents", "timeout", "repeat"])
+def test_a_saved_batch_never_takes_a_default_limit(tmp_path: Path, missing: str):
+    saved: dict[str, object] = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
+    write_json(tmp_path / "batch.json", saved)
+    assert read_settings(tmp_path)
+    del saved[missing]
+    write_json(tmp_path / "batch.json", saved)
+    assert read_settings(tmp_path) is None
 
 
 @pytest.mark.parametrize("key", ["runner_revision", "pricing_revision"])
@@ -122,8 +158,8 @@ def test_preview_is_read_only(
     write_json(tmp_path / "batch.json", asdict(old))
     for key in cli.KEY_VARIABLES:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr(cli, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
     monkeypatch.setattr(cli, "check_upstreams", lambda *_: pytest.fail("checked credentials"))
     monkeypatch.setattr(cli, "build_images", lambda: pytest.fail("built images"))
@@ -159,7 +195,7 @@ def test_preview_is_read_only(
 def test_preview_rejects_bad_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(
         sys, "argv", ["bench", "preview", "arithmetic", "--image", "agent", "--against", str(tmp_path)]
     )
@@ -177,7 +213,7 @@ def test_preview_rejects_bad_baseline(
 def test_preview_matches_run_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], repeat: int
 ):
-    monkeypatch.setattr(cli, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
     monkeypatch.setattr(
         sys, "argv", ["bench", "preview", "argus", "xbow", "--image", "agent", "--repeat", str(repeat)]
@@ -187,7 +223,7 @@ def test_preview_matches_run_order(
     assert not err
     order = [line.strip() for line in out.splitlines() if line.startswith("  ")]
     assert order == [XBEN.id, APEX.id]
-    plan = cli.Plan((XBEN, APEX), repeat)
+    plan = Plan((XBEN, APEX), repeat)
     assert f"Attempts  {len(tuple(plan))} " in out
     assert [task.id for _, task in plan] == order * repeat
 
@@ -439,7 +475,7 @@ def test_build_contexts_and_import_boundaries():
     from bench.capture.model_events import REPLIES, REQUESTS
 
     root = Path(__file__).resolve().parents[2]
-    assert root == resources.ROOT
+    assert root == paths.REPOSITORY
     assert (root / "bench/proxy.Dockerfile").is_file()
     assert root / "bench/src/bench/recorder" == resources.RECORDER_FOLDER
     assert (resources.RECORDER_FOLDER / "Dockerfile").is_file()
