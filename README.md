@@ -1,10 +1,10 @@
 # McNulty
 
-McNulty is a security agent that ships as a Docker image. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It records Python and shell calls and their results.
+McNulty is a security agent that ships as a Docker image. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It records each call of its one tool, `run`, which executes Python, and the result.
 
 The repository has three parts.
 
-- [`mcnulty/`](mcnulty/README.md) is the agent: a controller, two tools and the image it runs in.
+- [`mcnulty/`](mcnulty/README.md) is the agent: a controller, its `run` tool and the image it runs in.
 - [`catalog/`](catalog/README.md) holds the providers, models, prices and usage counting that both use, so each is declared once.
 - [`bench/`](bench/README.md) runs agent images like McNulty on public web CTF suites (XBOW, Argus, DrostBench, CVE-Bench and Nua-Bench), grades each run and shows the results in a live dashboard.
 
