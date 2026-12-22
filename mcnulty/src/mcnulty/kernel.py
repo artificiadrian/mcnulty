@@ -6,10 +6,9 @@ output with the number of bytes cut between them, the names the namespace holds 
 background jobs. Every call's full output is kept in a file under the starting directory.
 
 Two asyncio event loops run on their own threads for the whole task. The model loop runs top-level `await`
-and `bg` tasks, which keep running between calls. The helper loop runs every command and web request, for
-the blocking helpers and their async forms alike; model code never runs on it, so a task that blocks the
-model loop cannot stall them. The helpers are builtins, so a model's own name only shadows one and `del`
-brings it back.
+and `bg` tasks, which keep running between calls. The helper loop runs the commands of `sh` and `ash`; model
+code never runs on it, so a task that blocks the model loop cannot stall them. The helpers are builtins, so
+a model's own name only shadows one and `del` brings it back.
 """
 
 import ast
@@ -18,7 +17,6 @@ import base64
 import builtins
 import codecs
 import ctypes
-import importlib
 import inspect
 import io
 import json
@@ -40,7 +38,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from time import monotonic, sleep
 from types import CodeType, FrameType, ModuleType, TracebackType
-from typing import BinaryIO, Protocol, cast, final, override
+from typing import BinaryIO, cast, final, override
 from urllib.parse import urljoin
 
 HEAD_BYTES = 4 * 1024
@@ -53,7 +51,6 @@ STATE_CHARACTERS = 600
 """Per list of names, and for the jobs line. The oldest entries give way first."""
 CAPTURE_BYTES = 4 * 1024 * 1024
 """Per stream of an `sh` result and per job read, so a retained result cannot fill memory."""
-HTTP_SECONDS = 30
 POLL_SECONDS = 0.05
 BEAT_SECONDS = 0.5
 LAG_SECONDS = 2
@@ -63,7 +60,7 @@ CONTAINERS = (list, tuple, dict, set, frozenset)
 # Linux prctl operation. Orphans of this process are reparented here instead of to init.
 PR_SET_CHILD_SUBREAPER = 36
 HELPER_NAMES = (
-    "sh", "ash", "bg", "wait", "web", "aweb", "as_json", "find_links", "find_forms", "WORKSPACE",
+    "sh", "ash", "bg", "wait", "as_json", "find_links", "find_forms", "WORKSPACE",
 )  # fmt: skip
 """The builtins the kernel installs. The tool description must name each one."""
 
@@ -564,78 +561,6 @@ def short(value: object):
     return text if len(text) <= LABEL_CHARACTERS else text[: LABEL_CHARACTERS - 1] + "…"
 
 
-class Client(Protocol):
-    is_closed: bool
-
-
-@final
-class WebClient:
-    """The one httpx.AsyncClient behind `web` and `aweb`, used only on the helper loop. It is made on first
-    use, so the interpreter starts without httpx, and made again if the model closes it. It keeps cookies,
-    skips certificate checks, because targets often use self-signed certificates, and does not follow
-    redirects, so the model sees each one."""
-
-    def __init__(self):
-        self.lock = Lock()
-        self.made: Client | None = None
-
-    def get(self) -> Client:
-        with self.lock:
-            if self.made is None or self.made.is_closed:
-                make = cast("Callable[..., Client]", importlib.import_module("httpx").AsyncClient)
-                self.made = make(verify=False, timeout=HTTP_SECONDS)
-            return self.made
-
-
-@final
-class Web:
-    """`web` or `aweb`: the shared client's attributes, with each async method run on the helper loop.
-    `web` blocks until the result is there; `aweb` returns a coroutine to await."""
-
-    def __init__(self, client: WebClient, runtime: Runtime, name: str):
-        object.__setattr__(self, "parts", (client, runtime, name))
-
-    def __getattr__(self, attribute: str) -> object:
-        client, runtime, name = cast("tuple[WebClient, Runtime, str]", object.__getattribute__(self, "parts"))
-        if attribute == "stream":
-            message = f"{name}.stream() is not available; read whole responses, or stream with sh('curl …')"
-            raise AttributeError(message)
-        blocking = name == "web"
-        method = "aclose" if blocking and attribute == "close" else attribute
-        value = cast("object", getattr(client.get(), method))
-        if not inspect.iscoroutinefunction(value):
-            return value
-        work = cast("Callable[..., Coroutine[object, object, object]]", value)
-        if blocking:
-
-            def call(*args: object, **kwargs: object):
-                return runtime.block(
-                    work,
-                    f"web.{attribute}() would block the event loop; use `await aweb.{attribute}(…)`",
-                    *args,
-                    **kwargs,
-                )
-
-            return call
-
-        async def bridged(*args: object, **kwargs: object):
-            return await asyncio.wrap_future(runtime.submit(work(*args, **kwargs)))
-
-        bridged.__qualname__ = f"aweb.{attribute}"
-        return bridged
-
-    @override
-    def __setattr__(self, attribute: str, value: object):
-        client = cast("WebClient", object.__getattribute__(self, "parts")[0])
-        setattr(client.get(), attribute, value)
-
-    @override
-    def __repr__(self):
-        name = cast("str", object.__getattribute__(self, "parts")[2])
-        use = "waits for each request" if name == "web" else "await its methods"
-        return f"<{name}: shared httpx client with cookies; {use}>"
-
-
 def text_of(value: object) -> str:
     """The text of a string, bytes, an `sh` Result's stdout or an HTTP response's body."""
     if isinstance(value, Result):
@@ -760,7 +685,7 @@ class Runtime:
         self.loop = asyncio.new_event_loop()
         """The model loop: top-level await and `bg` tasks."""
         self.helper_loop = asyncio.new_event_loop()
-        """Commands and web requests. Model code never runs here."""
+        """Commands. Model code never runs here."""
         self.beat = monotonic()
         for loop in (self.loop, self.helper_loop):
             Thread(target=loop.run_forever, daemon=True).start()
@@ -831,14 +756,11 @@ class Runtime:
             work = command(cmd, timeout, IN_JOB.get())
             return cast("Result", await asyncio.wrap_future(self.submit(work)))
 
-        client = WebClient()
         found: dict[str, object] = {
             "sh": sh,
             "ash": ash,
             "bg": self.bg,
             "wait": self.wait,
-            "web": Web(client, self, "web"),
-            "aweb": Web(client, self, "aweb"),
             "as_json": as_json,
             "find_links": find_links,
             "find_forms": find_forms,

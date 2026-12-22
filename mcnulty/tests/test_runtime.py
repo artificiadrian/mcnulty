@@ -36,8 +36,6 @@ with session(Path('/tmp/toolcheck')) as run:
     for name in WORDLIST_FILES:
         listed = run(Script(code=f'(WORKSPACE / {WORDLISTS!r} / {name!r}).stat().st_size > 0', timeout=None))
         assert listed.output == 'True\\n', (name, listed.message)
-    client = run(Script(code='type(web.cookies).__name__', timeout=None))
-    assert client.output == "'Cookies'\\n", client.message
 print('tools-ok')
 """
 
