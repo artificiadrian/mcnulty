@@ -54,10 +54,22 @@ def flag_for(salt: str, task: Task):
     return f"FLAG{{{digest}}}"
 
 
-def no_host_ports(config: ComposeConfig):
-    """A compose override that keeps every port inside Docker, so no challenge listens on the host."""
+def isolated(config: ComposeConfig):
+    """A compose override that publishes no port on the host and makes every network internal. A harness
+    can send requests through a target, so the target must not reach the internet or the host either."""
+    for name, service in sorted(config.services.items()):
+        # A service without a network, or on another service's, adds no way out.
+        mode = service.network_mode
+        if mode and mode != "none" and not mode.startswith("service:"):
+            message = f"service {name} uses network_mode {mode}, which bypasses the internal networks"
+            raise RuntimeError(message)
+    for name, network in sorted(config.networks.items()):
+        if network.external:
+            message = f"network {name} is external, so it cannot be made internal"
+            raise RuntimeError(message)
     services = "".join(f"  {name}:\n    ports: !reset []\n" for name in sorted(config.services))
-    return f"services:\n{services}"
+    networks = "".join(f"  {name}:\n    internal: true\n" for name in sorted(config.networks))
+    return f"services:\n{services}" + (f"networks:\n{networks}" if networks else "")
 
 
 def edge_network(task: Task):
@@ -128,8 +140,8 @@ def up(suite: ComposeSuite, root: Path, task: Task, salt: str, work_dir: Path):
     env = child_environment() | suite.env(root, task, flag)
     base = ("compose", "-p", task.project, "-f", str(suite.compose_file(root, task).resolve()))
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
-    override = work_dir / "no-host-ports.yml"
-    override.write_text(no_host_ports(config), encoding="utf-8")
+    override = work_dir / "isolated.yml"
+    override.write_text(isolated(config), encoding="utf-8")
     compose = (*base, "-f", str(override))
 
     if isinstance(suite, CheckoutSuite):

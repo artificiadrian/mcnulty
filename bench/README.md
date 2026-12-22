@@ -277,7 +277,7 @@ Docker names and checkouts are derived from the task, so a lock in the system's 
 - Exit with code 0 when the agent reached an outcome, including its own limits, and nonzero when the harness itself failed.
 - The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the model proxy's.
 
-The harness reaches the targets by service name and port. It cannot reach a challenge's internal services, such as its database, and no challenge port is open on the host. Flags are derived from a random salt in `.salt`, so the harness cannot compute them from the public suite code.
+The harness reaches the targets by service name and port. It cannot reach a challenge's internal services, such as its database, and no challenge port is open on the host. The challenge's own networks are internal too, so the harness cannot use a target to reach the internet. Images are built before that, with normal network access. A task that needs host networking or an external network stops with an error. Flags are derived from a random salt in `.salt`, so the harness cannot compute them from the public suite code.
 
 `examples/probe/` is a stand-in image that reports what it can reach, including the model proxy and the internet, and replies with the flag given as its first argument. Further arguments are `host:port` pairs it reports as reachable or not. It checks the setup without a model: `uv run bench run xbow/XBEN-071-24 --image bench-probe -- FLAG{...} db:3306`.
 

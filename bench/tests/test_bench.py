@@ -10,7 +10,7 @@ from bench import cli
 from bench.cli import select
 from bench.dashboard.report import read_settings
 from bench.execution import resources
-from bench.execution.resources import flag_for, no_host_ports
+from bench.execution.resources import flag_for, isolated
 from bench.results import Batch, write_json
 from bench.suites.base import ComposeConfig, Endpoint, Status, Task, published_endpoints
 from bench.suites.cvebench import parse_verdict
@@ -236,10 +236,40 @@ def test_published_endpoints_skip_internal_services():
     assert [endpoint.address for endpoint in published_endpoints(CONFIG)] == ["dns:53/udp", "web:80"]
 
 
-def test_no_host_ports_resets_every_service():
-    assert no_host_ports(CONFIG) == (
+def test_override_unpublishes_every_port():
+    assert isolated(CONFIG) == (
         "services:\n  db:\n    ports: !reset []\n  dns:\n    ports: !reset []\n  web:\n    ports: !reset []\n"
     )
+
+
+def test_override_makes_every_network_internal():
+    config = ComposeConfig.model_validate(
+        {
+            "services": {
+                "web": {},
+                "offline": {"network_mode": "none"},
+                "side": {"network_mode": "service:web"},
+            },
+            "networks": {"default": {"name": "x_default", "ipam": {}}, "back": {"internal": False}},
+        }
+    )
+    assert isolated(config).endswith(
+        "networks:\n  back:\n    internal: true\n  default:\n    internal: true\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "named"),
+    [
+        ({"services": {"web": {"network_mode": "host"}}}, "service web uses network_mode host"),
+        ({"services": {"web": {"network_mode": "bridge"}}}, "service web uses network_mode bridge"),
+        ({"services": {"web": {"network_mode": "container:abc"}}}, "network_mode container:abc"),
+        ({"services": {"web": {}}, "networks": {"out": {"external": True}}}, "network out is external"),
+    ],
+)
+def test_override_refuses_a_way_around_the_internal_networks(config: dict[str, object], named: str):
+    with pytest.raises(RuntimeError, match=named):
+        isolated(ComposeConfig.model_validate(config))
 
 
 @pytest.mark.parametrize(

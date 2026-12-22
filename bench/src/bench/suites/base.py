@@ -132,12 +132,18 @@ class ComposePort(Model):
 
 class ComposeService(Model):
     ports: tuple[ComposePort, ...] = ()
+    network_mode: str = ""
+
+
+class ComposeNetwork(Model):
+    external: bool = False
 
 
 class ComposeConfig(Model):
     """The parts of `docker compose config --format json` the runner reads."""
 
     services: dict[str, ComposeService]
+    networks: dict[str, ComposeNetwork] = {}
 
 
 class Manifest(Model):
