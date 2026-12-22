@@ -10,7 +10,7 @@ The repository has three parts.
 
 ## How McNulty works
 
-The controller sends the task to the model: `openai/gpt-6-luna` through OpenAI's Responses API by default, or `groq/openai/gpt-oss-120b` through Groq's Chat Completions API. Its one tool, `run`, executes Python in an interpreter that keeps variables, imports, the current directory and the environment between calls. Builtin helpers run shell commands, start background jobs in shell or async Python, and make HTTP requests. A final message ends the run. Time, cost and turn limits are optional, and every outcome is recorded in `trace.jsonl` with usage and spending.
+The controller sends the task to the model: `openai/gpt-6-luna` through OpenAI's Responses API by default, or `groq/openai/gpt-oss-120b` through Groq's Chat Completions API. Its one tool, `run`, executes Python in an interpreter that keeps variables, imports, the current directory and the environment between calls. Builtin helpers run shell commands and start background jobs in shell or async Python. The model makes HTTP requests with httpx or requests, which the image installs. A final message ends the run. Time, cost and turn limits are optional, and every outcome is recorded in `trace.jsonl` with usage and spending.
 
 ## Isolation and credentials
 
