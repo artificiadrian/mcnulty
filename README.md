@@ -1,6 +1,6 @@
 # McNulty
 
-McNulty is a security agent. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It ships as a Docker image, next to Bench, which runs the image on public web CTF suites and grades it.
+McNulty is a security agent. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It ships as a Docker image.
 
 ![McNulty solving the demo shop task, shown live in Bench's dashboard](mcnulty/images/demo.webp)
 
@@ -50,7 +50,7 @@ flowchart LR
 
 ## Measuring it with Bench
 
-Changes to an agent often look like improvements and are not, so we measure them. Bench runs the same Docker image on public web CTF suites, saves its turns and web requests, and grades each run. The agent has no internet access during a run, so it cannot look up a solution.
+Bench is the development tool we use to check McNulty. Changes to an agent often look like improvements and are not, so we measure them. Bench runs the same Docker image on public web CTF suites, saves its turns and web requests, and grades each run. The agent has no internet access during a run, so it cannot look up a solution.
 
 ![A finished run in Bench's dashboard, showing the built-in demo task solved with its cost, turns and time](mcnulty/images/dashboard.png)
 
