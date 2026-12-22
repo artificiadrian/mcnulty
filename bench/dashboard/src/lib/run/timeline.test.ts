@@ -293,10 +293,11 @@ test("the filter keeps each error's position and only server errors count as pro
   const statuses = [399, 400, 499, 200, 500, 600];
   const requests = statuses.map((status): Request => ({
     time: 0,
-    sent: { method: "GET", host: "shop", url: "/", bytes: 0 },
+    sent: { method: "GET", host: "shop", url: "/", omitted: null, bytes: 0 },
     status,
     ms: 1,
     type: "",
+    received_omitted: null,
     received_bytes: 0,
     sent_preview: null,
     received_preview: null,
@@ -319,6 +320,7 @@ test("paging keeps only visible request pairs and preserves late error positions
     status: i < 101 ? 200 : 503,
     ms: null,
     type: "",
+    received_omitted: null,
     received_bytes: 0,
     sent_preview: null,
     received_preview: null,

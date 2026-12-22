@@ -1,7 +1,7 @@
 <script lang="ts">
   import { askRequest, paths } from "../../api/client";
   import { bytes, count, milliseconds, offset } from "../../ui/format";
-  import type { Request, Turn } from "../../api/schema";
+  import type { Omission, Request, Turn } from "../../api/schema";
   import { loudness, pickRequests, previewRows, requestKind } from "../timeline";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
@@ -94,6 +94,11 @@
     }
   }
 
+  const omissions: Record<Omission, string> = {
+    binary: "Binary, not saved",
+    limit: "Not saved, run's body limit reached",
+  };
+
   function previewLabel(request: Request) {
     if (request.sent_preview) return request.received_preview ? "Both" : "Request";
     if (request.received_preview) return "Response";
@@ -139,13 +144,13 @@
   }
 </script>
 
-{#snippet body(text: string | null, total: number, type: string | null)}
+{#snippet body(text: string | null, total: number, type: string | null, omitted: Omission | null)}
   {#if !total}
     <!-- The header already says "no body". -->
   {:else if text === null}
     <p class="text-dim">{missing === url ? "Preview unavailable" : "Loading"}</p>
   {:else if !text}
-    <p class="text-dim">No saved text · Binary data or preview limit</p>
+    <p class="text-dim">{omitted ? omissions[omitted] : "Not saved"}</p>
   {:else}
     {@const kept = encoder.encode(text).length}
     <div class="overflow-clip rounded-md border border-line bg-page">
@@ -266,7 +271,12 @@
                     <h4 class="font-medium text-ink">Request</h4>
                     <span class="text-dim">{bytes(sent.bytes)}</span>
                   </header>
-                  {@render body(request.sent_preview ? (bodies?.sent ?? null) : "", sent.bytes, null)}
+                  {@render body(
+                    request.sent_preview ? (bodies?.sent ?? null) : "",
+                    sent.bytes,
+                    null,
+                    sent.omitted,
+                  )}
                 </section>
               {/if}
               <section aria-label="Response body" class="min-w-0">
@@ -282,6 +292,7 @@
                   request.received_preview ? (bodies?.received ?? null) : "",
                   request.received_bytes,
                   request.type,
+                  request.received_omitted,
                 )}
               </section>
             </div>

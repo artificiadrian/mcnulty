@@ -2,6 +2,7 @@ import re
 from datetime import UTC, datetime
 
 from bench.capture.events import (
+    Omission,
     Request,
     Sent,
 )
@@ -14,8 +15,8 @@ BINARY = re.compile("[^\t\n\r\x20-\x7e\x80-\ufffc\U00010000-\U0010ffff]+")
 # A body below this share of text characters is binary and left out, unless it is a multipart upload,
 # whose text parts are worth showing beside its files.
 TEXT_SHARE = 0.9
-# A scan can send far more requests than anyone reads, and bodies would make up most of the file.
-BODIES = 2000
+# Body text saved per run, requests and responses together. A long scan would otherwise fill the disk.
+BODY_BUDGET = 16_000_000
 MAX_PENDING = 4096
 TRAFFIC_FIELDS = (
     "frame.number", "ip.dst", "tcp.dstport", "http.request.method", "http.host", "http.request.uri",
@@ -59,12 +60,24 @@ class Packet(Model):
 
 def traffic_events(timeline: Timeline):
     """Handle the recorder's packets: one event per answered request."""
-    requests: dict[str, tuple[Sent, bool]] = {}
+    requests: dict[str, Sent] = {}
     dropped = False
-    count = 0
+    saved = 0
+
+    def keep(raw: str, content_type: str):
+        nonlocal saved
+        if not raw:
+            return "", None
+        text = body_text(raw, content_type)
+        if not text:
+            return "", Omission.BINARY
+        if saved + len(text) > BODY_BUDGET:
+            return "", Omission.LIMIT
+        saved += len(text)
+        return text, None
 
     def handle(line: str):
-        nonlocal count, dropped
+        nonlocal dropped
         packet = Packet.model_validate_json(line)
         layers = packet.layers
         if layers is None:
@@ -74,46 +87,39 @@ def traffic_events(timeline: Timeline):
             return layers.get(name, [""])[0]
 
         time = datetime.fromtimestamp(packet.timestamp / 1000, UTC)
-        # tshark sometimes separates the hex bytes with colons. Keep the full size even without a preview.
+        # tshark sometimes separates the hex bytes with colons. Keep the full size even without the text.
         raw = first("http_file_data").replace(":", "")
         size = len(raw) // 2
         content_type = first("http_content_type")
         if method := first("http_request_method"):
             host = first("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
-            preview = count < BODIES
-            count += 1
             if len(requests) >= MAX_PENDING:
                 requests.pop(next(iter(requests)))
                 if not dropped:
                     timeline.loss("traffic pending limit reached, request details dropped")
                     dropped = True
-            sent = Sent(
+            body, omitted = keep(raw, content_type)
+            requests[first("frame_number")] = Sent(
                 method=method,
                 host=host,
                 url=first("http_request_uri"),
-                body=body_text(raw, content_type) if preview else "",
+                body=body,
+                omitted=omitted,
                 bytes=size,
             )
-            requests[first("frame_number")] = sent, preview
             return
         status = int(first("http_response_code"))
         if status < 200:
             return
-        pending = requests.pop(first("http_request_in"), None)
-        if pending:
-            sent, preview = pending
-        else:
-            sent = None
-            preview = count < BODIES
-            count += 1
-        body = body_text(raw, content_type) if preview else ""
+        sent = requests.pop(first("http_request_in"), None)
+        body, omitted = keep(raw, content_type)
         seconds = first("http_time")
         timeline.add(
             Request(
                 time=time, sent=sent,
                 status=status,
                 ms=round(float(seconds) * 1000, 1) if seconds else None, type=content_type,
-                received=body, received_bytes=size,
+                received=body, received_omitted=omitted, received_bytes=size,
             )
         )  # fmt: skip
 

@@ -158,6 +158,14 @@ class Output(TurnEvent):
     text: str
 
 
+class Omission(StrEnum):
+    """Why a body was not saved."""
+
+    BINARY = "binary"
+    LIMIT = "limit"
+    """The run had already saved as much body text as one run may."""
+
+
 class Sent(Model):
     """What the recorder saw of a request."""
 
@@ -165,7 +173,8 @@ class Sent(Model):
     host: str
     url: str
     body: str
-    """The body's start, or empty for a binary body or after the first few thousand requests."""
+    """The body's start."""
+    omitted: Omission | None = None
     bytes: NonNegativeInt
     """The whole body's size."""
 
@@ -180,6 +189,7 @@ class Request(Event):
     ms: float | None = Field(ge=0, allow_inf_nan=False)
     type: str
     received: str
+    received_omitted: Omission | None = None
     received_bytes: NonNegativeInt
 
 

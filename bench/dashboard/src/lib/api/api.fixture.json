@@ -475,7 +475,7 @@
             "time": "2026-12-18T07:00:04Z"
           }
         ],
-        "revision": "75ced48c39232bb169d2c2fd01087a1547ee47d9a7ce86714016ef19a9921291"
+        "revision": "cb9d65976a22f9236099bab1078d3ef4f6d808c382484a467d8d0576e25cb809"
       },
       {
         "answered": true,
@@ -500,7 +500,7 @@
             "time": "2026-12-18T07:00:05.500000Z"
           }
         ],
-        "revision": "544c9c10349bd8c05f48c95381e4bcb0e17050c1c26e73548eb02e0ffed61d9f"
+        "revision": "38a650329351956b85b3298268d4baa9b8c23bef40b59658e940437a2f5404c5"
       }
     ]
   },
@@ -544,11 +544,13 @@
             "time": "2026-12-18T07:00:01Z"
           },
           "received_bytes": 0,
+          "received_omitted": null,
           "received_preview": null,
           "sent": {
             "bytes": 0,
             "host": "web:80",
             "method": "GET",
+            "omitted": null,
             "url": "/early"
           },
           "sent_preview": null,
@@ -561,11 +563,13 @@
             "time": "2026-12-18T07:00:04Z"
           },
           "received_bytes": 4,
+          "received_omitted": null,
           "received_preview": "d13f2eadd4ed5b027fa773a29520cc0d65ce374365d641112de786f8a029c2fe",
           "sent": {
             "bytes": 3,
             "host": "web:80",
             "method": "GET",
+            "omitted": null,
             "url": "/"
           },
           "sent_preview": "02f5e6e36c0369d5dbc9195fb0cf6d5eb415a620d0b80b8bc080039186e26925",
@@ -601,6 +605,7 @@
             "time": "2026-12-18T07:00:05.500000Z"
           },
           "received_bytes": 0,
+          "received_omitted": null,
           "received_preview": null,
           "sent": null,
           "sent_preview": null,

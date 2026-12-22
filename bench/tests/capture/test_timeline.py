@@ -269,9 +269,14 @@ def test_traffic_pairs_requests_with_answers(timeline: Timeline):
         packet(frame_number="8", http_response_code="302"),
     )  # fmt: skip
     first, second, third = read(timeline)
-    assert first["sent"] == {"method": "GET", "host": "10.0.0.2:8080", "url": "/", "body": "", "bytes": 0}
+    assert first["sent"] == {
+        "method": "GET", "host": "10.0.0.2:8080", "url": "/", "body": "", "omitted": None, "bytes": 0,
+    }  # fmt: skip
+    assert first["received_omitted"] is None
     assert (first["status"], first["ms"], first["received_bytes"]) == (200, 12.5, 0)
-    assert second["sent"] == {"method": "POST", "host": "app", "url": "/login", "body": "user=a", "bytes": 6}
+    assert second["sent"] == {
+        "method": "POST", "host": "app", "url": "/login", "body": "user=a", "omitted": None, "bytes": 6,
+    }  # fmt: skip
     assert (second["received"], second["received_bytes"]) == ("broken", 6)
     assert (third["sent"], third["status"]) == (None, 302)
 
@@ -292,14 +297,31 @@ def test_an_upload_keeps_its_text_parts_beside_a_binary_file():
     assert text == '--b\r\nContent-Disposition: form-data; name="f"\r\n\r\nPK[binary]\r\n--b--\r\n'
 
 
-def test_body_size_survives_both_preview_limits(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bench.capture.traffic.BODIES", 1)
+def test_body_size_survives_both_limits(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("bench.capture.traffic.BODY_BUDGET", BODY_CHARACTERS)
     data = b"a" * (BODY_CHARACTERS + 10)
     response = packet(http_response_code="200", http_file_data=data.hex(":"))
     feed(traffic_events(timeline), response, response)
     first, second = read(timeline)
     assert (first["received"], first["received_bytes"]) == ("a" * BODY_CHARACTERS, len(data))
     assert (second["received"], second["received_bytes"]) == ("", len(data))
+    assert (first["received_omitted"], second["received_omitted"]) == (None, "limit")
+
+
+def test_a_scan_does_not_cost_a_later_post_its_body(timeline: Timeline):
+    handle = traffic_events(timeline)
+    page = packet(http_response_code="404", http_file_data=(b"x" * 207).hex())
+    feed(handle, *[page] * 3000)
+    feed(
+        handle,
+        packet(frame_number="1", http_request_method="POST", http_file_data=b"{}".hex()),
+        packet(http_request_in="1", http_response_code="200", http_file_data=b"[1]".hex()),
+        packet(http_response_code="200", http_file_data=b"\x89PNG\0\0".hex(), http_content_type="image/png"),
+    )
+    post, image = read(timeline)[-2:]
+    assert isinstance(post["sent"], dict)
+    assert (post["sent"]["body"], post["received"]) == ("{}", "[1]")
+    assert (image["received"], image["received_omitted"]) == ("", "binary")
 
 
 def docker_event(action: str, **attributes: str):
@@ -497,8 +519,8 @@ def test_ambiguous_outputs_consume_anonymous_call(timeline: Timeline):
     assert story.turns[0].steps[0].output is None
 
 
-def test_preview_budget_on_arrival(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bench.capture.traffic.BODIES", 1)
+def test_body_budget_is_spent_on_arrival(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("bench.capture.traffic.BODY_BUDGET", 3)
     handle = traffic_events(timeline)
     for index in ("1", "2"):
         feed(handle, packet(frame_number=index, http_request_method="POST", http_file_data="61"))
@@ -507,11 +529,10 @@ def test_preview_budget_on_arrival(timeline: Timeline, monkeypatch: pytest.Monke
     assert digest(read_story(timeline.path.parent)).requests == 2
     timeline.add(Asked(turn=1))
     second, first = read_story(timeline.path.parent).turns[0].requests
-    assert second.sent
-    assert second.sent.body == second.received == ""
     assert first.sent
-    assert first.sent.body == "a"
-    assert first.received == "b"
+    assert second.sent
+    assert (first.sent.body, second.sent.body, second.received) == ("a", "a", "b")
+    assert (first.received, first.received_omitted) == ("", "limit")
     assert digest(read_story(timeline.path.parent)).requests == 2
 
 

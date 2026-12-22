@@ -438,7 +438,7 @@ def describe_turn(turn: Turn):
 
 
 class Bodies(Model):
-    """The start of each body: binary bodies and bodies after the first few thousand requests are empty."""
+    """The start of each body, empty when it was not saved."""
 
     sent: str
     received: str
@@ -471,6 +471,7 @@ class SentPreview(Model):
     method: str
     host: str
     url: str
+    omitted: events.Omission | None
     bytes: int
 
 
@@ -482,6 +483,7 @@ class RequestPreview(Model):
     mark: RequestMark
     sent: SentPreview | None
     type: str
+    received_omitted: events.Omission | None
     received_bytes: int
     sent_preview: str | None
     received_preview: str | None
@@ -492,6 +494,7 @@ class RequestPreview(Model):
             mark=RequestMark.of(request),
             sent=SentPreview.model_validate(request.sent, from_attributes=True) if request.sent else None,
             type=request.type,
+            received_omitted=request.received_omitted,
             received_bytes=request.received_bytes,
             sent_preview=preview_revision(request.sent.body) if request.sent else None,
             received_preview=preview_revision(request.received),

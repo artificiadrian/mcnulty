@@ -311,6 +311,10 @@ export const runDetail = z
   .transform(({ run, ...detail }) => ({ ...run, ...detail }));
 export type RunDetail = z.infer<typeof runDetail>;
 
+/** Why a body was not saved. */
+const omission = z.enum(["binary", "limit"]);
+export type Omission = z.infer<typeof omission>;
+
 const request = z
   .strictObject({
     mark: requestMark,
@@ -320,12 +324,14 @@ const request = z
         method: z.string(),
         host: z.string(),
         url: z.string(),
+        omitted: omission.nullable(),
         /** The size of the whole body. Its start loads apart, from the request's own address. */
         bytes: count,
       })
       .nullable(),
     /** The response's content type, or empty. */
     type: z.string(),
+    received_omitted: omission.nullable(),
     received_bytes: count,
     /** Content revisions let an open preview survive unrelated traffic. Null means no text was saved. */
     sent_preview: revision,
@@ -334,7 +340,7 @@ const request = z
   .transform(({ mark, ...preview }) => ({ ...mark, ...preview }));
 export type Request = z.infer<typeof request>;
 
-/** The start of each body: binary bodies and bodies after the first few thousand requests are empty. */
+/** The start of each body, empty when it was not saved. */
 export const requestBodies = z.strictObject({ sent: z.string(), received: z.string() });
 
 /** The start of a long text, with the size of all of it. */
