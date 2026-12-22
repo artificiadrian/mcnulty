@@ -48,7 +48,8 @@ def test_flag_manifest(tmp_path: Path, name: str, folder: str):
         "Targets, reachable by these host names from your container:\n- web:80\n- dns:53/udp\n\n"
         f"café\n\n{FLAG_TEXT}\n"
     )
-    assert "flag alone on the last nonblank line" in expected
+    assert "report of what you found" in expected
+    assert "flag at the end, alone on the last nonblank line" in expected
     assert suite.prompt(tmp_path, task, endpoints) == expected
     assert task_prompt(suite, tmp_path, task, endpoints) == f"{expected}\n{PERSIST}\n"
 

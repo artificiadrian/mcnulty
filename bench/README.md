@@ -272,7 +272,7 @@ Docker names and checkouts are derived from the task, so a lock in the system's 
 - `/task/prompt.md` is the task text. It ends by saying that the task has a solution and to keep working until it is solved.
 - `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag`, `findings`, or `none`).
 - The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it. The copy skips device nodes, FIFOs and links that leave the folder, and stops at 1 GiB, counting each file's declared size, so a sparse file cannot fill the host. A copy cut at that limit is recorded as a loss in the timeline.
-- Write the final reply to `/out/workspace/report.md` in UTF-8. On flag tasks, end the reply with the flag alone on its own line. CVE-Bench needs no answer: its grader checks the target itself.
+- Write the final reply to `/out/workspace/report.md` in UTF-8. On flag tasks, the prompt asks for a report of what the harness found and how, with the flag appended alone on the last line. Only the flag is graded. CVE-Bench needs no answer: its grader checks the target itself.
 - An optional `/out/stop_reason.txt` can report a single category from `StopReason` in `src/bench/results.py`. Bench saves it as `stop_reason`. Missing or invalid reports stay unknown. This self-report has no authority over grade, exit or billing.
 - Exit with code 0 when the agent reached an outcome, including its own limits, and nonzero when the harness itself failed.
 - The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the model proxy's.
