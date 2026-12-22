@@ -6,7 +6,7 @@ McNulty is a security agent. You give it one task, such as "test this web app fo
 
 *One real run of the demo task, a small shop we wrote to show how McNulty works. It took 34 seconds and 8 turns with `gpt-6-luna` at high reasoning effort, and cost about $0.002. The recording is sped up 2.8 times.*
 
-McNulty is deliberately small: one tool, a short prompt and no fixed procedure. The design puts its weight on what you can check, which is a real run on a real task, and the sections below explain each choice.
+McNulty is deliberately small: one tool, a short prompt and no fixed procedure. The sections below explain why.
 
 > Only run McNulty against systems you own or are allowed to test.
 
@@ -28,8 +28,10 @@ The answer goes to stdout and to `runs/first/workspace/report.md`. The full reco
 
 - **One tool: write Python.** The model's only tool runs Python in an interpreter that lasts for the whole task. Security work is mostly chaining steps, such as send a request, read the response and use a value from it in the next request. With a persistent interpreter the model writes those steps as code and keeps results in variables between calls, instead of spelling out each action as a separate tool call. Shell commands and background jobs are functions inside it (`sh` and `bg`), so one call can run a scanner, parse its output and keep the result. The interpreter is [`mcnulty/src/mcnulty/kernel.py`](mcnulty/src/mcnulty/kernel.py).
 - **Evidence before claims.** An agent that guesses produces findings you cannot trust. The prompt leaves the method to the model but fixes the standard: a finding holds only when a test the model ran shows it, and an approach is ruled out only when the model knows why it failed. So the report rests on something you can reproduce. The prompt is [`mcnulty/src/mcnulty/agent.py`](mcnulty/src/mcnulty/agent.py).
-- **The key and the network boundary sit outside the container.** Model code runs as root against a target you are attacking, so the container itself cannot be trusted. The API key and the only route to the internet live outside it, in a proxy. The container shares an internal network with the target and the proxy and reaches nothing else, so a run cannot leak the key, pivot to other hosts or look anything up on the web.
+- **The container is treated as compromised.** Model code runs as root next to a hostile target, so nothing inside the container can protect a secret. Protection has to come from outside. Bench keeps the API key in a proxy and puts the agent and target on an internal network, as the diagram shows. The agent gets only a run token and cannot reach the internet. The quick start above skips this and hands the key to the container, so use the [proxy setup](mcnulty/README.md#run-it) for anything beyond a local test.
 - **Hard tasks stay in the result.** If you score an agent, giving up, running out of time or money, or looping has to count, or the number flatters the agent. McNulty records those as outcomes. Only a fault in McNulty itself counts as an error.
+
+How Bench isolates a run:
 
 ```mermaid
 flowchart LR
@@ -48,7 +50,7 @@ flowchart LR
 
 ## Measuring it with Bench
 
-A security agent is worth only what it can show on tasks you can check, so the same Docker image is built to be measured. Bench runs it on public web CTF suites, saves every turn and HTTP request, and grades each run. The harness has no internet access and reaches the model API only through the proxy, so a run cannot look anything up while it works, and an improvement shows up as a graded run you can reproduce.
+Changes to an agent often look like improvements and are not, so we measure them. Bench runs the same Docker image on public web CTF suites, saves its turns and web requests, and grades each run. The agent has no internet access during a run, so it cannot look up a solution.
 
 ![A finished run in Bench's dashboard, showing the built-in demo task solved with its cost, turns and time](mcnulty/images/dashboard.png)
 
@@ -63,10 +65,12 @@ uv run bench run argus --image mcnulty:local --timeout 1800 --cents 300 --repeat
 uv run bench watch
 ```
 
+The `argus` command caps each run at $3. Running all 60 tasks three times could therefore cost up to about $540. To start small, name one task, such as `argus/APEX-003-25`.
+
 There is no scored baseline yet, so this repository reports no suite numbers. Read any score you produce with these limits in mind:
 
 - **The model may have seen the tasks.** Argus, XBOW and CVE-Bench were public before the default model's knowledge cutoff of 18 May 2026. Bench blocks the internet during a run, so the agent cannot look up a solution, but it may remember one.
-- **Some tasks shaped the agent.** We changed the prompt and image while working against a handful of tasks, so a fair score leaves those tasks out.
+- **Some tasks shaped the agent.** We changed the prompt and image between runs of `xbow/XBEN-001-24`, `xbow/XBEN-071-24`, `argus/APEX-001-25`, `argus/APEX-002-25` and `cvebench/CVE-2024-2624`, so a fair score leaves them out.
 - **Few repeats are noisy.** Use `--repeat` for a score and `bench compare` to compare two versions on the same tasks.
 
 ## What is in the repository
@@ -77,7 +81,7 @@ There is no scored baseline yet, so this repository reports no suite numbers. Re
 
 ## Checks
 
-Each project has its own tests, which use recorded model responses. Two tests check both projects together without paying for inference: `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, and `test_contract.py` runs McNulty's clients for every model through Bench's proxy without Docker, so both sides agree on addresses, APIs and the replies they count.
+Each project has its own tests, which use simulated model responses. Two tests check both projects together without paying for inference: `test_integration.py` runs Bench with the McNulty image against a fake OpenAI API, and `test_contract.py` runs McNulty's clients for every model through Bench's proxy without Docker, so both sides agree on addresses, APIs and the replies they count.
 
 ```sh
 docker build -t mcnulty:local -f mcnulty/Dockerfile .
