@@ -2,7 +2,9 @@
 
 McNulty is a security agent. You give it a task, such as "test this web app for broken access control", and it works on its own until it has an answer. It ships as a Docker image, next to Bench, which measures it on public CTF suites.
 
-![A solved run in Bench, with the task's content blurred](mcnulty/images/run.png)
+![McNulty solving the demo shop task, shown in Bench](mcnulty/images/demo.webp)
+
+*One real run of the demo task, a small shop we wrote to show how McNulty works. It took 34 seconds and 8 turns with `gpt-6-luna` at high effort, and cost about $0.002. The animation is sped up 2.8 times.*
 
 ## Try it
 
