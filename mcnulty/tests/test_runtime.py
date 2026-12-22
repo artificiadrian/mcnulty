@@ -64,6 +64,51 @@ def test_declared_tools_run_in_the_image():
     assert "tools-ok" in result.stdout
 
 
+OWNERSHIP_ON_LINUX = """
+from pathlib import Path
+from mcnulty import worker
+from mcnulty.worker import Script, session
+worker.CALL_SECONDS = 2
+def alive(pid):
+    try:
+        return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] != 'Z'
+    except FileNotFoundError:
+        return False
+def zombies():
+    states = [path.read_text().rsplit(')', 1)[1].split()[0] for path in Path('/proc').glob('[0-9]*/stat')]
+    return states.count('Z')
+with session(Path('/tmp/owner')) as run:
+    for _ in range(50):
+        run(Script(code="sh('sleep 0.01 &')", timeout=None))
+    run(Script(code="import time; time.sleep(0.3)", timeout=None))
+    run(Script(code="pass", timeout=None))
+    assert zombies() == 0, zombies()
+    # A bg start script backgrounds a server and exits. The server outlives a later timeout.
+    run(Script(code="bg('sleep 300 & echo $! > server')", timeout=None))
+    run(Script(code="import time; time.sleep(0.5)", timeout=None))
+    server = int(Path('/tmp/owner/server').read_text())
+    assert 'stopped after 2 seconds' in run(Script(code="time.sleep(20)", timeout=None)).output
+    assert alive(server)
+assert not alive(server)
+print('ownership-ok')
+"""
+
+
+def test_process_ownership_on_linux():
+    """Linux adopts orphans under the interpreter: it reaps them and a timeout spares those of bg jobs."""
+    result = subprocess.run(
+        [
+            "docker", "run", "--rm", "--network", "none", "--init", "--pids-limit", "1024",
+            "--entrypoint", "/opt/mcnulty/.venv/bin/python", "mcnulty:local", "-c", OWNERSHIP_ON_LINUX,
+        ],
+        check=False,
+        text=True,
+        capture_output=True,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ownership-ok" in result.stdout
+
+
 @pytest.mark.parametrize(("task", "status"), [("calculate", 0), ("hang", 130), ("crash", 0)])
 def test_runtime(tmp_path: Path, task: str, status: int):
     (tmp_path / "task").mkdir()

@@ -6,7 +6,7 @@ import signal
 import subprocess
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from importlib.resources import files
+from importlib.resources import as_file, files
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -20,8 +20,9 @@ MAX_CALL_SECONDS = 86_400
 # The kernel stops a call itself. This much later the controller gives up on it.
 GRACE_SECONDS = 30
 # The kernel runs on the first python3 on PATH, which in the image is the machine's own Python and not the
-# controller's environment, so it imports what the model installs. Its source travels as an argument.
-KERNEL = files("mcnulty").joinpath("kernel.py").read_text(encoding="utf-8")
+# controller's environment, so it imports what the model installs. It runs from its file, so `ps` shows a
+# path instead of its source.
+KERNEL = files("mcnulty").joinpath("kernel.py")
 
 
 def timeout_help(work: str):
@@ -83,6 +84,9 @@ def read_exactly(descriptor: int, size: int, deadline: float):
 
 
 def stop_tree(root: int):
+    # Frozen, the interpreter cannot start processes while its tree is stopped. SIGKILL still ends it.
+    with suppress(ProcessLookupError, PermissionError):
+        os.kill(root, signal.SIGSTOP)
     for _ in range(5):
         found = descendants(root)
         if not found:
@@ -101,13 +105,15 @@ def session(workspace: Path):
     if python is None:
         message = "No python3 on PATH to run model code"
         raise SessionError(message)
-    process = subprocess.Popen(  # noqa: S603 - the machine's python3 and the kernel's own source.
-        [python, "-u", "-c", KERNEL],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        cwd=workspace,
-        start_new_session=True,
-    )
+    # -P keeps the kernel's folder off sys.path, so McNulty's modules cannot shadow ones such as `trace`.
+    with as_file(KERNEL) as kernel:
+        process = subprocess.Popen(  # noqa: S603 - the machine's python3 and the kernel's own file.
+            [python, "-u", "-P", str(kernel)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            cwd=workspace,
+            start_new_session=True,
+        )
     requests, output = process.stdin, process.stdout
     if requests is None or output is None:
         process.kill()
@@ -139,7 +145,9 @@ def session(workspace: Path):
         data = read_exactly(replies, size, deadline)
         state = read_exactly(replies, state_size, deadline).decode(errors="replace") if state_size else ""
         truncated = size > OUTPUT_BYTES
-        full = (workspace / "calls" / f"{calls:04d}.out").resolve() if truncated else None
+        saved = (workspace / "calls" / f"{calls:04d}.out").resolve()
+        # Saving is best effort, so a cut reply names the file only when it exists.
+        full = saved if truncated and saved.is_file() else None
         return Execution(data[:OUTPUT_BYTES].decode(errors="replace"), status, truncated, full, state)
 
     try:
@@ -147,7 +155,8 @@ def session(workspace: Path):
     finally:
         # Stop the interpreter and whatever it started, such as a browser or a background process in a
         # session of its own, which the interpreter's group signal misses. On Linux the interpreter adopts
-        # orphans, so stopping its tree while it lives catches double forks. macOS refuses to signal a
+        # orphans, so stopping its tree while it lives catches double forks. After the interpreter is lost
+        # its orphans are out of reach, and the caller's teardown must stop them. macOS refuses to signal a
         # group whose leader has exited but is not yet reaped.
         stop_tree(process.pid)
         with suppress(ProcessLookupError, PermissionError):

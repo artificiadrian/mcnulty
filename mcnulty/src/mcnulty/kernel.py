@@ -62,17 +62,23 @@ def adopt_orphans():
         return
 
 
-def remember(found: dict[int, list[int]], parent: int, pid: int):
-    children = found.get(parent)
-    if children is None:
-        children = []
-        found[parent] = children
-    children.append(pid)
+@dataclass(frozen=True, slots=True)
+class Process:
+    parent: int
+    group: int
+    zombie: bool
 
 
-def parents():
-    """Each process id's children. Linux reads /proc; other hosts ask ps, which macOS has."""
-    found: dict[int, list[int]] = {}
+HELPER_GROUPS: set[int] = set()
+"""Process groups that `sh` and `bg` started. Each leader's pid is its group's id."""
+BG_GROUPS: set[int] = set()
+"""The groups of `bg` jobs. A call timeout spares their members, even orphans of a job that has exited."""
+
+
+def processes():
+    """Every process with its parent, group and whether it is a zombie. Linux reads /proc; other hosts ask
+    ps, which macOS has."""
+    found: dict[int, Process] = {}
     if Path("/proc").is_dir():
         for entry in Path("/proc").iterdir():
             if not entry.name.isdecimal():
@@ -83,8 +89,8 @@ def parents():
                 continue
             tail = text.rsplit(")", 1)
             fields = tail[1].split() if len(tail) == 2 else []
-            if len(fields) > 1:
-                remember(found, int(fields[1]), int(entry.name))
+            if len(fields) > 2:
+                found[int(entry.name)] = Process(int(fields[1]), int(fields[2]), fields[0] == "Z")
         return found
     ps = shutil.which("ps")
     if ps is None:
@@ -92,34 +98,75 @@ def parents():
         raise RuntimeError(message)
     # which() returns an absolute path. ps is the host's process list, not model input.
     listing = subprocess.run(  # noqa: S603
-        [ps, "-ax", "-o", "pid=,ppid="], capture_output=True, text=True, check=True
+        [ps, "-ax", "-o", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True, check=True
     )
     for line in listing.stdout.splitlines():
-        pid, parent = (int(part) for part in line.split())
-        remember(found, parent, pid)
+        pid, parent, group, state = line.split(maxsplit=3)
+        found[int(pid)] = Process(int(parent), int(group), state.startswith("Z"))
     return found
 
 
-def descendants(root: int, spare: Collection[int] = ()):
-    """Every process below `root`, leaving out the spared processes and everything below them."""
+def below(table: dict[int, Process], root: int, keep: Collection[int] = ()):
+    """The live processes under `root`. A process in `keep` is left out with everything under it."""
+    children: dict[int, list[int]] = {}
+    for pid, process in table.items():
+        if not process.zombie:
+            children.setdefault(process.parent, []).append(pid)
     found: list[int] = []
     queue = [root]
-    seen = {root, *spare}
-    tree = parents()
     while queue:
-        for child in tree.get(queue.pop(), ()):
-            if child not in seen:
-                seen.add(child)
+        for child in children.get(queue.pop(), ()):
+            if child not in keep:
                 found.append(child)
                 queue.append(child)
     return found
 
 
-def stop_new_children(existing: set[int], spare: Collection[int]):
-    """Stop processes this call started, and leave processes an earlier call left running and background
-    processes from `bg` with everything they start."""
+def descendants(root: int):
+    return below(processes(), root)
+
+
+def reap(table: dict[int, Process]):
+    """Collect exited orphans this process adopted from `sh` and `bg` groups. Their leaders are the only
+    members it started, so no Popen waits for the others. Unreaped, they fill the container's pid limit."""
+    me = os.getpid()
+    for pid, process in table.items():
+        if (
+            process.zombie
+            and process.parent == me
+            and process.group in HELPER_GROUPS
+            and pid != process.group
+        ):
+            with suppress(ChildProcessError):
+                _ = os.waitpid(pid, os.WNOHANG)
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    """What already ran when a call started, so its timeout stops only what the call started."""
+
+    existing: frozenset[int]
+    groups: frozenset[int]
+    """Groups of processes that existed, except the interpreter's own, which the model's Popen children
+    share. An orphan keeps its group, so an earlier process's double fork stays spared."""
+
+
+def snapshot():
+    table = processes()
+    reap(table)
+    existing = below(table, os.getpid())
+    own = os.getpgid(0)
+    return Snapshot(frozenset(existing), frozenset(table[pid].group for pid in existing) - {own})
+
+
+def stop_new_children(before: Snapshot):
+    """Stop processes this call started. Spare what existed before it, everything under that, and `bg`
+    jobs with everything they start."""
     for _ in range(5):
-        started = [pid for pid in descendants(os.getpid(), spare) if pid not in existing]
+        table = processes()
+        spared = before.groups | BG_GROUPS
+        keep = before.existing | {pid for pid, process in table.items() if process.group in spared}
+        started = below(table, os.getpid(), keep)
         if not started:
             return
         for pid in started:
@@ -221,6 +268,7 @@ def sh(cmd: str, timeout: float | None = None, echo: bool = True) -> Result:
     finally:
         os.close(out_writer)
         os.close(err_writer)
+    HELPER_GROUPS.add(process.pid)
     out, err = Stream(out_reader, 1 if echo else None), Stream(err_reader, 2 if echo else None)
     stopped = False
     try:
@@ -268,6 +316,8 @@ class Proc:
                 start_new_session=True,
             )
         self.pid = self.process.pid
+        HELPER_GROUPS.add(self.pid)
+        BG_GROUPS.add(self.pid)
         self.offsets = [0, 0]
         self.decoders = [codecs.getincrementaldecoder("utf-8")(errors="replace") for _ in range(2)]
 
@@ -414,8 +464,7 @@ def helpers(origin: Path, jobs: list[Proc]) -> dict[str, object]:
     }
 
 
-def execute(code: str, namespace: dict[str, object], jobs: list[Proc]):
-    existing = set(descendants(os.getpid()))
+def execute(code: str, namespace: dict[str, object]):
     try:
         # A name of its own keeps the kernel's source out of the model's tracebacks.
         exec(compile(code, "<call>", "exec"), namespace)  # noqa: S102 - the machine is the boundary.
@@ -426,10 +475,8 @@ def execute(code: str, namespace: dict[str, object], jobs: list[Proc]):
             return error.code % 256
         print(error.code, file=sys.stderr)
         return 1
-    except CallTimeout as error:
-        print(error, file=sys.stderr)
-        stop_new_children(existing, [job.pid for job in jobs if job.poll() is None])
-        return 1
+    except CallTimeout:
+        raise
     except BaseException as error:
         # Leave out this function's frame, so the model sees only its own code.
         if error.__traceback__ is not None:
@@ -467,8 +514,9 @@ def describe(namespace: dict[str, object], builtin: dict[str, object]):
     has not rebound are left out."""
     defined: list[str] = []
     imported: list[str] = []
-    for name, value in list(namespace.items()):
-        if name.startswith("_") or (name in builtin and builtin[name] is value):
+    # Model code can bind keys that are not strings, such as globals()[1].
+    for name, value in list(cast("dict[object, object]", namespace).items()):
+        if not isinstance(name, str) or name.startswith("_") or (name in builtin and builtin[name] is value):
             continue
         try:
             if isinstance(value, ModuleType):
@@ -485,6 +533,16 @@ def describe(namespace: dict[str, object], builtin: dict[str, object]):
     return "; ".join(parts).encode()
 
 
+def open_transcript(path: Path):
+    """The call's output file, or None when it cannot be written, such as on a full disk. Saving is best
+    effort: the call runs either way."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path.open("wb", buffering=0)
+    except OSError:
+        return None
+
+
 def capture(run: Callable[[], int], state: Callable[[], bytes], seconds: int, transcript: Path):
     """Run one call, capturing its combined output and stopping it after `seconds`. `run` returns the exit
     status; `state` describes what persists afterwards."""
@@ -492,29 +550,39 @@ def capture(run: Callable[[], int], state: Callable[[], bytes], seconds: int, tr
     output = bytearray()
     lock = Lock()
     returned = False
-    transcript.parent.mkdir(parents=True, exist_ok=True)
 
     def drain():
-        # Keep draining after the reply cap and after the call, so no writer blocks on a full pipe.
-        # Only bytes from before the call returns are kept; the rest is discarded.
-        with transcript.open("wb") as sink:
-            while chunk := os.read(reader, 65536):
-                with lock:
-                    keep = not returned
-                    if keep:
-                        room = OUTPUT_BYTES + 1 - len(output)
-                        if room > 0:
-                            output.extend(chunk[:room])
+        # Keep draining after the reply cap, after the call and after a failed save, so no writer blocks on
+        # a full pipe. Only bytes from before the call returns are kept; the rest is discarded.
+        sink = open_transcript(transcript)
+        while chunk := os.read(reader, 65536):
+            with lock:
+                keep = not returned
                 if keep:
+                    room = OUTPUT_BYTES + 1 - len(output)
+                    if room > 0:
+                        output.extend(chunk[:room])
+            if keep and sink is not None:
+                try:
                     _ = sink.write(chunk)
+                except OSError:
+                    sink.close()
+                    sink = None
+        if sink is not None:
+            with suppress(OSError):
+                sink.close()
         os.close(reader)
 
     def stop(_signum: int, _frame: FrameType | None):
         message = (
             f"The call was stopped after {seconds} seconds. Earlier assignments are kept. "
-            "Processes started by this call were stopped."
+            "Processes started by this call were stopped, except bg jobs."
         )
-        raise CallTimeout(message)
+        # Stop children before raising, so threads blocked on them return and the call can end.
+        try:
+            stop_new_children(before)
+        finally:
+            raise CallTimeout(message)
 
     thread = Thread(target=drain, daemon=True)
     thread.start()
@@ -523,11 +591,18 @@ def capture(run: Callable[[], int], state: Callable[[], bytes], seconds: int, tr
     _ = os.dup2(writer, 2)
     os.close(writer)
     _ = signal.signal(signal.SIGALRM, stop)
+    before = snapshot()
     _ = signal.alarm(seconds)
     try:
-        status = run()
+        try:
+            status = run()
+        finally:
+            _ = signal.alarm(0)
+    except CallTimeout as error:
+        # The only place a timeout is handled, so one that lands outside the model's code is caught too.
+        print(error, file=sys.stderr)
+        status = 1
     finally:
-        _ = signal.alarm(0)
         _ = os.dup2(0, 1)
         _ = os.dup2(0, 2)
         # A process left running, such as a browser, holds the pipe open, so the end never comes.
@@ -559,7 +634,7 @@ def main():
                 seconds, encoded = request.split(b" ", 1)
                 code = base64.b64decode(encoded).decode()
                 transcript = origin / "calls" / f"{number:04d}.out"
-                run = partial(execute, code, namespace, jobs)
+                run = partial(execute, code, namespace)
                 reply = capture(run, partial(describe, namespace, builtin), int(seconds), transcript)
                 _ = replies.write(reply)
                 replies.flush()

@@ -156,7 +156,7 @@ time.sleep(20)
 """
             result = worker(Script(timeout=None, code=second))
             later = int((directory / "later").read_text(encoding="utf-8"))
-            assert "Processes started by this call were stopped." in result.output
+            assert "Processes started by this call were stopped, except bg jobs." in result.output
             assert running(earlier)
             assert not running(later)
     finally:
@@ -374,3 +374,84 @@ def test_http_is_one_client_made_on_first_use(tmp_path: Path):
             "http.cookies.set('session', 'abc'); print(type(http.client).__name__, http.cookies['session'])"
         )
         assert call(worker, code).output == "Client abc\n"
+
+
+def test_timeout_ends_threads_waiting_on_children(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Threads blocked on their children return once the timeout stops those children, so the call ends."""
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 2)
+    monkeypatch.setattr(worker_module, "GRACE_SECONDS", 5)
+    code = """from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(4) as pool:
+    list(pool.map(lambda _: sh('sleep 60', echo=False), range(4)))"""
+    with session(tmp_path / "workspace") as worker:
+        assert "stopped after 2 seconds" in call(worker, code).output
+        assert call(worker, "print(6 * 7)").output == "42\n"
+
+
+def test_timeout_outside_the_model_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A timeout while the kernel reports an exit is caught like any other."""
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    code = """import time
+class Slow:
+    def __str__(self):
+        time.sleep(5)
+        return 'slow'
+raise SystemExit(Slow())"""
+    with session(tmp_path / "workspace") as worker:
+        assert "stopped after 1 seconds" in call(worker, code).output
+        assert call(worker, "print(6 * 7)").output == "42\n"
+
+
+def test_unsaved_output_keeps_the_session(tmp_path: Path):
+    """A calls/ folder the model replaced with a file loses only the saved output."""
+    with session(tmp_path / "workspace") as worker:
+        _ = call(worker, "import shutil; shutil.rmtree('calls'); open('calls', 'w').close()")
+        result = call(worker, f"print('y' * {OUTPUT_BYTES + 1})")
+        assert result.truncated
+        assert result.full is None
+        assert "[output truncated]\n" in result.message
+        assert call(worker, "print(6 * 7)").output == "42\n"
+
+
+def test_timeout_spares_children_of_earlier_processes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A process from an earlier call may start a child during a later call. The later timeout spares it."""
+    monkeypatch.setattr(worker_module, "CALL_SECONDS", 3)
+    directory = tmp_path / "workspace"
+    late = 0
+    try:
+        with session(directory) as worker:
+            script = "sleep 1; sleep 30 & echo $! > late; wait"
+            _ = call(worker, f"import subprocess\np = subprocess.Popen(['bash', '-c', {script!r}])")
+            assert "stopped after 3 seconds" in call(worker, "import time; time.sleep(20)").output
+            late = int((directory / "late").read_text(encoding="utf-8"))
+            assert running(late)
+            assert call(worker, "print(p.poll())").output == "None\n"
+    finally:
+        if late:
+            with suppress(ProcessLookupError):
+                os.kill(late, signal.SIGKILL)
+
+
+def test_session_end_stops_a_spawning_interpreter(tmp_path: Path):
+    """The interpreter is frozen before its tree is stopped, so processes it keeps starting cannot escape."""
+    directory = tmp_path / "workspace"
+    code = """import subprocess, threading, time
+def spawn():
+    while True:
+        child = subprocess.Popen(['sleep', '60'], start_new_session=True)
+        with open('spawned', 'a') as log:
+            print(child.pid, file=log)
+        time.sleep(0.01)
+threading.Thread(target=spawn, daemon=True).start()
+time.sleep(0.3)"""
+    with session(directory) as worker:
+        _ = call(worker, code)
+    pids = [int(line) for line in (directory / "spawned").read_text(encoding="utf-8").split()]
+    assert pids
+    assert not [pid for pid in pids if running(pid)]
+
+
+def test_a_name_that_is_not_a_string(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        _ = call(worker, "globals()[1] = 'one'")
+        assert call(worker, "print(6 * 7)").output == "42\n"
