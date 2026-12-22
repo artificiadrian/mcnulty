@@ -15,6 +15,7 @@ from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.kernel import Runtime
 from mcnulty.model import RUN_HELP, TOOLS, Tool
 from mcnulty.providers import DEFAULT_ID, PROVIDERS, Model, default_effort, groq, openai
+from mcnulty.worker import CALL_SECONDS, MAX_CALL_SECONDS, Script
 from tests.responses import GROQ, MESSAGE, openai_client
 
 
@@ -194,3 +195,8 @@ def test_every_default_effort_is_accepted():
         for terms in provider.models.values():
             assert terms.default_effort in terms.efforts
     assert Model().effort == Model().terms.default_effort
+
+
+def test_a_call_timeout_defaults_and_is_clamped():
+    assert Script(code="", timeout=None).seconds == CALL_SECONDS
+    assert Script(code="", timeout=10**9).seconds == MAX_CALL_SECONDS
