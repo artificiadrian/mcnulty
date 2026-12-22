@@ -79,7 +79,7 @@ test("timeline and detail requests share timing and status checks", () => {
   const turn = fixture.turnDetail[0];
   const row = fixture.runDetail.timeline[0];
   const mark = { time: "2026-12-18T08:00:00+01:00", status: 404, ms: null };
-  const preview = { ...turn?.requests[0], ...mark };
+  const preview = { ...turn?.requests[0], mark };
   const timeline = (item: unknown) => ({
     ...fixture.runDetail,
     timeline: [{ ...row, requests: [item] }],
@@ -89,7 +89,9 @@ test("timeline and detail requests share timing and status checks", () => {
   expect(turnDetail.parse({ ...turn, requests: [preview] }).requests[0]).toMatchObject(expected);
   expect(runDetail.safeParse(timeline(preview)).success).toBe(false);
   expect(runDetail.safeParse(timeline({ ...mark, status: -1 })).success).toBe(false);
-  expect(turnDetail.safeParse({ ...turn, requests: [{ ...preview, status: -1 }] }).success).toBe(false);
+  expect(
+    turnDetail.safeParse({ ...turn, requests: [{ ...preview, mark: { ...mark, status: -1 } }] }).success,
+  ).toBe(false);
 });
 
 test("a request preview cannot expose an internal field or a body", () => {

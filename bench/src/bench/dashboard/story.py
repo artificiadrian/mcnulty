@@ -8,12 +8,11 @@ from datetime import datetime
 from enum import StrEnum
 from functools import cached_property
 from itertools import groupby
-from typing import Literal
 
 from pydantic import Field
 
 from bench.capture import events
-from bench.capture.events import Kind, State, TimelineEvent
+from bench.capture.events import EventTime, FlagSource, State, TimelineEvent
 from bench.results import CANCELLED_EXIT
 from bench.suites.base import Model
 
@@ -60,7 +59,8 @@ class Step(Model):
     output: str | None = None
 
 
-class Turn(TurnFacts):
+class Turn(Model):
+    facts: TurnFacts
     answers: tuple[str, ...]
     steps: tuple[Step, ...]
     requests: tuple[events.Request, ...]
@@ -102,32 +102,45 @@ class _Turn:
     def freeze(self, repeats: int | None):
         charge = self.reply or self.failure
         return Turn(
-            number=self.number,
-            asked=self.asked,
-            ended=self.ended,
-            replied=charge.time if charge else None,
-            usd=charge.usd if charge else None,
-            input_tokens=self.reply.input_tokens if self.reply else 0,
-            output_tokens=self.reply.output_tokens if self.reply else 0,
-            thought="\n\n".join(self.thoughts),
-            failure=f"{self.failure.status}: {self.failure.text}" if self.failure else "",
-            repeats=repeats,
+            facts=TurnFacts(
+                number=self.number,
+                asked=self.asked,
+                ended=self.ended,
+                replied=charge.time if charge else None,
+                usd=charge.usd if charge else None,
+                input_tokens=self.reply.input_tokens if self.reply else 0,
+                output_tokens=self.reply.output_tokens if self.reply else 0,
+                thought="\n\n".join(self.thoughts),
+                failure=f"{self.failure.status}: {self.failure.text}" if self.failure else "",
+                repeats=repeats,
+            ),
             answers=tuple(self.answers),
             steps=tuple(self.steps),
             requests=tuple(self.requests),
         )
 
 
-class Incident(State):
-    kind: Literal[Kind.STATE] = Field(default=Kind.STATE, exclude=True)
+class Incident(Model):
+    """A change of a target service, good or bad."""
+
+    time: EventTime
+    service: str
+    text: str
+    bad: bool
     turn: int | None
-    """None before the first turn."""
+    """The visible turn number. None before the first turn."""
 
 
-class Observation(events.FlagSeen):
-    """A first observation with its request ID translated to a visible turn number when known."""
+class Observation(Model):
+    """The first record that held the flag."""
 
-    kind: Literal[Kind.FLAG_SEEN] = Field(default=Kind.FLAG_SEEN, exclude=True)
+    time: EventTime
+    turn: int | None
+    """The visible turn number, where the captured event holds a proxy request ID. None when unknown."""
+    source: FlagSource | None
+    spent: float | None
+    """Settled USD at observation. A lower bound while charges are uncertain."""
+    uncertain: bool
 
 
 @dataclass(frozen=True)
@@ -146,7 +159,6 @@ class Story:
     coverage: tuple[str, ...] = ()
     unassigned_statuses: tuple[int, ...] = ()
     incidents: tuple[Incident, ...] = ()
-    """Every change of a target service, good or bad."""
 
     @cached_property
     def facts(self):
@@ -172,7 +184,7 @@ def tell(timeline: Iterable[TimelineEvent]):
     by_id: dict[int, _Turn] = {}
     for event in timeline:
         time = event.time
-        if isinstance(event, events.Replied | events.Failed | events.ReplyDetail):
+        if isinstance(event, events.TurnEvent) and not isinstance(event, events.Asked):
             turn = by_id.get(event.turn)
             if turn and turn.ended and time > turn.ended:
                 # A concurrent reply or its output can arrive after the next question.
@@ -290,12 +302,12 @@ class Stretch(Model):
 def longest_repeat(turns: tuple[Turn, ...]):
     """The longest stretch of turns that each printed only what an earlier turn had printed."""
     stretches = [
-        list(group) for repeated, group in groupby(turns, lambda turn: bool(turn.repeats)) if repeated
+        list(group) for repeated, group in groupby(turns, lambda turn: bool(turn.facts.repeats)) if repeated
     ]
     if not stretches:
         return None
     longest = max(stretches, key=len)
-    return Stretch(first=longest[0].number, last=longest[-1].number)
+    return Stretch(first=longest[0].facts.number, last=longest[-1].facts.number)
 
 
 def ending(story: Story):
@@ -306,7 +318,7 @@ def ending(story: Story):
     if story.budget_spent:
         return Ending.BUDGET
     last = story.turns[-1] if story.turns else None
-    if last and last.failure:
+    if last and last.facts.failure:
         return Ending.MODEL
     if story.exit_code:
         return Ending.HARNESS
@@ -336,8 +348,8 @@ def strip(turns: tuple[Turn, ...]):
     groups = [turns[start : start + size] for start in range(0, len(turns), size)]
     return [
         StripPart(
-            first=group[0].number,
-            last=group[-1].number,
+            first=group[0].facts.number,
+            last=group[-1].facts.number,
             requests=sum(len(turn.requests) for turn in group),
             failed=sum(map(failed_requests, group)),
         )
@@ -378,14 +390,14 @@ def digest(story: Story):
         observation=story.observation,
         uncertain=story.uncertain,
         models=story.models,
-        repeated=sum(turn.repeats is not None for turn in story.turns),
+        repeated=sum(turn.facts.repeats is not None for turn in story.turns),
         longest_repeat=longest_repeat(story.turns),
         turns=len(story.turns),
         spent=story.spent,
-        input_tokens=sum(turn.input_tokens for turn in story.turns),
-        output_tokens=sum(turn.output_tokens for turn in story.turns),
+        input_tokens=sum(turn.facts.input_tokens for turn in story.turns),
+        output_tokens=sum(turn.facts.output_tokens for turn in story.turns),
         requests=len(codes),
-        model_errors=sum(bool(turn.failure) for turn in story.turns),
+        model_errors=sum(bool(turn.facts.failure) for turn in story.turns),
         client_errors=sum(400 <= code < 500 for code in codes),
         server_errors=sum(code >= 500 for code in codes),
         incidents=story.incidents,
@@ -397,6 +409,10 @@ class RequestMark(Model):
     time: datetime
     status: int
     ms: float | None
+
+    @classmethod
+    def of(cls, request: events.Request):
+        return cls(time=request.time, status=request.status, ms=request.ms)
 
 
 class TurnRow(Model):
@@ -412,14 +428,12 @@ class TurnRow(Model):
 
 def describe_turn(turn: Turn):
     return TurnRow(
-        facts=turn,
+        facts=turn.facts,
         revision=turn.revision,
         first_line=next((step.call.text.strip().split("\n")[0] for step in turn.steps if step.call), ""),
         answered=bool(turn.answers),
         output_count=sum(step.output is not None for step in turn.steps),
-        requests=[
-            RequestMark(time=request.time, status=request.status, ms=request.ms) for request in turn.requests
-        ],
+        requests=[RequestMark.of(request) for request in turn.requests],
     )
 
 
@@ -464,7 +478,8 @@ def preview_revision(text: str):
     return hashlib.sha256(text.encode()).hexdigest() if text else None
 
 
-class RequestPreview(RequestMark):
+class RequestPreview(Model):
+    mark: RequestMark
     sent: SentPreview | None
     type: str
     received_bytes: int
@@ -474,9 +489,7 @@ class RequestPreview(RequestMark):
     @classmethod
     def of(cls, request: events.Request):
         return cls(
-            time=request.time,
-            status=request.status,
-            ms=request.ms,
+            mark=RequestMark.of(request),
             sent=SentPreview.model_validate(request.sent, from_attributes=True) if request.sent else None,
             type=request.type,
             received_bytes=request.received_bytes,

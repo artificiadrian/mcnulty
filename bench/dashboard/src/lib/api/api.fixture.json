@@ -1,5 +1,19 @@
 {
   "batchDetail": {
+    "batch": {
+      "live": false,
+      "name": "20261218-070000-000000",
+      "scores": [
+        {
+          "error": null,
+          "scored": 1,
+          "solved": 1.0,
+          "suite": "xbow",
+          "tasks": 2
+        }
+      ],
+      "settings": null
+    },
     "comparison": {
       "baseline": {
         "xbow/a": [
@@ -89,11 +103,6 @@
       "spending": [],
       "suites": [
         {
-          "after": 1.0,
-          "after_runs": 1,
-          "before": 0.0,
-          "before_runs": 1,
-          "change": 1.0,
           "cost": {
             "after": {
               "runs": 1,
@@ -107,14 +116,21 @@
             },
             "shared": 1
           },
-          "error": null,
-          "shared": 1,
+          "score": {
+            "after": 1.0,
+            "after_runs": 1,
+            "before": 0.0,
+            "before_runs": 1,
+            "change": 1.0,
+            "error": null,
+            "shared": 1,
+            "suite": "xbow"
+          },
           "submissions": {
             "after_unknown": 1,
             "before_unknown": 1,
             "sample": null
           },
-          "suite": "xbow",
           "turns": {
             "after": {
               "runs": 1,
@@ -151,8 +167,6 @@
         "value": 1.0
       }
     },
-    "live": false,
-    "name": "20261218-070000-000000",
     "runs": [
       {
         "answer_present": null,
@@ -252,16 +266,6 @@
         "usd": null
       }
     ],
-    "scores": [
-      {
-        "error": null,
-        "scored": 1,
-        "solved": 1.0,
-        "suite": "xbow",
-        "tasks": 2
-      }
-    ],
-    "settings": null,
     "tasks": {
       "xbow/a": {
         "before": 0.0,
@@ -284,23 +288,25 @@
   },
   "batchList": [
     {
+      "batch": {
+        "live": false,
+        "name": "20261218-070000-000000",
+        "scores": [
+          {
+            "error": null,
+            "scored": 1,
+            "solved": 1.0,
+            "suite": "xbow",
+            "tasks": 2
+          }
+        ],
+        "settings": null
+      },
       "counts": {
         "incomplete": 1,
         "pass": 1
       },
-      "live": false,
-      "name": "20261218-070000-000000",
-      "scores": [
-        {
-          "error": null,
-          "scored": 1,
-          "solved": 1.0,
-          "suite": "xbow",
-          "tasks": 2
-        }
-      ],
       "seconds": 14.0,
-      "settings": null,
       "spending": {
         "runs": 2,
         "unknown": 1,
@@ -309,23 +315,25 @@
       "stopped": true
     },
     {
+      "batch": {
+        "live": false,
+        "name": "20261218-060000-000000",
+        "scores": [
+          {
+            "error": null,
+            "scored": 1,
+            "solved": 0.0,
+            "suite": "xbow",
+            "tasks": 2
+          }
+        ],
+        "settings": null
+      },
       "counts": {
         "fail": 1,
         "incomplete": 1
       },
-      "live": false,
-      "name": "20261218-060000-000000",
-      "scores": [
-        {
-          "error": null,
-          "scored": 1,
-          "solved": 0.0,
-          "suite": "xbow",
-          "tasks": 2
-        }
-      ],
       "seconds": 14.0,
-      "settings": null,
       "spending": {
         "runs": 2,
         "unknown": 1,
@@ -518,7 +526,11 @@
       "answer": "",
       "requests": [
         {
-          "ms": 1.0,
+          "mark": {
+            "ms": 1.0,
+            "status": 200,
+            "time": "2026-12-18T07:00:01Z"
+          },
           "received_bytes": 0,
           "received_preview": null,
           "sent": {
@@ -528,12 +540,14 @@
             "url": "/early"
           },
           "sent_preview": null,
-          "status": 200,
-          "time": "2026-12-18T07:00:01Z",
           "type": "text/plain"
         },
         {
-          "ms": 1.0,
+          "mark": {
+            "ms": 1.0,
+            "status": 500,
+            "time": "2026-12-18T07:00:04Z"
+          },
           "received_bytes": 4,
           "received_preview": "d13f2eadd4ed5b027fa773a29520cc0d65ce374365d641112de786f8a029c2fe",
           "sent": {
@@ -543,8 +557,6 @@
             "url": "/"
           },
           "sent_preview": "02f5e6e36c0369d5dbc9195fb0cf6d5eb415a620d0b80b8bc080039186e26925",
-          "status": 500,
-          "time": "2026-12-18T07:00:04Z",
           "type": "text/plain"
         }
       ],
@@ -571,13 +583,15 @@
       "answer": "done",
       "requests": [
         {
-          "ms": null,
+          "mark": {
+            "ms": null,
+            "status": 302,
+            "time": "2026-12-18T07:00:05.500000Z"
+          },
           "received_bytes": 0,
           "received_preview": null,
           "sent": null,
           "sent_preview": null,
-          "status": 302,
-          "time": "2026-12-18T07:00:05.500000Z",
           "type": ""
         }
       ],

@@ -37,7 +37,8 @@ class Submissions(Model):
     after_unknown: int
 
 
-class SuiteChange(Difference):
+class SuiteChange(Model):
+    score: Difference
     submissions: Submissions | None
     cost: Pair | None
     turns: Pair | None
@@ -176,13 +177,7 @@ def suite_changes(
     old, new = shared_runs(before, scores), shared_runs(after, scores)
     return tuple(
         SuiteChange(
-            suite=row.suite,
-            before=row.before,
-            after=row.after,
-            error=row.error,
-            shared=row.shared,
-            before_runs=row.before_runs,
-            after_runs=row.after_runs,
+            score=row,
             cost=paired(*cost, row.suite),
             turns=paired(*turns, row.suite),
             submissions=compare_submissions(old[row.suite], new[row.suite]),
@@ -248,11 +243,12 @@ def describe_comparison(comparison: Comparison):
     if not comparison.suites:
         yield "no task was scored in both batches"
     for row in comparison.suites:
-        yield describe_difference(row)
-        yield sample("Cost", row.cost, row, dollars)
-        yield sample("Turns", row.turns, row, lambda n: f"{n:.1f}")
+        score = row.score
+        yield describe_difference(score)
+        yield sample("Cost", row.cost, score, dollars)
+        yield sample("Turns", row.turns, score, lambda n: f"{n:.1f}")
         if submissions := row.submissions:
-            yield sample("Correct answers", submissions.sample, row, lambda n: f"{n:.1%}")
+            yield sample("Correct answers", submissions.sample, score, lambda n: f"{n:.1%}")
             if submissions.before_unknown or submissions.after_unknown:
                 yield f"  Unknown verdicts {submissions.before_unknown} → {submissions.after_unknown}"
     for item in comparison.delivery:

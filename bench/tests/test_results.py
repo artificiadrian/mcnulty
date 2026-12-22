@@ -307,7 +307,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
         )
     before, after = snapshot(tmp_path / "before"), snapshot(tmp_path / "after")
     batch = Library(tmp_path).describe(after, before)
-    assert batch.settings == right
+    assert batch.batch.settings == right
     assert batch.comparison
     assert batch.comparison.conditions == (
         "Budget in cents 50 → 100",
