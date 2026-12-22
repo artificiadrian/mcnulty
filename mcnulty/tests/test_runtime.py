@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 from time import monotonic, sleep
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -24,7 +25,7 @@ def responses(name: str):
 
 DECLARED_TOOLS_PRESENT = """
 from pathlib import Path
-from mcnulty.machine import PACKAGES, TOOLS, WORDLIST_FILES, WORDLISTS
+from mcnulty.machine import PACKAGES, TOOLS, WORDLISTS
 from mcnulty.worker import Script, session
 with session(Path('/tmp/toolcheck')) as run:
     for program in TOOLS:
@@ -33,9 +34,9 @@ with session(Path('/tmp/toolcheck')) as run:
     for package in PACKAGES:
         result = run(Script(code=f'import {package}', timeout=None))
         assert result.exit_code == 0, (package, result.message)
-    for name in WORDLIST_FILES:
-        listed = run(Script(code=f'(WORKSPACE / {WORDLISTS!r} / {name!r}).stat().st_size > 0', timeout=None))
-        assert listed.output == 'True\\n', (name, listed.message)
+    # The Dockerfile names the lists. Each one it fetched must hold words.
+    sizes = [path.stat().st_size for path in Path(WORDLISTS).glob('*.txt')]
+    assert sizes and min(sizes) > 0, sizes
 print('tools-ok')
 """
 
@@ -65,6 +66,7 @@ def test_declared_tools_run_in_the_image():
 
 OWNERSHIP_ON_LINUX = """
 from pathlib import Path
+from time import sleep
 from mcnulty import worker
 from mcnulty.worker import Script, session
 worker.CALL_SECONDS = 2
@@ -82,6 +84,13 @@ with session(Path('/tmp/owner')) as run:
     run(Script(code="import time; time.sleep(0.3)", timeout=None))
     run(Script(code="pass", timeout=None))
     assert zombies() == 0, zombies()
+    # Orphans are reaped between calls too, so a call that never ends cannot fill the pid limit.
+    run(Script(code="sh('for i in $(seq 50); do (sleep 0.01 &) ; done')", timeout=None))
+    sleep(2.5)
+    assert zombies() == 0, zombies()
+    probe = "open('/proc/self/comm').read(), open('/proc/self/oom_score_adj').read()"
+    name = run(Script(code=probe, timeout=None))
+    assert name.output == "('mcnulty-kernel\\\\n', '1000\\\\n')\\n", name.output
     # A bg start script backgrounds a server and exits. The server outlives a later timeout.
     run(Script(code="bg('sleep 300 & echo $! > server')", timeout=None))
     run(Script(code="import time; time.sleep(0.5)", timeout=None))
@@ -143,3 +152,33 @@ def test_runtime(tmp_path: Path, task: str, status: int):
         assert events[6]["output"] == "42\n"
         assert events[-1]["reason"] == "completed"
         assert (out / "workspace/report.md").read_text(encoding="utf-8") == "42"
+
+
+CONTROLLER_IS_SEALED = """
+import os, subprocess, sys
+from mcnulty.cli import harden
+harden()
+environment = subprocess.run(['cat', f'/proc/{os.getpid()}/environ'], capture_output=True, check=False)
+assert environment.returncode != 0, environment.stdout
+assert sys.prefix == '/opt/mcnulty/.venv', sys.prefix
+print('sealed-ok')
+"""
+
+
+def test_the_entrypoint_hides_the_controller():
+    """The controller's command line names no python, and its memory is closed to model code."""
+    listed = docker("image", "inspect", "--format", "{{json .Config.Entrypoint}}", "mcnulty:local")
+    entrypoint = cast("list[str]", json.loads(listed))
+    assert not [part for part in entrypoint if "python" in part], entrypoint
+    assert "usage:" in docker("run", "--rm", "--network", "none", "mcnulty:local", "--help")
+    result = subprocess.run(
+        [
+            "docker", "run", "--rm", "--network", "none", "--entrypoint", entrypoint[3], "mcnulty:local",
+            "-P", "-c", CONTROLLER_IS_SEALED,
+        ],
+        check=False,
+        text=True,
+        capture_output=True,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "sealed-ok" in result.stdout

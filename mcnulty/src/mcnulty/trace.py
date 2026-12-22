@@ -1,11 +1,14 @@
 import json
+import os
+import secrets
+from contextlib import suppress
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import TextIO
 
 from mcnulty.model import TOOLS, Reply, Request, ToolName, latest
 from mcnulty.providers import Model
-from mcnulty.worker import Execution
 
 
 class Event(StrEnum):
@@ -24,7 +27,22 @@ def format_event(time: datetime, turn: int, event: Event, **data: object):
 
 def record(stream: TextIO, turn: int, event: Event, **data: object):
     line = format_event(datetime.now(UTC), turn, event, **data)
-    print(line, file=stream, flush=True)
+    # A full disk loses the line, not the run.
+    with suppress(OSError):
+        print(line, file=stream, flush=True)
+
+
+def restore(stream: TextIO, path: Path):
+    """Write the trace back to `path` when model code deleted or replaced its file during the run. The
+    stream must be open for reading too."""
+    with suppress(OSError):
+        if os.fstat(stream.fileno()).st_nlink:
+            return
+        _ = stream.seek(0)
+        temporary = path.with_name(f".trace-{secrets.token_hex(16)}")
+        with temporary.open("x", encoding="utf-8") as copy:
+            _ = copy.write(stream.read())
+        _ = temporary.replace(path)
 
 
 def start(stream: TextIO, model: Model, instructions: str, task: str, limits: dict[str, object]):
@@ -73,7 +91,16 @@ def rejected(stream: TextIO, turn: int, message: str):
     record(stream, turn, Event.REJECTED, message=message)
 
 
-def result(stream: TextIO, turn: int, call_id: str, tool: ToolName, execution: Execution, seconds: float):
+def result(
+    stream: TextIO,
+    turn: int,
+    call_id: str,
+    tool: ToolName,
+    seconds: float,
+    output: str,
+    exit_code: int,
+    truncated: bool = False,
+):
     record(
         stream,
         turn,
@@ -81,9 +108,9 @@ def result(stream: TextIO, turn: int, call_id: str, tool: ToolName, execution: E
         call_id=call_id,
         tool=tool,
         seconds=seconds,
-        output=execution.output,
-        exit_code=execution.exit_code,
-        truncated=execution.truncated,
+        output=output,
+        exit_code=exit_code,
+        truncated=truncated,
     )
 
 

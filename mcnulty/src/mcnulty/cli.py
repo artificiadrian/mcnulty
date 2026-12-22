@@ -10,6 +10,7 @@ from catalog import model_ids
 from pydantic import BaseModel, ValidationError
 
 from mcnulty.agent import Limits, StopReason, check_report_path, run
+from mcnulty.kernel import PR_SET_DUMPABLE, prctl
 from mcnulty.providers import Model, default_effort
 from mcnulty.worker import session
 
@@ -121,7 +122,15 @@ def connect(model: Model):
     return model.provider.connect(base_url, key)
 
 
+def harden():
+    """Model code runs as the controller's user. Not dumpable, the controller's memory and environment,
+    which hold the provider key, are closed to it on Linux. The interpreter's exec makes it dumpable again."""
+    if sys.platform == "linux":
+        _ = prctl(PR_SET_DUMPABLE, 0)
+
+
 def main():
+    harden()
     args = parse_args(sys.argv[1:])
     terminate = cancellation_handler()
     _ = signal.signal(signal.SIGINT, terminate)

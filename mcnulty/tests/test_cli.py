@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
-from mcnulty.kernel import HELPER_NAMES
+from mcnulty.kernel import Runtime
 from mcnulty.model import RUN_HELP, TOOLS, Tool
 from mcnulty.providers import DEFAULT_ID, PROVIDERS, Model, default_effort, groq, openai
 from tests.responses import GROQ, MESSAGE, openai_client
@@ -184,9 +184,8 @@ def test_the_tool_schema_is_strict(tool: object):
     assert schema.required == list(schema.properties)
 
 
-def test_the_tool_description_names_every_helper():
-    """The kernel checks its helpers against HELPER_NAMES at startup, and this checks the description."""
-    for name in HELPER_NAMES:
+def test_the_tool_description_names_every_helper(tmp_path: Path):
+    for name in Runtime(tmp_path).helpers():
         assert re.search(rf"\b{name}\b", RUN_HELP), name
 
 

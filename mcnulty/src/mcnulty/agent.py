@@ -141,6 +141,13 @@ def check_report_path(out: Path):
         raise FileExistsError(out / "workspace/report.md")
 
 
+def move_model_report(out: Path):
+    """Move a file or link the model left at the report path to report.md.model, so the path holds only
+    the controller's report."""
+    with workspace_directory(out) as directory, suppress(FileNotFoundError):
+        os.rename("report.md", "report.md.model", src_dir_fd=directory, dst_dir_fd=directory)
+
+
 def save_report(out: Path, data: bytes):
     # Publish only a complete file. Linking fails if anything already owns the report name.
     with workspace_directory(out) as directory:
@@ -167,10 +174,14 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
     reason = StopReason.ERROR
     system = instructions(limits)
     conversation: Conversation = (Message(content=task),)
-    with (out / "trace.jsonl").open("x", encoding="utf-8") as stream:
+    path = out / "trace.jsonl"
+    began = False
+    with path.open("x+", encoding="utf-8") as stream:
         trace.start(stream, model, system, task, limits.model_dump())
         try:
             check_report_path(out)
+            # From here on, a file at the report path is the model's.
+            began = True
             while True:
                 if limits.usd and usd >= limits.usd:
                     reason = StopReason.COST_LIMIT
@@ -212,7 +223,12 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     break
                 if isinstance(action, Answer):
                     report = action.text.encode("utf-8")
-                    save_report(out, report)
+                    try:
+                        move_model_report(out)
+                        save_report(out, report)
+                    except OSError as error:
+                        # The report still reaches stdout and the trace.
+                        print(f"could not save the report: {error}", file=sys.stderr)
                     _ = sys.stdout.buffer.write(report)
                     _ = sys.stdout.buffer.flush()
                     reason = StopReason.COMPLETED
@@ -226,23 +242,26 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                 try:
                     result = worker(request)
                 except KeyboardInterrupt:
-                    trace.result(
-                        stream,
-                        turn,
-                        action.call_id,
-                        action.tool,
-                        Execution("interrupted", 1),
-                        monotonic() - before,
-                    )
+                    seconds = monotonic() - before
+                    trace.result(stream, turn, action.call_id, action.tool, seconds, "interrupted", 1)
                     raise
                 except SessionError as error:
-                    failure = Execution(str(error), 1)
-                    trace.result(stream, turn, action.call_id, action.tool, failure, monotonic() - before)
+                    seconds = monotonic() - before
+                    trace.result(stream, turn, action.call_id, action.tool, seconds, str(error), 1)
                     # Model code ended the interpreter or ignored its timeout, so this is the model's outcome.
                     reason = StopReason.INTERPRETER_LOST
                     break
                 seconds = monotonic() - before
-                trace.result(stream, turn, action.call_id, action.tool, result, seconds)
+                trace.result(
+                    stream,
+                    turn,
+                    action.call_id,
+                    action.tool,
+                    seconds,
+                    result.output,
+                    result.exit_code,
+                    result.truncated,
+                )
                 progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd)
                 output = FunctionCallOutput(call_id=action.call_id, output=result.message)
                 used = Message(content=budget_used(limits, turn, monotonic() - start, usd))
@@ -250,11 +269,10 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:
-            if reason not in (StopReason.COMPLETED, StopReason.ERROR):
-                try:
-                    check_report_path(out)
-                except OSError:
-                    reason = StopReason.ERROR
+            if began and reason is not StopReason.COMPLETED:
+                with suppress(OSError):
+                    move_model_report(out)
             trace.finish(stream, turn, reason, tokens, usd, monotonic() - start)
+            trace.restore(stream, path)
             report_stop(out, reason)
     return reason

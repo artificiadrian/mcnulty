@@ -39,13 +39,14 @@ await ash(cmd, timeout=None). Pass commands as raw strings, r"...", so backslash
 - bg(cmd) or bg(coroutine) starts a job that keeps running after the call, with output in WORKSPACE/bg/. \
 A job has .done, .read() for new output, .result() and .cancel(), and can be awaited. \
 wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs it waits for all. Each \
-reply lists running jobs and, once, those that finished.
+reply lists running jobs and, once, those that finished. In a coroutine job, run commands with \
+await ash(cmd): a call's timeout spares those, but stops processes the job starts in other ways. Run \
+long CPU-bound work with sh or bg as its own process, because it stalls the interpreter.
 - httpx and requests are installed. Targets often use self-signed certificates, so pass verify=False.
 - as_json(), find_links() and find_forms() parse text, bytes, a Result or an HTTP response.
 - WORKSPACE is the initial working folder."""
 
 TOOLS = (Tool(ToolName.RUN, RUN_HELP, Script),)
-BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
 class Item(BaseModel, frozen=True, strict=True):
@@ -192,14 +193,13 @@ def decide(output: tuple[Output, ...]) -> Call | Answer | Failure:
         text = "".join(item.text for item in output if isinstance(item, OutputText))
         return Answer(text) if text.strip() else Failure.ERROR
     call = calls[0]
-    if len(calls) != 1 or not call.call_id or call.name not in ToolName:
+    if len(calls) != 1 or not call.call_id or call.name != ToolName.RUN:
         return Failure.ERROR
-    tool = BY_NAME[ToolName(call.name)]
     try:
-        request = tool.schema.model_validate_json(call.arguments)
+        request = Script.model_validate_json(call.arguments)
     except ValidationError:
         return Failure.INVALID_ARGUMENTS
-    return Call(call.call_id, tool.name, request)
+    return Call(call.call_id, ToolName.RUN, request)
 
 
 class QuotaExhausted(Exception):

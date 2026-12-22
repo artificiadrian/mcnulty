@@ -2,13 +2,16 @@
 
 Each request arrives on stdin as one line: the call's time limit in seconds, a space and the base64 code.
 Each reply leaves on stdout as one JSON line: the call's number and exit status, the start and end of its
-output with the number of bytes cut between them, the names the namespace holds and the state of
-background jobs. Every call's full output is kept in a file under the starting directory.
+output with the number of bytes cut between them, the names the namespace holds when they changed and the
+state of background jobs. Every call's full output is kept in a file under the starting directory.
 
 Two asyncio event loops run on their own threads for the whole task. The model loop runs top-level `await`
-and `bg` tasks, which keep running between calls. The helper loop runs the commands of `sh` and `ash`; model
-code never runs on it, so a task that blocks the model loop cannot stall them. The helpers are builtins, so
-a model's own name only shadows one and `del` brings it back.
+and `bg` tasks, which keep running between calls. The helper loop runs every command, from `sh`, `ash` and
+`bg`; model code never runs on it, so a task that blocks the model loop cannot stall them. The helpers are
+builtins, so a model's own name only shadows one and `del` brings it back.
+
+Model code can replace almost anything in this process, so the kernel binds what it needs before any model
+code runs and writes its own messages straight to the descriptors.
 """
 
 import ast
@@ -21,23 +24,26 @@ import inspect
 import io
 import json
 import os
+import reprlib
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import traceback
-from collections.abc import Callable, Collection, Coroutine, Generator, Sized
+from collections.abc import Callable, Collection, Coroutine, Generator, Iterator, Sized
+from concurrent import futures
 from concurrent.futures import Future
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import partial
 from html.parser import HTMLParser
-from itertools import pairwise
+from itertools import count
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Condition, Lock, Thread
 from time import monotonic, sleep
-from types import CodeType, FrameType, ModuleType, TracebackType
+from types import CodeType, FrameType, ModuleType
 from typing import BinaryIO, cast, final, override
 from urllib.parse import urljoin
 
@@ -51,34 +57,58 @@ STATE_CHARACTERS = 600
 """Per list of names, and for the jobs line. The oldest entries give way first."""
 CAPTURE_BYTES = 4 * 1024 * 1024
 """Per stream of an `sh` result and per job read, so a retained result cannot fill memory."""
-POLL_SECONDS = 0.05
+REPEAT_SECONDS = 2
+"""After a call's deadline, how often the stop repeats until the call has ended."""
+REAP_SECONDS = 1
 BEAT_SECONDS = 0.5
 LAG_SECONDS = 2
 """A loop silent this long is blocked by code that does not await, and the reply says so."""
 LABEL_CHARACTERS = 40
+SHOWN_FAILURES = 3
 CONTAINERS = (list, tuple, dict, set, frozenset)
-# Linux prctl operation. Orphans of this process are reparented here instead of to init.
+PROTOCOL_DESCRIPTORS = 200
+"""The kernel's own descriptors start here, above the range that `closerange` recipes sweep."""
+STOP_SIGNAL = signal.SIGUSR2
+"""Ends a call at its deadline. Model code uses SIGALRM for its own timeouts, so the call timeout must not
+share that timer."""
+# Linux prctl operations.
+PR_SET_DUMPABLE = 4
+PR_SET_NAME = 15
 PR_SET_CHILD_SUBREAPER = 36
-HELPER_NAMES = (
-    "sh", "ash", "bg", "wait", "as_json", "find_links", "find_forms", "WORKSPACE",
-)  # fmt: skip
-"""The builtins the kernel installs. The tool description must name each one."""
+
+ENCODE = json.JSONEncoder(ensure_ascii=False).encode
+FORMAT_ERROR = traceback.TracebackException.from_exception
+SHORT = reprlib.Repr(maxstring=LABEL_CHARACTERS, maxother=LABEL_CHARACTERS, maxlevel=2)
 
 
 class CallTimeout(BaseException):
     """A BaseException, so `except Exception` in the model's code does not swallow it."""
 
 
-def adopt_orphans():
-    """On Linux, a double fork stays under this process, so a timeout can still stop it."""
+def call_file(root: Path, number: int):
+    """Where a call's full output is saved. The worker names it in replies and the prompt describes it."""
+    return root / "calls" / f"{number:04d}.out"
+
+
+def prepare_linux():
+    """On Linux: adopt orphans, so a double fork stays under this process and a timeout can still stop it;
+    take a name that `pkill python3` misses; and be the OOM killer's first choice, with every model process,
+    so memory pressure never takes the controller. Returns whether orphans are adopted."""
     if sys.platform != "linux":
-        return
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.prctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong)
-    libc.prctl.restype = ctypes.c_int
-    # A host that refuses the call still runs. Ordinary children remain visible without it.
-    if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
-        return
+        return False
+    with suppress(OSError):
+        _ = Path("/proc/self/oom_score_adj").write_text("1000", encoding="ascii")
+    _ = prctl(PR_SET_NAME, b"mcnulty-kernel")
+    # A host that refuses still runs. Ordinary children remain visible without it.
+    return prctl(PR_SET_CHILD_SUBREAPER, 1)
+
+
+def prctl(option: int, argument: int | bytes):
+    """Linux's prctl with one argument. Returns whether it succeeded."""
+    call = cast("Callable[..., int]", ctypes.CDLL(None, use_errno=True).prctl)
+    value = ctypes.c_char_p(argument) if isinstance(argument, bytes) else ctypes.c_ulong(argument)
+    zero = ctypes.c_ulong(0)
+    return call(ctypes.c_int(option), value, zero, zero, zero) == 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,10 +118,9 @@ class Process:
     zombie: bool
 
 
-HELPER_GROUPS: set[int] = set()
-"""Process groups that `sh` and `bg` started. Each leader's pid is its group's id."""
 BG_GROUPS: set[int] = set()
-"""The groups of `bg` jobs. A call timeout spares their members, even orphans of a job that has exited."""
+"""The groups of `bg` commands and of `ash` commands run by `bg` tasks. A call timeout spares their members,
+even orphans of a job that has exited. Changed only on the helper loop."""
 
 
 def processes():
@@ -145,17 +174,25 @@ def descendants(root: int):
     return below(processes(), root)
 
 
+def kill_all(find: Callable[[], list[int]]):
+    """SIGKILL what `find` returns until it returns nothing, so processes forked meanwhile go too."""
+    for _ in range(5):
+        found = find()
+        if not found:
+            return
+        for pid in found:
+            with suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
+        sleep(0.05)
+
+
 def reap(table: dict[int, Process]):
-    """Collect exited orphans this process adopted from `sh` and `bg` groups. Their leaders are the only
-    members it started, so no Popen waits for the others. Unreaped, they fill the container's pid limit."""
-    me = os.getpid()
+    """Collect exited orphans this process adopted. A group leader is a child this process started, which
+    its Popen waits for, and the interpreter's own group holds the model's Popen children, so both are left.
+    Every other member was adopted, and unreaped it holds a slot of the container's pid limit."""
+    me, own = os.getpid(), os.getpgid(0)
     for pid, process in table.items():
-        if (
-            process.zombie
-            and process.parent == me
-            and process.group in HELPER_GROUPS
-            and pid != process.group
-        ):
+        if process.zombie and process.parent == me and process.group not in (pid, own):
             with suppress(ChildProcessError):
                 _ = os.waitpid(pid, os.WNOHANG)
 
@@ -180,18 +217,15 @@ def snapshot():
 
 def stop_new_children(before: Snapshot):
     """Stop processes this call started. Spare what existed before it, everything under that, and `bg`
-    jobs with everything they start."""
-    for _ in range(5):
+    commands with everything they start."""
+
+    def started():
         table = processes()
         spared = before.groups | BG_GROUPS
         keep = before.existing | {pid for pid, process in table.items() if process.group in spared}
-        started = below(table, os.getpid(), keep)
-        if not started:
-            return
-        for pid in started:
-            with suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
-        sleep(0.05)
+        return below(table, os.getpid(), keep)
+
+    kill_all(started)
 
 
 def bash():
@@ -208,12 +242,11 @@ def kill_group(pid: int):
         os.killpg(pid, signal.SIGKILL)
 
 
-def in_async():
+def running_loop():
     try:
-        _ = asyncio.get_running_loop()
+        return asyncio.get_running_loop()
     except RuntimeError:
-        return False
-    return True
+        return None
 
 
 def write_all(descriptor: int, data: bytes):
@@ -222,34 +255,47 @@ def write_all(descriptor: int, data: bytes):
         view = view[os.write(descriptor, view) :]
 
 
+def report(text: str):
+    """Write the kernel's own message to the call's output, whatever the model did to sys.stderr."""
+    with suppress(OSError):
+        write_all(2, text.encode("utf-8", "backslashreplace"))
+
+
 SINK: ContextVar[tuple[BinaryIO, BinaryIO] | None] = ContextVar("sink", default=None)
-"""A `bg` task's log files. Its prints go there instead of into whichever call is current."""
-IN_JOB: ContextVar[bool] = ContextVar("in_job", default=False)
-"""True inside a `bg` task, whose commands a call timeout spares like the task. Read where the helper is
-called, since the command itself runs on the helper loop."""
+"""A `bg` job's log files, set inside its task. Its prints go there instead of into whichever call is current,
+and its commands are spared by call timeouts like the job."""
+CALL: ContextVar[int | None] = ContextVar("call", default=None)
+"""The number of the call whose coroutine, or a task it started, is running. None outside calls."""
 
 
 @final
 class Router(io.TextIOBase):
-    """sys.stdout or sys.stderr. A `bg` task's writes go to its log, all others to the descriptor, which the
-    current call captures. A task's native writes to the descriptor bypass this."""
+    """sys.stdout or sys.stderr. A `bg` task's writes go to its log. Writes from the coroutine of a call
+    that has ended are dropped, so a timed-out call cannot print into later ones. All others go to the
+    descriptor, which the current call captures. Native writes to the descriptor bypass this."""
 
     encoding = "utf-8"
 
-    def __init__(self, descriptor: int):
+    def __init__(self, descriptor: int, current: Callable[[], int]):
         super().__init__()
         self.descriptor = descriptor
+        self.current = current
+        self.buffer = BinaryRouter(self)
 
-    @override
-    def write(self, s: str, /) -> int:
-        data = s.encode("utf-8", "backslashreplace")
+    def send(self, data: bytes):
         sink = SINK.get()
-        if sink is None:
-            write_all(self.descriptor, data)
-        else:
+        if sink is not None:
             # A log that is closed or full loses the text, never the task.
             with suppress(OSError, ValueError):
                 _ = sink[self.descriptor - 1].write(data)
+            return
+        owner = CALL.get()
+        if owner is None or owner == self.current():
+            write_all(self.descriptor, data)
+
+    @override
+    def write(self, s: str, /) -> int:
+        self.send(s.encode("utf-8", "backslashreplace"))
         return len(s)
 
     @override
@@ -261,12 +307,35 @@ class Router(io.TextIOBase):
         return True
 
 
+@final
+class BinaryRouter(io.RawIOBase):
+    """`sys.stdout.buffer`: bytes routed like text."""
+
+    def __init__(self, text: Router):
+        super().__init__()
+        self.text = text
+
+    @override
+    def write(self, b: object, /) -> int:
+        data = bytes(cast("bytes", b))
+        self.text.send(data)
+        return len(data)
+
+    @override
+    def writable(self):
+        return True
+
+
 def size(count: int):
-    for unit in ("B", "KB", "MB"):
-        if count < 1024 or unit == "MB":
-            return f"{count} {unit}" if unit == "B" else f"{count / 1024:.0f} {unit}"
-        count //= 1024
-    return f"{count} GB"
+    if count < 1024:
+        return f"{count} B"
+    if count < 1024 * 1024:
+        return f"{count / 1024:.0f} KB"
+    return f"{count / 1024 / 1024:.0f} MB"
+
+
+def cut(text: str):
+    return text if len(text) <= LABEL_CHARACTERS else text[: LABEL_CHARACTERS - 1] + "…"
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,14 +359,20 @@ class Result:
         streams = f"{size(len(self.stdout.encode()))} stdout, {size(len(self.stderr.encode()))} stderr"
         return f"<Result {status}, {streams}>"
 
-    def display(self):
-        """The output as a final expression shows it, with a note when the status is not zero."""
+    @property
+    def problem(self):
+        """The note and a nonzero exit status, or empty when the command succeeded."""
         notes = [self.note] if self.note else []
         if self.returncode:
             notes.append(f"exit {self.returncode}")
-        text = self.stdout + self.stderr
-        if notes:
-            text += ("" if not text or text.endswith("\n") else "\n") + f"[sh {'; '.join(notes)}]"
+        return "; ".join(notes)
+
+    def display(self):
+        """The output as a final expression shows it, with the problem when there is one."""
+        joint = "\n" if self.stdout and self.stderr and not self.stdout.endswith("\n") else ""
+        text = self.stdout + joint + self.stderr
+        if self.problem:
+            text += ("" if not text or text.endswith("\n") else "\n") + f"[{self.problem}]"
         return text.removesuffix("\n")
 
 
@@ -318,13 +393,11 @@ class Kept:
         return self.data.decode(errors="replace")
 
 
-LINGERING = "a process it started still writes; its later output is dropped, so use bg() for it"
-
-
-def finish(out: Kept, err: Kept, returncode: int, notes: list[str]):
-    if out.cut or err.cut:
-        notes.append(f"kept the first {CAPTURE_BYTES} bytes of each stream")
-    return Result(out.text(), err.text(), returncode, "; ".join(notes))
+def checked(cmd: object):
+    if not isinstance(cmd, str):
+        message = "sh() and ash() take one command string; for a list of arguments use shlex.join(args)"
+        raise TypeError(message)
+    return cmd
 
 
 async def command(cmd: str, timeout: float | None, in_job: bool) -> Result:
@@ -341,7 +414,6 @@ async def command(cmd: str, timeout: float | None, in_job: bool) -> Result:
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
-    HELPER_GROUPS.add(process.pid)
     if in_job:
         BG_GROUPS.add(process.pid)
     out, err = Kept(), Kept()
@@ -373,36 +445,112 @@ async def command(cmd: str, timeout: float | None, in_job: bool) -> Result:
     if pending:
         # The readers keep draining and drop what they read, so a lingering writer never blocks.
         detached = True
-        notes.append(LINGERING)
-    return finish(out, err, cast("int", process.returncode), notes)
+        notes.append("a process it started still writes; its later output is dropped, so use bg() for it")
+    if out.cut or err.cut:
+        notes.append(f"kept the first {CAPTURE_BYTES} bytes of each stream")
+    return Result(out.text(), err.text(), cast("int", process.returncode), "; ".join(notes))
 
 
+async def detached(cmd: str, logs: tuple[BinaryIO, BinaryIO]) -> int:
+    """A `bg` command: a fresh bash writing to the job's logs. Runs on the helper loop."""
+    # The machine is the boundary.
+    process = await asyncio.create_subprocess_exec(
+        bash(),
+        "-c",
+        cmd,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=logs[0],
+        stderr=logs[1],
+        start_new_session=True,
+    )
+    BG_GROUPS.add(process.pid)
+    try:
+        return await process.wait()
+    except BaseException:
+        kill_group(process.pid)
+        raise
+
+
+@final
 class Job:
-    """A `bg` job: a shell command or a coroutine that keeps running between calls. Its stdout and stderr
-    go to files under WORKSPACE/bg, and each reply reports it while it runs and once when it ends."""
+    """A `bg` job: a shell command on the helper loop or a coroutine on the model loop, which keeps running
+    between calls. Its stdout and stderr go to files under WORKSPACE/bg, and each reply reports it while it
+    runs and once when it ends."""
 
-    def __init__(self, number: int, label: str, directory: Path):
+    def __init__(
+        self,
+        number: int,
+        label: str,
+        directory: Path,
+        work: Callable[[tuple[BinaryIO, BinaryIO]], Coroutine[object, object, object]],
+        loop: asyncio.AbstractEventLoop,
+        *,
+        command: bool,
+    ):
         directory.mkdir(parents=True, exist_ok=True)
-        self.number: int = number
-        self.label: str = label
-        self.paths: tuple[Path, Path] = (directory / f"{number:04d}.out", directory / f"{number:04d}.err")
-        self.offsets: list[int] = [0, 0]
-        self.decoders: list[codecs.IncrementalDecoder] = [
-            codecs.getincrementaldecoder("utf-8")(errors="replace") for _ in range(2)
-        ]
-        self.started: float = monotonic()
-        self.reported: bool = False
+        self.number = number
+        self.label = label
+        self.command = command
+        self.paths = (directory / f"{number:04d}.out", directory / f"{number:04d}.err")
+        self.offsets = [0, 0]
+        self.decoders = [codecs.getincrementaldecoder("utf-8")(errors="replace") for _ in range(2)]
+        self.started = monotonic()
+        self.reported = False
+        self.logs: tuple[BinaryIO, BinaryIO] = (
+            self.paths[0].open("wb", buffering=0),
+            self.paths[1].open("wb", buffering=0),
+        )
+        self.loop = loop
+        self.task: asyncio.Task[object] | None = None
+        self.future: Future[object] = asyncio.run_coroutine_threadsafe(self.run(work(self.logs)), loop)
+        self.future.add_done_callback(self.close)
+
+    async def run(self, work: Coroutine[object, object, object]):
+        self.task = asyncio.current_task()
+        _ = SINK.set(self.logs)
+        return await work
+
+    def close(self, future: Future[object]):
+        if not future.cancelled() and (error := future.exception()) is not None:
+            with suppress(OSError, ValueError):
+                _ = self.logs[1].write(format_error(error).encode("utf-8", "backslashreplace"))
+        for log in self.logs:
+            with suppress(OSError):
+                log.close()
 
     @property
-    def done(self) -> bool:
-        raise NotImplementedError
+    def done(self):
+        return self.future.done()
 
-    def status(self) -> str:
+    def status(self):
         """How it ended, such as `exit 0` or `failed: ValueError: x`. Only called when done."""
-        raise NotImplementedError
+        if self.future.cancelled():
+            return "cancelled"
+        error = self.future.exception()
+        if error is not None:
+            return f"failed: {type(error).__name__}: {error}"[:120]
+        value = self.future.result()
+        return f"exit {value}" if self.command else f"returned {short(value)}"
 
-    def returncode(self) -> int | None:
-        return None
+    def result(self):
+        """The command's exit status or the coroutine's return value. Re-raises its error. Raises while
+        the job runs."""
+        if not self.done:
+            message = f"job {self.number} is still running; wait for it with wait(job) or check job.done"
+            raise RuntimeError(message)
+        return self.future.result()
+
+    def cancel(self):
+        """Cancel the job at its next await; a command is stopped with its group. Outside async code, wait
+        up to LINGER_SECONDS for it to end."""
+        task = self.task
+        _ = self.future.cancel() if task is None else self.loop.call_soon_threadsafe(task.cancel)
+        if running_loop() is None:
+            _ = futures.wait([self.future], LINGER_SECONDS)
+
+    def __await__(self) -> Generator[object, None, object]:
+        # Shielded, so a waiter's timeout or cancellation leaves the job running.
+        return asyncio.shield(asyncio.wrap_future(self.future)).__await__()
 
     def read(self):
         """Output written since the last read, up to CAPTURE_BYTES per stream; the rest comes next time."""
@@ -415,7 +563,8 @@ class Job:
         # Advance only once the text exists, so an interrupted read loses nothing.
         for index, data in enumerate(datas):
             self.offsets[index] += len(data)
-        return Result(texts[0], texts[1], self.returncode())
+        finished = self.command and self.done and not self.future.cancelled() and not self.future.exception()
+        return Result(texts[0], texts[1], cast("int", self.future.result()) if finished else None)
 
     def unread(self):
         total = 0
@@ -424,15 +573,15 @@ class Job:
                 total += max(0, path.stat().st_size - offset)
         return total
 
-    def summary(self):
-        state = self.status() if self.done else f"running for {age(monotonic() - self.started)}"
+    def summary(self, done: bool):
+        state = self.status() if done else f"running for {age(monotonic() - self.started)}"
         unread = self.unread()
         return f"{self.number} {self.label} {state}" + (f", {size(unread)} unread" if unread else "")
 
     @override
     def __repr__(self):
         name = self.paths[0].stem
-        return f"<bg {self.summary()}; output in WORKSPACE/bg/{name}.out and .err>"
+        return f"<job {self.summary(self.done)}; output in WORKSPACE/bg/{name}.out and .err>"
 
 
 def age(seconds: float):
@@ -441,124 +590,11 @@ def age(seconds: float):
     return f"{seconds / 60:.0f} min"
 
 
-@final
-class ProcessJob(Job):
-    def __init__(self, number: int, command: str, directory: Path):
-        cut = command if len(command) <= LABEL_CHARACTERS else command[: LABEL_CHARACTERS - 1] + "…"
-        super().__init__(number, repr(cut), directory)
-        with self.paths[0].open("wb") as out, self.paths[1].open("wb") as err:
-            self.process: subprocess.Popen[bytes] = subprocess.Popen(  # noqa: S603 - the machine is the boundary.
-                [bash(), "-c", command],
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=err,
-                start_new_session=True,
-            )
-        self.pid: int = self.process.pid
-        HELPER_GROUPS.add(self.pid)
-        BG_GROUPS.add(self.pid)
-
-    @property
-    @override
-    def done(self):
-        return self.process.poll() is not None
-
-    @override
-    def status(self):
-        return f"exit {self.process.returncode}"
-
-    @override
-    def returncode(self):
-        return self.process.poll()
-
-    def result(self):
-        """The exit status. Raises while the job runs."""
-        if not self.done:
-            message = f"bg {self.number} is still running; wait({self.label!r} job) or check .done"
-            raise RuntimeError(message)
-        return self.process.returncode
-
-    def cancel(self):
-        """Stop the process and every process in its group."""
-        kill_group(self.pid)
-        with suppress(ProcessLookupError):
-            _ = self.process.wait()
-
-    def __await__(self) -> Generator[object, None, int]:
-        return self.finished().__await__()
-
-    async def finished(self):
-        while self.process.poll() is None:
-            await asyncio.sleep(POLL_SECONDS)
-        return self.process.returncode
-
-
-@final
-class TaskJob(Job):
-    def __init__(
-        self,
-        number: int,
-        coroutine: Coroutine[object, object, object],
-        directory: Path,
-        loop: asyncio.AbstractEventLoop,
-    ):
-        super().__init__(number, f"{coroutine.__qualname__}()", directory)
-        self.logs: tuple[BinaryIO, BinaryIO] = (
-            self.paths[0].open("wb", buffering=0),
-            self.paths[1].open("wb", buffering=0),
-        )
-        self.future: Future[object] = asyncio.run_coroutine_threadsafe(self.run(coroutine), loop)
-        self.future.add_done_callback(self.close)
-
-    async def run(self, coroutine: Coroutine[object, object, object]):
-        _ = SINK.set(self.logs)
-        _ = IN_JOB.set(True)
-        return await coroutine
-
-    def close(self, future: Future[object]):
-        if not future.cancelled() and (error := future.exception()) is not None:
-            text = "".join(traceback.format_exception(model_frames(error)))
-            with suppress(OSError, ValueError):
-                _ = self.logs[1].write(text.encode("utf-8", "backslashreplace"))
-        for log in self.logs:
-            with suppress(OSError):
-                log.close()
-
-    @property
-    @override
-    def done(self):
-        return self.future.done()
-
-    @override
-    def status(self):
-        if self.future.cancelled():
-            return "cancelled"
-        error = self.future.exception()
-        if error is not None:
-            return f"failed: {type(error).__name__}: {error}"[:120]
-        return f"returned {short(self.future.result())}"
-
-    def result(self):
-        """The coroutine's return value. Re-raises its error. Raises while the job runs."""
-        if not self.done:
-            message = f"bg {self.number} is still running; wait() for it or check .done"
-            raise RuntimeError(message)
-        return self.future.result()
-
-    def cancel(self):
-        """Cancel the task at its next await."""
-        _ = self.future.cancel()
-
-    def __await__(self) -> Generator[object, None, object]:
-        return asyncio.wrap_future(self.future).__await__()
-
-
 def short(value: object):
     try:
-        text = repr(value)
+        return cut(SHORT.repr(value))
     except Exception as error:  # Any repr may fail, and the summary must not.
-        text = f"<repr failed: {type(error).__name__}>"
-    return text if len(text) <= LABEL_CHARACTERS else text[: LABEL_CHARACTERS - 1] + "…"
+        return f"<repr failed: {type(error).__name__}>"
 
 
 def text_of(value: object) -> str:
@@ -626,8 +662,9 @@ class PageParser(HTMLParser):
             self.buttons.append(f"{name}={found.get('value', '')}")
         elif tag == "input":
             kind = found.get("type", "text").lower()
-            if kind not in ("checkbox", "radio") or "checked" in found:
-                _ = self.fields.setdefault(name, found.get("value", "on" if kind != "text" else ""))
+            toggle = kind in ("checkbox", "radio")
+            if not toggle or "checked" in found:
+                _ = self.fields.setdefault(name, found.get("value", "on" if toggle else ""))
         elif tag == "select":
             self.select = name
             self.options[name] = []
@@ -676,87 +713,175 @@ def find_forms(value: object) -> list[dict[str, object]]:
 
 
 @final
-class Runtime:
-    """The interpreter's long-lived state: the two event loop threads, the jobs and the helpers."""
+class Watchdog:
+    """Owns the call timeout. At the deadline its thread stops the processes the call started, cancels the
+    call's helper work and signals the main thread, then signals again every REPEAT_SECONDS until the call
+    ends, so code that swallows one stop or blocks while unwinding is stopped again. Model code cannot
+    cancel it with `signal.alarm`."""
 
-    def __init__(self, origin: Path):
+    def __init__(self, expire: Callable[[Snapshot], None]):
+        self.expire = expire
+        self.changed = Condition(Lock())
+        self.generation = 0
+        self.deadline: float | None = None
+        self.armed = False
+        """Set and cleared only by the main thread, so the stop never lands after the call has ended."""
+        self.expired = False
+        self.before = Snapshot(frozenset(), frozenset())
+        self.message = ""
+        self.main = threading.main_thread().ident or 0
+        _ = signal.signal(STOP_SIGNAL, self.handle)
+        Thread(target=self.watch, daemon=True).start()
+
+    def arm(self, seconds: int, before: Snapshot):
+        with self.changed:
+            self.generation += 1
+            self.deadline = monotonic() + seconds
+            self.expired = False
+            self.before = before
+            self.message = (
+                f"The call was stopped after {seconds} seconds. Earlier assignments are kept. "
+                "Processes started by this call were stopped, except bg jobs.\n"
+            )
+            self.changed.notify()
+        self.armed = True
+
+    def disarm(self):
+        """End the call's watch and return whether it reached its deadline. The call may end on its own
+        once its children are stopped, before the stop reaches it, so the caller reports the timeout from
+        this."""
+        while True:
+            try:
+                self.armed = False
+                with self.changed:
+                    self.deadline = None
+            except CallTimeout:
+                # Raised before `armed` was cleared. Once it is, no stop follows.
+                continue
+            return self.expired
+
+    @property
+    def stopping(self):
+        return self.armed and self.expired
+
+    def handle(self, _signum: int, _frame: FrameType | None):
+        # No lock: the main thread may hold it in arm or disarm when the signal arrives.
+        if self.stopping:
+            raise CallTimeout(self.message)
+
+    def watch(self):
+        with self.changed:
+            while True:
+                deadline = self.deadline
+                if deadline is None:
+                    _ = self.changed.wait()
+                    continue
+                left = deadline - monotonic()
+                if left > 0:
+                    _ = self.changed.wait(left)
+                    continue
+                generation = self.generation
+                if not self.expired:
+                    self.expired = True
+                    before = self.before
+                    self.changed.release()
+                    try:
+                        # Stop children first, so threads blocked on them return and the call can end.
+                        self.expire(before)
+                    finally:
+                        _ = self.changed.acquire()
+                if self.deadline is not None and self.generation == generation:
+                    signal.pthread_kill(self.main, STOP_SIGNAL)
+                    _ = self.changed.wait(REPEAT_SECONDS)
+
+
+@final
+class Runtime:
+    """The interpreter's long-lived state: the two event loop threads, the call timeout, the jobs and the
+    helpers."""
+
+    def __init__(self, origin: Path, *, reap_orphans: bool = False):
         self.origin = origin
-        self.jobs: list[ProcessJob | TaskJob] = []
+        self.jobs: list[Job] = []
+        self.numbers = count(1)
+        self.call = 0
+        """The current call's number, or 0 between calls."""
+        self.call_task: asyncio.Task[object] | None = None
+        self.pending: set[Future[object]] = set()
+        """The current call's helper work, cancelled at its deadline."""
+        self.failures: list[tuple[str, Result]] = []
+        """The current call's failed commands, for the footer when the reply does not show them."""
+        self.shown: list[Result] = []
         self.loop = asyncio.new_event_loop()
         """The model loop: top-level await and `bg` tasks."""
         self.helper_loop = asyncio.new_event_loop()
         """Commands. Model code never runs here."""
         self.beat = monotonic()
+        self.watchdog = Watchdog(self.expire)
         for loop in (self.loop, self.helper_loop):
-            Thread(target=loop.run_forever, daemon=True).start()
+            Thread(target=spin, args=(loop,), daemon=True).start()
         _ = self.loop.call_soon_threadsafe(self.heartbeat)
+        if reap_orphans:
+            _ = self.helper_loop.call_soon_threadsafe(self.reaper)
 
     def heartbeat(self):
         self.beat = monotonic()
         _ = self.loop.call_later(BEAT_SECONDS, self.heartbeat)
 
-    def bg(self, target: str | Coroutine[object, object, object]):
-        """Start a shell command or a coroutine that keeps running after the call, and return its job."""
-        number = len(self.jobs) + 1
-        if isinstance(target, str):
-            job = ProcessJob(number, target, self.origin / "bg")
-        elif inspect.iscoroutine(target):
-            job = TaskJob(
-                number, cast("Coroutine[object, object, object]", target), self.origin / "bg", self.loop
-            )
-        else:
-            hint = " Call it: bg(work())." if callable(target) else ""
-            message = f"bg takes a shell command or a coroutine, not {type(target).__name__}.{hint}"
-            raise TypeError(message)
-        self.jobs.append(job)
-        return job
+    def reaper(self):
+        with suppress(Exception):
+            table = processes()
+            reap(table)
+            # Runs on the helper loop, the only place that adds groups, so none is added meanwhile.
+            BG_GROUPS.intersection_update({process.group for process in table.values() if not process.zombie})
+        _ = self.helper_loop.call_later(REAP_SECONDS, self.reaper)
 
-    def wait(self, *jobs: ProcessJob | TaskJob, timeout: float | None = None, first: bool = False):
-        """Block until the jobs finish, or the first of them with `first`, or `timeout` seconds pass.
-        Without jobs, wait for every running job. Returns the jobs."""
-        if in_async():
-            message = "wait() would block the event loop; use `await job` in async code"
-            raise RuntimeError(message)
-        targets = list(jobs) or [job for job in self.jobs if not job.done]
-        deadline = None if timeout is None else monotonic() + timeout
-        while targets:
-            finished = sum(job.done for job in targets)
-            if finished == len(targets) or (first and finished):
-                break
-            if deadline is not None and monotonic() >= deadline:
-                break
-            sleep(POLL_SECONDS)
-        return targets
+    def expire(self, before: Snapshot):
+        stop_new_children(before)
+        for future in list(self.pending):
+            _ = future.cancel()
+
+    def on_model_loop(self):
+        return running_loop() is self.loop
 
     def submit(self, work: Coroutine[object, object, object]) -> Future[object]:
-        return asyncio.run_coroutine_threadsafe(work, self.helper_loop)
+        """Run helper work on the helper loop. Work outside `bg` jobs belongs to the call: after the deadline
+        it is refused, and at the deadline it is cancelled."""
+        if SINK.get() is not None:
+            return asyncio.run_coroutine_threadsafe(work, self.helper_loop)
+        if self.watchdog.stopping:
+            work.close()
+            raise CallTimeout(self.watchdog.message)
+        future = asyncio.run_coroutine_threadsafe(work, self.helper_loop)
+        self.pending.add(future)
+        future.add_done_callback(self.pending.discard)
+        return future
 
-    def block[**P](
-        self,
-        work: Callable[P, Coroutine[object, object, object]],
-        hint: str,
-        *args: P.args,
-        **kwargs: P.kwargs,
-    ):
-        """Run a helper's work on the helper loop and wait for it. A timeout cancels the work."""
-        if in_async():
-            raise RuntimeError(hint)
-        return wait_for(self.submit(work(*args, **kwargs)))
+    def ran(self, cmd: str, result: Result):
+        if SINK.get() is None and result.returncode:
+            self.failures.append((cmd, result))
+        return result
 
-    def helpers(self):
+    def helpers(self) -> dict[str, object]:
         def sh(cmd: str, timeout: float | None = None) -> Result:
             """Run `cmd` with a fresh bash in the interpreter's current directory and environment, and return
             its stdout, stderr and exit status. A command still running after `timeout` seconds is stopped
             with every process in its group; the call goes on."""
-            hint = "sh() would block the event loop; use `await ash(cmd)` in async code"
-            return cast("Result", self.block(command, hint, cmd, timeout, IN_JOB.get()))
+            work = command(checked(cmd), timeout, SINK.get() is not None)
+            if self.on_model_loop() and asyncio.current_task() is not self.call_task:
+                work.close()
+                message = "sh() would block the event loop in this task; use `await ash(cmd)`"
+                raise RuntimeError(message)
+            return self.ran(cmd, cast("Result", wait_for(self.submit(work))))
 
         async def ash(cmd: str, timeout: float | None = None) -> Result:
             """`sh` for async code: `await ash(cmd)`."""
-            work = command(cmd, timeout, IN_JOB.get())
-            return cast("Result", await asyncio.wrap_future(self.submit(work)))
+            work = command(checked(cmd), timeout, SINK.get() is not None)
+            return self.ran(cmd, cast("Result", await asyncio.wrap_future(self.submit(work))))
 
-        found: dict[str, object] = {
+        sh.__qualname__ = "sh"
+        ash.__qualname__ = "ash"
+        return {
             "sh": sh,
             "ash": ash,
             "bg": self.bg,
@@ -766,18 +891,54 @@ class Runtime:
             "find_forms": find_forms,
             "WORKSPACE": self.origin,
         }
-        if tuple(found) != HELPER_NAMES:
-            message = f"helpers {tuple(found)} differ from HELPER_NAMES"
+
+    def bg(self, target: str | Coroutine[object, object, object]):
+        """Start a shell command or a coroutine that keeps running after the call, and return its job."""
+        directory = self.origin / "bg"
+        if isinstance(target, str):
+            job = Job(
+                next(self.numbers),
+                repr(cut(target)),
+                directory,
+                partial(detached, target),
+                self.helper_loop,
+                command=True,
+            )
+        elif inspect.iscoroutine(target):
+            coroutine = cast("Coroutine[object, object, object]", target)
+            job = Job(
+                next(self.numbers),
+                f"{coroutine.__qualname__}()",
+                directory,
+                lambda _logs: coroutine,
+                self.loop,
+                command=False,
+            )
+        else:
+            hint = " Call it: bg(work())." if callable(target) else ""
+            message = f"bg takes a shell command or a coroutine, not {type(target).__name__}.{hint}"
+            raise TypeError(message)
+        self.jobs.append(job)
+        return job
+
+    def wait(self, *jobs: Job, timeout: float | None = None, first: bool = False):
+        """Block until the jobs finish, or the first of them with `first`, or `timeout` seconds pass.
+        Without jobs, wait for every running job. Each reply reports the jobs that finished."""
+        if self.on_model_loop():
+            message = "wait() cannot run on the event loop, because jobs need it; use `await job`"
             raise RuntimeError(message)
-        return found
+        targets = jobs or tuple(job for job in self.jobs if not job.done)
+        when = futures.FIRST_COMPLETED if first else futures.ALL_COMPLETED
+        _ = futures.wait([job.future for job in targets], timeout, when)
 
     def notes(self):
         """The jobs line: each running job, and each finished one once. Names a blocked loop."""
         parts: list[str] = []
-        for job in self.jobs:
-            if not job.done or not job.reported:
-                parts.append(job.summary())
-                job.reported = job.done
+        for job in list(self.jobs):
+            done = job.done
+            if not done or not job.reported:
+                parts.append(job.summary(done))
+                job.reported = done
         blocked = monotonic() - self.beat
         if blocked > LAG_SECONDS:
             parts.append(f"the event loop has been blocked for {blocked:.0f} s by code that does not await")
@@ -785,11 +946,41 @@ class Runtime:
 
     def run(self, coroutine: Coroutine[object, object, object]):
         """Run a call's coroutine on the model loop and wait for it."""
-        return wait_for(asyncio.run_coroutine_threadsafe(coroutine, self.loop))
+
+        async def within():
+            _ = CALL.set(self.call)
+            self.call_task = asyncio.current_task()
+            try:
+                return await coroutine
+            finally:
+                self.call_task = None
+
+        return wait_for(asyncio.run_coroutine_threadsafe(within(), self.loop))
+
+    def footer(self):
+        """The failed commands the reply did not show, so a failure never looks like an empty result."""
+        unseen = [(cmd, result) for cmd, result in self.failures if not any(result is s for s in self.shown)]
+        lines = [f"[sh {result.problem}: {cut(cmd)!r}]" for cmd, result in unseen[:SHOWN_FAILURES]]
+        if len(unseen) > SHOWN_FAILURES:
+            lines.append(f"[and {len(unseen) - SHOWN_FAILURES} more failed commands]")
+        return "".join(f"{line}\n" for line in lines)
+
+    def begin(self, number: int):
+        self.call = number
+        self.failures = []
+        self.shown = []
 
     def close(self):
         for job in self.jobs:
             job.cancel()
+
+
+def spin(loop: asyncio.AbstractEventLoop):
+    """Run a loop for the whole task. Model code can stop it, or end it with SystemExit or
+    KeyboardInterrupt from a task, which asyncio re-raises out of the loop; it starts again."""
+    while not loop.is_closed():
+        with suppress(BaseException):
+            loop.run_forever()
 
 
 def wait_for(future: Future[object]):
@@ -801,36 +992,78 @@ def wait_for(future: Future[object]):
         raise
 
 
-TOP_LEVEL_AWAIT = ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
-
-
 MACHINERY = (__file__, str(Path(asyncio.__file__).parent), str(Path(inspect.getfile(Future)).parent))
 """The kernel and the event loop plumbing between the model's code and the libraries it calls."""
 
 
-def model_frames(error: BaseException):
-    """Keep the model's frames and the libraries it called, without the kernel and the loop plumbing, so the
-    traceback shows only what the model can act on."""
-    kept: list[TracebackType] = []
-    frame = error.__traceback__
-    started = False
-    while frame is not None:
-        name = frame.tb_frame.f_code.co_filename
-        started = started or name == "<call>"
-        if started and not name.startswith(MACHINERY):
+class Trimmed(traceback.StackSummary):
+    """A stack with runs of library frames left out, each replaced by one line."""
+
+    def __init__(self, frames: list[traceback.FrameSummary], gaps: dict[int, int]):
+        super().__init__(frames)
+        self.gaps: dict[int, int] = gaps
+
+    @override
+    def format(self, **kwargs: bool) -> list[str]:
+        lines: list[str] = []
+        for index, frame in enumerate(self):
+            if index in self.gaps:
+                lines.append(f"  … {self.gaps[index]} library frames …\n")
+            lines.append(self.format_frame_summary(frame, **kwargs))
+        return lines
+
+
+def trim(stack: traceback.StackSummary, *, outermost: bool):
+    """Keep the model's frames and, of each run of library frames, the first and the last. The outermost
+    exception starts at the model's code; one without model frames, such as a syntax error, keeps none."""
+    frames = [frame for frame in stack if not frame.filename.startswith(MACHINERY)]
+    if outermost:
+        first = next((index for index, frame in enumerate(frames) if frame.filename == "<call>"), None)
+        frames = [] if first is None else frames[first:]
+    kept: list[traceback.FrameSummary] = []
+    gaps: dict[int, int] = {}
+    run: list[traceback.FrameSummary] = []
+    for frame in [*frames, None]:
+        if frame is not None and frame.filename != "<call>":
+            run.append(frame)
+            continue
+        if len(run) > 2:
+            kept.append(run[0])
+            gaps[len(kept)] = len(run) - 2
+            kept.append(run[-1])
+        else:
+            kept.extend(run)
+        run = []
+        if frame is not None:
             kept.append(frame)
-        frame = frame.tb_next
-    if not kept:
-        return error.with_traceback(None)
-    for current, following in pairwise(kept):
-        current.tb_next = following
-    kept[-1].tb_next = None
-    return error.with_traceback(kept[0])
+    return Trimmed(kept, gaps)
+
+
+def chain(error: traceback.TracebackException) -> Iterator[traceback.TracebackException]:
+    seen: set[int] = set()
+    queue = [error]
+    while queue:
+        current = queue.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        queue.extend(item for item in (current.__cause__, current.__context__) if item is not None)
+        queue.extend(current.exceptions or ())
+
+
+def format_error(error: BaseException):
+    """The traceback the model sees: its own frames, the libraries it called in short, and every chained
+    exception the same way."""
+    summary = FORMAT_ERROR(error)
+    for current in chain(summary):
+        current.stack = trim(current.stack, outermost=current is summary)
+    return "".join(summary.format())
 
 
 def evaluate(code: ast.Module | ast.Expression, namespace: dict[str, object], runtime: Runtime):
     mode = "exec" if isinstance(code, ast.Module) else "eval"
-    compiled = cast("CodeType", compile(code, "<call>", mode, flags=TOP_LEVEL_AWAIT))
+    compiled = cast("CodeType", compile(code, "<call>", mode, flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT))
     value = cast("object", eval(compiled, namespace))  # noqa: S307 - the machine is the boundary.
     if compiled.co_flags & inspect.CO_COROUTINE:
         # Code with top-level await compiles to a coroutine, which runs on the loop.
@@ -838,8 +1071,15 @@ def evaluate(code: ast.Module | ast.Expression, namespace: dict[str, object], ru
     return value
 
 
-def display(value: object):
+def results(value: object) -> list[Result]:
+    """The Results a final expression shows: itself, or those in a list or tuple it is."""
+    items = cast("tuple[object, ...]", value) if isinstance(value, list | tuple) else (value,)
+    return [item for item in items if isinstance(item, Result)]
+
+
+def display(value: object, runtime: Runtime):
     """Show a final expression's value. A Result shows its output; a coroutine gets a hint."""
+    runtime.shown.extend(results(value))
     if isinstance(value, Result):
         text = value.display()
     elif inspect.iscoroutine(value):
@@ -854,7 +1094,30 @@ def display(value: object):
         print(text)
 
 
+def hint(error: BaseException, code: str):
+    """A note for mistakes that plain Python habits cause."""
+    if isinstance(error, SyntaxError) and any(line.lstrip()[:1] in ("!", "%") for line in code.splitlines()):
+        error.add_note('Shell and magic lines are not Python; use sh(r"…").')
+    obj = getattr(error, "obj", None) if isinstance(error, AttributeError) else None
+    if inspect.iscoroutine(obj):
+        error.add_note("This is a coroutine that was never run: await it first.")
+
+
+def exit_status(error: SystemExit):
+    code = cast("object", error.code)
+    if code is None:
+        return 0
+    if isinstance(code, int):
+        return code % 256
+    try:
+        report(f"{code}\n")
+    except Exception:  # A model's object may fail to print.
+        report("<exit message could not be printed>\n")
+    return 1
+
+
 def execute(code: str, namespace: dict[str, object], runtime: Runtime):
+    status = 0
     try:
         tree = ast.parse(code, "<call>")
         last = tree.body[-1] if tree.body else None
@@ -865,20 +1128,17 @@ def execute(code: str, namespace: dict[str, object], runtime: Runtime):
             value = evaluate(ast.Expression(last.value), namespace, runtime)
             if value is not None:
                 namespace["_"] = value
-                display(value)
+                display(value, runtime)
     except SystemExit as error:
-        if error.code is None:
-            return 0
-        if isinstance(error.code, int):
-            return error.code % 256
-        print(error.code, file=sys.stderr)
-        return 1
+        status = exit_status(error)
     except CallTimeout:
         raise
     except BaseException as error:
-        traceback.print_exception(model_frames(error))
-        return 1
-    return 0
+        hint(error, code)
+        report(format_error(error))
+        status = 1
+    report(runtime.footer())
+    return status
 
 
 def kind(name: str, value: object):
@@ -947,10 +1207,17 @@ class Captured:
     saved: bool
 
 
-def capture(run: Callable[[], int], seconds: int, transcript: Path):
+def unstarted(error: BaseException):
+    text = (
+        f"The call could not start: {error}. The machine's process or file limit may be full; "
+        "stop processes you no longer need.\n"
+    )
+    return Captured(1, text.encode(), b"", 0, False)
+
+
+def capture(run: Callable[[], int], seconds: int, transcript: Path, watchdog: Watchdog, null: int):
     """Run one call, capturing its combined output and stopping it after `seconds`. `run` returns the exit
-    status."""
-    reader, writer = os.pipe()
+    status. Output written after the call returns is drained and dropped."""
     head = bytearray()
     tail = bytearray()
     total = 0
@@ -958,9 +1225,7 @@ def capture(run: Callable[[], int], seconds: int, transcript: Path):
     lock = Lock()
     returned = False
 
-    def drain():
-        # Keep draining after the call and after a failed save, so no writer blocks on a full pipe. Only
-        # bytes from before the call returns are kept; the rest is discarded.
+    def drain(reader: int):
         nonlocal total, saved
         sink = open_transcript(transcript)
         saved = sink is not None
@@ -984,39 +1249,40 @@ def capture(run: Callable[[], int], seconds: int, transcript: Path):
                 sink.close()
         os.close(reader)
 
-    def stop(_signum: int, _frame: FrameType | None):
-        message = (
-            f"The call was stopped after {seconds} seconds. Earlier assignments are kept. "
-            "Processes started by this call were stopped, except bg jobs."
-        )
-        # Stop children before raising, so threads blocked on them return and the call can end.
-        try:
-            stop_new_children(before)
-        finally:
-            raise CallTimeout(message)
-
-    thread = Thread(target=drain, daemon=True)
-    thread.start()
+    try:
+        before = snapshot()
+        reader, writer = os.pipe()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        return unstarted(error)
+    thread = Thread(target=drain, args=(reader,), daemon=True)
+    try:
+        thread.start()
+    except RuntimeError as error:
+        os.close(reader)
+        os.close(writer)
+        return unstarted(error)
     # Redirect the descriptors so child processes and native writes are captured too.
     _ = os.dup2(writer, 1)
     _ = os.dup2(writer, 2)
     os.close(writer)
-    _ = signal.signal(signal.SIGALRM, stop)
-    before = snapshot()
     status = 1
-    _ = signal.alarm(seconds)
+    expired = False
+    watchdog.arm(seconds, before)
     try:
         try:
-            status = run()
-        finally:
-            _ = signal.alarm(0)
-    except CallTimeout as error:
-        # The only place a timeout is handled, so one that lands outside the model's code is caught too.
-        print(error, file=sys.stderr)
-        status = 1
+            try:
+                status = run()
+            finally:
+                expired = watchdog.disarm()
+        except CallTimeout:
+            # Caught only here, so a stop that lands outside the model's code is caught too.
+            pass
+        if expired:
+            report(watchdog.message)
+            status = 1
     finally:
-        _ = os.dup2(0, 1)
-        _ = os.dup2(0, 2)
+        _ = os.dup2(null, 1)
+        _ = os.dup2(null, 2)
         # A process left running, such as a browser, holds the pipe open, so the end never comes.
         thread.join(LINGER_SECONDS)
         with lock:
@@ -1029,39 +1295,84 @@ def capture(run: Callable[[], int], seconds: int, transcript: Path):
     return captured
 
 
+@contextmanager
+def out_of_reach():
+    """Hold every free descriptor below PROTOCOL_DESCRIPTORS, so what the kernel opens meanwhile, such as
+    its pipes and the event loops' selectors, lands above the range that model code closes with recipes
+    such as `os.closerange(3, 200)`. A low descriptor limit leaves the rest below."""
+    held: list[int] = []
+    with suppress(OSError):
+        while (descriptor := os.open(os.devnull, os.O_RDONLY)) < PROTOCOL_DESCRIPTORS:
+            held.append(descriptor)
+        os.close(descriptor)
+    try:
+        yield
+    finally:
+        for descriptor in held:
+            os.close(descriptor)
+
+
+def text(data: bytes):
+    # NUL reaches providers as is, and some reject it.
+    return data.decode(errors="replace").replace("\x00", "\ufffd")
+
+
+def ignore(_signum: int, _frame: FrameType | None):
+    """A handler that does nothing. Unlike SIG_IGN, exec resets it, so commands still get the signal."""
+
+
 def main():
-    # Keep the protocol on private descriptors, which child processes do not inherit.
-    requests = os.fdopen(os.dup(0), "rb")
-    replies = os.fdopen(os.dup(1), "wb")
-    null = os.open(os.devnull, os.O_RDWR)
+    owner = os.getpid()
+    with out_of_reach():
+        requests = os.fdopen(os.dup(0), "rb")
+        replies = os.fdopen(os.dup(1), "wb")
+        null = os.open(os.devnull, os.O_RDWR)
+        origin = Path.cwd()
+        runtime = Runtime(origin, reap_orphans=prepare_linux())
     for descriptor in (0, 1, 2):
         _ = os.dup2(null, descriptor)
-    os.close(null)
-    sys.stdout, sys.stderr = Router(1), Router(2)
-    adopt_orphans()
-    origin = Path.cwd()
-    runtime = Runtime(origin)
-    for name, value in runtime.helpers().items():
-        setattr(builtins, name, value)
+    # The controller stops the kernel with SIGKILL; a model's `pkill` or `kill` of its own listener must not.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        _ = signal.signal(number, ignore)
+    streams = (Router(1, lambda: runtime.call), Router(2, lambda: runtime.call))
+    # Python's exit() closes stdin before raising, which breaks a later input().
+    installed = {**runtime.helpers(), "exit": sys.exit, "quit": sys.exit}
     namespace: dict[str, object] = {"__name__": "__main__"}
+    names = ""
     try:
         with requests, replies:
             for number, request in enumerate(requests, start=1):
                 seconds, encoded = request.split(b" ", 1)
                 code = base64.b64decode(encoded).decode()
-                transcript = origin / "calls" / f"{number:04d}.out"
-                captured = capture(partial(execute, code, namespace, runtime), int(seconds), transcript)
+                runtime.begin(number)
+                # Each call starts with the kernel's streams and helpers, whatever earlier calls replaced.
+                sys.stdout, sys.stderr = streams
+                for name, value in installed.items():
+                    setattr(builtins, name, value)
+                captured = capture(
+                    partial(execute, code, namespace, runtime),
+                    int(seconds),
+                    call_file(origin, number),
+                    runtime.watchdog,
+                    null,
+                )
+                runtime.begin(0)
+                if os.getpid() != owner:
+                    # A fork of the kernel returned from model code. Only the kernel answers.
+                    os._exit(0)
+                current = describe(namespace)
                 reply = {
                     "call": number,
                     "status": captured.status,
-                    "head": captured.head.decode(errors="replace"),
-                    "tail": captured.tail.decode(errors="replace"),
+                    "head": text(captured.head),
+                    "tail": text(captured.tail),
                     "cut": captured.cut,
                     "saved": captured.saved,
-                    "names": describe(namespace),
+                    "names": "" if current == names else current,
                     "jobs": runtime.notes(),
                 }
-                _ = replies.write(json.dumps(reply, ensure_ascii=False).encode() + b"\n")
+                names = current
+                _ = replies.write(ENCODE(reply).encode("utf-8", "replace") + b"\n")
                 replies.flush()
     finally:
         runtime.close()

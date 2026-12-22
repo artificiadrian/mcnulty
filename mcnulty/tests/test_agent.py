@@ -312,13 +312,15 @@ def test_interrupted_worker_cannot_claim_the_report_path(tmp_path: Path):
         raise KeyboardInterrupt
 
     with client_for({"output": [CALL]}) as respond:
-        assert run(respond, MODEL, "test", tmp_path, Limits(), interrupted) is StopReason.ERROR
-    assert report.read_bytes() == b"draft"
-    assert events_of(tmp_path)[-1]["reason"] == "error"
+        assert run(respond, MODEL, "test", tmp_path, Limits(), interrupted) is StopReason.CANCELLED
+    assert not report.exists()
+    assert (tmp_path / "workspace/report.md.model").read_bytes() == b"draft"
 
 
 @pytest.mark.parametrize("linked", [True, False])
-def test_report_collision_after_launch(tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: bool):
+def test_a_model_file_at_the_report_path_moves_aside(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: bool
+):
     report = tmp_path / "workspace/report.md"
     target = tmp_path / "other"
 
@@ -327,15 +329,26 @@ def test_report_collision_after_launch(tmp_path: Path, capsys: pytest.CaptureFix
             report.symlink_to(target)
         else:
             _ = report.write_bytes(b"draft")
-        return Execution("")
+        return Execution(1, "")
 
-    with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
-        _ = run(respond, MODEL, "test", tmp_path, Limits(), occupy)
-    assert capsys.readouterr().out == ""
+    with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), occupy) is StopReason.COMPLETED
+    assert capsys.readouterr().out == "42"
     assert not target.exists()
-    assert list(report.parent.iterdir()) == [report]
-    assert report.is_symlink() if linked else report.read_bytes() == b"draft"
-    assert events_of(tmp_path)[-1]["reason"] == "error"
+    assert report.read_bytes() == b"42"
+    moved = tmp_path / "workspace/report.md.model"
+    assert moved.is_symlink() if linked else moved.read_bytes() == b"draft"
+
+
+def test_a_deleted_trace_is_restored(tmp_path: Path):
+    def delete(_request: Script):
+        (tmp_path / "trace.jsonl").unlink()
+        return Execution(1, "")
+
+    with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), delete) is StopReason.COMPLETED
+    events = events_of(tmp_path)
+    assert (events[0]["event"], events[-1]["reason"]) == ("start", "completed")
 
 
 def test_turn_limit(tmp_path: Path):
@@ -354,7 +367,7 @@ def test_cost_limit_stops_between_turns(tmp_path: Path):
 
     def record(request: Script):
         calls.append(request)
-        return Execution("ok\n")
+        return Execution(1, "ok\n")
 
     # One response at the fixture's usage costs $0.00001345, so the second turn is never requested.
     with client_for({"output": [CALL]}) as respond:
@@ -374,7 +387,7 @@ def test_time_limit_cuts_calls_and_stops(tmp_path: Path, monkeypatch: pytest.Mon
     def slow(request: Script):
         timeouts.append(request.seconds)
         clock[0] += 61
-        return Execution("ok\n")
+        return Execution(1, "ok\n")
 
     with client_for({"output": [CALL]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(minutes=1), slow) == "time_limit"
@@ -602,4 +615,4 @@ def test_child_exit_status_is_apart_from_the_call(tmp_path: Path):
     ):
         assert run(respond, MODEL, "task", tmp_path, Limits(), execute) == "completed"
     [result] = [event for event in events_of(tmp_path) if event["event"] == "tool_result"]
-    assert (result["exit_code"], result["output"]) == (0, "[sh exit 3]\n")
+    assert (result["exit_code"], result["output"]) == (0, "[exit 3]\n")

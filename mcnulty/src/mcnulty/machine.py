@@ -32,16 +32,6 @@ PACKAGES = ("requests", "httpx", "websockets", "websocket", "boto3", "playwright
 
 WORDLISTS = "/usr/share/seclists/Discovery/Web-Content"
 """ffuf wordlists the image fetches from SecLists."""
-WORDLIST_FILES = (
-    "common.txt",
-    "raft-small-directories.txt",
-    "raft-small-files.txt",
-    "raft-small-words.txt",
-    "raft-medium-directories.txt",
-    "raft-medium-files.txt",
-    "raft-medium-words.txt",
-)
-"""The lists the Dockerfile fetches into WORDLISTS, for the image test."""
 
 
 def catalog():

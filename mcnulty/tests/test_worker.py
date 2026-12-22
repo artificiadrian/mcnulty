@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from mcnulty import worker as worker_module
-from mcnulty.kernel import CAPTURE_BYTES, HEAD_BYTES, OUTPUT_BYTES, STATE_CHARACTERS
+from mcnulty.kernel import CAPTURE_BYTES, HEAD_BYTES, OUTPUT_BYTES, STATE_CHARACTERS, call_file
 from mcnulty.worker import Execution, Script, SessionError, session
 
 
@@ -20,10 +20,10 @@ def test_long_output_keeps_its_start_and_end(tmp_path: Path):
         result = worker(Script(timeout=None, code=code))
         assert result.truncated
         assert result.exit_code == 0
-        assert result.full is not None
-        assert result.full.read_bytes() == ("x" * OUTPUT_BYTES + "\n" + "€" * 100000 + "\nEND\n").encode()
+        full = call_file(tmp_path / "workspace", result.call).resolve()
+        assert full.read_bytes() == ("x" * OUTPUT_BYTES + "\n" + "€" * 100000 + "\nEND\n").encode()
         assert result.output.startswith("x" * HEAD_BYTES + "\n[… ")
-        assert f"bytes cut; full output is {result.full} …]\n" in result.output
+        assert f"bytes cut; full output is {full} …]\n" in result.output
         assert result.output.endswith("€\nEND\n")
         fits = worker(Script(timeout=None, code=f"print('y' * {OUTPUT_BYTES - 1})"))
         assert (fits.truncated, fits.output) == (False, "y" * (OUTPUT_BYTES - 1) + "\n")
@@ -37,21 +37,23 @@ def test_every_output_is_saved(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
         short = worker(Script(timeout=None, code="print('short')"))
         silent = worker(Script(timeout=None, code="x = 1"))
-    assert (short.full, short.truncated) == (None, False)
+    assert not short.truncated
     assert "calls/" not in short.message + silent.message
     assert (tmp_path / "workspace/calls/0001.out").read_bytes() == b"short\n"
     assert (tmp_path / "workspace/calls/0002.out").read_bytes() == b""
 
 
-def test_each_reply_lists_the_names_the_interpreter_holds(tmp_path: Path):
+def test_a_reply_lists_the_names_the_interpreter_holds_when_they_change(tmp_path: Path):
     code = "import json\npages = [1, 2]\ndef parse(): pass\nclass Form: pass\nlimit = 3\n_hidden = 1"
     with session(tmp_path / "workspace") as worker:
         assert worker(Script(timeout=None, code="print('none yet')")).message == "[call 1]\nnone yet\n"
         result = worker(Script(timeout=None, code=code))
         later = worker(Script(timeout=None, code="pass"))
+        changed = worker(Script(timeout=None, code="limit = 'x'"))
     state = "defined: pages (list of 2), parse(), Form (class), limit (int); imported: json"
     assert result.message == f"[call 2]\n\n[{state}]"
-    assert later.state == state
+    assert later.state == ""
+    assert changed.state == state.replace("limit (int)", "limit (str)")
 
 
 def test_the_name_list_keeps_the_newest_names(tmp_path: Path):
@@ -243,10 +245,10 @@ def test_a_final_expression_is_shown(tmp_path: Path):
 def test_sh_returns_streams_and_status_apart_from_the_call(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
         quiet = call(worker, "r = sh('echo out; echo err >&2; exit 7')")
-        assert (quiet.output, quiet.exit_code) == ("", 0)
+        assert (quiet.output, quiet.exit_code) == ("[sh exit 7: 'echo out; echo err >&2; exit 7']\n", 0)
         assert "r (Result)" in quiet.state
         assert call(worker, "r.stdout, r.stderr, r.returncode").output == "('out\\n', 'err\\n', 7)\n"
-        assert call(worker, "r").output == "out\nerr\n[sh exit 7]\n"
+        assert call(worker, "r").output == "out\nerr\n[exit 7]\n"
         assert call(worker, "repr(r)").output == "'<Result exit 7, 4 B stdout, 4 B stderr>'\n"
         assert call(worker, "sh('echo fine')").output == "fine\n"
 
@@ -299,7 +301,7 @@ def test_sh_timeout_stops_its_command_and_the_call_goes_on(tmp_path: Path):
         code = "sh(\"trap '' TERM; sleep 30 & echo $! > child; wait\", timeout=1)"
         result = call(worker, code)
     child = int((directory / "child").read_text(encoding="utf-8"))
-    assert result.output == f"[sh stopped after 1 seconds; exit {-signal.SIGKILL}]\n"
+    assert result.output == f"[stopped after 1 seconds; exit {-signal.SIGKILL}]\n"
     assert result.exit_code == 0
     assert not running(child)
 
@@ -351,7 +353,7 @@ def test_jobs_are_reported_while_running_and_once_when_done(tmp_path: Path):
         finished = call(worker, "wait(done, timeout=10)\ndone.result()")
         assert finished.output.endswith("4\n")
         assert finished.jobs.startswith("1 'sleep 0.5; exit 4' exit 4; 2 'sleep 60' running for ")
-        assert call(worker, "slow.cancel()").jobs == "2 'sleep 60' exit -9"
+        assert call(worker, "slow.cancel()").jobs == "2 'sleep 60' cancelled"
         assert call(worker, "pass").jobs == ""
         assert "Call it: bg(work())" in call(worker, "bg(print)").output
 
@@ -366,8 +368,10 @@ def test_top_level_await_and_its_timeout(tmp_path: Path, monkeypatch: pytest.Mon
         stopped = call(worker, "await asyncio.sleep(30)")
         assert "stopped after 2 seconds" in stopped.output
         assert call(worker, "await twice(3)").output == "6\n"
-        nested = call(worker, "async def bad():\n    return sh('echo x')\nawait bad()")
-        assert "use `await ash(cmd)`" in nested.output
+        nested = call(worker, "async def inner():\n    return sh('echo x')\nawait inner()")
+        assert nested.output == "x\n"
+        gathered = call(worker, "await asyncio.gather(inner())")
+        assert "use `await ash(cmd)`" in gathered.output
 
 
 def test_task_jobs_keep_their_output_and_results(tmp_path: Path):
@@ -484,7 +488,6 @@ def test_unsaved_output_keeps_the_session(tmp_path: Path):
         _ = call(worker, "import shutil; shutil.rmtree('calls'); open('calls', 'w').close()")
         result = call(worker, f"print('y' * {OUTPUT_BYTES + 1})")
         assert result.truncated
-        assert result.full is None
         assert "the full output could not be saved" in result.message
         assert call(worker, "print(6 * 7)").output == "42\n"
 
@@ -531,3 +534,61 @@ def test_a_name_that_is_not_a_string(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
         _ = call(worker, "globals()[1] = 'one'")
         assert call(worker, "print(6 * 7)").output == "42\n"
+
+
+def test_the_stop_repeats_until_the_call_ends(tmp_path: Path):
+    """Code that swallows the first stop, or cancels SIGALRM, is still stopped."""
+    swallow = "import time\ntry:\n    time.sleep(30)\nexcept BaseException:\n    pass\ntime.sleep(30)"
+    alarm = (
+        "import signal, time\nsignal.signal(signal.SIGALRM, signal.SIG_IGN)\nsignal.alarm(0)\ntime.sleep(30)"
+    )
+    with session(tmp_path / "workspace") as worker:
+        for code in (swallow, alarm):
+            stopped = call(worker, code, timeout=1)
+            assert "stopped after 1 seconds" in stopped.output
+            assert stopped.exit_code == 1
+        late = call(
+            worker, "import time\ntry:\n    time.sleep(30)\nexcept BaseException:\n    sh('echo late')", 1
+        )
+        assert "late" not in late.output
+        assert call(worker, "sh('echo ok')").output == "ok\n"
+
+
+def test_an_exit_from_a_task_keeps_the_event_loop(tmp_path: Path):
+    code = """import asyncio, sys
+async def leave(error):
+    raise error
+first = bg(leave(SystemExit(3)))
+second = bg(leave(KeyboardInterrupt()))
+await asyncio.sleep(0.2)"""
+    with session(tmp_path / "workspace") as worker:
+        _ = call(worker, code, 5)
+        assert call(worker, "await asyncio.sleep(0.1)\nawait ash('echo ok')", 5).output == "ok\n"
+        assert call(worker, "bg(asyncio.sleep(0)); await asyncio.sleep(0.1)", 5).exit_code == 0
+
+
+def test_the_interpreter_survives_damage_to_its_process(tmp_path: Path):
+    """Model code can close descriptors, replace sys.stdout, fork, signal the interpreter or bind names
+    that are not valid UTF-8. Each reply still arrives."""
+    with session(tmp_path / "workspace") as worker:
+        assert call(worker, "globals()['\\ud800'] = 1\nprint('\\ud800')").exit_code == 0
+        assert call(worker, "print('a\\x00b')").output == "a\ufffdb\n"
+        assert call(worker, "import os\nos.closerange(0, 200)").exit_code == 0
+        assert (
+            call(worker, "import sys, builtins\nsys.stdout = sys.stderr = None\ndel builtins.sh").output == ""
+        )
+        assert call(worker, "print(6 * 7)").output == "42\n"
+        assert call(worker, "import os, signal\nos.kill(os.getpid(), signal.SIGTERM)").exit_code == 0
+        assert call(worker, "import os\nif os.fork() == 0:\n    print('child')").exit_code == 0
+        assert call(worker, "exit(4)").exit_code == 4
+        assert call(worker, "sh('echo ok')").output == "ok\n"
+
+
+def test_a_stalled_interpreter_ends_the_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A request the interpreter does not read cannot hang the controller."""
+    monkeypatch.setattr(worker_module, "GRACE_SECONDS", 1)
+    with session(tmp_path / "workspace") as worker:
+        pid = int(call(worker, "import os\nos.getpid()").output)
+        os.kill(pid, signal.SIGSTOP)
+        with pytest.raises(SessionError, match="did not stop the call"):
+            _ = call(worker, "x = '" + "y" * 1_000_000 + "'", 1)

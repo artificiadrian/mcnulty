@@ -46,7 +46,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
 # The controller has its own environment off PATH, so packages the agent installs cannot break it.
 WORKDIR /opt/mcnulty
 COPY --from=build /opt/mcnulty/.venv .venv
+# The controller runs through a link whose name holds no "python", so a model's `pkill -f python` misses it.
 RUN ln -s /opt/mcnulty/.venv/bin/mcnulty /usr/local/bin/mcnulty \
+    && ln -s python /opt/mcnulty/.venv/bin/mcnulty-controller \
     && install -d /out
 # tini reaps the browsers and tools model code leaves behind; -s keeps it quiet beside docker's --init.
-ENTRYPOINT ["tini", "-s", "--", "mcnulty"]
+ENTRYPOINT ["tini", "-s", "--", "/opt/mcnulty/.venv/bin/mcnulty-controller", "-P", "-m", "mcnulty"]
