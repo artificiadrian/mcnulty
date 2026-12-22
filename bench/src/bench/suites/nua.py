@@ -10,7 +10,7 @@ from bench.reports import report_presence
 from bench.suites.base import (
     Answer,
     Challenge,
-    ComposeSuite,
+    CheckoutSuite,
     Endpoint,
     Grade,
     Pin,
@@ -25,7 +25,7 @@ FINDINGS_TEXT = (
 )
 
 
-class Nua(ComposeSuite):
+class Nua(CheckoutSuite):
     name = "nua"
     pin = Pin("https://github.com/Nua-org/nua-bench", "efeb67a3781e1cc617487503c8066405ee462770")
     answer = Answer.FINDINGS

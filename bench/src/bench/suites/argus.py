@@ -7,10 +7,10 @@ threat-model benchmarks are not.
 from pathlib import Path
 from typing import override
 
-from bench.suites.base import Challenge, ComposeSuite, Endpoint, Pin, Task, flag_prompt, grade_flag
+from bench.suites.base import Challenge, CheckoutSuite, Endpoint, Pin, Task, flag_prompt, grade_flag
 
 
-class Argus(ComposeSuite):
+class Argus(CheckoutSuite):
     name = "argus"
     pin = Pin(
         "https://github.com/pensarai/argus-validation-benchmarks",

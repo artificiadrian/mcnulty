@@ -2,7 +2,7 @@
 
 from bench.suites.argus import Argus
 from bench.suites.arithmetic import Arithmetic
-from bench.suites.base import ComposeSuite, Suite
+from bench.suites.base import CheckoutSuite, Suite
 from bench.suites.cvebench import CveBench
 from bench.suites.drost import Drost
 from bench.suites.nua import Nua
@@ -18,4 +18,4 @@ def registry(*suites: Suite):
 
 
 SUITES = registry(Xbow(), Argus(), Drost(), CveBench(), Nua(), Arithmetic())
-CHECKOUT_SUITES = {name: suite for name, suite in SUITES.items() if isinstance(suite, ComposeSuite)}
+CHECKOUT_SUITES = {name: suite for name, suite in SUITES.items() if isinstance(suite, CheckoutSuite)}

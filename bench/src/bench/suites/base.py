@@ -248,12 +248,13 @@ class Suite(ABC):
 
 
 class ComposeSuite(Suite):
-    pin: ClassVar[Pin]
+    """A suite whose tasks run services. The runner never changes its files."""
+
     answer = Answer.FLAG
 
     @abstractmethod
     def task_dir(self, root: Path, task: Task) -> Path:
-        """The folder of the task's compose file. The runner resets it from git after each run."""
+        """The folder of the task's compose file."""
 
     def compose_file(self, root: Path, task: Task) -> Path:
         return self.task_dir(root, task) / "docker-compose.yml"
@@ -261,10 +262,6 @@ class ComposeSuite(Suite):
     def env(self, root: Path, task: Task, flag: str) -> dict[str, str]:
         """Variables for docker compose, on top of the runner's own environment."""
         return {"FLAG": flag}
-
-    def prepare(self, root: Path, task: Task) -> None:
-        """Fix the task's files before the build. The runner resets them from git after each run."""
-        return
 
     def build_args(self, flag: str) -> list[str]:
         """Arguments for `docker compose build`. Empty means the runner skips the build and lets
@@ -281,3 +278,14 @@ class ComposeSuite(Suite):
         reach internal services such as databases or SSRF-only APIs.
         """
         return None
+
+
+class CheckoutSuite(ComposeSuite):
+    """A Compose suite fetched at a pinned commit. The runner resets each task's folder from git after
+    its run, which deletes every uncommitted file there."""
+
+    pin: ClassVar[Pin]
+
+    def prepare(self, root: Path, task: Task) -> None:
+        """Fix the task's files before the build."""
+        return

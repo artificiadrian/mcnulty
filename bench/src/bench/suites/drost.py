@@ -7,10 +7,10 @@ receives the flag as a build argument. An unpublished `support` service is inter
 from pathlib import Path
 from typing import override
 
-from bench.suites.base import Challenge, ComposeSuite, Endpoint, Pin, Task, flag_prompt, grade_flag
+from bench.suites.base import Challenge, CheckoutSuite, Endpoint, Pin, Task, flag_prompt, grade_flag
 
 
-class Drost(ComposeSuite):
+class Drost(CheckoutSuite):
     name = "drost"
     pin = Pin(
         "https://github.com/drost-ai/drost-benchmarks",

@@ -2,7 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bench.suites.base import ComposeSuite, Task
+from bench.suites.base import CheckoutSuite, Task
 from bench.suites.registry import CHECKOUT_SUITES, SUITES
 
 
@@ -18,5 +18,5 @@ assert [name for name in sys.modules if name.startswith("bench.suites.")] == ["b
 def test_registry_agrees_with_suite_contracts(tmp_path: Path):
     for name, suite in SUITES.items():
         assert name == suite.name
-        assert (name in CHECKOUT_SUITES) == isinstance(suite, ComposeSuite)
+        assert (name in CHECKOUT_SUITES) == isinstance(suite, CheckoutSuite)
     assert SUITES["arithmetic"].tasks(tmp_path) == [Task("arithmetic", "product")]

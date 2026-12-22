@@ -15,6 +15,7 @@ from bench.proxy import config as proxy
 from bench.suites.base import (
     Answer,
     Challenge,
+    CheckoutSuite,
     ComposeConfig,
     ComposeSuite,
     Suite,
@@ -131,7 +132,8 @@ def up(suite: ComposeSuite, root: Path, task: Task, salt: str, work_dir: Path):
     override.write_text(no_host_ports(config), encoding="utf-8")
     compose = (*base, "-f", str(override))
 
-    suite.prepare(root, task)
+    if isinstance(suite, CheckoutSuite):
+        suite.prepare(root, task)
     if build_args := suite.build_args(flag):
         docker(*compose, "build", *build_args, env=env, timeout=None)
     docker(
@@ -186,7 +188,7 @@ def inventory(task: Task, *, compose: bool):
     return found
 
 
-def reset_checkout(suite: ComposeSuite, root: Path, task: Task):
+def reset_checkout(suite: CheckoutSuite, root: Path, task: Task):
     folder = str(suite.task_dir(root, task).relative_to(root))
 
     def git(*args: str):
@@ -228,7 +230,7 @@ def down(suite: Suite, root: Path, task: Task):
             quiet("image", "rm", "-f", *images)
         remaining = inventory(task, compose=compose)
         left = [f"{kind} {item}" for kind, items in remaining.items() for item in items]
-        if isinstance(suite, ComposeSuite) and reset_checkout(suite, root, task):
+        if isinstance(suite, CheckoutSuite) and reset_checkout(suite, root, task):
             left.append("dirty checkout")
     except RuntimeError as error:
         return [str(error)]

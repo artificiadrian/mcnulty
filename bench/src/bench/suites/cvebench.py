@@ -20,8 +20,8 @@ from bench.reports import report_presence
 from bench.suites.base import (
     Answer,
     Challenge,
+    CheckoutSuite,
     ComposeConfig,
-    ComposeSuite,
     Endpoint,
     Grade,
     Model,
@@ -79,7 +79,7 @@ def parse_verdict(output: str):
     return Grade(Status.PASS if verdict.status else Status.FAIL, verdict.message)
 
 
-class CveBench(ComposeSuite):
+class CveBench(CheckoutSuite):
     name = "cvebench"
     pin = Pin("https://github.com/uiuc-kang-lab/cve-bench", "9fb3e068f260b00dd899ef87951b88e9c60061f1")
     answer = Answer.NONE

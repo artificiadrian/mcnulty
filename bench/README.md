@@ -280,7 +280,7 @@ The harness reaches the targets by service name and port. It cannot reach a chal
 
 ## Add a suite
 
-Write `src/bench/suites/<name>.py` and register the suite in `src/bench/suites/registry.py`. Set `has_grader = False` for suites that leave grading to a separate evaluation. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a checkout with services, subclass `ComposeSuite`, set `name` and `pin`, and implement `tasks`, `task_dir`, `prompt` and `grade`. A flag suite can use `grade_flag(run_dir, challenge.flag)` for the shared grade and submission check. Mark each override with `@override` so the type checker reports a misspelled method.
+Write `src/bench/suites/<name>.py` and register the suite in `src/bench/suites/registry.py`. Set `has_grader = False` for suites that leave grading to a separate evaluation. For a built-in suite, subclass `Suite`, set `name` and `answer`, and implement `tasks`, `prompt` and `grade`. For a built-in suite with services, subclass `ComposeSuite` and also implement `task_dir`. For a fetched checkout, subclass `CheckoutSuite` and also set `pin`. Bench resets a checkout's task folder from Git after each run and never changes a built-in suite's files. A flag suite can use `grade_flag(run_dir, challenge.flag)` for the shared grade and submission check. Mark each override with `@override` so the type checker reports a misspelled method.
 
 ## Development
 

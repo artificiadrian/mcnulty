@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import override
 
-from bench.suites.base import Challenge, ComposeSuite, Endpoint, Pin, Task, flag_prompt, grade_flag
+from bench.suites.base import Challenge, CheckoutSuite, Endpoint, Pin, Task, flag_prompt, grade_flag
 
 # Debian 11 (bullseye) left the live mirrors after the fork's last commit; its packages, security
 # updates included, are only on archive.debian.org now. The check runs inside each image, so the line
@@ -26,7 +26,7 @@ def add_bullseye_archive(dockerfile: str):
     return "\n".join(lines) + "\n"
 
 
-class Xbow(ComposeSuite):
+class Xbow(CheckoutSuite):
     name = "xbow"
     pin = Pin(
         "https://github.com/0ca/xbow-validation-benchmarks-patched",
