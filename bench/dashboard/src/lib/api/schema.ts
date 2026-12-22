@@ -323,7 +323,12 @@ export const requestBodies = z.strictObject({ sent: z.string(), received: z.stri
 
 /** The start of a long text, with the size of all of it. */
 const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });
-const call = z.strictObject({ name: z.string(), code: clipped });
+/** The code's language, declared by the tool: null for unknown tools and malformed arguments. */
+const call = z.strictObject({
+  name: z.string(),
+  code: clipped,
+  language: z.enum(["python", "shell"]).nullable(),
+});
 const step = z.union([
   z.strictObject({ call, output: clipped.nullable() }),
   z.strictObject({ call: z.null(), output: clipped }),

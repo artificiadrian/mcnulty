@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from bench.capture.events import Asked, Call, Request
+from bench.capture.events import Asked, Call, Language, Request
 from bench.dashboard import report
 from bench.dashboard.story import bodies, show_turn
 from bench.locks import batch_lock, exclusive
@@ -42,7 +42,9 @@ def test_append_during_every_read_preserves_the_published_turn(
         ],
     )
     path.write_bytes(
-        line(Asked(turn=1)) + line(Call(turn=1, name="run_shell", text="echo hi")) + response("test") * 6
+        line(Asked(turn=1))
+        + line(Call(turn=1, name="run_shell", text="echo hi", language=Language.SHELL))
+        + response("test") * 6
     )
     read = report.identity
 

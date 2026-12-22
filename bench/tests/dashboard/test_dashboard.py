@@ -91,7 +91,7 @@ EVENTS = [
     request(1, "/early", 200),
     event(2, "asked", turn=1, model="sample", provider="openai"),
     replied(3),
-    event(3, "call", turn=1, name="python", text="print(1)"),
+    event(3, "call", turn=1, name="python", text="print(1)", language="python"),
     request(4, "/", 500, body="q=1", received="oops"),
     event(4.5, "state", service="web", text="is unhealthy", bad=True),
     event(5, "output", turn=1, call_index=0, text="the flag"),
@@ -209,7 +209,7 @@ def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():
             event(3, "answer", turn=4, text="second"),
             event(4, "replied", turn=2, usd=0.25, total_usd=0.75, input_tokens=20, output_tokens=5),
             event(4, "thought", turn=2, text="first thought"),
-            event(4, "call", turn=2, name="python", text="print(1)"),
+            event(4, "call", turn=2, name="python", text="print(1)", language="python"),
             event(5, "output", turn=2, call_index=0, text="1"),
             event(5, "flag_seen", turn=2),
             event(6, "answer", turn=3, text="missing request"),
@@ -340,7 +340,7 @@ def ended(exit_code: int | None, *events: TimelineEvent, timed_out: bool = False
 
 def test_a_run_names_its_ending():
     reply = event(2, "answer", turn=1, text="done")
-    call = event(2, "call", turn=1, name="python", text="print(1)")
+    call = event(2, "call", turn=1, name="python", text="print(1)", language="python")
     spent = event(3, "refused", status=429, code="insufficient_quota", text="the budget is spent")
     other_429 = event(3, "refused", status=429, code="bench_proxy", text="slow down")
     failed = event(2, "failed", turn=1, status=503, text="{}")
@@ -955,7 +955,9 @@ def test_late_call_changes_only_its_turn(client: TestClient[Litestar], library: 
     old = client.get(run).json()["timeline"]
     revision = old[0]["revision"]
     with path.open("a", encoding="utf-8") as file:
-        print(event(3, "call", turn=1, name="second", text="late").model_dump_json(), file=file)
+        print(
+            event(3, "call", turn=1, name="second", text="late", language=None).model_dump_json(), file=file
+        )
     first, second = client.get(run).json()["timeline"]
     assert second == old[1]
     assert first["revision"] != revision

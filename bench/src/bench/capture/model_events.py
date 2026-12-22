@@ -15,6 +15,7 @@ from bench.capture.events import (
     Failed,
     FlagSeen,
     FlagSource,
+    Language,
     Loss,
     Output,
     Refused,
@@ -86,17 +87,32 @@ class ShellArguments(Model, extra="forbid", strict=True):
     timeout: int | None = None
 
 
-def call_text(name: str, arguments: str):
-    """Keep unknown calls and malformed arguments exactly as sent. `run` is McNulty's tool; `run_python` and
-    `run_shell` are its earlier tools, kept for older records."""
+TOOL_LANGUAGES: dict[str, tuple[type[PythonArguments | ShellArguments], Language]] = {
+    "run": (PythonArguments, Language.PYTHON),
+    "run_python": (PythonArguments, Language.PYTHON),
+    "run_shell": (ShellArguments, Language.SHELL),
+}
+"""McNulty's tools by name: `run` is current, and `run_python` and `run_shell` are in older records."""
+
+
+def arguments_text(name: str, arguments: str) -> tuple[str, Language | None]:
+    """The code or command a call sends. Unknown tools and bad arguments stay as sent, without a language."""
+    tool = TOOL_LANGUAGES.get(name)
+    if tool is None:
+        return arguments, None
+    shape, language = tool
     try:
-        if name in ("run", "run_python"):
-            return PythonArguments.model_validate_json(arguments).code
-        if name == "run_shell":
-            return ShellArguments.model_validate_json(arguments).command
+        parsed = shape.model_validate_json(arguments)
     except ValidationError:
-        return arguments
-    return arguments
+        return arguments, None
+    return (parsed.code if isinstance(parsed, PythonArguments) else parsed.command), language
+
+
+def call(
+    time: datetime, turn: int, call_id: str | None, name: str, arguments: str, choice: int | None = None
+):
+    text, language = arguments_text(name, arguments)
+    return Call(time=time, turn=turn, call_id=call_id, choice=choice, name=name, text=text, language=language)
 
 
 class SummaryText(Model):
@@ -147,13 +163,7 @@ class ResponsesReply(Model):
                     if text := "\n\n".join(part.text for part in item.summary):
                         yield Thought(time=time, turn=turn, text=text)
                 case FunctionCallItem():
-                    yield Call(
-                        time=time,
-                        turn=turn,
-                        call_id=item.call_id,
-                        name=item.name,
-                        text=call_text(item.name, item.arguments),
-                    )
+                    yield call(time, turn, item.call_id, item.name, item.arguments)
                 case MessageItem():
                     text = "\n".join(
                         part.text if isinstance(part, OutputText) else part.refusal for part in item.content
@@ -192,16 +202,9 @@ class ChatReply(Model):
             message = alternative.message
             if message.reasoning:
                 yield Thought(time=time, turn=turn, text=message.reasoning, choice=choice)
-            for call in message.tool_calls or []:
-                function = call.function
-                yield Call(
-                    time=time,
-                    turn=turn,
-                    call_id=call.id,
-                    choice=choice,
-                    name=function.name,
-                    text=call_text(function.name, function.arguments),
-                )
+            for tool_call in message.tool_calls or []:
+                function = tool_call.function
+                yield call(time, turn, tool_call.id, function.name, function.arguments, choice)
             if message.content is not None:
                 yield Answer(time=time, turn=turn, text=message.content, choice=choice)
 

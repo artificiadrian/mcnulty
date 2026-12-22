@@ -138,12 +138,19 @@ class Refused(Event):
     text: str
 
 
+class Language(StrEnum):
+    PYTHON = "python"
+    SHELL = "shell"
+
+
 class Call(ReplyDetail):
     choice: int | None = None
     kind: Literal[Kind.CALL] = Kind.CALL
     name: str
     call_id: str | None = None
     text: str
+    language: Language | None
+    """The language of `text`, declared by the tool. None for unknown tools and malformed arguments."""
 
 
 class Output(ReplyDetail):

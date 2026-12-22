@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from bench.capture.model_events import call_text
+from bench.capture.events import Language
+from bench.capture.model_events import arguments_text
 from bench.dashboard.report import Library, read_events
 from bench.dashboard.story import tell
 from bench.locks import batch_lock, exclusive
@@ -36,7 +37,7 @@ def test_sequential_batch_during_and_after_run(tmp_path: Path):
         dict(kind="asked", turn=1),
         dict(kind="replied", turn=1, usd=0.1, total_usd=0.1, input_tokens=3, output_tokens=2),
         dict(kind="thought", text="Check the sum"),
-        dict(kind="call", name="run_shell", text="echo 42"),
+        dict(kind="call", name="run_shell", text="echo 42", language="shell"),
         dict(kind="output", text="42"),
         dict(kind="asked", turn=2),
         dict(kind="replied", turn=2, usd=0.1, total_usd=0.2, input_tokens=5, output_tokens=3),
@@ -92,12 +93,12 @@ def test_orphan_detail_is_marked():
     assert tell(read_events([line], live=True)).coverage == ("Unassigned reply detail",)
 
 
-def test_call_text_respects_the_declared_tool():
+def test_the_declared_tool_gives_the_text_and_its_language():
     args = '{"command":"echo 42","timeout":null}'
-    assert call_text("run_shell", args) == "echo 42"
-    assert call_text("run_python", args) == args
-    assert call_text("run", args) == args
-    assert call_text("run", '{"code":"sh(\'id\')","timeout":null}') == "sh('id')"
-    assert call_text("other", args) == args
-    assert call_text("run_shell", '{"command":1}') == '{"command":1}'
-    assert call_text("run_shell", "invalid") == "invalid"
+    assert arguments_text("run_shell", args) == ("echo 42", Language.SHELL)
+    assert arguments_text("run_python", args) == (args, None)
+    assert arguments_text("run", args) == (args, None)
+    assert arguments_text("run", '{"code":"sh(\'id\')","timeout":null}') == ("sh('id')", Language.PYTHON)
+    assert arguments_text("other", args) == (args, None)
+    assert arguments_text("run_shell", '{"command":1}') == ('{"command":1}', None)
+    assert arguments_text("run_shell", "invalid") == ("invalid", None)

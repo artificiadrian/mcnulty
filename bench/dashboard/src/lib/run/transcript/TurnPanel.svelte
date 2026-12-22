@@ -196,7 +196,7 @@
             text={call.code.text}
             lines={call.code.lines}
             cut={cutOf(call.code)}
-            python={/python/i.test(call.name)}
+            python={call.language === "python"}
             strong
           />{/if}
         <div class={["bg-output", call && "border-t border-line"]}>

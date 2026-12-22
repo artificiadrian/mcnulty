@@ -454,6 +454,7 @@ def clip(text: str):
 class ClippedCall(Model):
     name: str
     code: Clipped
+    language: events.Language | None
 
 
 class ClippedStep(Model):
@@ -511,7 +512,11 @@ def show_turn(turn: Turn, *, limit: int | None = None):
         answer=turn.answer,
         steps=[
             ClippedStep(
-                call=ClippedCall(name=labelled(step.call.name, step.call.choice), code=clip(step.call.text))
+                call=ClippedCall(
+                    name=labelled(step.call.name, step.call.choice),
+                    code=clip(step.call.text),
+                    language=step.call.language,
+                )
                 if step.call
                 else None,
                 output=clip(step.output) if step.output is not None else None,

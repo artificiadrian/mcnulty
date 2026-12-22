@@ -455,7 +455,7 @@
             "time": "2026-12-18T07:00:04Z"
           }
         ],
-        "revision": "5ab3b4f0559cd8df7f9911b95604c8b5f1764a1535cf532ee00b961e37cabcc5"
+        "revision": "75ced48c39232bb169d2c2fd01087a1547ee47d9a7ce86714016ef19a9921291"
       },
       {
         "answered": true,
@@ -550,6 +550,7 @@
               "lines": 1,
               "text": "print(1)"
             },
+            "language": "python",
             "name": "python"
           },
           "output": {

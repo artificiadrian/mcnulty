@@ -39,7 +39,7 @@ test("the enums hold every value the API sends", () => {
 });
 
 test("a step preserves missing, empty and unpaired outputs", () => {
-  const call = { name: "echo", code: { text: "ok", lines: 1, chars: 2 } };
+  const call = { name: "echo", code: { text: "ok", lines: 1, chars: 2 }, language: null };
   const empty = { text: "", lines: 1, chars: 0 };
   const steps = [
     { call, output: null },
