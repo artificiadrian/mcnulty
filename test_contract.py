@@ -248,7 +248,7 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     charged = {}
     for row in replies:
         assert row.cost is not None
-        charged[f"{row.provider}/{row.model}"] = row.cost
+        charged[f"{row.key.provider}/{row.key.model}"] = row.cost
     assert {row.status for row in replies} == {200}
     assert {
         model: result["answered"] for model, result in results.items()

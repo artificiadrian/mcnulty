@@ -87,38 +87,28 @@ class ModelKey:
     model: ModelName
 
 
-class LogRow(BaseModel, frozen=True, strict=True, extra="forbid"):
+class RequestRow(BaseModel, frozen=True, strict=True, extra="forbid"):
     time: AwareDatetime
-    path: ProxyPath
-
-
-class ModelRow(LogRow, frozen=True):
-    id: PositiveInt
-    provider: ProviderName
-    api: Api
-    model: ModelName
-
-    @property
-    def key(self):
-        return ModelKey(provider=self.provider, api=self.api, path=self.path, model=self.model)
-
-
-class RequestRow(ModelRow, frozen=True):
     event: Literal[LogEvent.REQUEST]
+    id: PositiveInt
+    key: ModelKey
     request: RequestBody
 
     @model_validator(mode="after")
     def check_request(self) -> Self:
-        if self.request.model != self.model or self.request.stream:
+        if self.request.model != self.key.model or self.request.stream:
             message = "a forwarded request must match the recorded model and disable streaming"
             raise ValueError(message)
         return self
 
 
-class ResponseRow(ModelRow, frozen=True):
+class ResponseRow(BaseModel, frozen=True, strict=True, extra="forbid"):
     """The harness sees the full response. Usage holds the counts the proxy priced."""
 
+    time: AwareDatetime
     event: Literal[LogEvent.RESPONSE]
+    id: PositiveInt
+    key: ModelKey
     status: int
     usage: Tokens | None
     cost: NonNegativeInt | None
@@ -138,8 +128,10 @@ class ResponseRow(ModelRow, frozen=True):
         return self
 
 
-class RefusedRow(LogRow, frozen=True):
+class RefusedRow(BaseModel, frozen=True, strict=True, extra="forbid"):
+    time: AwareDatetime
     event: Literal[LogEvent.REFUSED]
+    path: ProxyPath
     model: JsonValue
     """The request's model as sent, which may be missing or of any type."""
     status: int

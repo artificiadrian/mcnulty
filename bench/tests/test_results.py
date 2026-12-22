@@ -334,7 +334,8 @@ def test_excluded_tasks_are_not_selected(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def test_proxy_accounting_requires_complete_matching_pairs():
-    fields = dict(id=1, path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    key = dict(path="/", provider="openai", api="responses", model="m")
+    fields = dict(id=1, key=key, time="2026-01-01T00:00:00Z")
     request = json.dumps(dict(fields, event="request", request={"model": "m"}))
     response = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
     reply = json.dumps(response)
@@ -346,10 +347,10 @@ def test_proxy_accounting_requires_complete_matching_pairs():
         ("unmatched model response", [request, json.dumps(dict(response, id=2))]),
         ("expected model request", [request, request, reply]),
         ("unmatched model response", [request, reply, reply]),
-        ("unmatched model response", [request, json.dumps(dict(response, provider="groq"))]),
-        ("unmatched model response", [request, json.dumps(dict(response, api="chat"))]),
-        ("unmatched model response", [request, json.dumps(dict(response, path="/other"))]),
-        ("unmatched model response", [request, json.dumps(dict(response, model="other"))]),
+        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, provider="groq")))]),
+        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, api="chat")))]),
+        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, path="/other")))]),
+        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, model="other")))]),
         ("spending disagrees", [request, json.dumps(dict(response, spent=1))]),
     ):
         with pytest.raises(ValueError, match=reason):
@@ -357,7 +358,8 @@ def test_proxy_accounting_requires_complete_matching_pairs():
 
 
 def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
-    fields = dict(path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    key = dict(path="/", provider="openai", api="responses", model="m")
+    fields = dict(key=key, time="2026-01-01T00:00:00Z")
     request = dict(fields, event="request", request={"model": "m"})
     usage = dict(inputs=1, cached=0, written=0, outputs=1)
     reply = dict(fields, event="response", response={}, status=200, usage=usage, cost=7)
@@ -375,7 +377,8 @@ def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
 def test_ledger_memory_is_independent_of_missed_body_count():
     import tracemalloc
 
-    fields = dict(path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    key = dict(path="/", provider="openai", api="responses", model="m")
+    fields = dict(key=key, time="2026-01-01T00:00:00Z")
     request = dict(fields, event="request", request={"model": "m", "text": "a" * 32768})
     reply = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
     lines = (json.dumps(dict(row, id=i)) for i in range(1, 257) for row in (request, reply))
@@ -389,7 +392,8 @@ def test_ledger_memory_is_independent_of_missed_body_count():
 
 
 def test_unicode_in_proxy_records():
-    fields = dict(id=1, path="/", provider="openai", api="responses", model="m", time="2026-01-01T00:00:00Z")
+    key = dict(path="/", provider="openai", api="responses", model="m")
+    fields = dict(id=1, key=key, time="2026-01-01T00:00:00Z")
     request = dict(fields, event="request", request={"model": "m", "text": "a\u2028b"})
     usage = dict(inputs=1, cached=0, written=0, outputs=1)
     reply = dict(

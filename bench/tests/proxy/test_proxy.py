@@ -179,9 +179,13 @@ def test_log_boundary_rejects_bad_rows_and_keeps_provider_fields(capsys: pytest.
     assert response.response.model_dump(exclude_unset=True) == RESPONSE
     with pytest.raises(ValidationError, match="frozen"):
         response.cost = 0  # pyright: ignore[reportAttributeAccessIssue]
-    for payload in ({}, {"model": "other"}, {"model": request.model, "stream": True}):
+    for payload in ({}, {"model": "other"}, {"model": request.key.model, "stream": True}):
         with pytest.raises(ValidationError, match="request"):
             ROW.validate_json(json.dumps(json.loads(first) | {"request": payload}))
+    key = json.loads(first)["key"]
+    for bad in (key | {"model": 1}, key | {"provider": "other"}, key | {"extra": 1}, {"path": key["path"]}):
+        with pytest.raises(ValidationError, match="key"):
+            ROW.validate_json(json.dumps(json.loads(first) | {"key": bad}))
     for fields in ({"event": "unknown"}, {"cost": "5"}, {"cost": -1}, {"time": "oops"}, {"usage": None}):
         with pytest.raises(ValidationError):
             ROW.validate_json(json.dumps(json.loads(second) | fields))
@@ -200,7 +204,7 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
     assert response.cost == RESPONSE_COST
     assert log.usd == RESPONSE_COST / 1e9
     # The log holds both bodies, so it records the run outside the harness.
-    assert (request.provider, request.api, request.model) == ("openai", "responses", "gpt-6-luna")
+    assert (request.key.provider, request.key.api, request.key.model) == ("openai", "responses", "gpt-6-luna")
     assert request.request.model_dump(exclude_unset=True) == {"model": "gpt-6-luna"}
     assert not isinstance(response.response, str)
     assert response.response.model_dump(exclude_unset=True) == RESPONSE
@@ -278,9 +282,7 @@ def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
     request, response = log.suffix(lines)
     assert isinstance(request, RequestRow)
     assert isinstance(response, ResponseRow)
-    assert (response.id, response.path, response.provider, response.api, response.model) == (
-        request.id, request.path, request.provider, request.api, request.model,
-    )  # fmt: skip
+    assert (response.id, response.key) == (request.id, request.key)
     assert log.usd == CHAT_COST / 1e9
 
 

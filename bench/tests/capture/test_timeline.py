@@ -17,6 +17,7 @@ from bench.dashboard.report import read_story
 from bench.dashboard.story import digest, show_turn
 from bench.proxy.records import (
     LogEvent,
+    ModelKey,
     ModelName,
     ProxyPath,
     RefusedRow,
@@ -53,8 +54,8 @@ def asked(turn: int, request: JsonObject, api: Api = Api.RESPONSES):
     else:
         path, provider, model = "/groq/openai/v1/chat/completions", ProviderName.GROQ, "openai/gpt-oss-120b"
     return RequestRow(
-        event=LogEvent.REQUEST, id=turn, time=datetime.fromisoformat(TIME), path=ProxyPath(path),
-        provider=provider, api=api, model=ModelName(model),
+        event=LogEvent.REQUEST, id=turn, time=datetime.fromisoformat(TIME),
+        key=ModelKey(provider=provider, api=api, path=ProxyPath(path), model=ModelName(model)),
         request=RequestBody.model_validate({"model": model, **request}),
     )  # fmt: skip
 
@@ -62,8 +63,8 @@ def asked(turn: int, request: JsonObject, api: Api = Api.RESPONSES):
 def replied(turn: int, response: JsonObject, api: Api = Api.RESPONSES):
     request = asked(turn, {}, api)
     return ResponseRow(
-        event=LogEvent.RESPONSE, id=turn, time=request.time, path=request.path, provider=request.provider,
-        api=api, model=request.model, status=200, usage=Tokens(inputs=100, outputs=10, cached=0, written=0),
+        event=LogEvent.RESPONSE, id=turn, time=request.time, key=request.key, status=200,
+        usage=Tokens(inputs=100, outputs=10, cached=0, written=0),
         cost=1_000_000, spent=2_000_000, response=ResponseBody.model_validate(response),
     )  # fmt: skip
 
