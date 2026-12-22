@@ -87,3 +87,7 @@ Each project has its own tests, which use simulated model responses. Two tests c
 docker build -t mcnulty:local -f mcnulty/Dockerfile .
 uv run --project bench pytest test_integration.py test_contract.py
 ```
+
+## Licence
+
+McNulty and Bench are available under the [Apache License 2.0](LICENSE). To report a security problem, see [`SECURITY.md`](SECURITY.md).
