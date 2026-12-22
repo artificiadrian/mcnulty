@@ -2,7 +2,7 @@
 
 McNulty is a security agent that ships as a Docker image. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It has one tool, `run`, which executes Python in an interpreter that persists for the task, with builtin helpers for shell commands and background jobs.
 
-The [root README](../README.md) covers results, design and caveats.
+The [root README](../README.md) covers the philosophy, results and caveats.
 
 ## Run it
 
