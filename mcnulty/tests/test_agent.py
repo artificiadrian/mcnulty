@@ -67,7 +67,7 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert "You have 2 turns." in trace
     assert events[1]["input"] == [{"type": "message", "role": "user", "content": "calculate"}]
     assert events[4]["input"] == [
-        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+        {"type": "function_call_output", "call_id": "call_test", "output": "[call 1]\n42\n"},
         {"type": "message", "role": "user", "content": "Used 1 of 2 turns."},
     ]
     assert events[-1]["tokens"] == 220
@@ -97,7 +97,7 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     first, second = sent
     system = {"role": "system", "content": instructions(Limits())}
     task = {"role": "user", "content": "calculate"}
-    output = {"role": "tool", "tool_call_id": "call_test", "content": "42\n"}
+    output = {"role": "tool", "tool_call_id": "call_test", "content": "[call 1]\n42\n"}
     assert first.messages == (system, task)
     used = {"role": "user", "content": "Used 1 of 200 turns."}
     assert second.messages == (system, task, CHAT_CALL, output, used)
@@ -106,7 +106,7 @@ def test_groq_resends_the_conversation(tmp_path: Path):
     assert events[0]["model"] == "groq/openai/gpt-oss-120b"
     # The trace keeps only what is new each turn, and the reply as items like any provider's.
     assert events[4]["input"] == [
-        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+        {"type": "function_call_output", "call_id": "call_test", "output": "[call 1]\n42\n"},
         {"type": "message", "role": "user", "content": "Used 1 of 200 turns."},
     ]
     assert events[2]["output"] == [
@@ -221,7 +221,7 @@ def test_openai_keeps_the_conversation(tmp_path: Path):
     assert first.service_tier == "default"
     assert second.previous_response_id == "resp_test"
     assert second.input == (
-        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+        {"type": "function_call_output", "call_id": "call_test", "output": "[call 1]\n42\n"},
         {"type": "message", "role": "user", "content": "Used 1 of 200 turns."},
     )
 
@@ -251,7 +251,7 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     assert (second.model, second.effort, second.max_output_tokens) == (GROQ.name, GROQ.effort, 65_536)
     task = Message(content="calculate")
     assert first.conversation == (task,)
-    output = FunctionCallOutput(call_id="call_test", output="42\n")
+    output = FunctionCallOutput(call_id="call_test", output="[call 1]\n42\n")
     assert second.conversation == (task, called, output, Message(content="Used 1 of 200 turns."))
 
 
@@ -576,7 +576,7 @@ def test_sh_runs_a_command(tmp_path: Path):
     assert (result["tool"], result["output"], result["exit_code"]) == ("run", "42\n", 0)
     # The helpers are not listed as the model's names.
     assert events[4]["input"] == [
-        {"type": "function_call_output", "call_id": "call_test", "output": "42\n"},
+        {"type": "function_call_output", "call_id": "call_test", "output": "[call 1]\n42\n"},
         {"type": "message", "role": "user", "content": "Used 1 of 2 turns."},
     ]
 
@@ -597,7 +597,7 @@ def test_sh_and_python_share_the_working_folder(tmp_path: Path):
 def test_child_exit_status_is_apart_from_the_call(tmp_path: Path):
     """A failing command is a result the model sees, and the Python call itself still succeeds."""
     with (
-        client_for(python_turn("r = sh('exit 3')"), {"output": [MESSAGE]}) as respond,
+        client_for(python_turn("sh('exit 3')"), {"output": [MESSAGE]}) as respond,
         session(tmp_path / "workspace") as execute,
     ):
         assert run(respond, MODEL, "task", tmp_path, Limits(), execute) == "completed"

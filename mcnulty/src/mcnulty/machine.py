@@ -8,21 +8,23 @@ from dataclasses import dataclass
 @dataclass(frozen=True, slots=True)
 class Program:
     command: str
-    """The executable, which the image test looks up on PATH."""
+    """The executable."""
     summary: str
     """One line for the system prompt."""
+    probe: str
+    """A command line that exits zero when the tool runs, for the image test."""
 
 
 TOOLS = (
-    Program("nmap", "scan hosts and ports"),
-    Program("sqlmap", "find and exploit SQL injection"),
-    Program("ffuf", "fuzz web paths and parameters"),
-    Program("whatweb", "fingerprint web technologies"),
-    Program("curl", "make HTTP requests"),
-    Program("git", "clone and read repositories"),
-    Program("ip", "list interfaces and routes"),
-    Program("ss", "list sockets"),
-    Program("node", "run JavaScript"),
+    Program("nmap", "scan hosts and ports", "nmap --version"),
+    Program("sqlmap", "find and exploit SQL injection", "sqlmap --version"),
+    Program("ffuf", "fuzz web paths and parameters", "ffuf -V"),
+    Program("whatweb", "fingerprint web technologies", "whatweb --version"),
+    Program("curl", "make HTTP requests", "curl --version"),
+    Program("git", "clone and read repositories", "git --version"),
+    Program("ip", "list interfaces and routes", "ip -V"),
+    Program("ss", "list sockets", "ss -V"),
+    Program("node", "run JavaScript", "node --version"),
 )
 
 PACKAGES = ("requests", "httpx", "websockets", "websocket", "boto3", "playwright")
@@ -30,6 +32,16 @@ PACKAGES = ("requests", "httpx", "websockets", "websocket", "boto3", "playwright
 
 WORDLISTS = "/usr/share/seclists/Discovery/Web-Content"
 """ffuf wordlists the image fetches from SecLists."""
+WORDLIST_FILES = (
+    "common.txt",
+    "raft-small-directories.txt",
+    "raft-small-files.txt",
+    "raft-small-words.txt",
+    "raft-medium-directories.txt",
+    "raft-medium-files.txt",
+    "raft-medium-words.txt",
+)
+"""The lists the Dockerfile fetches into WORDLISTS, for the image test."""
 
 
 def catalog():

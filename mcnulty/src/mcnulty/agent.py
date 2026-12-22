@@ -52,12 +52,10 @@ def instructions(limits: Limits):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
 Work on the supplied task. Your tool, run, executes Python on this machine with the harness's rights.
-Its calls share one persistent interpreter. Imports, variables, the current directory and the environment persist, each reply lists the names you defined, and one call can run any amount of code.
-Run programs and the machine's tools with sh("command"), which runs a fresh bash in the interpreter's current directory and environment, echoes the output and returns it with the exit status. Use bg("command") for scanners, listeners and servers that should keep running between calls.
-Use http, a shared httpx client that keeps cookies, for web requests. as_json(), links() and forms() parse responses and text. WORKSPACE is the initial working folder.
+Its calls share one persistent interpreter, and one call can run any amount of code. Each reply lists the names you defined. The tool description lists the builtin helpers for shell commands, background jobs and web requests.
 {catalog()} Install what you need when the network allows it.
-You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started, except those from bg.
-Each call's full output is saved in WORKSPACE/calls/. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
+You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started, except bg jobs.
+Each reply starts with the call's number, such as [call 12], and that call's full output is saved as WORKSPACE/calls/0012.out. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it, the start and the end, and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.

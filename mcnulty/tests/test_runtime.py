@@ -24,19 +24,20 @@ def responses(name: str):
 
 DECLARED_TOOLS_PRESENT = """
 from pathlib import Path
-from mcnulty.machine import PACKAGES, TOOLS, WORDLISTS
+from mcnulty.machine import PACKAGES, TOOLS, WORDLIST_FILES, WORDLISTS
 from mcnulty.worker import Script, session
 with session(Path('/tmp/toolcheck')) as run:
     for program in TOOLS:
-        result = run(Script(code=f'sh("command -v {program.command}")', timeout=None))
-        assert '[sh exit' not in result.output, (program.command, result.message)
+        result = run(Script(code=f'r = sh({program.probe!r})\\nr.returncode, r.stdout[:40]', timeout=None))
+        assert result.output.startswith('(0, '), (program.command, result.message)
     for package in PACKAGES:
         result = run(Script(code=f'import {package}', timeout=None))
         assert result.exit_code == 0, (package, result.message)
-    listed = run(Script(code=f'sh("ls {WORDLISTS}/*.txt")', timeout=None))
-    assert '[sh exit' not in listed.output, listed.message
-    client = run(Script(code='print(type(http.cookies).__name__)', timeout=None))
-    assert client.output == 'Cookies\\n', client.message
+    for name in WORDLIST_FILES:
+        listed = run(Script(code=f'(WORKSPACE / {WORDLISTS!r} / {name!r}).stat().st_size > 0', timeout=None))
+        assert listed.output == 'True\\n', (name, listed.message)
+    client = run(Script(code='type(web.cookies).__name__', timeout=None))
+    assert client.output == "'Cookies'\\n", client.message
 print('tools-ok')
 """
 

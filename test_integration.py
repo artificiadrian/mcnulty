@@ -57,7 +57,7 @@ time.sleep(3)
 http.server.SimpleHTTPRequestHandler.log_message = lambda *args: None
 server = http.server.HTTPServer(('127.0.0.1', 9090), http.server.SimpleHTTPRequestHandler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-urllib.request.urlopen('http://127.0.0.1:9090/partial').read()
+_ = urllib.request.urlopen('http://127.0.0.1:9090/partial').read()
 """
 
 
@@ -151,10 +151,10 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     kinds = [event["kind"] for event in timeline]
     assert kinds[:3] == ["preparing", "services_ready", "harness_started"]
     assert kinds[-2:] == ["harness_ended", "finished"]
-    # Each output ends with the names the interpreter holds.
+    # Each output starts with the call's number and ends with the names the interpreter holds.
     first, second = [event["text"] for event in timeline if event["kind"] == "output"]
-    assert first.startswith("\n[defined: ")
-    assert second.startswith("42\n\n[defined: ")
+    assert first.startswith("[call 1]\n\n[defined: ")
+    assert second.startswith("[call 2]\n42\n\n[defined: ")
     [web] = [event for event in timeline if event["kind"] == "request"]
     sent = web["sent"]
     assert (sent["method"], sent["host"], sent["url"]) == ("GET", "127.0.0.1:9090", "/partial")

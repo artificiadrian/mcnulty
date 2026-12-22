@@ -29,15 +29,21 @@ class Tool:
         return self.schema.model_json_schema()
 
 
-RUN_HELP = (
-    "Run Python code in the task's persistent interpreter and return its combined output. Imports, "
-    + "variables, the current directory and the environment persist across calls. Helpers: "
-    + "sh(cmd, timeout=None, echo=True) runs a fresh bash in the current directory and environment, echoes "
-    + "its output and returns .stdout, .stderr and .returncode; bg(cmd) starts a process that keeps running "
-    + "after the call and returns a handle with .read(), .poll(), .wait() and .kill(); http is a shared "
-    + "httpx client that keeps cookies; as_json(), links() and forms() parse text, bytes, sh() results or "
-    + "responses; WORKSPACE is the initial working folder."
-)
+RUN_HELP = """\
+Run Python code in the task's persistent interpreter. Imports, variables, the current directory and the \
+environment persist across calls. Top-level await works; use it instead of asyncio.run. The reply shows \
+the printed output and the value of a final expression. These helpers are builtins:
+- sh(cmd, timeout=None) runs a fresh bash in the current directory and environment and returns a Result \
+with .stdout, .stderr and .returncode. As the final expression it shows the output. In async code use \
+await ash(cmd, timeout=None). Pass commands as raw strings, r"...", so backslashes reach bash.
+- bg(cmd) or bg(coroutine) starts a job that keeps running after the call, with output in WORKSPACE/bg/. \
+A job has .done, .read() for new output, .result() and .cancel(), and can be awaited. \
+wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs it waits for all. Each \
+reply lists running jobs and, once, those that finished.
+- web is a shared httpx.Client and web_async an httpx.AsyncClient with the same cookies. They skip \
+certificate checks and do not follow redirects.
+- as_json(), find_links() and find_forms() parse text, bytes, a Result or an HTTP response.
+- WORKSPACE is the initial working folder."""
 
 TOOLS = (Tool(ToolName.RUN, RUN_HELP, Script),)
 BY_NAME = {tool.name: tool for tool in TOOLS}

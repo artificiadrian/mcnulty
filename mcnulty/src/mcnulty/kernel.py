@@ -1,49 +1,69 @@
 """Run as the controller's child process on the machine's own Python, so it uses only the standard library.
 
 Each request arrives on stdin as one line: the call's time limit in seconds, a space and the base64 code.
-Each reply leaves on stdout: the exit status, the output up to the cap, and the names the namespace holds.
-Every call's full output is kept in a file under the starting directory.
+Each reply leaves on stdout as one JSON line: the call's number and exit status, the start and end of its
+output with the number of bytes cut between them, the names the namespace holds and the state of
+background jobs. Every call's full output is kept in a file under the starting directory.
 
-The namespace starts with helpers: `sh` runs a fresh bash, `bg` starts a process that outlives the call,
-`http` is a shared HTTP client, `as_json`, `links` and `forms` parse text, and `WORKSPACE` is the starting
-directory. The name list in each reply leaves them out until the model rebinds one.
+An asyncio event loop runs on its own thread for the whole task, so a call can use top-level `await` and
+`bg` jobs keep running between calls. The helpers are builtins, so a model's own name only shadows one and
+`del` brings it back.
 """
 
+import ast
+import asyncio
 import base64
+import builtins
 import codecs
 import ctypes
 import importlib
+import inspect
+import io
 import json
 import os
+import selectors
 import shutil
 import signal
 import subprocess
 import sys
 import traceback
-from collections.abc import Callable, Collection, Sized
+from collections.abc import Callable, Collection, Coroutine, Generator, Sized
+from concurrent.futures import Future
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from threading import Lock, Thread
-from time import sleep
-from types import FrameType, ModuleType
-from typing import cast, final, override
+from time import monotonic, sleep
+from types import CodeType, FrameType, ModuleType
+from typing import BinaryIO, Protocol, cast, final, override
+from urllib.parse import urljoin
 
-LENGTH_BYTES = 2
-HEADER_BYTES = 1 + 2 * LENGTH_BYTES  # Exit status, output length and state length.
-OUTPUT_BYTES = 8 * 1024
-"""Up to one byte more is sent, to show truncation, so OUTPUT_BYTES + 1 must fit in LENGTH_BYTES."""
+HEAD_BYTES = 4 * 1024
+TAIL_BYTES = 4 * 1024
+OUTPUT_BYTES = HEAD_BYTES + TAIL_BYTES
+"""A reply keeps a call's whole output up to this size, and otherwise its first and last bytes."""
 LINGER_SECONDS = 1
+"""How long `sh` and a call wait for writers that outlive them."""
 STATE_CHARACTERS = 600
-"""Per list of names. The oldest names give way first."""
+"""Per list of names, and for the jobs line. The oldest entries give way first."""
 CAPTURE_BYTES = 4 * 1024 * 1024
-"""Per stream of an `sh` result and per `Proc.read`, so a retained result cannot fill memory."""
+"""Per stream of an `sh` result and per job read, so a retained result cannot fill memory."""
 HTTP_SECONDS = 30
+POLL_SECONDS = 0.05
+BEAT_SECONDS = 0.5
+LAG_SECONDS = 2
+"""A loop silent this long is blocked by code that does not await, and the reply says so."""
+LABEL_CHARACTERS = 40
 CONTAINERS = (list, tuple, dict, set, frozenset)
 # Linux prctl operation. Orphans of this process are reparented here instead of to init.
 PR_SET_CHILD_SUBREAPER = 36
+HELPER_NAMES = (
+    "sh", "ash", "bg", "wait", "web", "web_async", "as_json", "find_links", "find_forms", "WORKSPACE",
+)  # fmt: skip
+"""The builtins the kernel installs. The tool description must name each one."""
 
 
 class CallTimeout(BaseException):
@@ -175,14 +195,6 @@ def stop_new_children(before: Snapshot):
         sleep(0.05)
 
 
-def stop_group(process: subprocess.Popen[bytes]):
-    """SIGKILL the whole group, which a trap cannot block, then reap the leader."""
-    with suppress(ProcessLookupError, PermissionError):
-        os.killpg(process.pid, signal.SIGKILL)
-    with suppress(ProcessLookupError):
-        _ = process.wait()
-
-
 def bash():
     found = shutil.which("bash")
     if found is None:
@@ -191,18 +203,18 @@ def bash():
     return found
 
 
-@dataclass(frozen=True, slots=True)
-class Result:
-    """What `sh` and `Proc.read` return. Each stream keeps at most CAPTURE_BYTES."""
+def kill_group(pid: int):
+    """SIGKILL a whole group, which a trap cannot block."""
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, signal.SIGKILL)
 
-    stdout: str
-    stderr: str
-    returncode: int | None
-    """The child's exit status, negative for a signal as in subprocess. None while a `bg` process runs."""
 
-    @override
-    def __str__(self):
-        return self.stdout + self.stderr
+def in_async():
+    try:
+        _ = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 def write_all(descriptor: int, data: bytes):
@@ -211,45 +223,129 @@ def write_all(descriptor: int, data: bytes):
         view = view[os.write(descriptor, view) :]
 
 
+SINK: ContextVar[tuple[BinaryIO, BinaryIO] | None] = ContextVar("sink", default=None)
+"""A `bg` task's log files. Its prints go there instead of into whichever call is current."""
+IN_JOB: ContextVar[bool] = ContextVar("in_job", default=False)
+"""True inside a `bg` task, whose processes a call timeout spares like the task."""
+
+
 @final
-class Stream:
-    """Drains one pipe on a thread, echoing to `echo` and keeping the first CAPTURE_BYTES. Once detached it
-    keeps draining but drops the bytes, so a lingering writer never blocks and never reaches a later call."""
+class Router(io.TextIOBase):
+    """sys.stdout or sys.stderr. A `bg` task's writes go to its log, all others to the descriptor, which the
+    current call captures. A task's native writes to the descriptor bypass this."""
 
-    def __init__(self, pipe: int, echo: int | None):
-        self.kept = bytearray()
+    encoding = "utf-8"
+
+    def __init__(self, descriptor: int):
+        super().__init__()
+        self.descriptor = descriptor
+
+    @override
+    def write(self, s: str, /) -> int:
+        data = s.encode("utf-8", "backslashreplace")
+        sink = SINK.get()
+        if sink is None:
+            write_all(self.descriptor, data)
+        else:
+            # A log that is closed or full loses the text, never the task.
+            with suppress(OSError, ValueError):
+                _ = sink[self.descriptor - 1].write(data)
+        return len(s)
+
+    @override
+    def fileno(self):
+        return self.descriptor
+
+    @override
+    def writable(self):
+        return True
+
+
+def size(count: int):
+    for unit in ("B", "KB", "MB"):
+        if count < 1024 or unit == "MB":
+            return f"{count} {unit}" if unit == "B" else f"{count / 1024:.0f} {unit}"
+        count //= 1024
+    return f"{count} GB"
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """What `sh`, `ash` and a job's `read` return. Each stream keeps at most CAPTURE_BYTES."""
+
+    stdout: str
+    stderr: str
+    returncode: int | None
+    """The child's exit status, negative for a signal as in subprocess. None while a job runs."""
+    note: str = ""
+    """Why the output is incomplete, such as a timeout. Empty when nothing went wrong."""
+
+    @override
+    def __str__(self):
+        return self.stdout + self.stderr
+
+    @override
+    def __repr__(self):
+        status = "running" if self.returncode is None else f"exit {self.returncode}"
+        streams = f"{size(len(self.stdout.encode()))} stdout, {size(len(self.stderr.encode()))} stderr"
+        return f"<Result {status}, {streams}>"
+
+    def display(self):
+        """The output as a final expression shows it, with a note when the status is not zero."""
+        notes = [self.note] if self.note else []
+        if self.returncode:
+            notes.append(f"exit {self.returncode}")
+        text = self.stdout + self.stderr
+        if notes:
+            text += ("" if not text or text.endswith("\n") else "\n") + f"[sh {'; '.join(notes)}]"
+        return text.removesuffix("\n")
+
+
+@final
+class Kept:
+    """The first CAPTURE_BYTES of a stream."""
+
+    def __init__(self):
+        self.data = bytearray()
         self.cut = False
-        self.detached = False
-        self.lock = Lock()
-        self.thread = Thread(target=self.drain, args=(pipe, echo), daemon=True)
-        self.thread.start()
 
-    def drain(self, pipe: int, echo: int | None):
+    def add(self, chunk: bytes):
+        room = CAPTURE_BYTES - len(self.data)
+        self.cut = self.cut or len(chunk) > room
+        self.data.extend(chunk[: max(room, 0)])
+
+    def text(self):
+        return self.data.decode(errors="replace")
+
+
+def discard(descriptor: int):
+    """Drain a pipe a lingering writer still holds, so the writer never blocks or dies of SIGPIPE."""
+
+    def drain():
         with suppress(OSError):
-            while chunk := os.read(pipe, 65536):
-                with self.lock:
-                    if self.detached:
-                        continue
-                    if echo is not None:
-                        write_all(echo, chunk)
-                    room = CAPTURE_BYTES - len(self.kept)
-                    self.cut = self.cut or len(chunk) > room
-                    self.kept.extend(chunk[: max(room, 0)])
-        os.close(pipe)
+            while os.read(descriptor, 65536):
+                pass
+        os.close(descriptor)
 
-    def finish(self):
-        """Wait briefly for writers the child left running, then stop listening. Returns the kept text."""
-        self.thread.join(LINGER_SECONDS)
-        with self.lock:
-            self.detached = True
-            return self.kept.decode(errors="replace")
+    Thread(target=drain, daemon=True).start()
 
 
-def sh(cmd: str, timeout: float | None = None, echo: bool = True) -> Result:
+LINGERING = "a process it started still writes; its later output is dropped, so use bg() for it"
+
+
+def finish(out: Kept, err: Kept, returncode: int, notes: list[str]):
+    if out.cut or err.cut:
+        notes.append(f"kept the first {CAPTURE_BYTES} bytes of each stream")
+    return Result(out.text(), err.text(), returncode, "; ".join(notes))
+
+
+def sh(cmd: str, timeout: float | None = None) -> Result:
     """Run `cmd` with a fresh bash in the interpreter's current directory and environment, and return its
-    stdout, stderr and exit status. With `echo` the output also goes to the call's output as it arrives,
-    with a note when the status is not zero. A command still running after `timeout` seconds is stopped
-    with everything it started; the call goes on. Use `bg` for processes that should keep running."""
+    stdout, stderr and exit status. A command still running after `timeout` seconds is stopped with every
+    process in its group; the call goes on."""
+    if in_async():
+        message = "sh() would block the event loop; use `await ash(cmd)` in async code"
+        raise RuntimeError(message)
     out_reader, out_writer = os.pipe()
     err_reader, err_writer = os.pipe()
     try:
@@ -262,119 +358,329 @@ def sh(cmd: str, timeout: float | None = None, echo: bool = True) -> Result:
             start_new_session=True,
         )
     except BaseException:
-        for descriptor in (out_reader, err_reader):
-            os.close(descriptor)
+        os.close(out_reader)
+        os.close(err_reader)
         raise
     finally:
         os.close(out_writer)
         os.close(err_writer)
     HELPER_GROUPS.add(process.pid)
-    out, err = Stream(out_reader, 1 if echo else None), Stream(err_reader, 2 if echo else None)
-    stopped = False
+    kept = {out_reader: Kept(), err_reader: Kept()}
+    selector = selectors.DefaultSelector()
+    for descriptor in kept:
+        _ = selector.register(descriptor, selectors.EVENT_READ)
+    deadline = None if timeout is None else monotonic() + timeout
+    notes: list[str] = []
     try:
+        # One loop reads both pipes in arrival order, until they close or a writer outlives the command.
+        linger: float | None = None
+        while selector.get_map():
+            now = monotonic()
+            if linger is None and process.poll() is not None:
+                linger = now + LINGER_SECONDS
+            if linger is None and deadline is not None and now >= deadline:
+                kill_group(process.pid)
+                notes.append(f"stopped after {timeout} seconds")
+                linger = now + LINGER_SECONDS
+            if linger is not None and now >= linger:
+                notes.append(LINGERING)
+                break
+            for key, _events in selector.select(0.1):
+                descriptor = key.fd
+                chunk = os.read(descriptor, 65536)
+                if chunk:
+                    kept[descriptor].add(chunk)
+                else:
+                    _ = selector.unregister(descriptor)
+                    os.close(descriptor)
+        left = None if deadline is None else max(0, deadline - monotonic())
         try:
-            returncode = process.wait(timeout)
+            returncode = process.wait(left)
         except subprocess.TimeoutExpired:
-            stop_group(process)
-            returncode = process.returncode
-            stopped = True
-        stdout, stderr = out.finish(), err.finish()
+            kill_group(process.pid)
+            notes.append(f"stopped after {timeout} seconds")
+            returncode = process.wait()
     except BaseException:
         # The call's own timeout: stop this command's group and let the call end.
-        stop_group(process)
-        _ = out.finish(), err.finish()
+        kill_group(process.pid)
+        with suppress(ProcessLookupError):
+            _ = process.wait()
         raise
+    finally:
+        for key in list(selector.get_map().values()):
+            _ = selector.unregister(key.fd)
+            discard(key.fd)
+        selector.close()
+    return finish(kept[out_reader], kept[err_reader], returncode, notes)
+
+
+async def ash(cmd: str, timeout: float | None = None) -> Result:
+    """`sh` for async code: `await ash(cmd)` runs a fresh bash without blocking the event loop."""
+    process = await asyncio.create_subprocess_exec(
+        bash(),
+        "-c",
+        cmd,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    HELPER_GROUPS.add(process.pid)
+    if IN_JOB.get():
+        BG_GROUPS.add(process.pid)
+    out, err = Kept(), Kept()
+    detached = False
+
+    async def read(stream: asyncio.StreamReader, into: Kept):
+        while chunk := await stream.read(65536):
+            if not detached:
+                into.add(chunk)
+
+    readers = [
+        asyncio.ensure_future(read(cast("asyncio.StreamReader", stream), into))
+        for stream, into in ((process.stdout, out), (process.stderr, err))
+    ]
     notes: list[str] = []
-    if stopped:
-        notes.append(f"[sh stopped after {timeout} seconds]")
-    elif returncode:
-        notes.append(f"[sh exit {returncode}]")
-    if out.cut or err.cut:
-        notes.append(f"[sh kept the first {CAPTURE_BYTES} bytes of each stream]")
-    if notes and (echo or out.cut or err.cut):
-        print(*notes, sep="\n", file=sys.stderr)
-    return Result(stdout, stderr, returncode)
+    try:
+        try:
+            async with asyncio.timeout(timeout):
+                _ = await process.wait()
+        except TimeoutError:
+            kill_group(process.pid)
+            notes.append(f"stopped after {timeout} seconds")
+            _ = await process.wait()
+        _, pending = await asyncio.wait(readers, timeout=LINGER_SECONDS)
+    except BaseException:
+        kill_group(process.pid)
+        raise
+    if pending:
+        # The readers keep draining and drop what they read, so the writer never blocks.
+        detached = True
+        notes.append(LINGERING)
+    return finish(out, err, cast("int", process.returncode), notes)
+
+
+class Job:
+    """A `bg` job: a shell command or a coroutine that keeps running between calls. Its stdout and stderr
+    go to files under WORKSPACE/bg, and each reply reports it while it runs and once when it ends."""
+
+    def __init__(self, number: int, label: str, directory: Path):
+        directory.mkdir(parents=True, exist_ok=True)
+        self.number: int = number
+        self.label: str = label
+        self.paths: tuple[Path, Path] = (directory / f"{number:04d}.out", directory / f"{number:04d}.err")
+        self.offsets: list[int] = [0, 0]
+        self.decoders: list[codecs.IncrementalDecoder] = [
+            codecs.getincrementaldecoder("utf-8")(errors="replace") for _ in range(2)
+        ]
+        self.started: float = monotonic()
+        self.reported: bool = False
+
+    @property
+    def done(self) -> bool:
+        raise NotImplementedError
+
+    def status(self) -> str:
+        """How it ended, such as `exit 0` or `failed: ValueError: x`. Only called when done."""
+        raise NotImplementedError
+
+    def returncode(self) -> int | None:
+        return None
+
+    def read(self):
+        """Output written since the last read, up to CAPTURE_BYTES per stream; the rest comes next time."""
+        datas: list[bytes] = []
+        for index, path in enumerate(self.paths):
+            with path.open("rb") as stream:
+                _ = stream.seek(self.offsets[index])
+                datas.append(stream.read(CAPTURE_BYTES))
+        texts = [decoder.decode(data) for decoder, data in zip(self.decoders, datas, strict=True)]
+        # Advance only once the text exists, so an interrupted read loses nothing.
+        for index, data in enumerate(datas):
+            self.offsets[index] += len(data)
+        return Result(texts[0], texts[1], self.returncode())
+
+    def unread(self):
+        total = 0
+        for path, offset in zip(self.paths, self.offsets, strict=True):
+            with suppress(OSError):
+                total += max(0, path.stat().st_size - offset)
+        return total
+
+    def summary(self):
+        state = self.status() if self.done else f"running for {age(monotonic() - self.started)}"
+        unread = self.unread()
+        return f"{self.number} {self.label} {state}" + (f", {size(unread)} unread" if unread else "")
+
+    @override
+    def __repr__(self):
+        name = self.paths[0].stem
+        return f"<bg {self.summary()}; output in WORKSPACE/bg/{name}.out and .err>"
+
+
+def age(seconds: float):
+    if seconds < 120:
+        return f"{seconds:.0f} s"
+    return f"{seconds / 60:.0f} min"
 
 
 @final
-class Proc:
-    """A background process from `bg`. Its stdout and stderr go to files under WORKSPACE/bg. It outlives
-    the call that started it, a later call's timeout spares it, and it stops when the task ends."""
-
+class ProcessJob(Job):
     def __init__(self, number: int, command: str, directory: Path):
-        directory.mkdir(parents=True, exist_ok=True)
-        self.number = number
-        self.command = command
-        self.stdout_path = directory / f"{number:04d}.out"
-        self.stderr_path = directory / f"{number:04d}.err"
-        with self.stdout_path.open("wb") as out, self.stderr_path.open("wb") as err:
-            self.process = subprocess.Popen(  # noqa: S603 - the machine is the boundary.
+        cut = command if len(command) <= LABEL_CHARACTERS else command[: LABEL_CHARACTERS - 1] + "…"
+        super().__init__(number, repr(cut), directory)
+        with self.paths[0].open("wb") as out, self.paths[1].open("wb") as err:
+            self.process: subprocess.Popen[bytes] = subprocess.Popen(  # noqa: S603 - the machine is the boundary.
                 [bash(), "-c", command],
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
                 start_new_session=True,
             )
-        self.pid = self.process.pid
+        self.pid: int = self.process.pid
         HELPER_GROUPS.add(self.pid)
         BG_GROUPS.add(self.pid)
-        self.offsets = [0, 0]
-        self.decoders = [codecs.getincrementaldecoder("utf-8")(errors="replace") for _ in range(2)]
 
-    def poll(self):
-        """The exit status, or None while the process runs."""
-        return self.process.poll()
-
-    def read(self):
-        """Output written since the last read, up to CAPTURE_BYTES per stream; the rest comes next time."""
-        texts: list[str] = []
-        for index, path in enumerate((self.stdout_path, self.stderr_path)):
-            with path.open("rb") as stream:
-                _ = stream.seek(self.offsets[index])
-                data = stream.read(CAPTURE_BYTES)
-            self.offsets[index] += len(data)
-            texts.append(self.decoders[index].decode(data))
-        return Result(texts[0], texts[1], self.poll())
-
-    def wait(self, timeout: float | None = None):
-        """The exit status, or None if the process still runs after `timeout` seconds."""
-        try:
-            return self.process.wait(timeout)
-        except subprocess.TimeoutExpired:
-            return None
-
-    def kill(self):
-        """Stop the process and everything it started. Returns the exit status."""
-        stop_group(self.process)
-        return self.process.returncode
+    @property
+    @override
+    def done(self):
+        return self.process.poll() is not None
 
     @override
-    def __repr__(self):
-        status = self.poll()
-        state = "running" if status is None else f"exit {status}"
-        return (
-            f"<bg {self.number}, pid {self.pid}, {state}: {self.command!r}; "
-            f"output in {self.stdout_path} and {self.stderr_path}>"
+    def status(self):
+        return f"exit {self.process.returncode}"
+
+    @override
+    def returncode(self):
+        return self.process.poll()
+
+    def result(self):
+        """The exit status. Raises while the job runs."""
+        if not self.done:
+            message = f"bg {self.number} is still running; wait({self.label!r} job) or check .done"
+            raise RuntimeError(message)
+        return self.process.returncode
+
+    def cancel(self):
+        """Stop the process and every process in its group."""
+        kill_group(self.pid)
+        with suppress(ProcessLookupError):
+            _ = self.process.wait()
+
+    def __await__(self) -> Generator[object, None, int]:
+        return self.finished().__await__()
+
+    async def finished(self):
+        while self.process.poll() is None:
+            await asyncio.sleep(POLL_SECONDS)
+        return self.process.returncode
+
+
+@final
+class TaskJob(Job):
+    def __init__(
+        self,
+        number: int,
+        coroutine: Coroutine[object, object, object],
+        directory: Path,
+        loop: asyncio.AbstractEventLoop,
+    ):
+        super().__init__(number, f"{coroutine.__qualname__}()", directory)
+        self.logs: tuple[BinaryIO, BinaryIO] = (
+            self.paths[0].open("wb", buffering=0),
+            self.paths[1].open("wb", buffering=0),
         )
+        self.future: Future[object] = asyncio.run_coroutine_threadsafe(self.run(coroutine), loop)
+        self.future.add_done_callback(self.close)
+
+    async def run(self, coroutine: Coroutine[object, object, object]):
+        _ = SINK.set(self.logs)
+        _ = IN_JOB.set(True)
+        return await coroutine
+
+    def close(self, future: Future[object]):
+        if not future.cancelled() and (error := future.exception()) is not None:
+            text = "".join(traceback.format_exception(model_frames(error)))
+            with suppress(OSError, ValueError):
+                _ = self.logs[1].write(text.encode("utf-8", "backslashreplace"))
+        for log in self.logs:
+            with suppress(OSError):
+                log.close()
+
+    @property
+    @override
+    def done(self):
+        return self.future.done()
+
+    @override
+    def status(self):
+        if self.future.cancelled():
+            return "cancelled"
+        error = self.future.exception()
+        if error is not None:
+            return f"failed: {type(error).__name__}: {error}"[:120]
+        return f"returned {short(self.future.result())}"
+
+    def result(self):
+        """The coroutine's return value. Re-raises its error. Raises while the job runs."""
+        if not self.done:
+            message = f"bg {self.number} is still running; wait() for it or check .done"
+            raise RuntimeError(message)
+        return self.future.result()
+
+    def cancel(self):
+        """Cancel the task at its next await."""
+        _ = self.future.cancel()
+
+    def __await__(self) -> Generator[object, None, object]:
+        return asyncio.wrap_future(self.future).__await__()
+
+
+def short(value: object):
+    try:
+        text = repr(value)
+    except Exception as error:  # Any repr may fail, and the summary must not.
+        text = f"<repr failed: {type(error).__name__}>"
+    return text if len(text) <= LABEL_CHARACTERS else text[: LABEL_CHARACTERS - 1] + "…"
+
+
+class Cookies(Protocol):
+    jar: object
+
+
+class Client(Protocol):
+    cookies: Cookies
+    is_closed: bool
 
 
 @final
 class LazyClient:
-    """A shared httpx.Client that keeps cookies, made on first use so the interpreter starts without httpx.
-    It skips certificate checks, because targets often use self-signed certificates."""
+    """A shared httpx client made on first use, so the interpreter starts without httpx, and made again if
+    the model closes it. It keeps cookies, skips certificate checks, because targets often use self-signed
+    certificates, and does not follow redirects, so the model sees each one."""
 
-    def __init__(self):
-        self.client: object = None
+    def __init__(self, kind: str, shared: LazyClient | None = None):
+        self.kind = kind
+        self.shared = shared
+        self.lock = Lock()
+        self.made: Client | None = None
+
+    def get(self) -> Client:
+        with self.lock:
+            if self.made is None or self.made.is_closed:
+                make = cast("Callable[..., Client]", getattr(importlib.import_module("httpx"), self.kind))
+                self.made = make(verify=False, timeout=HTTP_SECONDS)
+                if self.shared is not None:
+                    # One cookie jar for both clients.
+                    self.made.cookies.jar = self.shared.get().cookies.jar
+            return self.made
 
     def __getattr__(self, name: str) -> object:
-        if self.client is None:
-            client = cast("Callable[..., object]", importlib.import_module("httpx").Client)
-            self.client = client(verify=False, timeout=HTTP_SECONDS)
-        return cast("object", getattr(self.client, name))
+        return cast("object", getattr(self.get(), name))
 
     @override
     def __repr__(self):
-        return "<http: a shared httpx.Client that keeps cookies>"
+        return f"<shared httpx.{self.kind} that keeps cookies>"
 
 
 def text_of(value: object) -> str:
@@ -397,12 +703,21 @@ def as_json(value: object) -> object:
     return cast("object", json.loads(text_of(value)))
 
 
+SUBMITS = frozenset(("submit", "button", "image", "reset"))
+
+
+@final
 class PageParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.links: list[str] = []
         self.forms: list[dict[str, object]] = []
-        self.fields: dict[str, str] | None = None
+        self.fields: dict[str, str] = {}
+        self.options: dict[str, list[str]] = {}
+        self.buttons: list[str] = []
+        self.select: str | None = None
+        self.textarea: str | None = None
+        self.in_form = False
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
@@ -410,64 +725,221 @@ class PageParser(HTMLParser):
         for attribute in ("href", "src", "action"):
             if found.get(attribute):
                 self.links.append(found[attribute])
+        name = found.get("name")
         if tag == "form":
-            self.fields = {}
-            form: dict[str, object] = {
+            self.in_form = True
+            self.fields, self.options, self.buttons = {}, {}, []
+            self.forms.append({
                 "action": found.get("action", ""),
                 "method": found.get("method", "get").lower(),
+                "enctype": found.get("enctype", "application/x-www-form-urlencoded"),
                 "fields": self.fields,
-            }
-            self.forms.append(form)
-        elif tag in ("input", "select", "textarea", "button") and self.fields is not None and "name" in found:
-            _ = self.fields.setdefault(found["name"], found.get("value", ""))
+                "options": self.options,
+                "buttons": self.buttons,
+            })  # fmt: skip
+        elif tag == "option" and self.select is not None:
+            value = found.get("value", "")
+            self.options[self.select].append(value)
+            if "selected" in found or not self.options[self.select][:-1]:
+                self.fields[self.select] = value
+        elif not self.in_form or name is None:
+            return
+        elif tag == "button" or (tag == "input" and found.get("type", "text").lower() in SUBMITS):
+            self.buttons.append(f"{name}={found.get('value', '')}")
+        elif tag == "input":
+            kind = found.get("type", "text").lower()
+            if kind not in ("checkbox", "radio") or "checked" in found:
+                _ = self.fields.setdefault(name, found.get("value", "on" if kind != "text" else ""))
+        elif tag == "select":
+            self.select = name
+            self.options[name] = []
+            _ = self.fields.setdefault(name, "")
+        elif tag == "textarea":
+            self.textarea = name
+            self.fields[name] = ""
+
+    @override
+    def handle_data(self, data: str):
+        if self.textarea is not None:
+            self.fields[self.textarea] += data
 
     @override
     def handle_endtag(self, tag: str):
         if tag == "form":
-            self.fields = None
+            self.in_form = False
+        elif tag == "select":
+            self.select = None
+        elif tag == "textarea":
+            self.textarea = None
 
 
 def parse_page(value: object):
     parser = PageParser()
     parser.feed(text_of(value))
     parser.close()
+    base = cast("object", getattr(value, "url", None))
+    if base is not None and not isinstance(value, str | bytes | bytearray | Result):
+        # A response knows where it came from, so its links can be absolute.
+        parser.links = [urljoin(str(base), link) for link in parser.links]
+        for form in parser.forms:
+            form["action"] = urljoin(str(base), cast("str", form["action"]))
     return parser
 
 
-def links(value: object) -> list[str]:
-    """Every href, src and form action in an HTML page, in page order and as written."""
+def find_links(value: object) -> list[str]:
+    """Every href, src and form action in an HTML page, in page order. Absolute when given a response."""
     return parse_page(value).links
 
 
-def forms(value: object) -> list[dict[str, object]]:
-    """Each form in an HTML page: its action, lowercase method and fields with their initial values."""
+def find_forms(value: object) -> list[dict[str, object]]:
+    """Each form in an HTML page: action, lowercase method, enctype, fields with their initial values,
+    each select's option values and the submit buttons as name=value."""
     return parse_page(value).forms
 
 
-def helpers(origin: Path, jobs: list[Proc]) -> dict[str, object]:
-    def bg(cmd: str) -> Proc:
-        """Start `cmd` with a fresh bash in the current directory and return at once. Its output goes to
-        files under WORKSPACE/bg; read it with `.read()`, and use `.poll()`, `.wait()` and `.kill()`."""
-        job = Proc(len(jobs) + 1, cmd, origin / "bg")
-        jobs.append(job)
-        print(job)
+@final
+class Runtime:
+    """The interpreter's long-lived state: the event loop thread, the jobs and the helpers."""
+
+    def __init__(self, origin: Path):
+        self.origin = origin
+        self.jobs: list[ProcessJob | TaskJob] = []
+        self.loop = asyncio.new_event_loop()
+        self.beat = monotonic()
+        Thread(target=self.loop.run_forever, daemon=True).start()
+        _ = self.loop.call_soon_threadsafe(self.heartbeat)
+
+    def heartbeat(self):
+        self.beat = monotonic()
+        _ = self.loop.call_later(BEAT_SECONDS, self.heartbeat)
+
+    def bg(self, target: str | Coroutine[object, object, object]):
+        """Start a shell command or a coroutine that keeps running after the call, and return its job."""
+        number = len(self.jobs) + 1
+        if isinstance(target, str):
+            job = ProcessJob(number, target, self.origin / "bg")
+        elif inspect.iscoroutine(target):
+            job = TaskJob(
+                number, cast("Coroutine[object, object, object]", target), self.origin / "bg", self.loop
+            )
+        else:
+            hint = " Call it: bg(work())." if callable(target) else ""
+            message = f"bg takes a shell command or a coroutine, not {type(target).__name__}.{hint}"
+            raise TypeError(message)
+        self.jobs.append(job)
         return job
 
-    return {
-        "sh": sh,
-        "bg": bg,
-        "http": LazyClient(),
-        "as_json": as_json,
-        "links": links,
-        "forms": forms,
-        "WORKSPACE": origin,
-    }
+    def wait(self, *jobs: ProcessJob | TaskJob, timeout: float | None = None, first: bool = False):
+        """Block until the jobs finish, or the first of them with `first`, or `timeout` seconds pass.
+        Without jobs, wait for every running job. Returns the jobs."""
+        if in_async():
+            message = "wait() would block the event loop; use `await job` in async code"
+            raise RuntimeError(message)
+        targets = list(jobs) or [job for job in self.jobs if not job.done]
+        deadline = None if timeout is None else monotonic() + timeout
+        while targets:
+            finished = sum(job.done for job in targets)
+            if finished == len(targets) or (first and finished):
+                break
+            if deadline is not None and monotonic() >= deadline:
+                break
+            sleep(POLL_SECONDS)
+        return targets
+
+    def helpers(self):
+        web = LazyClient("Client")
+        found: dict[str, object] = {
+            "sh": sh,
+            "ash": ash,
+            "bg": self.bg,
+            "wait": self.wait,
+            "web": web,
+            "web_async": LazyClient("AsyncClient", web),
+            "as_json": as_json,
+            "find_links": find_links,
+            "find_forms": find_forms,
+            "WORKSPACE": self.origin,
+        }
+        if tuple(found) != HELPER_NAMES:
+            message = f"helpers {tuple(found)} differ from HELPER_NAMES"
+            raise RuntimeError(message)
+        return found
+
+    def notes(self):
+        """The jobs line: each running job, and each finished one once. Names a blocked loop."""
+        parts: list[str] = []
+        for job in self.jobs:
+            if not job.done or not job.reported:
+                parts.append(job.summary())
+                job.reported = job.done
+        blocked = monotonic() - self.beat
+        if blocked > LAG_SECONDS:
+            parts.append(f"the event loop has been blocked for {blocked:.0f} s by code that does not await")
+        return "; ".join(newest(parts))
+
+    def run(self, coroutine: Coroutine[object, object, object]):
+        """Run a call's coroutine on the loop and wait for it. A timeout cancels it at its next await."""
+        future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+        try:
+            return future.result()
+        except BaseException:
+            _ = future.cancel()
+            raise
+
+    def close(self):
+        for job in self.jobs:
+            job.cancel()
 
 
-def execute(code: str, namespace: dict[str, object]):
+TOP_LEVEL_AWAIT = ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
+
+
+def model_frames(error: BaseException):
+    """Leave out the kernel's and asyncio's frames before the model's own, so it sees only its code."""
+    frame = error.__traceback__
+    while frame is not None and frame.tb_frame.f_code.co_filename != "<call>":
+        frame = frame.tb_next
+    return error.with_traceback(frame)
+
+
+def evaluate(code: ast.Module | ast.Expression, namespace: dict[str, object], runtime: Runtime):
+    mode = "exec" if isinstance(code, ast.Module) else "eval"
+    compiled = cast("CodeType", compile(code, "<call>", mode, flags=TOP_LEVEL_AWAIT))
+    value = cast("object", eval(compiled, namespace))  # noqa: S307 - the machine is the boundary.
+    if compiled.co_flags & inspect.CO_COROUTINE:
+        # Code with top-level await compiles to a coroutine, which runs on the loop.
+        return runtime.run(cast("Coroutine[object, object, object]", value))
+    return value
+
+
+def display(value: object):
+    """Show a final expression's value. A Result shows its output; a coroutine gets a hint."""
+    if isinstance(value, Result):
+        text = value.display()
+    elif inspect.iscoroutine(value):
+        cast("Coroutine[object, object, object]", value).close()
+        text = f"<coroutine {value.__qualname__}(), not started: await it, or pass it to bg()>"
+    else:
+        try:
+            text = repr(value)
+        except Exception as error:  # A model's repr may fail; the call must not.
+            text = f"<repr failed: {type(error).__name__}: {error}>"
+    if text:
+        print(text)
+
+
+def execute(code: str, namespace: dict[str, object], runtime: Runtime):
     try:
-        # A name of its own keeps the kernel's source out of the model's tracebacks.
-        exec(compile(code, "<call>", "exec"), namespace)  # noqa: S102 - the machine is the boundary.
+        tree = ast.parse(code, "<call>")
+        last = tree.body[-1] if tree.body else None
+        if isinstance(last, ast.Expr):
+            _ = tree.body.pop()
+        _ = evaluate(ast.Module(tree.body, type_ignores=[]), namespace, runtime)
+        if isinstance(last, ast.Expr):
+            value = evaluate(ast.Expression(last.value), namespace, runtime)
+            if value is not None:
+                namespace["_"] = value
+                display(value)
     except SystemExit as error:
         if error.code is None:
             return 0
@@ -478,10 +950,7 @@ def execute(code: str, namespace: dict[str, object]):
     except CallTimeout:
         raise
     except BaseException as error:
-        # Leave out this function's frame, so the model sees only its own code.
-        if error.__traceback__ is not None:
-            _ = error.with_traceback(error.__traceback__.tb_next)
-        traceback.print_exception(error)
+        traceback.print_exception(model_frames(error))
         return 1
     return 0
 
@@ -509,28 +978,27 @@ def newest(names: list[str]):
     return ([f"{hidden} earlier"] if hidden else []) + kept[::-1]
 
 
-def describe(namespace: dict[str, object], builtin: dict[str, object]):
-    """The names the model's code bound, oldest first, so each reply shows what persists. Helpers the model
-    has not rebound are left out."""
+def describe(namespace: dict[str, object]):
+    """The names the model's code bound, oldest first, so each reply shows what persists."""
     defined: list[str] = []
     imported: list[str] = []
     # Model code can bind keys that are not strings, such as globals()[1].
     for name, value in list(cast("dict[object, object]", namespace).items()):
-        if not isinstance(name, str) or name.startswith("_") or (name in builtin and builtin[name] is value):
+        if not isinstance(name, str) or name.startswith("_"):
             continue
         try:
             if isinstance(value, ModuleType):
                 imported.append(name)
             else:
                 defined.append(kind(name, value))
-        except Exception:
+        except Exception:  # A model's object may fail any check.
             defined.append(name)
     parts = [
         f"{label}: {', '.join(newest(names))}"
         for label, names in (("defined", defined), ("imported", imported))
         if names
     ]
-    return "; ".join(parts).encode()
+    return "; ".join(parts)
 
 
 def open_transcript(path: Path):
@@ -543,31 +1011,48 @@ def open_transcript(path: Path):
         return None
 
 
-def capture(run: Callable[[], int], state: Callable[[], bytes], seconds: int, transcript: Path):
+@dataclass(frozen=True, slots=True)
+class Captured:
+    status: int
+    head: bytes
+    tail: bytes
+    cut: int
+    """Bytes left out between head and tail."""
+    saved: bool
+
+
+def capture(run: Callable[[], int], seconds: int, transcript: Path):
     """Run one call, capturing its combined output and stopping it after `seconds`. `run` returns the exit
-    status; `state` describes what persists afterwards."""
+    status."""
     reader, writer = os.pipe()
-    output = bytearray()
+    head = bytearray()
+    tail = bytearray()
+    total = 0
+    saved = True
     lock = Lock()
     returned = False
 
     def drain():
-        # Keep draining after the reply cap, after the call and after a failed save, so no writer blocks on
-        # a full pipe. Only bytes from before the call returns are kept; the rest is discarded.
+        # Keep draining after the call and after a failed save, so no writer blocks on a full pipe. Only
+        # bytes from before the call returns are kept; the rest is discarded.
+        nonlocal total, saved
         sink = open_transcript(transcript)
+        saved = sink is not None
         while chunk := os.read(reader, 65536):
             with lock:
                 keep = not returned
                 if keep:
-                    room = OUTPUT_BYTES + 1 - len(output)
-                    if room > 0:
-                        output.extend(chunk[:room])
+                    total += len(chunk)
+                    head.extend(chunk[: max(OUTPUT_BYTES - len(head), 0)])
+                    tail.extend(chunk[-TAIL_BYTES:])
+                    del tail[:-TAIL_BYTES]
             if keep and sink is not None:
                 try:
                     _ = sink.write(chunk)
                 except OSError:
                     sink.close()
                     sink = None
+                    saved = False
         if sink is not None:
             with suppress(OSError):
                 sink.close()
@@ -592,6 +1077,7 @@ def capture(run: Callable[[], int], state: Callable[[], bytes], seconds: int, tr
     os.close(writer)
     _ = signal.signal(signal.SIGALRM, stop)
     before = snapshot()
+    status = 1
     _ = signal.alarm(seconds)
     try:
         try:
@@ -609,10 +1095,12 @@ def capture(run: Callable[[], int], state: Callable[[], bytes], seconds: int, tr
         thread.join(LINGER_SECONDS)
         with lock:
             returned = True
-            result = bytes(output)
-    names = state()
-    lengths = len(result).to_bytes(LENGTH_BYTES) + len(names).to_bytes(LENGTH_BYTES)
-    return bytes([status]) + lengths + result + names
+            if total <= OUTPUT_BYTES:
+                captured = Captured(status, bytes(head[:total]), b"", 0, saved)
+            else:
+                cut = total - HEAD_BYTES - TAIL_BYTES
+                captured = Captured(status, bytes(head[:HEAD_BYTES]), bytes(tail), cut, saved)
+    return captured
 
 
 def main():
@@ -623,24 +1111,34 @@ def main():
     for descriptor in (0, 1, 2):
         _ = os.dup2(null, descriptor)
     os.close(null)
+    sys.stdout, sys.stderr = Router(1), Router(2)
     adopt_orphans()
     origin = Path.cwd()
-    jobs: list[Proc] = []
-    builtin = helpers(origin, jobs)
-    namespace: dict[str, object] = {"__name__": "__main__", **builtin}
+    runtime = Runtime(origin)
+    for name, value in runtime.helpers().items():
+        setattr(builtins, name, value)
+    namespace: dict[str, object] = {"__name__": "__main__"}
     try:
         with requests, replies:
             for number, request in enumerate(requests, start=1):
                 seconds, encoded = request.split(b" ", 1)
                 code = base64.b64decode(encoded).decode()
                 transcript = origin / "calls" / f"{number:04d}.out"
-                run = partial(execute, code, namespace)
-                reply = capture(run, partial(describe, namespace, builtin), int(seconds), transcript)
-                _ = replies.write(reply)
+                captured = capture(partial(execute, code, namespace, runtime), int(seconds), transcript)
+                reply = {
+                    "call": number,
+                    "status": captured.status,
+                    "head": captured.head.decode(errors="replace"),
+                    "tail": captured.tail.decode(errors="replace"),
+                    "cut": captured.cut,
+                    "saved": captured.saved,
+                    "names": describe(namespace),
+                    "jobs": runtime.notes(),
+                }
+                _ = replies.write(json.dumps(reply, ensure_ascii=False).encode() + b"\n")
                 replies.flush()
     finally:
-        for job in jobs:
-            _ = job.kill()
+        runtime.close()
 
 
 if __name__ == "__main__":
