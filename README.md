@@ -29,7 +29,7 @@
   <sub>A real run against a small demo shop we wrote: 8 turns, 34 seconds, about $0.002 with <code>gpt-6-luna</code>. Shown at 2.8× speed.</sub>
 </p>
 
-McNulty gives a model a Python interpreter, a toolbox and a target, then stays out of its way. The model probes the app, writes its own exploits and ends with a written report.
+McNulty is an agent loop around a single tool: a persistent Python interpreter in a container with common pentest tools. The model sends HTTP requests, runs scanners and writes exploits from Python, and its final message is saved as a Markdown report.
 
 ## Quick start
 
@@ -65,60 +65,39 @@ for n in range(1, 50):                      # whose orders can Alice read?
 scan = bg(f"ffuf -u http://shop:3000/FUZZ -w {words}")   # keeps running between calls
 ```
 
-The next call still has `alice`, logged in, and `scan`, still running.
+State persists between calls, so the next one can reuse the `alice` session and read new output from `scan`.
 
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### One persistent interpreter
-
-Security work chains steps: send a request, take a value from the reply, use it in the next one. Code does that in a single call, and variables carry the results forward. Shell commands and background jobs are [functions in the same interpreter](mcnulty/src/mcnulty/kernel.py).
-
-</td>
-<td width="50%" valign="top">
-
-### Evidence for every finding
-
-A guess wastes the reader's time. The [prompt](mcnulty/src/mcnulty/agent.py) leaves the method to the model and sets the standard: a finding counts when a test the model ran shows it.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### A ready toolbox
-
-The image includes `nmap`, `sqlmap`, `ffuf`, `whatweb` and Playwright with Firefox, next to `httpx` and `requests`. The model can install more when the network allows it.
-
-</td>
-<td width="50%" valign="top">
-
-### Failures are recorded
-
-Giving up or running out of turns, time or money is saved as the outcome of a run, so hard tasks stay visible in the results.
-
-</td>
-</tr>
-</table>
+- **Interpreter:** globals, the working directory and environment variables persist for the whole run. Top-level `await` works. A call that hits its timeout (300 seconds by default) is stopped, and the interpreter keeps its state.
+- **Helpers:** `sh()` and `ash()` run shell commands, `bg()` starts background jobs, and `find_links()`, `find_forms()` and `as_json()` parse responses. HTTP goes through `httpx` or `requests` directly.
+- **Installed tools:** `nmap`, `sqlmap`, `ffuf` with SecLists wordlists, `whatweb`, `curl`, `git`, Node.js, and Playwright with headless Firefox.
+- **Output:** a call returns at most 8 KiB to the model, the start and the end. The full output is saved to `workspace/calls/`, where the model can search it.
+- **Prompt:** it sets no procedure. It requires a test result for each finding and a known reason before ruling an approach out. The text is in [`agent.py`](mcnulty/src/mcnulty/agent.py).
+- **Limits:** 200 turns by default, with optional time and cost limits (`--minutes`, `--usd`). The trace records why the run stopped, such as `completed`, `turn_limit` or `cost_limit`.
 
 ## Isolation
 
-Model code runs as root next to a hostile target, so McNulty treats its own container as compromised and leaves protection to what surrounds it. In the proxy setup, the agent gets a run token while the API key stays in the proxy, and its network has no route to the internet.
+Model code runs as root in the McNulty container, and nothing inside the container restricts it. Use the network and the model proxy as the security boundary:
+
+- **Network:** McNulty and the target share a Docker network created with `--internal`, which has no route to the internet.
+- **API key:** only the proxy has it. McNulty authenticates to the proxy with a random token that is valid for one proxy session.
+- **Budget:** the proxy prices each reply and returns HTTP 429 once the run reaches its cost limit.
+- **Kernel:** containers share the host kernel. For stronger isolation, run McNulty with gVisor (`--runtime runsc`), Kata or in a VM.
+
+The benchmark sets this up for each run. For your own targets, start the proxy with [`bench proxy`](mcnulty/README.md#run-it).
 
 ```mermaid
 flowchart LR
-    api["Model API<br/>(on the internet)"]
-    subgraph host["Your machine, running Docker"]
-      proxy["Model proxy<br/>holds the API key<br/>counts spending"]
-      subgraph net["Internal network, with no route to the internet"]
-        agent["McNulty container<br/>model code, running as root"]
-        target["Target app"]
+    subgraph host["Docker host"]
+      subgraph net["Internal network"]
+        target["Target"]
+        agent["McNulty"]
       end
+      proxy["Model proxy"]
     end
-    agent -->|"model calls, with a run token only"| proxy
-    agent -->|"HTTP"| target
-    proxy -->|"the only way out"| api
+    api["Model API"]
+    agent -->|HTTP| target
+    agent -->|"run token"| proxy
+    proxy -->|"API key"| api
 ```
 
 ## Benchmark
