@@ -297,5 +297,3 @@ The defaults of the run options and the limits of the harness container are in `
 ```sh
 uv run ruff check --fix && uv run ruff format && uv run basedpyright && uv run pytest
 ```
-
-`docs/spec.md` records the goals, checks, and design decisions.

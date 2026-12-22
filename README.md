@@ -107,10 +107,17 @@ The repository includes a benchmark that shows whether a change to McNulty helps
 ![A finished run of the demo task in the dashboard, with its cost, turns and time](mcnulty/images/dashboard.png)
 
 ```sh
-cd bench                # needs uv
+cd bench
 uv run bench fetch
 uv run bench run argus/APEX-003-25 --image mcnulty:local --timeout 1800 --cents 300
-uv run bench watch      # the live dashboard
+```
+
+This needs [uv](https://docs.astral.sh/uv/). To follow the run in the dashboard, build it once with Node.js and pnpm, then start it in a second terminal from `bench/`:
+
+```sh
+pnpm --dir dashboard install
+pnpm --dir dashboard build
+uv run bench watch
 ```
 
 There is no scored baseline yet, so this page reports no benchmark numbers. [`bench/README.md`](bench/README.md) covers the suites, grading and dashboard.
