@@ -1,18 +1,24 @@
 """What the dashboard shows: saved batches, and each run's timeline grouped into the agent's turns."""
 
+import json
 import logging
+import tempfile
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from compression.zstd import ZstdError
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from stat import S_ISREG
 from threading import Lock
 from typing import Literal
 
 from pydantic import TypeAdapter, ValidationError, computed_field
+from pydantic_core import to_jsonable_python
 
+from bench import paths
 from bench.archive import is_file, locate, open_log
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
@@ -31,7 +37,7 @@ from bench.comparison import (
     task_means,
 )
 from bench.dashboard.answer import SavedAnswer, saved_answer
-from bench.dashboard.story import Digest, Story, TurnRow, describe_turn, tell
+from bench.dashboard.story import Digest, Story, TrafficSlice, TurnRow, describe_turn, tell
 from bench.delivery import Spending, delivery, over_budget, spending
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
@@ -48,6 +54,7 @@ from bench.results import (
     scores,
     snapshot,
 )
+from bench.revisions import source_revision
 from bench.suites.base import Answer, MatchSource, Model, Status
 
 # The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
@@ -150,6 +157,49 @@ class Version:
     facts: Digest
 
 
+DIGEST = "digest.json"
+
+
+class SavedDigest(Model):
+    """A finished run's digest, so opening a batch does not read every timeline again."""
+
+    code: str
+    """The version of the code that worked it out."""
+    source: Source
+    facts: Digest
+
+
+@cache
+def digest_code():
+    return source_revision(paths.PACKAGE / "dashboard", paths.PACKAGE / "capture/events.py")
+
+
+def load_digest(run_dir: Path, source: Source):
+    path = run_dir / DIGEST
+    try:
+        saved = SavedDigest.model_validate_json(path.read_bytes()) if is_file(path) else None
+    except OSError, ValueError:
+        return None
+    return saved.facts if saved and (saved.code, saved.source) == (digest_code(), source) else None
+
+
+def save_digest(run_dir: Path, version: Version):
+    """Only speeds up the next read, so a folder that cannot be written is no problem."""
+    if (code := digest_code()) is None:
+        return
+    # The page's own answers leave some of the facts out.
+    facts = to_jsonable_python(dict(version.facts))
+    data = json.dumps({"code": code, "source": asdict(version.source), "facts": facts})
+    # Two requests can save at once, so each writes its own file first.
+    with (
+        suppress(OSError),
+        tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=run_dir, delete_on_close=False) as file,
+    ):
+        file.write(data)
+        file.close()
+        Path(file.name).replace(run_dir / DIGEST)
+
+
 type Save[T] = Callable[[Path, Version, Story], T]
 SUMMARY_LIMIT = 4096
 STORY_LIMIT = 8
@@ -166,7 +216,23 @@ class Timelines:
         self.stories: OrderedDict[Path, Story] = OrderedDict()
 
     def summary(self, batch: Snapshot, row: Result) -> Digest:
-        return self._read(batch, row, self.summaries, self._summarize).facts
+        version = None if batch.live and row.status == Status.INCOMPLETE else self._saved(batch, row)
+        return (version or self._read(batch, row, self.summaries, self._summarize)).facts
+
+    def _saved(self, batch: Snapshot, row: Result):
+        try:
+            run_dir = attempt_folder(batch.folder, row)
+            path = run_dir / "events.jsonl"
+            stamp = identity(locate(path))
+        except ValueError, OSError:
+            return None
+        with self.lock:
+            if known := self._cached(path, stamp, self.summaries):
+                return known
+        if (facts := load_digest(run_dir, stamp)) is None:
+            return None
+        with self.lock:
+            return self._cached(path, stamp, self.summaries) or self._summarize(path, Version(stamp, facts))
 
     def detail(self, batch: Snapshot, row: Result, revision: str | None = None) -> Story:
         return self._read(batch, row, self.stories, self._retain, revision)
@@ -205,14 +271,17 @@ class Timelines:
                 with self.lock:
                     if identity(locate(path)) != stamp:
                         continue
-                    return self._cached(path, stamp, cache) or save(path, version, story)
+                    kept = self._cached(path, stamp, cache) or save(path, version, story)
+                if not live:
+                    save_digest(run_dir, version)
+                return kept
         except FileNotFoundError:
             return Story(coverage=() if live else ("Timeline missing",))
         except ValueError, OSError, EOFError, ZstdError:
             return Story(coverage=("Timeline unreadable",))
         return Story(coverage=("Timeline unreadable",))
 
-    def _summarize(self, path: Path, version: Version, _story: Story):
+    def _summarize(self, path: Path, version: Version, _story: Story | None = None):
         if (old := self.summaries.get(path)) and old.source != version.source:
             self.stories.pop(path, None)
         self.summaries[path] = version
@@ -446,6 +515,7 @@ class RunDetail(Model):
     harness_ended: datetime | None
     exit_code: int | None
     timeline: list[TurnRow]
+    traffic: tuple[TrafficSlice, ...]
     attempts: list[Attempt]
 
 
@@ -561,6 +631,7 @@ class Library:
             harness_ended=story.harness_ended,
             exit_code=story.exit_code if found.result.status == Status.INCOMPLETE else found.result.exit_code,
             timeline=[describe_turn(turn) for turn in story.turns],
+            traffic=story.traffic,
             attempts=[
                 Attempt(attempt=other.attempt, status=other.status)
                 for other in found.batch.rows

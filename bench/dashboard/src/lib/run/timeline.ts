@@ -1,4 +1,4 @@
-import type { Incident, Run, RunDetail, Stretch, Turn } from "../api/schema";
+import type { Incident, Run, RunDetail, StatusCounts, Stretch, TrafficSlice, Turn } from "../api/schema";
 import { atMost, money } from "../ui/format";
 import { lost } from "../ui/status";
 
@@ -106,22 +106,28 @@ export function requestKind(status: number) {
 }
 
 /** Requests per slice of the span, with server errors apart. */
-export function binRequests(turns: Turn[], { start, end }: Span, slices: number) {
+export function binRequests(traffic: TrafficSlice[], { start, end }: Span, slices: number) {
   const bins = Array.from({ length: slices }, () => ({ requests: 0, failed: 0 }));
-  for (const turn of turns) {
-    for (const request of turn.requests) {
-      const index = Math.floor(((request.time - start) / (end - start)) * slices);
-      const bin = bins[Math.min(slices - 1, Math.max(0, index))];
-      if (!bin) continue;
-      bin.requests += 1;
-      if (requestKind(request.status) === "failed") bin.failed += 1;
-    }
+  for (const { time, requests, failed } of traffic) {
+    const index = Math.floor(((time - start) / (end - start)) * slices);
+    const bin = bins[Math.min(slices - 1, Math.max(0, index))];
+    if (!bin) continue;
+    bin.requests += requests;
+    bin.failed += failed;
   }
   return bins;
 }
 
-export function serverErrors(turn: Turn) {
-  return turn.requests.filter((request) => requestKind(request.status) === "failed").length;
+/** Requests whose status class is `lowest`, such as 5 for server errors, or higher. */
+export function countRequests(statuses: StatusCounts, lowest = 0) {
+  return Object.entries(statuses).reduce(
+    (sum, [name, times]) => (Number(name[0]) >= lowest ? sum + times : sum),
+    0,
+  );
+}
+
+export function serverErrors(turn: Pick<Turn, "statuses">) {
+  return countRequests(turn.statuses, 5);
 }
 
 /** The turns with a missing reply, a server error, or a service that went down. */
@@ -230,19 +236,3 @@ export function loudness(value: number, full: number) {
 }
 
 export const previewRows = 5;
-
-/** The chart and body URLs use the original positions even when the list shows only errors. */
-export function pickRequests<T extends { status: number }>(
-  requests: T[],
-  errorsOnly: boolean,
-  limit: number,
-) {
-  const shown: [number, T][] = [];
-  let errors = 0;
-  requests.forEach((request, index) => {
-    const error = requestKind(request.status) !== "calm";
-    if (error) errors += 1;
-    if (shown.length < limit && (!errorsOnly || error)) shown.push([index, request]);
-  });
-  return { shown, errors, total: errorsOnly ? errors : requests.length };
-}

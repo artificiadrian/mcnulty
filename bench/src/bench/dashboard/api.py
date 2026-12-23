@@ -1,5 +1,6 @@
 """A local web page over the saved batches. It only reads, and only this machine can open it."""
 
+import gc
 import socket
 import webbrowser
 from pathlib import Path
@@ -18,6 +19,7 @@ from bench.dashboard.report import BatchDetail, BatchSummary, Library, RunDetail
 from bench.dashboard.story import Bodies, TurnDetail, bodies, show_turn
 from bench.suites.base import Task
 
+GC_THRESHOLD = 100_000
 PAGE = Path(__file__).parents[1] / "page"
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
 FALLBACK = "200.html"
@@ -89,11 +91,14 @@ def make_app(runs: Path):
         number: FromPath[int],
         revision: FromQuery[str],
         variant: FromPath[str] = "",
+        first: FromQuery[int] = 0,
         limit: FromQuery[int | None] = None,
+        errors: FromQuery[bool] = False,
     ) -> TurnDetail:
-        if limit is not None and limit < 1:
-            raise HTTPException(status_code=400, detail="Invalid request limit")
-        return show_turn(current(name, Task(suite, task, variant).id, attempt, number, revision), limit=limit)
+        if first < 0 or (limit is not None and limit < 1):
+            raise HTTPException(status_code=400, detail="Invalid request range")
+        turn = current(name, Task(suite, task, variant).id, attempt, number, revision)
+        return show_turn(turn, first=first, limit=limit, only_errors=errors)
 
     @get(paths("{attempt:int}/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
     def request(
@@ -144,6 +149,8 @@ def watch(runs: Path, port: int, *, browser: bool):
     except OSError as error:
         listener.close()
         return f"Cannot listen on port {port}: {error.strerror}. Choose another with --port."
+    # The default rescans a timeline many times while it loads, which doubles the time.
+    gc.set_threshold(GC_THRESHOLD)
     # The page asks every second, so requests stay out of the log.
     server = uvicorn.Server(uvicorn.Config(make_app(runs), log_level="warning", access_log=False))
     url = f"http://localhost:{listener.getsockname()[1]}"

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { isHttpError } from "@sveltejs/kit";
   import { untrack } from "svelte";
-  import { askTurn, paths } from "../../api/client";
+  import { askTurn, paths, type RequestPage } from "../../api/client";
   import { clock, compact, duration } from "../../ui/format";
   import type { Turn, TurnDetail } from "../../api/schema";
-  import { missingReply, pickRequests, previewRows, seconds, turnCost, turnSpans } from "../timeline";
+  import { missingReply, previewRows, seconds, turnCost, turnSpans } from "../timeline";
   import AnswerMark from "../../ui/AnswerMark.svelte";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
@@ -41,19 +41,13 @@
   let result = $state.raw<{
     address: string;
     revision: string;
-    marks: Turn["requests"];
+    statuses: Turn["statuses"];
     value: TurnDetail;
-    limit: number;
-    errorsOnly: boolean;
+    page: RequestPage;
   }>();
   let failure = $state.raw<{ url: string; message: string }>();
-  let limit = $state(previewRows);
-  let errorsOnly = $state(false);
-  // A filtered page still uses the original body indexes.
-  const end = $derived(
-    errorsOnly ? (pickRequests(turn.requests, true, limit).shown.at(-1)?.[0] ?? 0) + 1 : limit,
-  );
-  const url = $derived(paths.detail(address, revision) + `&limit=${end}`);
+  let page = $state.raw<RequestPage>({ first: 0, limit: previewRows, errorsOnly: false });
+  const url = $derived(paths.page(address, revision, page));
   const message = $derived(failure?.url === url ? failure.message : undefined);
   const current = $derived(
     result?.address === address && (live || result.revision === revision) ? result : undefined,
@@ -78,7 +72,7 @@
     if (!near) return;
     void retry;
     const requested = url;
-    const snapshot = { address, revision, limit, errorsOnly, marks: untrack(() => turn.requests) };
+    const snapshot = { address, revision, page, statuses: untrack(() => turn.statuses) };
     const running = live;
     let gone = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -131,7 +125,7 @@
       !turn.answered &&
       !turn.failure &&
       !detail.steps.length &&
-      !detail.requests.length,
+      !detail.chart.bars.length,
   );
 </script>
 
@@ -220,20 +214,17 @@
       </section>
     {/each}
     {#if detail && turn.answered}<TextBlock label="Model reply" text={detail.answer} strong />{/if}
-    {#if current && current.value.requests.length}
+    {#if current && current.value.chart.bars.length}
       <RequestList
         requests={current.value.requests}
-        marks={current.marks}
+        chart={current.value.chart}
+        statuses={current.statuses}
         start={turn.asked}
         {address}
         revision={current.revision}
-        limit={current.limit}
-        errorsOnly={current.errorsOnly}
-        onpage={(size: number, errors: boolean) => {
-          limit = size;
-          errorsOnly = errors;
-        }}
-        loading={(current.limit !== limit || current.errorsOnly !== errorsOnly) && !message}
+        page={current.page}
+        onpage={(next: RequestPage) => (page = next)}
+        loading={current.page !== page && !message}
       />
     {/if}
     {#if message}

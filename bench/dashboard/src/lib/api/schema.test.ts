@@ -57,7 +57,7 @@ test("a step preserves missing, empty and unpaired outputs", () => {
     { call, output: empty },
     { call: null, output: { text: "ok", lines: 1, chars: 2 } },
   ];
-  const turn = { answer: "", requests: [], steps };
+  const turn = { answer: "", chart: { size: 1, bars: [] }, requests: [], steps };
   expect(turnDetail.parse(turn)).toEqual(turn);
   expect(turnDetail.safeParse({ ...turn, steps: [{ call: null, output: null }] }).success).toBe(false);
 });
@@ -84,23 +84,22 @@ test("experiment counts are nonnegative and use saved outcomes", () => {
   expect(valid({ error: -1 })).toBe(false);
 });
 
-test("timeline and detail requests share timing and status checks", () => {
+test("a request keeps its time and status, and a turn row only counts", () => {
   const turn = fixture.turnDetail[0];
   const row = fixture.runDetail.timeline[0];
   const mark = { time: "2026-12-18T08:00:00+01:00", status: 404, ms: null };
-  const preview = { ...turn?.requests[0], mark };
-  const timeline = (item: unknown) => ({
-    ...fixture.runDetail,
-    timeline: [{ ...row, requests: [item] }],
+  const detail = (item: unknown) => ({
+    ...turn,
+    requests: [{ ...turn?.requests[0], mark: item }],
   });
   const expected = { ...mark, time: Date.parse(mark.time) };
-  expect(runDetail.parse(timeline(mark)).timeline[0]?.requests[0]).toEqual(expected);
-  expect(turnDetail.parse({ ...turn, requests: [preview] }).requests[0]).toMatchObject(expected);
-  expect(runDetail.safeParse(timeline(preview)).success).toBe(false);
-  expect(runDetail.safeParse(timeline({ ...mark, status: -1 })).success).toBe(false);
-  expect(
-    turnDetail.safeParse({ ...turn, requests: [{ ...preview, mark: { ...mark, status: -1 } }] }).success,
-  ).toBe(false);
+  expect(turnDetail.parse(detail(mark)).requests[0]).toMatchObject(expected);
+  expect(turnDetail.safeParse(detail({ ...mark, status: -1 })).success).toBe(false);
+  const timeline = (statuses: unknown) =>
+    runDetail.safeParse({ ...fixture.runDetail, timeline: [{ ...row, statuses }] }).success;
+  expect(timeline({ "2xx": 1, "5xx": 2 })).toBe(true);
+  expect(timeline({ "404": 1 })).toBe(false);
+  expect(timeline({ "4xx": -1 })).toBe(false);
 });
 
 test("a request preview cannot expose an internal field or a body", () => {

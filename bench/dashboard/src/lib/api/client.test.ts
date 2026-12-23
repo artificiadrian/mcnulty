@@ -43,6 +43,9 @@ test("variant IDs and comparison names survive URL encoding", () => {
   const turn = paths.turn({ batch: "b", task: "x/y/a b", attempt: 2 }, 3);
   expect(turn).toBe("/api/batches/b/runs/x/y/a%20b/2/turns/3");
   expect(paths.detail(turn, "new")).toBe(turn + "?revision=new");
+  expect(paths.page(turn, "new", { first: 200, limit: 100, errorsOnly: true })).toBe(
+    turn + "?revision=new&first=200&limit=100&errors=true",
+  );
 });
 
 test("body indexes belong to one revision and conflicts cannot reuse old data", async () => {

@@ -66,7 +66,7 @@ def test_append_during_every_read_preserves_the_published_turn(
         assert turn
         assert turn.revision == row.revision
         assert len(show_turn(turn, limit=5).requests) == 5
-        assert len(show_turn(turn).requests) == len(row.requests) == 6
+        assert len(show_turn(turn).requests) == row.statuses["2xx"] == 6
         preview = show_turn(turn).requests[0]
         assert preview.sent is None
         assert not preview.sent_preview

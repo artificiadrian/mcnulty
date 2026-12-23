@@ -38,6 +38,8 @@ from bench.dashboard.report import Library, Shown, describe_run
 from bench.dashboard.story import (
     SHOWN_CHARS,
     STRIP_COLUMNS,
+    TRAFFIC_SLICES,
+    TURN_BARS,
     Digest,
     Ending,
     Stretch,
@@ -1017,7 +1019,7 @@ def test_model_order_and_parts(library: Library):
     turn = run.timeline[1]
     assert turn.answered
     assert turn.facts.thought == "one\n\ntwo"
-    assert turn.requests[0].status == 500
+    assert turn.statuses == {"5xx": 1}
     second = library.find_turn(BATCH, "xbow/a", 1, 2)
     assert second
     assert second.answer == "Choice 1\nfirst\n\nChoice 2\n"
@@ -1341,6 +1343,114 @@ def test_a_damaged_packed_timeline_is_reported(library: Library, damage: bytes |
     copy = packed(log)
     copy.write_bytes(copy.read_bytes()[:-8] if damage is None else damage)
     assert library.timelines.detail(snapshot, row).coverage == ("Timeline unreadable",)
+
+
+def test_a_scan_is_summed_up_without_losing_a_request():
+    count = 20_000
+    scan = [
+        request(1 + index / 100, f"/{index}", 503 if index == count - 1 else 404) for index in range(count)
+    ]
+    story = tell([asked(1), *scan])
+    assert sum(part.requests for part in story.traffic) == count
+    assert [part.failed for part in story.traffic if part.failed] == [1]
+    assert len(story.traffic) <= TRAFFIC_SLICES
+    assert (scan[-1].time - story.traffic[-1].time) < timedelta(seconds=1)
+    assert (story.facts.requests, story.facts.client_errors, story.facts.server_errors) == (
+        count,
+        count - 1,
+        1,
+    )
+    [turn] = story.turns
+    chart = show_turn(turn, limit=1).chart
+    assert len(chart.bars) <= TURN_BARS
+    assert (len(chart.bars) - 1) * chart.size < count <= len(chart.bars) * chart.size
+    assert [bar.status for bar in chart.bars] == [404] * (len(chart.bars) - 1) + [503]
+    assert len(describe_turn(turn).model_dump_json()) < 1000
+
+
+def test_traffic_slices_stay_in_place_as_a_run_grows():
+    rows = [asked(1), *(request(1 + index, "/", 200) for index in range(100))]
+    before, after = tell(rows).traffic, tell([*rows, request(101, "/", 200)]).traffic
+    assert before == after[: len(before)]
+    assert tell([asked(1)]).traffic == ()
+
+
+def test_a_page_of_requests_keeps_their_positions(client: TestClient[Litestar]):
+    codes = [200, 404, 200, 399, 400, 500, 600]
+    [turn] = tell([asked(1), *(request(2 + index, "/", code) for index, code in enumerate(codes))]).turns
+
+    def shown(*, first: int = 0, limit: int | None = None, only_errors: bool = False):
+        detail = show_turn(turn, first=first, limit=limit, only_errors=only_errors)
+        return [(row.index, row.mark.status) for row in detail.requests]
+
+    assert shown() == list(enumerate(codes))
+    assert shown(first=2, limit=2) == [(2, 200), (3, 399)]
+    assert shown(only_errors=True, limit=3) == [(1, 404), (4, 400), (5, 500)]
+    assert shown(first=9) == []
+    assert turn.statuses == {"2xx": 2, "3xx": 1, "4xx": 2, "5xx": 1, "6xx": 1}
+    assert digest(tell([asked(1), request(2, "/", 600)])).server_errors == 1
+
+    root = f"/api/batches/{BATCH}/runs/xbow/a/1"
+    revision = client.get(root).json()["timeline"][0]["revision"]
+    page = {"revision": revision, "first": 1, "limit": 5, "errors": "true"}
+    assert [row["index"] for row in client.get(f"{root}/turns/1", params=page).json()["requests"]] == [1]
+    for wrong in ({"first": -1}, {"limit": 0}):
+        assert client.get(f"{root}/turns/1", params=page | wrong).status_code == 400
+
+
+def test_a_restart_reads_the_saved_digest(library: Library, monkeypatch: pytest.MonkeyPatch):
+    before = library.batch(BATCH, None)
+    run_dir = library.root / BATCH / "xbow/a/1"
+    assert (run_dir / report.DIGEST).is_file()
+    assert sorted(path.name for path in run_dir.iterdir()) == ["digest.json", "events.jsonl"]
+    snapshot = library.find(BATCH)
+    assert snapshot
+    facts = library.timelines.summary(snapshot, snapshot.rows[0])
+    # The page's answers leave these out, but a comparison needs them.
+    assert facts.models == ("openai/sample",)
+
+    reads: list[Path] = []
+    read = report.read_story
+
+    def counted(folder: Path, *, live: bool):
+        reads.append(folder)
+        return read(folder, live=live)
+
+    monkeypatch.setattr(report, "read_story", counted)
+    restarted = Library(library.root)
+    assert restarted.batch(BATCH, None) == before
+    assert restarted.timelines.summary(snapshot, snapshot.rows[0]) == facts
+    assert run_dir not in reads
+
+
+@pytest.mark.parametrize("change", ["timeline", "code", "damage"])
+def test_an_outdated_digest_is_worked_out_again(
+    library: Library, monkeypatch: pytest.MonkeyPatch, change: str
+):
+    assert library.batch(BATCH, None)
+    run_dir = library.root / BATCH / "xbow/a/1"
+    saved = (run_dir / report.DIGEST).read_bytes()
+    turns = 2
+    if change == "timeline":
+        with (run_dir / "events.jsonl").open("a", encoding="utf-8") as file:
+            print(asked(9, 3).model_dump_json(), file=file)
+        turns = 3
+    elif change == "code":
+        monkeypatch.setattr(report, "digest_code", lambda: "other")
+    else:
+        (run_dir / report.DIGEST).write_bytes(saved[:50])
+    batch = Library(library.root).batch(BATCH, None)
+    assert batch
+    assert batch.runs[0].facts.turns == turns
+    assert (run_dir / report.DIGEST).read_bytes() != saved[:50]
+
+
+def test_a_live_attempt_saves_no_digest(library: Library):
+    save_summary(library.root / BATCH, [result("xbow/a", Status.INCOMPLETE)])
+    with exclusive(batch_lock(library.root / BATCH), wait=True):
+        assert library.batch(BATCH, None)
+        assert library.run(BATCH, "xbow/a", 1)
+    assert not (library.root / BATCH / "xbow/a/1" / report.DIGEST).exists()
 
 
 def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pytest.MonkeyPatch):

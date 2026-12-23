@@ -267,6 +267,12 @@ const turnFacts = z.strictObject({
 });
 
 const requestMark = z.strictObject({ time, status: count, ms: z.number().nullable() });
+/** Requests by the first digit of their status, such as `4xx`. */
+const statusCounts = z.record(z.string().regex(/^\dxx$/), count);
+export type StatusCounts = z.infer<typeof statusCounts>;
+/** The requests of a short time from `time` on, with server errors apart. */
+const trafficSlice = z.strictObject({ time, requests: count, failed: count });
+export type TrafficSlice = z.infer<typeof trafficSlice>;
 
 const turn = z
   .strictObject({
@@ -275,7 +281,7 @@ const turn = z
     first_line: z.string(),
     output_count: count,
     answered: z.boolean(),
-    requests: z.array(requestMark),
+    statuses: statusCounts,
   })
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Turn = z.infer<typeof turn>;
@@ -313,6 +319,7 @@ export const runDetail = z
     match_source: matchSource.nullable(),
     stop_reason: stopReason.nullable(),
     timeline: z.array(turn),
+    traffic: z.array(trafficSlice),
     attempts,
   })
   .transform(({ run, ...detail }) => ({ ...run, ...detail }));
@@ -324,6 +331,8 @@ export type Omission = z.infer<typeof omission>;
 
 const request = z
   .strictObject({
+    /** The position in the turn, which stays the same in a filtered list. */
+    index: count,
     mark: requestMark,
     /** Null when the response could not be matched to a request. */
     sent: z
@@ -360,9 +369,16 @@ const step = z.union([
   z.strictObject({ call: z.null(), output: clipped }),
 ]);
 
+/** Every request of a turn in order. In long turns a bar joins `size` neighbours: the slowest time, the worst status. */
+const requestBars = z.strictObject({
+  size: count.min(1),
+  bars: z.array(z.strictObject({ ms: z.number().nullable(), status: count })),
+});
+export type RequestBars = z.infer<typeof requestBars>;
 export const turnDetail = z.strictObject({
   answer: z.string(),
   steps: z.array(step),
+  chart: requestBars,
   requests: z.array(request),
 });
 export type TurnDetail = z.infer<typeof turnDetail>;

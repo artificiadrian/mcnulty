@@ -127,7 +127,7 @@ The recorder starts beside the harness and misses its first second or two, so an
 
 `bench watch` opens Experiments, a searchable list of batches. Each bar shows the distribution of run outcomes, including repeats. Expand a row to see scores and coverage for each suite, repeat count and limits per run. Cost and Total time use saved results. Open a running batch to include the active attempt's time and observed spending.
 
-Opening a batch leaves the saved files unchanged.
+Opening a batch leaves the saved evidence unchanged. The dashboard adds a small `digest.json` to each finished attempt, so the batch opens faster next time. It is safe to delete, and Bench ignores it once the timeline or the dashboard's code changes.
 
 Open latest goes straight to the newest batch. Set baseline on one row and choose Compare on another to compare their shared tasks. The page updates while a batch runs.
 

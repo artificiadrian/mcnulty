@@ -3,6 +3,7 @@
   import type { RunDetail, Turn } from "../api/schema";
   import {
     binRequests,
+    countRequests,
     coverage,
     findOutages,
     groupSpan,
@@ -46,7 +47,7 @@
   }
   const spans = $derived(turns.map((turn) => ({ number: turn.number, ...spanOf(turn) })));
   const outages = $derived(findOutages(run.incidents, until));
-  const bins = $derived(width ? binRequests(turns, span, Math.ceil(width / slice)) : []);
+  const bins = $derived(width ? binRequests(run.traffic, span, Math.ceil(width / slice)) : []);
   const busiest = $derived(Math.max(10, ...bins.map((bin) => bin.requests)));
   const answer = $derived(run.observation && run.observation.time >= span.start ? run.observation : null);
   const loop = $derived.by(() => {
@@ -208,7 +209,7 @@
       <dt class="text-dim">Code</dt>
       <dd class="text-right"><Value text={duration(seconds(code))} /></dd>
       <dt class="text-dim">Requests</dt>
-      <dd class="text-right">{hovered.requests.length}</dd>
+      <dd class="text-right">{count(countRequests(hovered.statuses))}</dd>
     </dl>
     {#if errors}<p class="text-trouble">5xx {count(errors)}</p>{/if}
     {#each outages.filter((outage) => turnAt(turns, outage.start)?.number === hovered.number) as outage, index (index)}

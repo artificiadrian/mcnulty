@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { askRequest, paths } from "../../api/client";
+  import { askRequest, paths, type RequestPage } from "../../api/client";
   import { bytes, count, milliseconds, offset } from "../../ui/format";
-  import type { Omission, Request, Turn } from "../../api/schema";
-  import { loudness, pickRequests, previewRows, requestKind } from "../timeline";
+  import type { Omission, Request, RequestBars, StatusCounts } from "../../api/schema";
+  import { countRequests, loudness, previewRows, requestKind } from "../timeline";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
 
-  /** A turn's web requests. `address` is the turn's, below which each request's bodies load when opened. */
+  /** One page of a turn's web requests. `address` is the turn's, below which each request's bodies load when opened. */
   let {
     requests,
-    marks,
-    limit,
-    errorsOnly,
+    chart,
+    statuses,
+    page,
     onpage,
     loading,
     start,
@@ -19,10 +19,10 @@
     revision,
   }: {
     requests: Request[];
-    marks: Turn["requests"];
-    limit: number;
-    errorsOnly: boolean;
-    onpage: (limit: number, errors: boolean) => void;
+    chart: RequestBars;
+    statuses: StatusCounts;
+    page: RequestPage;
+    onpage: (page: RequestPage) => void;
     loading: boolean;
     start: number;
     address: string;
@@ -32,32 +32,29 @@
   const portion = 100;
   const barHeight = 28;
 
-  let selection = $state.raw<{ index: number; row: string } | null>(null);
-  const open = $derived(
-    selection && JSON.stringify(marks[selection.index]) === selection.row ? selection.index : null,
-  );
+  /** While a run is live, a late request can shift the others. The row tells whether an index still means the same one. */
+  let selection = $state.raw<{ index: number; row: string | null } | null>(null);
+  const opened = $derived.by(() => {
+    const row = requests.find((request) => request.index === selection?.index);
+    return row && (selection?.row === null || selection?.row === identify(row)) ? row : null;
+  });
+  const open = $derived(opened?.index ?? null);
+
+  function identify({ time, status, ms }: Request) {
+    return [time, status, ms].join();
+  }
 
   function select(index: number) {
-    selection = open === index ? null : { index, row: JSON.stringify(marks[index]) };
+    const row = requests.find((request) => request.index === index);
+    selection = open === index ? null : { index, row: row ? identify(row) : null };
   }
 
   let width = $state(0);
 
-  /** Requests by the first digit of their status, for the header. */
-  const classes = $derived.by(() => {
-    const counts: Record<string, number> = {};
-    for (const { status } of marks) {
-      const name = `${Math.floor(status / 100)}xx`;
-      counts[name] = (counts[name] ?? 0) + 1;
-    }
-    return Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
-  });
-
   const preview = $derived.by(() => {
-    if (open === null) return null;
-    const row = requests[open];
-    if (!row?.sent_preview && !row?.received_preview) return null;
-    return { key: [address, open, row.sent_preview, row.received_preview].join("/"), index: open };
+    if (!opened?.sent_preview && !opened?.received_preview) return null;
+    const { index } = opened;
+    return { key: [address, index, opened.sent_preview, opened.received_preview].join("/"), index };
   });
   let result = $state.raw<{ key: string; data: { sent: string; received: string } }>();
   let missing = $state<string>();
@@ -109,16 +106,17 @@
     const at = url.indexOf("?");
     return at < 0 ? { path: url, query: "" } : { path: url.slice(0, at), query: url.slice(at) };
   }
-  const cut = $derived(limit === previewRows && marks.length > limit);
-  const { shown } = $derived(pickRequests(requests, errorsOnly, limit));
-  const { errors, total } = $derived(pickRequests(marks, errorsOnly, 0));
-  const slowest = $derived(marks.reduce((max, request) => Math.max(max, request.ms ?? 0), 1));
+  const total = $derived(countRequests(statuses));
+  const errors = $derived(countRequests(statuses, 4));
+  const cut = $derived(page.limit === previewRows && total > page.limit);
+  const rest = $derived((page.errorsOnly ? errors : total - page.first) - requests.length);
+  const slowest = $derived(chart.bars.reduce((max, bar) => Math.max(max, bar.ms ?? 0), 1));
   const hosts = $derived(new Set(requests.flatMap(({ sent }) => (sent ? [sent.host] : []))).size);
-  const pitch = $derived(Math.min(10, width / marks.length));
+  const pitch = $derived(Math.min(10, width / chart.bars.length));
 
   const bars = $derived.by(() => {
     const paths = { calm: "", refused: "", failed: "" };
-    marks.forEach(({ ms, status }, index) => {
+    chart.bars.forEach(({ ms, status }, index) => {
       const height = Math.max(2, loudness(ms ?? 0, slowest) * barHeight);
       const bar = pitch > 3 ? pitch - 1.5 : pitch * 0.75;
       paths[requestKind(status)] +=
@@ -130,9 +128,11 @@
   const colors = { calm: "text-dim", refused: "text-ink", failed: "text-trouble" };
 
   function show(event: MouseEvent & { currentTarget: SVGSVGElement }) {
-    const index = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left) / pitch);
-    if (!marks[index]) return;
-    onpage(Math.max(limit, index + 10), false);
+    const bar = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left) / pitch);
+    if (!chart.bars[bar]) return;
+    const index = bar * chart.size;
+    if (page.errorsOnly || index < page.first || index >= page.first + page.limit)
+      onpage({ first: index < portion ? 0 : index, limit: portion, errorsOnly: false });
     select(index);
   }
 
@@ -165,30 +165,30 @@
 <section aria-label="Requests">
   <header class="flex h-7 items-center gap-2 text-xs">
     <h3 class="font-medium text-ink">Requests</h3>
-    <span class="text-dim">{count(marks.length)}</span>
+    <span class="text-dim">{count(total)}</span>
     <span class="text-faint" title="Assigned to turns by time">Approximate turn</span>
-    {#each classes as [name, times] (name)}
+    {#each Object.entries(statuses) as [name, times] (name)}
       <span class="ml-2 text-faint">{name}</span>
       <span class={name === "5xx" ? "text-trouble" : "text-text"}>{count(times)}</span>
     {/each}
-    {#if !cut && errors && errors < marks.length}
+    {#if !cut && errors && errors < total}
       <button
         type="button"
-        aria-pressed={errorsOnly}
-        onclick={() => onpage(limit, !errorsOnly)}
+        aria-pressed={page.errorsOnly}
+        onclick={() => onpage({ first: 0, limit: portion, errorsOnly: !page.errorsOnly })}
         disabled={loading}
         class={[
           tab,
           "ml-auto",
-          errorsOnly ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
+          page.errorsOnly ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
         ]}
       >
-        Errors only <span class={errorsOnly ? "text-accent" : "text-text"}>{count(errors)}</span>
+        Errors only <span class={page.errorsOnly ? "text-accent" : "text-text"}>{count(errors)}</span>
       </button>
     {/if}
   </header>
 
-  {#if !cut && marks.length >= 12}
+  {#if !cut && total >= 12}
     <div class="mb-2 flex gap-2 text-xs/4 text-dim">
       <div class="min-w-0 flex-1" bind:clientWidth={width}>
         <!-- The rows below are buttons for the same requests. -->
@@ -206,7 +206,12 @@
           <path d={bars.refused} class="fill-text" />
           <path d={bars.failed} class="fill-trouble" />
           {#if open !== null}
-            <rect x={open * pitch - 1} width={pitch} height={barHeight} class="fill-accent/40" />
+            <rect
+              x={Math.floor(open / chart.size) * pitch - 1}
+              width={pitch}
+              height={barHeight}
+              class="fill-accent/40"
+            />
           {/if}
         </svg>
       </div>
@@ -215,7 +220,20 @@
   {/if}
 
   <ol class="overflow-hidden rounded-md border border-line bg-page text-xs">
-    {#each shown as [index, request] (index)}
+    {#if page.first}
+      <li>
+        <button
+          type="button"
+          onclick={() => onpage({ first: 0, limit: portion, errorsOnly: false })}
+          disabled={loading}
+          class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
+        >
+          Back to the first request
+        </button>
+      </li>
+    {/if}
+    {#each requests as request (request.index)}
+      {@const index = request.index}
       {@const expanded = open === index}
       {@const color = colors[requestKind(request.status)]}
       {@const sent = request.sent}
@@ -304,23 +322,23 @@
       <li class="border-t border-line">
         <button
           type="button"
-          onclick={() => onpage(portion, false)}
+          onclick={() => onpage({ first: 0, limit: portion, errorsOnly: false })}
           disabled={loading}
           class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
         >
           {loading ? "Loading" : "Show all"}
-          {count(marks.length)}
+          {count(total)}
         </button>
       </li>
-    {:else if total > shown.length}
+    {:else if rest > 0}
       <li class="border-t border-line">
         <button
           type="button"
-          onclick={() => onpage(limit + portion, errorsOnly)}
+          onclick={() => onpage({ ...page, limit: page.limit + portion })}
           disabled={loading}
           class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
         >
-          Show {count(Math.min(portion, total - shown.length))} more of {count(total)}
+          Show {count(Math.min(portion, rest))} more of {count(page.errorsOnly ? errors : total)}
         </button>
       </li>
     {/if}

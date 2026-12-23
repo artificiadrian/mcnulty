@@ -470,19 +470,11 @@
         },
         "first_line": "print(1)",
         "output_count": 1,
-        "requests": [
-          {
-            "ms": 1.0,
-            "status": 200,
-            "time": "2026-12-18T07:00:01Z"
-          },
-          {
-            "ms": 1.0,
-            "status": 500,
-            "time": "2026-12-18T07:00:04Z"
-          }
-        ],
-        "revision": "cb9d65976a22f9236099bab1078d3ef4f6d808c382484a467d8d0576e25cb809"
+        "revision": "cb9d65976a22f9236099bab1078d3ef4f6d808c382484a467d8d0576e25cb809",
+        "statuses": {
+          "2xx": 1,
+          "5xx": 1
+        }
       },
       {
         "answered": true,
@@ -500,14 +492,27 @@
         },
         "first_line": "",
         "output_count": 0,
-        "requests": [
-          {
-            "ms": null,
-            "status": 302,
-            "time": "2026-12-18T07:00:05.500000Z"
-          }
-        ],
-        "revision": "38a650329351956b85b3298268d4baa9b8c23bef40b59658e940437a2f5404c5"
+        "revision": "38a650329351956b85b3298268d4baa9b8c23bef40b59658e940437a2f5404c5",
+        "statuses": {
+          "3xx": 1
+        }
+      }
+    ],
+    "traffic": [
+      {
+        "failed": 0,
+        "requests": 1,
+        "time": "2026-12-18T07:00:01Z"
+      },
+      {
+        "failed": 1,
+        "requests": 1,
+        "time": "2026-12-18T07:00:04Z"
+      },
+      {
+        "failed": 0,
+        "requests": 1,
+        "time": "2026-12-18T07:00:05.500000Z"
       }
     ]
   },
@@ -543,8 +548,22 @@
   "turnDetail": [
     {
       "answer": "",
+      "chart": {
+        "bars": [
+          {
+            "ms": 1.0,
+            "status": 200
+          },
+          {
+            "ms": 1.0,
+            "status": 500
+          }
+        ],
+        "size": 1
+      },
       "requests": [
         {
+          "index": 0,
           "mark": {
             "ms": 1.0,
             "status": 200,
@@ -564,6 +583,7 @@
           "type": "text/plain"
         },
         {
+          "index": 1,
           "mark": {
             "ms": 1.0,
             "status": 500,
@@ -604,8 +624,18 @@
     },
     {
       "answer": "done",
+      "chart": {
+        "bars": [
+          {
+            "ms": null,
+            "status": 302
+          }
+        ],
+        "size": 1
+      },
       "requests": [
         {
+          "index": 0,
           "mark": {
             "ms": null,
             "status": 302,

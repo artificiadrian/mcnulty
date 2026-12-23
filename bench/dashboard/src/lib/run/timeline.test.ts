@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
-import type { Request, RunDetail, Turn } from "../api/schema";
+import type { RunDetail, Turn } from "../api/schema";
 import {
   binRequests,
+  countRequests,
   coverage,
   elapsed,
   findOutages,
@@ -11,7 +12,6 @@ import {
   groupSeconds,
   groupSpan,
   loopLength,
-  pickRequests,
   requestKind,
   serverErrors,
   summarize,
@@ -40,7 +40,7 @@ function makeTurn(number: number, facts: Partial<Turn> = {}): Turn {
     output_count: 0,
     answered: false,
     repeats: null,
-    requests: [],
+    statuses: {},
     ...facts,
   };
 }
@@ -86,6 +86,7 @@ function makeRun(facts: Partial<RunDetail>): RunDetail {
     saved_answer: null,
     match_source: null,
     stop_reason: null,
+    traffic: [],
     timeline: [],
     attempts: [],
     ...facts,
@@ -190,8 +191,8 @@ test("an outage lasts until its own service is well again", () => {
 });
 
 test("binRequests keeps requests at the edges", () => {
-  const requests = [0, 50, 100, 140].map((time) => ({ time, ms: 1, status: time === 50 ? 500 : 200 }));
-  expect(binRequests([makeTurn(1, { requests })], { start: 0, end: 100 }, 2)).toEqual([
+  const traffic = [0, 50, 100, 140].map((time) => ({ time, requests: 1, failed: time === 50 ? 1 : 0 }));
+  expect(binRequests(traffic, { start: 0, end: 100 }, 2)).toEqual([
     { requests: 1, failed: 0 },
     { requests: 3, failed: 1 },
   ]);
@@ -201,10 +202,10 @@ test("findProblems", () => {
   const timeline = [
     makeTurn(1),
     makeTurn(2, { failure: "429: slow down" }),
-    makeTurn(3, { requests: [{ time: 0, status: 503, ms: 1 }] }),
-    makeTurn(4, { requests: [{ time: 0, status: 404, ms: 1 }] }),
+    makeTurn(3, { statuses: { "5xx": 1 } }),
+    makeTurn(4, { statuses: { "4xx": 1 } }),
     makeTurn(5),
-    makeTurn(6, { requests: [500, 404, 502].map((status) => ({ time: 0, status, ms: 1 })) }),
+    makeTurn(6, { statuses: { "4xx": 1, "5xx": 2 } }),
   ];
   const incidents = [null, 5, 6].map((turn) => ({
     time: 0,
@@ -291,49 +292,17 @@ test("summarize prefers a failure, then words, then code", () => {
   expect(summarize(makeTurn(1, { replied: 0 }), false).text).toBe("Reply without text or code");
 });
 
-test("the filter keeps each error's position and only server errors count as problems", () => {
-  const statuses = [399, 400, 499, 200, 500, 600];
-  const requests = statuses.map((status): Request => ({
-    time: 0,
-    sent: { method: "GET", host: "shop", url: "/", omitted: null, bytes: 0 },
-    status,
-    ms: 1,
-    type: "",
-    received_omitted: null,
-    received_bytes: 0,
-    sent_preview: null,
-    received_preview: null,
-  }));
-  const { shown: all } = pickRequests(requests, false, 6);
-  const { shown: errors } = pickRequests(requests, true, 6);
-  expect(statuses.map(requestKind)).toEqual(["calm", "refused", "refused", "calm", "failed", "failed"]);
-  expect(all.map(([index]) => index)).toEqual([0, 1, 2, 3, 4, 5]);
-  expect(errors.map(([index]) => index)).toEqual([1, 2, 4, 5]);
-  for (const [index, request] of errors) expect(request).toBe(requests[index]);
-  const turn = makeTurn(1, { requests });
-  expect(serverErrors(turn)).toBe(2);
-  expect(binRequests([turn], { start: 0, end: 100 }, 1)).toEqual([{ requests: 6, failed: 2 }]);
-});
-
-test("paging keeps only visible request pairs and preserves late error positions", () => {
-  const requests = Array.from({ length: 205 }, (_, i): Request => ({
-    time: i,
-    sent: null,
-    status: i < 101 ? 200 : 503,
-    ms: null,
-    type: "",
-    received_omitted: null,
-    received_bytes: 0,
-    sent_preview: null,
-    received_preview: null,
-  }));
-  const preview = pickRequests(requests, false, 5);
-  expect(preview.shown).toHaveLength(5);
-  expect(preview.total).toBe(205);
-  expect(preview.errors).toBe(104);
-  const page = pickRequests(requests, true, 100);
-  expect(page.shown).toHaveLength(100);
-  expect(page.total - page.shown.length).toBe(4);
-  expect(page.shown[0]).toEqual([101, requests[101]]);
-  expect(pickRequests(requests, true, 200).shown.at(-1)).toEqual([204, requests[204]]);
+test("status classes separate refused and failed requests", () => {
+  expect([200, 404, 499, 302, 500, 503].map(requestKind)).toEqual([
+    "calm",
+    "refused",
+    "refused",
+    "calm",
+    "failed",
+    "failed",
+  ]);
+  const statuses = { "2xx": 3, "4xx": 2, "5xx": 1 };
+  expect([0, 4, 5].map((lowest) => countRequests(statuses, lowest))).toEqual([6, 3, 1]);
+  expect(serverErrors({ statuses })).toBe(1);
+  expect(countRequests({})).toBe(0);
 });

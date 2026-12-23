@@ -10,6 +10,13 @@ interface RunName {
   attempt: number;
 }
 
+/** Up to `limit` requests of a turn, from position `first` on. */
+export interface RequestPage {
+  first: number;
+  limit: number;
+  errorsOnly: boolean;
+}
+
 const root = resolve("api/batches");
 
 /** The server's addresses. */
@@ -26,6 +33,9 @@ export const paths = {
     const path = index === undefined ? turn : `${turn}/requests/${index}`;
     return `${path}?${new URLSearchParams({ revision })}`;
   },
+  /** A turn with one page of its requests. */
+  page: (turn: string, revision: string, { first, limit, errorsOnly }: RequestPage) =>
+    `${paths.detail(turn, revision)}&first=${first}&limit=${limit}&errors=${errorsOnly}`,
 };
 
 const remembered = 50;

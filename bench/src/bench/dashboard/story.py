@@ -2,12 +2,13 @@
 
 import hashlib
 from bisect import bisect_right
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cached_property
-from itertools import groupby
+from itertools import groupby, islice
 
 from pydantic import Field
 
@@ -17,6 +18,9 @@ from bench.results import CANCELLED_EXIT
 from bench.suites.base import Model
 
 STRIP_COLUMNS = 40
+# A scan can send hundreds of thousands of requests, far more than either chart has pixels.
+TRAFFIC_SLICES = 3000
+TURN_BARS = 300
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
 
@@ -70,9 +74,23 @@ class Turn(Model):
         return "\n\n".join(self.answers)
 
     @cached_property
+    def statuses(self) -> Mapping[str, int]:
+        """Requests by the first digit of their status, such as `4xx`."""
+        return count_statuses(request.status for request in self.requests)
+
+    @cached_property
     def revision(self):
         data = self.model_dump_json(include={"answers", "steps", "requests"})
         return hashlib.sha256(data.encode()).hexdigest()
+
+
+def count_statuses(codes: Iterable[int]):
+    return dict(sorted(Counter(f"{code // 100}xx" for code in codes).items()))
+
+
+def errors(statuses: Mapping[str, int], lowest: int):
+    """Requests whose status class is `lowest`, such as 5 for server errors, or higher."""
+    return sum(count for name, count in statuses.items() if int(name[:-2]) >= lowest)
 
 
 @dataclass(slots=True)
@@ -165,6 +183,10 @@ class Story:
     @cached_property
     def facts(self):
         return digest(self)
+
+    @cached_property
+    def traffic(self):
+        return tuple(slice_traffic(self.turns))
 
 
 def labelled(text: str, choice: int | None):
@@ -332,12 +354,34 @@ def ending(story: Story):
     return Ending.STOPPED
 
 
-def statuses(turn: Turn):
-    return [request.status for request in turn.requests]
+class TrafficSlice(Model):
+    """The requests of a short time from `time` on."""
+
+    time: datetime
+    requests: int
+    failed: int
+    """The requests with a server error."""
 
 
-def failed_requests(turn: Turn):
-    return sum(status >= 500 for status in statuses(turn))
+def slice_traffic(turns: tuple[Turn, ...]):
+    """The run's requests over time. A slice lasts a power of two milliseconds and starts at a multiple of it,
+    so a live run's slices stay in place as it grows."""
+    moments = [
+        (round(request.time.timestamp() * 1000), request.status >= 500)
+        for turn in turns
+        for request in turn.requests
+    ]
+    if not moments:
+        return
+    length = max(moments)[0] - min(moments)[0]
+    step = 1
+    while length // step >= TRAFFIC_SLICES - 1:
+        step *= 2
+    requests = Counter(moment // step for moment, _ in moments)
+    failed = Counter(moment // step for moment, bad in moments if bad)
+    for index in sorted(requests):
+        start = datetime.fromtimestamp(index * step / 1000, UTC)
+        yield TrafficSlice(time=start, requests=requests[index], failed=failed[index])
 
 
 class StripPart(Model):
@@ -356,7 +400,7 @@ def strip(turns: tuple[Turn, ...]):
             first=group[0].facts.number,
             last=group[-1].facts.number,
             requests=sum(len(turn.requests) for turn in group),
-            failed=sum(map(failed_requests, group)),
+            failed=sum(errors(turn.statuses, 5) for turn in group),
         )
         for group in groups
     ]
@@ -387,8 +431,9 @@ class Digest(Model):
 
 
 def digest(story: Story):
-    codes = [code for turn in story.turns for code in statuses(turn)]
-    codes.extend(story.unassigned_statuses)
+    statuses = Counter(count_statuses(story.unassigned_statuses))
+    for turn in story.turns:
+        statuses.update(turn.statuses)
     return Digest(
         started=story.started,
         coverage=story.coverage,
@@ -403,10 +448,10 @@ def digest(story: Story):
         lost=story.lost,
         input_tokens=sum(turn.facts.input_tokens for turn in story.turns),
         output_tokens=sum(turn.facts.output_tokens for turn in story.turns),
-        requests=len(codes),
+        requests=statuses.total(),
         model_errors=sum(bool(turn.facts.failure) for turn in story.turns),
-        client_errors=sum(400 <= code < 500 for code in codes),
-        server_errors=sum(code >= 500 for code in codes),
+        client_errors=statuses["4xx"],
+        server_errors=errors(statuses, 5),
         incidents=story.incidents,
         strip=tuple(strip(story.turns)),
     )
@@ -430,7 +475,7 @@ class TurnRow(Model):
     first_line: str
     answered: bool
     output_count: int
-    requests: list[RequestMark]
+    statuses: Mapping[str, int]
 
 
 def describe_turn(turn: Turn):
@@ -440,7 +485,7 @@ def describe_turn(turn: Turn):
         first_line=next((step.call.text.strip().split("\n")[0] for step in turn.steps if step.call), ""),
         answered=bool(turn.answers),
         output_count=sum(step.output is not None for step in turn.steps),
-        requests=[RequestMark.of(request) for request in turn.requests],
+        statuses=turn.statuses,
     )
 
 
@@ -487,6 +532,8 @@ def preview_revision(text: str):
 
 
 class RequestPreview(Model):
+    index: int
+    """The request's position in its turn, which stays the same in a filtered list."""
     mark: RequestMark
     sent: SentPreview | None
     type: str
@@ -496,8 +543,9 @@ class RequestPreview(Model):
     received_preview: str | None
 
     @classmethod
-    def of(cls, request: events.Request):
+    def of(cls, index: int, request: events.Request):
         return cls(
+            index=index,
             mark=RequestMark.of(request),
             sent=SentPreview.model_validate(request.sent, from_attributes=True) if request.sent else None,
             type=request.type,
@@ -508,9 +556,40 @@ class RequestPreview(Model):
         )
 
 
+class Bar(Model):
+    """The slowest time and the worst status of neighbouring requests."""
+
+    ms: float | None
+    status: int
+
+
+class Bars(Model):
+    """Every request of a turn in order, with neighbours joined in long turns."""
+
+    size: int
+    """How many requests a bar stands for. The last one can hold fewer."""
+    bars: list[Bar]
+
+
+def draw_bars(requests: tuple[events.Request, ...]):
+    size = -(-len(requests) // TURN_BARS) or 1
+    groups = [requests[start : start + size] for start in range(0, len(requests), size)]
+    return Bars(
+        size=size,
+        bars=[
+            Bar(
+                ms=max((request.ms for request in group if request.ms is not None), default=None),
+                status=max(request.status for request in group),
+            )
+            for group in groups
+        ],
+    )
+
+
 class TurnDetail(Model):
     answer: str
     steps: list[ClippedStep]
+    chart: Bars
     requests: list[RequestPreview]
 
 
@@ -521,7 +600,13 @@ def bodies(turn: Turn, index: int):
     return Bodies(sent=request.sent.body if request.sent else "", received=request.received)
 
 
-def show_turn(turn: Turn, *, limit: int | None = None):
+def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_errors: bool = False):
+    """A turn with `limit` of its requests, from position `first` on."""
+    chosen = (
+        (index, request)
+        for index, request in enumerate(turn.requests[first:], first)
+        if not only_errors or request.status >= 400
+    )
     return TurnDetail(
         answer=turn.answer,
         steps=[
@@ -537,5 +622,6 @@ def show_turn(turn: Turn, *, limit: int | None = None):
             )
             for step in turn.steps
         ],
-        requests=[RequestPreview.of(request) for request in turn.requests[:limit]],
+        chart=draw_bars(turn.requests),
+        requests=[RequestPreview.of(index, request) for index, request in islice(chosen, limit)],
     )

@@ -145,7 +145,7 @@
 
   // While following, each new turn and request brings the end into view.
   $effect(() => {
-    void [run.timeline.length, run.timeline.at(-1)?.requests.length];
+    void [run.timeline.length, run.requests];
     if (following) void tick().then(() => toEnd(true));
   });
 </script>
