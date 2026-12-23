@@ -48,7 +48,7 @@ def verify_prefix(live: Path, final: Path):
 
 
 def save_proxy_log(final: Path, live: Path, model: ModelStream):
-    """Save the proxy's request log and return the run's spending in US dollars."""
+    """Save the proxy's request log and return its verified charges."""
     verify_prefix(live, final)
     try:
         with final.open(encoding="utf-8") as lines:
@@ -63,7 +63,7 @@ def save_proxy_log(final: Path, live: Path, model: ModelStream):
         message = f"unknown cost in {final.name}"
         raise RuntimeError(message)
     final.replace(live)
-    return verified.usd
+    return verified
 
 
 @dataclass(slots=True)
@@ -149,7 +149,7 @@ def copy_output(name: str, run_dir: Path, model: ModelStream):
 
 
 def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Failures):
-    usd = None
+    charges = None
     diagnostics = None
     name = harness_name(task)
     live = run_dir / "harness.log"
@@ -167,9 +167,9 @@ def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Fa
     with failures.collect("save proxy log"):
         live = run_dir / "model.jsonl"
         final, diagnostics = fetch_log(proxy_name(task), live, include_stderr=False)
-        charge = save_proxy_log(final, live, model)
+        verified = save_proxy_log(final, live, model)
         if drained:
-            usd = charge
-    if usd is None:
+            charges = verified
+    if charges is None:
         model.timeline.loss("model.jsonl final record unavailable")
-    return usd, diagnostics
+    return charges, diagnostics

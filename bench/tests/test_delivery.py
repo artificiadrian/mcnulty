@@ -47,7 +47,17 @@ def compare(root: Path, left: list[Result], right: list[Result], repeat: int):
 
 
 def test_nanodollar_sum_can_exceed_float_range():
-    assert spending([1e299, 1e299]).usd == 2e299
+    rows = [run(i, Status.PASS, 1e299) for i in (1, 2)]
+    assert spending(rows).usd == 2e299
+
+
+def test_lost_replies_leave_the_limit_open_only_when_they_decide_it():
+    settings = Batch("agent", (), 100, 30, 1)
+    row = run(1, Status.PASS, 1.2)
+    assert over_budget(row, settings) is True
+    assert over_budget(row.model_copy(update={"lost_usd": 0.1}), settings) is True
+    assert over_budget(row.model_copy(update={"lost_usd": 0.3}), settings) is None
+    assert spending([row.model_copy(update={"lost_usd": 0.3})]).lost_usd == 0.3
 
 
 def test_excluded_spend_can_reverse_a_cost_gain(tmp_path: Path):
@@ -65,8 +75,8 @@ def test_excluded_spend_can_reverse_a_cost_gain(tmp_path: Path):
     assert item.shared == 1
     assert item.before.solved == item.after.solved == 2
     assert (item.before.scored, item.after.scored) == (4, 2)
-    assert item.before.spending == Spending(usd=4, unknown=0, runs=4)
-    assert item.after.spending == Spending(usd=9, unknown=0, runs=4)
+    assert item.before.spending == Spending(usd=4, lost_usd=0, unknown=0, runs=4)
+    assert item.after.spending == Spending(usd=9, lost_usd=0, unknown=0, runs=4)
     assert item.bounds
     assert item.bounds.low == 0
     assert any(
@@ -152,7 +162,7 @@ def test_unknown_evidence_is_never_confirmed():
         run(6, Status.INCOMPLETE, None),
     ]
     item = outcomes(rows, Batch("agent", (), 100, 30, 6))
-    assert item.spending == Spending(usd=2, unknown=3, runs=6)
+    assert item.spending == Spending(usd=2, lost_usd=0, unknown=3, runs=6)
     assert item.limits == Limits(
         over=0, solved=1, submitted=SubmissionCount(correct=0, assessed=0), unresolved=2
     )

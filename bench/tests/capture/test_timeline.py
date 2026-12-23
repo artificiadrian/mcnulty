@@ -579,7 +579,7 @@ def test_final_suffix(timeline: Timeline, cut: int):
     for line in live.splitlines(keepends=True):
         if line.endswith("\n"):
             model(line)
-    assert evidence.save_proxy_log(final, run_dir / "model.jsonl", model) == 0.001
+    assert evidence.save_proxy_log(final, run_dir / "model.jsonl", model).usd == 0.001
     rows = read(timeline)
     assert [row["kind"] for row in rows] == ["asked", "replied", "loss"]
     assert "model.jsonl line 2" in str(rows[-1]["text"])
@@ -736,7 +736,7 @@ def test_stalled_reader_cannot_change_final_evidence(
                     raise KeyboardInterrupt
 
                 monkeypatch.setattr(readers[0], "join", interrupted)
-        assert evidence.save_proxy_log(final, tmp_path / "model.jsonl", model) == 0.001
+        assert evidence.save_proxy_log(final, tmp_path / "model.jsonl", model).usd == 0.001
         published = read(timeline)
     finally:
         resume.set()
@@ -801,7 +801,7 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
         with follow([sys.executable, "-uc", f"print({data!r}, end='')"], model, timeline, live):
             assert paused.wait(3)
         assert model.lines == cut - 1
-        assert evidence.save_proxy_log(final, tmp_path / "model.jsonl", model) == 0.002
+        assert evidence.save_proxy_log(final, tmp_path / "model.jsonl", model).usd == 0.002
         published = read(timeline)
     finally:
         resume.set()

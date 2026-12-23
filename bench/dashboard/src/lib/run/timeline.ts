@@ -1,5 +1,5 @@
 import type { Incident, Run, RunDetail, Stretch, Turn } from "../api/schema";
-import { money } from "../ui/format";
+import { atMost, money } from "../ui/format";
 import { lost } from "../ui/status";
 
 export interface Span {
@@ -202,7 +202,9 @@ export function toggleFold(folds: Set<number>, first: number) {
 }
 
 export function turnCost(turn: Turn, live: boolean) {
-  return live && turn.replied === null ? "Pending" : money(turn.usd);
+  if (live && turn.replied === null) return "Pending";
+  // Only a lost reply fails with a charge, counted at its highest possible price.
+  return turn.failure && turn.usd ? atMost(turn.usd) : money(turn.usd);
 }
 
 export function missingReply(live: boolean) {

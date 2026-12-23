@@ -241,6 +241,7 @@ class RunRow(Model):
     detail: str
     seconds: float
     usd: float | None
+    lost_usd: float
     grade: Status | None
     submitted: bool | None
     answer_present: bool | None
@@ -257,6 +258,7 @@ def describe_run(saved: Result, facts: Digest, *, live: bool, settings: Batch | 
     if status == Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
         status = "running" if facts.started else "waiting"
+    counted = status == "running" and not facts.coverage and not facts.uncertain
     unfinished = status in ("running", "waiting")
     return RunRow(
         facts=facts,
@@ -266,7 +268,8 @@ def describe_run(saved: Result, facts: Digest, *, live: bool, settings: Batch | 
         reason="" if unfinished else saved.reason,
         detail="" if unfinished else saved.detail,
         seconds=saved.seconds,
-        usd=facts.spent if status == "running" and not facts.coverage and not facts.uncertain else saved.usd,
+        usd=facts.spent if counted else saved.usd,
+        lost_usd=facts.lost if counted or saved.usd is None else saved.lost_usd,
         grade=saved.grade,
         submitted=saved.submitted,
         answer_present=saved.answer_present,
@@ -479,7 +482,7 @@ class Library:
                         scores=scores(batch.rows).suites,
                     ),
                     counts=Counter(row.status for row in batch.rows),
-                    spending=spending(row.usd for row in batch.rows),
+                    spending=spending(batch.rows),
                     seconds=sum(row.seconds for row in batch.rows),
                 )
 

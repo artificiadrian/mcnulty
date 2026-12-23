@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { clock, money, plural, splitTask } from "../ui/format";
+  import { clock, plural, runCost, splitTask } from "../ui/format";
   import { resolve } from "$app/paths";
   import { search } from "../navigation/here.svelte";
   import type { Run } from "../api/schema";
@@ -28,7 +28,7 @@
     <span class="shrink-0 text-dim">Attempt {run.attempt}</span>
     <span class="w-14 shrink-0 text-text">Turn {run.turns}</span>
     <span class="w-10 shrink-0 text-text"><Value text={clock(now - (run.started ?? now))} /></span>
-    <span class="w-16 shrink-0 text-text"><Value text={money(run.usd, run.spent)} /></span>
+    <span class="w-16 shrink-0 text-text"><Value text={runCost(run)} /></span>
     <span class="w-20 shrink-0 text-text">{plural(run.requests, "request")}</span>
     <Strip {run} class="h-4 w-20" />
   </a>

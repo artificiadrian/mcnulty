@@ -95,8 +95,7 @@ class ChatRequest(BaseModel, frozen=True):
     tools: tuple[dict[str, object], ...]
     parallel_tool_calls: bool
     reasoning_effort: str
-    max_tokens: int | None = None
-    max_completion_tokens: int | None = None
+    max_tokens: int
 
 
 def chat_client(handle: httpx2.MockTransport):
@@ -123,7 +122,7 @@ def chat_client_for(
         assert body.tools == deepinfra.TOOL_PARAMS
         assert not body.parallel_tool_calls
         assert body.reasoning_effort == GPT_OSS.effort
-        assert body.max_tokens is body.max_completion_tokens is None
+        assert body.max_tokens == GPT_OSS.terms.max_output_tokens
         reply = dict(
             id="chatcmpl_test", object="chat.completion", created=0, model=GPT_OSS.name, usage=CHAT_USAGE,
         )  # fmt: skip

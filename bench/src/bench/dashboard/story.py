@@ -152,6 +152,8 @@ class Story:
     timed_out: bool = False
     budget_spent: bool = False
     spent: float = 0
+    lost: float = 0
+    """The part of `spent` that counts lost replies at their highest possible price."""
     uncertain: bool = False
     observation: Observation | None = None
     models: tuple[str, ...] = ()
@@ -176,7 +178,7 @@ def tell(timeline: Iterable[TimelineEvent]):
     models: set[str] = set()
     uncertain = False
     end: events.HarnessEnded | None = None
-    spent = 0.0
+    spent = lost = 0.0
     budget_spent = False
     coverage: list[str] = []
     traffic: list[events.Request | State] = []
@@ -233,6 +235,8 @@ def tell(timeline: Iterable[TimelineEvent]):
                     turn.answers.append(labelled(event.text, event.choice))
             case events.Failed():
                 uncertain |= event.usd is None
+                spent += event.usd or 0
+                lost += event.usd or 0
                 if turn:
                     turn.failure = event
             case events.Refused():
@@ -276,6 +280,7 @@ def tell(timeline: Iterable[TimelineEvent]):
         timed_out=end.timed_out if end else False,
         budget_spent=budget_spent,
         spent=spent,
+        lost=lost,
         observation=observation,
         uncertain=uncertain,
         models=tuple(sorted(models)),
@@ -370,6 +375,7 @@ class Digest(Model):
     longest_repeat: Stretch | None
     turns: int
     spent: float
+    lost: float = Field(exclude=True)
     input_tokens: int
     output_tokens: int
     requests: int
@@ -394,6 +400,7 @@ def digest(story: Story):
         longest_repeat=longest_repeat(story.turns),
         turns=len(story.turns),
         spent=story.spent,
+        lost=story.lost,
         input_tokens=sum(turn.facts.input_tokens for turn in story.turns),
         output_tokens=sum(turn.facts.output_tokens for turn in story.turns),
         requests=len(codes),

@@ -124,7 +124,8 @@ class Answer(TurnEvent):
 
 class Failed(TurnEvent):
     kind: Literal[Kind.FAILED] = Kind.FAILED
-    usd: Literal[0] | None = None
+    usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    """The highest possible charge for a lost reply. None when unknown."""
     status: int
     text: str
 

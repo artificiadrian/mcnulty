@@ -112,17 +112,22 @@ class ResponseRow(BaseModel, frozen=True, strict=True, extra="forbid"):
     status: int
     usage: Tokens | None
     cost: NonNegativeInt | None
-    """Billionths of a USD. None when the charge is unknown."""
+    """Billionths of a USD. The highest possible charge for a lost reply. None when the charge is unknown."""
+    lost: bool = False
+    """The request was sent, but no full reply arrived."""
     spent: NonNegativeInt
     response: ResponseBody | str
 
     @model_validator(mode="after")
     def check_usage(self) -> Self:
         if self.status == 200:
-            if self.usage is None or self.cost is None or isinstance(self.response, str):
+            if self.lost or self.usage is None or self.cost is None or isinstance(self.response, str):
                 message = "a successful response needs a body, usage and cost"
                 raise ValueError(message)
-        elif self.usage is not None or self.cost not in (0, None):
+        elif self.lost and self.cost is None:
+            message = "a lost reply needs its highest possible charge"
+            raise ValueError(message)
+        elif self.usage is not None or (not self.lost and self.cost not in (0, None)):
             message = "a failed response cannot report billable usage"
             raise ValueError(message)
         return self

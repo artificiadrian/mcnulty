@@ -9,9 +9,10 @@ from catalog import Api, Pricing, Tokens, cost, count_tokens
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
 from bench.proxy.config import Route, Upstream
-from bench.proxy.records import ResponseBody, error_body
+from bench.proxy.records import RequestBody, ResponseBody, error_body
 
-UPSTREAM_SECONDS = 600
+UPSTREAM_SECONDS = 300
+"""Longest silence from the provider. A reply arrives all at once, so this bounds the whole wait."""
 MAX_REPLY_BYTES = 16 * 1024 * 1024
 
 
@@ -50,7 +51,33 @@ class UnknownCharge:
     retry = False
 
 
-type Reply = Success | Rejection | NotSent | UnknownCharge
+@dataclass(frozen=True, slots=True)
+class Lost:
+    """A sent request whose reply never arrived in full. The provider may have charged for it."""
+
+    body: ResponseBody
+    charge: int
+    """The highest possible charge."""
+    status = 502
+    retry = True
+
+
+type Reply = Success | Rejection | NotSent | Lost | UnknownCharge
+
+
+OUTPUT_LIMITS = ("max_output_tokens", "max_completion_tokens", "max_tokens")
+
+
+def highest_charge(terms: Pricing, request: RequestBody, size: int, earlier: int):
+    """What a request can cost at most. A token is at least one byte, so the body's size bounds its tokens.
+    `earlier` counts the tokens of the stored conversation it continues."""
+    fields = request.model_extra or {}
+    given = [value for name in OUTPUT_LIMITS if isinstance(value := fields.get(name), int)]
+    choices = fields.get("n")
+    outputs = max(given, default=terms.max_output) * (choices if isinstance(choices, int) else 1)
+    inputs = size + earlier
+    written = inputs if terms.written > terms.fresh else 0
+    return cost(terms, Tokens(inputs=inputs, cached=0, written=written, outputs=outputs))
 
 
 class ProviderError(BaseModel, frozen=True, strict=True):
@@ -123,9 +150,15 @@ def read_body(response: HTTPResponse):
 
 
 def exchange(
-    upstream: Upstream, route: Route, terms: Pricing, body: bytes, secrets: tuple[str, ...]
+    upstream: Upstream,
+    route: Route,
+    terms: Pricing,
+    body: bytes,
+    secrets: tuple[str, ...],
+    highest: int | None,
 ) -> Reply:
-    """Only a failure before sending or an explicit rejection is known to cost zero."""
+    """Only a failure before sending or an explicit rejection is known to cost zero. `highest` is the most
+    the request can cost, or None when that is unknown."""
     base = upstream.base
     connection_type = HTTPSConnection if base.scheme == "https" else HTTPConnection
     headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json"}
@@ -144,5 +177,7 @@ def exchange(
                     return rejection(response.status, data)
     except (OSError, HTTPException, ValueError) as error:
         failure = error_body(f"upstream failed: {type(error).__name__}", "bench_proxy")
-        return UnknownCharge(failure) if sent else NotSent(failure)
+        if not sent:
+            return NotSent(failure)
+        return UnknownCharge(failure) if highest is None else Lost(failure, highest)
     return price_reply(data, route.api, terms, secrets)

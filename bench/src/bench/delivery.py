@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Iterable
+from typing import Protocol
 
 from pydantic import computed_field
 
@@ -9,17 +10,28 @@ from bench.results import Batch, Result, Snapshot, by_suite
 from bench.suites.base import Answer, Model, Status
 
 
+class Charged(Protocol):
+    @property
+    def usd(self) -> float | None: ...
+    @property
+    def lost_usd(self) -> float: ...
+
+
 class Spending(Model):
     usd: float
+    lost_usd: float
+    """The part of `usd` that counts lost replies at their highest possible price."""
     unknown: int
     runs: int
 
 
-def spending(charges: Iterable[float | None]):
-    amounts = list(charges)
+def spending(rows: Iterable[Charged]):
+    charged = list(rows)
+    amounts = [row.usd for row in charged]
     nanos = 1_000_000_000
     return Spending(
         usd=sum(round(x * nanos) for x in amounts if x is not None) / nanos,
+        lost_usd=sum(round(row.lost_usd * nanos) for row in charged) / nanos,
         unknown=amounts.count(None),
         runs=len(amounts),
     )
@@ -102,14 +114,18 @@ def answers(solved: list[Result]):
 
 
 def over_budget(row: Result, settings: Batch | None):
+    """None when unknown, also when only the highest price of lost replies puts the run over."""
     if settings is None or row.usd is None:
         return None
-    return row.usd > settings.cents / 100
+    limit = settings.cents / 100
+    if row.usd <= limit:
+        return False
+    return True if row.usd - row.lost_usd > limit else None
 
 
 def limits(rows: list[Result], solved: list[Result], settings: Batch, *, flags: bool):
     eligible = [row for row in solved if not row.timed_out and over_budget(row, settings) is not True]
-    confirmed = [row for row in eligible if row.exit_code == 0 and row.usd is not None]
+    confirmed = [row for row in eligible if row.exit_code == 0 and over_budget(row, settings) is False]
     verdicts = [row.submitted for row in confirmed if row.submitted is not None]
     return Limits(
         over=sum(over_budget(row, settings) is True for row in rows),
@@ -124,7 +140,7 @@ def outcomes(rows: list[Result], settings: Batch | None):
     solved = [row for row in rows if row.status == Status.PASS]
     flags = all(row.answer == Answer.FLAG for row in rows)
     return Outcomes(
-        spending=spending(row.usd for row in rows),
+        spending=spending(rows),
         solved=len(solved),
         scored=len(solved) + counts[Status.FAIL],
         errors=counts[Status.ERROR],

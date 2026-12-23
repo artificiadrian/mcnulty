@@ -1,7 +1,7 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { here, search, setView } from "../navigation/here.svelte";
-  import { count, duration, money, plural, totalCost } from "../ui/format";
+  import { count, duration, plural, runCost, totalCost } from "../ui/format";
   import { gradeNote, resultText } from "../ui/status";
   import type { Run } from "../api/schema";
   import { attemptId, errorGroups } from "./tasks";
@@ -98,7 +98,7 @@
                   {#if gradeNote(run)}<p class="text-dim">{gradeNote(run)}</p>{/if}
                 </td>
                 <td class="text-right"><Value text={duration(run.seconds)} /></td>
-                <td class="pr-6 text-right"><Value text={money(run.usd, run.spent)} /></td>
+                <td class="pr-6 text-right"><Value text={runCost(run)} /></td>
               </tr>
             {/each}
           </tbody>

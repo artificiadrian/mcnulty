@@ -330,11 +330,8 @@ class Projection:
         if row.usage is None or row.cost is None:
             body = row.response
             text = body if isinstance(body, str) else body.model_dump_json(exclude_unset=True)
-            events.append(
-                Failed(
-                    time=row.time, turn=row.id, status=row.status, text=text, usd=0 if row.cost == 0 else None
-                )
-            )
+            usd = None if row.cost is None else row.cost / 1e9
+            events.append(Failed(time=row.time, turn=row.id, status=row.status, text=text, usd=usd))
             return
 
         events.append(

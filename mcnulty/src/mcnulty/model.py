@@ -121,8 +121,8 @@ class Failure(StrEnum):
 class Terms:
     """McNulty's own facts about a model. Prices are in `catalog`."""
 
-    max_output_tokens: int | None
-    """Per reply, reasoning included. None leaves the limit to the provider."""
+    max_output_tokens: int
+    """Per reply, reasoning included."""
     efforts: tuple[str, ...]
     """Accepted reasoning efforts."""
     default_effort: str
@@ -169,7 +169,7 @@ class Request:
     model: str
     """Provider's model name."""
     effort: str
-    max_output_tokens: int | None
+    max_output_tokens: int
     instructions: str
     conversation: Conversation
 

@@ -25,6 +25,7 @@ function makeRun(task: string, attempt: number, status: Status, facts: Partial<R
     detail: "",
     seconds: 10,
     usd: 0.1,
+    lost_usd: 0,
     has_flag: true,
     started: 0,
     observation: null,

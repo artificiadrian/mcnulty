@@ -177,6 +177,7 @@ def send(client: OpenAI, request: Request):
         # DeepInfra's docs do not list this parameter, so a reply can still hold several calls.
         parallel_tool_calls=False,
         reasoning_effort=request.effort,
+        max_tokens=request.max_output_tokens,
     )
     usage = usage_of(completion)
     output = tuple(outputs(completion))
@@ -229,8 +230,8 @@ def connect(base_url: str, api_key: str) -> Generator[Respond]:
 # High effort: at medium gpt-oss planned too little to follow up on what it found.
 PROVIDER = Provider(
     models={
-        "openai/gpt-oss-120b": Terms(None, ("low", "medium", "high"), "high"),
-        "Qwen/Qwen4-35B-A3B": Terms(None, ("none", "low", "high", "xhigh"), "high"),
+        "openai/gpt-oss-120b": Terms(65_536, ("low", "medium", "high"), "high"),
+        "Qwen/Qwen4-35B-A3B": Terms(65_536, ("none", "low", "high", "xhigh"), "high"),
     },
     connect=connect,
 )

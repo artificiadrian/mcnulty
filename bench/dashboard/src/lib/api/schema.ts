@@ -44,7 +44,12 @@ const batchRow = z.strictObject({
 
 /** Bench's own statuses. */
 const savedStatus = z.enum(["pass", "fail", "error", "ungraded", "cancelled", "incomplete"]);
-const spending = z.strictObject({ usd: z.number().nonnegative(), unknown: count, runs: count });
+const spending = z.strictObject({
+  usd: z.number().nonnegative(),
+  lost_usd: z.number().nonnegative(),
+  unknown: count,
+  runs: count,
+});
 
 const batchSummary = z
   .strictObject({
@@ -123,6 +128,8 @@ const run = z
     detail: z.string(),
     seconds: z.number(),
     usd: z.number().nullable(),
+    /** The part of `usd` that counts lost replies at their highest possible price. */
+    lost_usd: z.number().nonnegative(),
     has_flag: z.boolean(),
     timed_out: z.boolean(),
     over_budget: z.boolean().nullable(),

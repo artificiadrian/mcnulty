@@ -123,16 +123,16 @@ def paired(old: dict[str, Average], new: dict[str, Average], suite: str | None =
 
 
 def excluded_spend(rows: Iterable[Result]):
-    grouped: defaultdict[tuple[str, Status], list[float | None]] = defaultdict(list)
+    grouped: defaultdict[tuple[str, Status], list[Result]] = defaultdict(list)
     for row in rows:
         if row.status in (Status.ERROR, Status.CANCELLED):
-            grouped[suite_of(row.task), row.status].append(row.usd)
+            grouped[suite_of(row.task), row.status].append(row)
     return {key: spending(group) for key, group in grouped.items()}
 
 
 def spending_changes(before: Iterable[Result], after: Iterable[Result]):
     left, right = excluded_spend(before), excluded_spend(after)
-    empty = Spending(usd=0, unknown=0, runs=0)
+    empty = Spending(usd=0, lost_usd=0, unknown=0, runs=0)
     return tuple(
         ExcludedSpend(suite=key[0], status=key[1], before=left.get(key, empty), after=right.get(key, empty))
         for key in sorted(left.keys() | right.keys())
@@ -204,7 +204,8 @@ def sample(label: str, pair: Pair | None, row: Difference, display: Callable[[fl
 
 
 def spending_label(item: Spending):
-    return f"{dollars(item.usd)} known, {item.unknown} unknown of {item.runs}"
+    known = f"at most {dollars(item.usd)}" if item.lost_usd else dollars(item.usd)
+    return f"{known} known, {item.unknown} unknown of {item.runs}"
 
 
 def submission_label(limits: Limits):

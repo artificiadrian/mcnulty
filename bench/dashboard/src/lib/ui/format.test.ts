@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   argPairs,
   bytes,
+  charge,
   clock,
   count,
   duration,
@@ -10,6 +11,7 @@ import {
   money,
   offset,
   plural,
+  runCost,
   signed,
   splitTask,
   totalCost,
@@ -65,10 +67,10 @@ test("numbers", () => {
 });
 
 test("known charges and partial spending add up before flooring a subtotal", () => {
-  const known = Array.from({ length: 10 }, () => ({ usd: 0.1, spent: 0 }));
+  const known = Array.from({ length: 10 }, () => ({ usd: 0.1, lost_usd: 0, spent: 0 }));
   expect(totalCost(known)).toBe("$1.00");
-  expect(totalCost([...known, { usd: null, spent: 0 }])).toBe("≥$1.00");
-  expect(totalCost([...known, { usd: null, spent: 0.009999999 }])).toBe("≥$1.00");
+  expect(totalCost([...known, { usd: null, lost_usd: 0, spent: 0 }])).toBe("≥$1.00");
+  expect(totalCost([...known, { usd: null, lost_usd: 0, spent: 0.009999999 }])).toBe("≥$1.00");
 });
 
 test("unknown charges never round a lower bound upward or an observed charge to zero", () => {
@@ -77,6 +79,17 @@ test("unknown charges never round a lower bound upward or an observed charge to 
   expect(money(null, 0.0099)).toBe("≥$0.009");
   expect(money(null, 0.00001345)).toBe(">$0.00");
   expect(money(0.00001345)).toBe("<$0.001");
+});
+
+test("lost replies turn a cost into an upper bound", () => {
+  expect(runCost({ usd: 0.0312, lost_usd: 0.03, spent: 0 })).toBe("≤$0.032");
+  expect(runCost({ usd: 0.03, lost_usd: 0.03, spent: 0 })).toBe("≤$0.030");
+  expect(runCost({ usd: null, lost_usd: 0.03, spent: 0.05 })).toBe("≥$0.020");
+  const lost = { usd: 1.001, lost_usd: 0.03, spent: 0 };
+  expect(totalCost([lost])).toBe("≤$1.01");
+  expect(totalCost([lost, { usd: null, lost_usd: 0, spent: 0 }])).toBe("≥$0.971");
+  expect(charge({ usd: 0.5, lost_usd: 0.1, unknown: 0, runs: 2 })).toBe("≤$0.500");
+  expect(charge({ usd: 0.5, lost_usd: 0.1, unknown: 1, runs: 2 })).toBe("≥$0.400");
 });
 
 test("limits leave out empty minutes", () => {

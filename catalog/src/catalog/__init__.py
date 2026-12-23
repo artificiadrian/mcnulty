@@ -20,6 +20,8 @@ class Pricing:
     cached: int
     written: int
     output: int
+    max_output: int
+    """Most output tokens in one reply, for a request that sets no limit of its own."""
     long_context: int | None = None
     """Input tokens above which input costs 2x and output 1.5x."""
 
@@ -50,7 +52,11 @@ PROVIDERS = {
         url_variable="OPENAI_BASE_URL",
         paths={"/responses": Api.RESPONSES},
         # Cache writes at the default 30-minute retention. McNulty does not ask for longer.
-        models={"gpt-6-luna": Pricing(fresh=100, cached=10, written=125, output=500, long_context=272_000)},
+        models={
+            "gpt-6-luna": Pricing(
+                fresh=100, cached=10, written=125, output=500, max_output=128_000, long_context=272_000
+            )
+        },
     ),
     ProviderName.DEEPINFRA: Provider(
         base_url="https://api.deepinfra.com/v1/openai",
@@ -59,8 +65,8 @@ PROVIDERS = {
         paths={"/chat/completions": Api.CHAT},
         # Cache writes cost nothing extra, so the write price equals the input price.
         models={
-            "openai/gpt-oss-120b": Pricing(fresh=37, cached=19, written=37, output=170),
-            "Qwen/Qwen4-35B-A3B": Pricing(fresh=60, cached=3, written=60, output=360),
+            "openai/gpt-oss-120b": Pricing(fresh=37, cached=19, written=37, output=170, max_output=65_536),
+            "Qwen/Qwen4-35B-A3B": Pricing(fresh=60, cached=3, written=60, output=360, max_output=65_536),
         },
     ),
 }

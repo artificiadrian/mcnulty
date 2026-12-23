@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Comparison } from "../api/schema";
-  import { count, money, percent, plural, signed } from "../ui/format";
+  import { atMost, count, money, percent, plural, signed } from "../ui/format";
   import { statuses } from "../ui/status";
   import Delivery from "./Delivery.svelte";
   import Value from "../ui/Value.svelte";
@@ -14,7 +14,7 @@
 
   function spend(amount: Comparison["spending"][number]["before"]) {
     if (!amount.runs) return "—";
-    return `${money(amount.usd)} known · ${count(amount.unknown)} unknown of ${count(amount.runs)}`;
+    return `${amount.lost_usd ? atMost(amount.usd) : money(amount.usd)} known · ${count(amount.unknown)} unknown of ${count(amount.runs)}`;
   }
 </script>
 

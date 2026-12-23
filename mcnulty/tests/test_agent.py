@@ -249,7 +249,8 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     with session(tmp_path / "workspace") as execute:
         assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), execute) == "refusal"
     first, second = seen
-    assert (second.model, second.effort, second.max_output_tokens) == (GPT_OSS.name, GPT_OSS.effort, None)
+    assert (second.model, second.effort) == (GPT_OSS.name, GPT_OSS.effort)
+    assert second.max_output_tokens == GPT_OSS.terms.max_output_tokens
     task = Message(content="calculate")
     assert first.conversation == (task,)
     output = FunctionCallOutput(call_id="call_test", output="[call 1]\n42\n")

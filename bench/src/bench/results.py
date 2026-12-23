@@ -80,6 +80,8 @@ class Result(Model):
     # Spending totals convert each charge to nanodollars before summing.
     usd: float | None = Field(default=None, strict=True, ge=0, lt=float_info.max / 1e9)
     """Model spending through the proxy at standard prices. None when the total is unknown."""
+    lost_usd: float = Field(default=0, strict=True, ge=0, allow_inf_nan=False)
+    """The part of `usd` that counts lost replies at their highest possible price, so `usd` is at most."""
     proxy: ProxyDiagnostics | None = None
     image: str | None = None
     """The harness image's ID, which names the exact build. None when the build is unknown."""
@@ -93,6 +95,9 @@ class Result(Model):
 
     @model_validator(mode="after")
     def consistent_verdict(self) -> Self:
+        if self.lost_usd > (self.usd or 0):
+            message = "lost replies cannot cost more than the total"
+            raise ValueError(message)
         if self.timed_out and self.exit_code is not None:
             message = "a timeout cannot have an exit code"
             raise ValueError(message)
@@ -178,6 +183,7 @@ class Ledger:
     projected: int
     count: int
     usd: float | None
+    lost_usd: float
 
     def suffix(self, lines: Iterable[str]):
         """Read only after the entire log has passed validation."""
@@ -188,6 +194,7 @@ class Ledger:
 def ledger(lines: Iterable[str], *, projected: int):
     """Validate all charges without retaining the request or response bodies."""
     total = 0
+    lost = 0
     uncertain = False
     expected = 1
     pending: dict[int, ModelKey] = {}
@@ -210,6 +217,7 @@ def ledger(lines: Iterable[str], *, projected: int):
                 uncertain = True
             else:
                 total += row.cost
+                lost += row.cost if row.lost else 0
         if row.spent != total:
             message = "proxy spending disagrees with recorded charges"
             raise ValueError(message)
@@ -219,7 +227,9 @@ def ledger(lines: Iterable[str], *, projected: int):
     if not 0 <= projected <= count:
         message = "projection exceeds verified log"
         raise ValueError(message)
-    return Ledger(projected, count, None if uncertain else total / 1e9)
+    if uncertain:
+        return Ledger(projected, count, None, 0)
+    return Ledger(projected, count, total / 1e9, lost / 1e9)
 
 
 def write_json(path: Path, data: object):

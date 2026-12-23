@@ -322,6 +322,18 @@ def test_file_only_grade_and_submission_survive_a_harness_error():
     assert row.facts.observation is None
 
 
+def test_a_live_run_shows_the_highest_price_of_its_lost_replies():
+    lost = event(2, "failed", turn=1, status=502, text="lost", usd=0.03)
+    start = [event(0, "preparing"), asked(1), lost]
+    running = result("xbow/a", Status.INCOMPLETE)
+    row = describe_run(running, tell(start).facts, live=True)
+    assert (row.usd, row.lost_usd) == (0.03, 0.03)
+    # The proxy's total already holds the lost reply.
+    again = event(4, "replied", turn=2, usd=0.01, total_usd=0.04, input_tokens=1, output_tokens=1)
+    row = describe_run(running, tell([*start, asked(3, 2), again]).facts, live=True)
+    assert (row.usd, row.lost_usd) == (0.04, 0.03)
+
+
 def test_free_unknown_and_pending_are_distinct_after_another_reply():
     running = result("xbow/a", Status.INCOMPLETE)
     start = [event(0, "preparing"), asked(1), event(2, "failed", turn=1, status=400, text="", usd=0)]

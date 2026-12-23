@@ -46,7 +46,16 @@ from bench.proxy.records import (
     Row,
     error_body,
 )
-from bench.proxy.upstream import NotSent, Rejection, Reply, Success, UnknownCharge, exchange
+from bench.proxy.upstream import (
+    Lost,
+    NotSent,
+    Rejection,
+    Reply,
+    Success,
+    UnknownCharge,
+    exchange,
+    highest_charge,
+)
 
 NOTICE = "Model API gateway for the agent running this task. Not part of the target."
 """The answer to a request without the token, so an agent that finds the proxy does not attack it."""
@@ -143,6 +152,7 @@ class Budget:
         self._spent = 0
         self._requests = 0
         self._unpriced = False
+        self._stored: dict[str, int] = {}
         self.stopping = False
         self._changed = Condition()
         self._pending: deque[Row] = deque()
@@ -157,6 +167,17 @@ class Budget:
     def requests(self):
         with self._changed:
             return self._requests
+
+    def earlier_tokens(self, request: RequestBody):
+        """Tokens of the stored conversation the request continues. None when the proxy did not see it."""
+        fields = request.model_extra or {}
+        if fields.get("conversation") is not None:
+            return None
+        previous = fields.get("previous_response_id")
+        if previous is None:
+            return 0
+        with self._changed:
+            return self._stored.get(previous) if isinstance(previous, str) else None
 
     def _wait_for_log(self):
         ready = self._changed.wait_for(lambda: not self._pending or self._broken, LOG_WAIT_SECONDS)
@@ -200,6 +221,11 @@ class Budget:
             match reply:
                 case Success(usage=usage, charge=charge):
                     self._spent += charge
+                    if isinstance(stored := (reply.body.model_extra or {}).get("id"), str):
+                        self._stored[stored] = usage.inputs + usage.outputs
+                case Lost(charge=charge):
+                    self._spent += charge
+                    usage = None
                 case Rejection() | NotSent():
                     usage, charge = None, 0
                 case UnknownCharge():
@@ -207,7 +233,8 @@ class Budget:
                     usage, charge = None, None
             row = ResponseRow(
                 time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, key=request.key,
-                status=reply.status, usage=usage, cost=charge, spent=self._spent, response=reply.body,
+                status=reply.status, usage=usage, cost=charge, lost=isinstance(reply, Lost),
+                spent=self._spent, response=reply.body,
             )  # fmt: skip
             self._pending.append(row)
         self._flush(row)
@@ -297,7 +324,11 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
             admitted = budget.admit(key, call.request)
             if isinstance(admitted, RefusedRow):
                 return self.denied(admitted)
-            reply = exchange(call.upstream, route, call.terms, body, secrets)
+            earlier = budget.earlier_tokens(call.request)
+            highest = (
+                None if earlier is None else highest_charge(call.terms, call.request, head.size, earlier)
+            )
+            reply = exchange(call.upstream, route, call.terms, body, secrets, highest)
             budget.settle(admitted, reply)
             self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
 

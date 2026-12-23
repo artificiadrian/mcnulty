@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { count, duration, money, plural, sentence } from "../ui/format";
+  import { count, duration, plural, runCost, sentence } from "../ui/format";
   import type { Run } from "../api/schema";
   import {
     startupError,
@@ -54,7 +54,7 @@
   <p class="mt-1 flex gap-3 text-ink">
     <span>{plural(run.turns, "turn")}</span>
     {#if run.seconds}<span><Value text={duration(run.seconds)} /></span>{/if}
-    <span><Value text={money(run.usd, run.spent)} /></span>
+    <span><Value text={runCost(run)} /></span>
     <span>{plural(run.requests, "request")}</span>
   </p>
   {#if run.server_errors || down}

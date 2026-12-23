@@ -54,6 +54,7 @@ function makeRun(facts: Partial<RunDetail>): RunDetail {
     detail: "",
     seconds: 60,
     usd: 0,
+    lost_usd: 0,
     has_flag: true,
     image: null,
     started: 0,
@@ -149,6 +150,7 @@ test("overlapping calls keep their model clocks until each settles", () => {
   expect(turnSeconds(failed, 31_000)).toBe(19);
   expect(turnCost(failed, true)).toBe("Unknown");
   expect(turnCost({ ...failed, usd: 0 }, true)).toBe("$0.00");
+  expect(turnCost({ ...failed, usd: 0.0312 }, true)).toBe("≤$0.032");
 });
 
 test("a missing reply in a finished run is a problem with an unknown charge", () => {

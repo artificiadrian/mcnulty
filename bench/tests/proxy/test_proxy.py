@@ -15,7 +15,7 @@ from typing import override
 from urllib.parse import urlsplit
 
 import pytest
-from catalog import ProviderName, ProxyAccess
+from catalog import PROVIDERS, Api, ProviderName, ProxyAccess, Tokens
 from pydantic import ValidationError
 
 from bench.capture.model_events import ModelStream
@@ -25,14 +25,20 @@ from bench.proxy.config import Upstream, harness_model, harness_variables, upstr
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
     ROW,
+    ModelKey,
+    ModelName,
     ProxyDiagnostics,
+    ProxyPath,
     RefusedRow,
+    RequestBody,
     RequestRow,
+    ResponseBody,
     ResponseRow,
     Row,
     read_diagnostics,
 )
 from bench.proxy.server import NOTICE, Budget, ProxyServer, main
+from bench.proxy.upstream import Success, highest_charge
 from bench.results import ledger
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
@@ -316,24 +322,70 @@ def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
     assert ledger(StringIO(capsys.readouterr().out), projected=0).usd is None
 
 
-def test_disconnect_before_headers_is_a_numbered_failure(capsys: pytest.CaptureFixture[str]):
+def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytest.CaptureFixture[str]):
+    body = {"disconnect": True, "max_output_tokens": 1000}
     with proxy(cents=1) as port:
-        assert post(port, disconnect=True)[0] == 502
-        assert post(port)[0] == 502
+        assert post(port, retry=True, **body)[0] == 502
+        assert post(port)[0] == 200
     log = capsys.readouterr().out
     first, failure, *_ = [ROW.validate_json(line) for line in log.splitlines()]
     assert isinstance(first, RequestRow)
     assert isinstance(failure, ResponseRow)
-    assert failure.id == first.id
-    assert failure.status == 502
-    assert failure.cost is None
+    size = len(json.dumps({"model": "gpt-6-luna", **body}))
+    highest = size * 125 + 1000 * 500
+    assert (failure.id, failure.status, failure.usage) == (first.id, 502, None)
+    assert (failure.cost, failure.lost, failure.spent) == (highest, True, highest)
+    assert len(seen) == 2
+    verified = ledger(StringIO(log), projected=0)
+    assert (verified.usd, verified.lost_usd) == ((highest + RESPONSE_COST) / 1e9, highest / 1e9)
+
+
+def test_lost_replies_use_up_the_budget():
+    spent = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=1, probes=0)
+    with proxy(cents=1, expected=spent) as port:
+        assert post(port, retry=True, disconnect=True)[0] == 502
+        assert post(port)[0] == 429
     assert len(seen) == 1
-    assert ledger(StringIO(log), projected=0).usd is None
+
+
+@pytest.mark.parametrize(("previous", "conversation"), [("unseen", None), (None, "unseen")])
+def test_lost_reply_of_an_unseen_conversation_has_no_known_price(
+    previous: str | None, conversation: str | None, capsys: pytest.CaptureFixture[str]
+):
+    with proxy(cents=1) as port:
+        assert post(port, disconnect=True, previous_response_id=previous, conversation=conversation)[0] == 502
+        assert post(port)[0] == 502
+    assert len(seen) == 1
+    assert ledger(StringIO(capsys.readouterr().out), projected=0).usd is None
+
+
+def test_highest_charge_covers_the_stored_conversation_and_every_choice():
+    luna = PROVIDERS[ProviderName.OPENAI].models["gpt-6-luna"]
+    qwen = PROVIDERS[ProviderName.DEEPINFRA].models["Qwen/Qwen4-35B-A3B"]
+    plain = RequestBody.model_validate({"model": "m"})
+    assert highest_charge(luna, plain, 100, 400) == 500 * 125 + 128_000 * 500
+    choices = RequestBody.model_validate({"model": "m", "max_tokens": 10, "n": 3})
+    assert highest_charge(qwen, choices, 100, 0) == 100 * 60 + 30 * 360
+
+
+def test_stored_conversations_are_priced_from_their_last_reply():
+    budget = Budget(10_000_000)
+    key = ModelKey(
+        provider=ProviderName.OPENAI, api=Api.RESPONSES, path=ProxyPath("/p"), model=ModelName("m")
+    )
+    follow_up = RequestBody.model_validate({"model": "m", "previous_response_id": "first"})
+    assert budget.earlier_tokens(follow_up) is None
+    with redirect_stdout(StringIO()):
+        admitted = budget.admit(key, RequestBody(model="m"))
+        assert isinstance(admitted, RequestRow)
+        reply = ResponseBody.model_validate({"id": "first"})
+        budget.settle(admitted, Success(reply, Tokens(inputs=100, cached=0, written=0, outputs=10), 5))
+    assert budget.earlier_tokens(follow_up) == 110
 
 
 def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        status, body = post(port, short_read=True)
+        status, body = post(port, retry=True, short_read=True)
     assert status == 502
     assert "IncompleteRead" in body["error"]["message"]
     request, response = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
@@ -342,7 +394,7 @@ def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixt
     assert response.id == request.id
     assert not isinstance(response.response, str)
     assert response.response.model_dump(exclude_unset=True) == body
-    assert response.cost is None
+    assert response.lost
 
 
 def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
@@ -568,20 +620,18 @@ def test_failed_exchange(monkeypatch: pytest.MonkeyPatch, stage: str, capsys: py
 
         with monkeypatch.context() as patched:
             patched.setattr(HTTPConnection, stage, fail)
-            assert post(port, retry=before_send)[0] == 502
-        assert post(port)[0] == (200 if before_send else 502)
+            assert post(port, retry=True, max_output_tokens=0)[0] == 502
+        assert post(port)[0] == 200
     rows = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
     first, failure = rows[:2]
     assert isinstance(first, RequestRow)
     assert isinstance(failure, ResponseRow)
     assert failure.id == first.id
-    assert failure.cost == (0 if before_send else None)
-    assert failure.spent == 0
+    assert failure.lost is not before_send
+    assert (failure.cost == 0) is before_send
+    assert failure.spent == failure.cost
     assert failure.usage is None
     assert failure.status == 502
-    if not before_send:
-        assert len(rows) == 3
-        assert isinstance(rows[-1], RefusedRow)
 
 
 @pytest.mark.parametrize(
