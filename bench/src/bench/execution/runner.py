@@ -84,7 +84,7 @@ def record_traffic(task: Task, timeline: Timeline, recorder: str):
         timeline.loss("traffic recorder could not inspect the proxy")
         return nullcontext()
     command = traffic_command(recorder_name(task), harness_name(task), recorder, proxy_address)
-    return follow(command, traffic_events(timeline), timeline)
+    return follow("traffic recorder", command, traffic_events(timeline), timeline)
 
 
 def task_prompt(suite: Suite, root: Path, task: Task, endpoints: Sequence[Endpoint]):
@@ -130,7 +130,7 @@ def watch_services(challenge: Challenge, timeline: Timeline):
     if not challenge.compose:
         return nullcontext()
     command = target_command(challenge.task.project, datetime.now(UTC))
-    return follow(command, target_events(timeline), timeline)
+    return follow("target events", command, target_events(timeline), timeline)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -177,7 +177,8 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
     """Timestamp completion before observer teardown, which can outlast a model call."""
     name = harness_name(harness.task)
     log = harness.run_dir / "harness.log"
-    live_log = follow(["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name], None, timeline, log)
+    command = ["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name]
+    live_log = follow(log.name, command, None, timeline, log)
     try:
         with live_log, record_traffic(harness.task, timeline, harness.recorder):
             output = docker("wait", name, timeout=harness.timeout).strip()
@@ -202,7 +203,8 @@ def run_harness(
     timeline = model.timeline
     command = ["docker", "logs", "-f", proxy_name(harness.task)]
     ended = None
-    with failures.collect("run harness"), follow(command, model, timeline, harness.run_dir / "model.jsonl"):
+    log = harness.run_dir / "model.jsonl"
+    with failures.collect("run harness"), follow(log.name, command, model, timeline, log):
         start_harness(harness, network, access)
         timeline.add(HarnessStarted())
         ended = wait_for_harness(harness, timeline, failures)

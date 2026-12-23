@@ -1,5 +1,6 @@
 import json
 import sys
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -380,7 +381,7 @@ def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
 
     copy = tmp_path / "raw.log"
     command = [sys.executable, "-uc", "print('one'); print('bad'); print('two'); input()"]
-    with follow(command, handle, Timeline(tmp_path / "events.jsonl"), copy):
+    with follow("test", command, handle, Timeline(tmp_path / "events.jsonl"), copy):
         while len(handled) < 2:
             pass
     assert handled == ["one\n", "two\n"]
@@ -558,6 +559,28 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
     assert second.sent
 
 
+def test_responses_without_a_status_are_reported_once(timeline: Timeline):
+    handle = traffic_events(timeline)
+    feed(
+        handle,
+        packet(frame_number="1", http_request_method="GET"),
+        packet(http_request_in="1"),
+        packet(http_response_code=""),
+        packet(http_response_code="200"),
+    )
+    loss, answered = read(timeline)
+    assert "without a status code" in str(loss["text"])
+    assert answered["status"] == 200
+
+
+def test_an_unreadable_line_names_its_source_and_keeps_its_text_private(timeline: Timeline):
+    command = [sys.executable, "-c", "print('PRIVATE_DETAIL')"]
+    with follow("traffic recorder", command, traffic_events(timeline), timeline):
+        time.sleep(0.5)
+    text = str(read(timeline)[0]["text"])
+    assert text == "traffic recorder line 1 unreadable (ValidationError)"
+
+
 @pytest.mark.parametrize("cut", [0, 1, 2, 3])
 def test_final_suffix(timeline: Timeline, cut: int):
     from bench.execution import evidence
@@ -680,7 +703,7 @@ def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.Monkey
 
     command = [sys.executable, "-uc", "print('private'); import time; time.sleep(10)"]
     try:
-        with follow(command, stalled, timeline, timeline.path.parent):
+        with follow("test", command, stalled, timeline, timeline.path.parent):
             assert started.wait(3)
         issues = read_story(timeline.path.parent).coverage
         assert any("copy failed" in issue for issue in issues)
@@ -690,9 +713,7 @@ def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.Monkey
 
 
 def test_early_observer_exit(timeline: Timeline):
-    import time
-
-    with follow([sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
+    with follow("test", [sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
         time.sleep(0.3)
     assert "exited early" in read_story(timeline.path.parent).coverage[0]
 
@@ -727,7 +748,7 @@ def test_stalled_reader_cannot_change_final_evidence(
         command = [sys.executable, "-uc", f"print({data!r}, end='')"]
         with (
             pytest.raises(KeyboardInterrupt) if interrupt else nullcontext(),
-            follow(command, delayed, timeline, live),
+            follow("test", command, delayed, timeline, live),
         ):
             assert paused.wait(3)
             if interrupt:
@@ -754,7 +775,7 @@ def test_copy_only_does_not_wait_for_newline(tmp_path: Path):
     copy = tmp_path / "copy"
     size = 262144
     command = [sys.executable, "-uc", f"import sys, time; sys.stdout.write('x' * {size}); time.sleep(5)"]
-    with follow(command, None, Timeline(tmp_path / "events.jsonl"), copy):
+    with follow("test", command, None, Timeline(tmp_path / "events.jsonl"), copy):
         deadline = monotonic() + 3
         while not copy.exists() or copy.stat().st_size < size:
             assert monotonic() < deadline
@@ -798,7 +819,7 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
 
     monkeypatch.setattr(Projection, "events", delayed)
     try:
-        with follow([sys.executable, "-uc", f"print({data!r}, end='')"], model, timeline, live):
+        with follow("test", [sys.executable, "-uc", f"print({data!r}, end='')"], model, timeline, live):
             assert paused.wait(3)
         assert model.lines == cut - 1
         assert evidence.save_proxy_log(final, tmp_path / "model.jsonl", model).usd == 0.002

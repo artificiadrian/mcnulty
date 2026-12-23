@@ -62,6 +62,7 @@ def traffic_events(timeline: Timeline):
     """Handle the recorder's packets: one event per answered request."""
     requests: dict[str, Sent] = {}
     dropped = False
+    incomplete = False
     saved = 0
 
     def keep(raw: str, content_type: str):
@@ -77,7 +78,7 @@ def traffic_events(timeline: Timeline):
         return text, None
 
     def handle(line: str):
-        nonlocal dropped
+        nonlocal dropped, incomplete
         packet = Packet.model_validate_json(line)
         layers = packet.layers
         if layers is None:
@@ -108,7 +109,14 @@ def traffic_events(timeline: Timeline):
                 bytes=size,
             )
             return
-        status = int(first("http_response_code"))
+        code = first("http_response_code")
+        if not code:
+            requests.pop(first("http_request_in"), None)
+            if not incomplete:
+                timeline.loss("traffic recorder left out responses without a status code")
+                incomplete = True
+            return
+        status = int(code)
         if status < 200:
             return
         sent = requests.pop(first("http_request_in"), None)

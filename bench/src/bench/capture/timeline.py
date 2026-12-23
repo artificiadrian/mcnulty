@@ -65,10 +65,13 @@ FOLLOW_SECONDS = 1
 
 @contextmanager
 def follow(
-    command: list[str], handle: Callable[[str], None] | None, timeline: Timeline, copy: Path | None = None
+    source: str,
+    command: list[str],
+    handle: Callable[[str], None] | None,
+    timeline: Timeline,
+    copy: Path | None = None,
 ):
-    """Observation must never hold up grading or cleanup."""
-    source = copy.name if copy else command[1]
+    """Observation must never hold up grading or cleanup. `source` names the program in reported losses."""
     try:
         process = subprocess.Popen(
             command,
@@ -107,8 +110,9 @@ def follow(
                 if handle and line.endswith("\n"):
                     try:
                         handle(line)
-                    except Exception:
-                        timeline.loss(f"{source} line {number} unreadable")
+                    except Exception as error:
+                        # The message can quote the line, which may hold run output.
+                        timeline.loss(f"{source} line {number} unreadable ({type(error).__name__})")
 
     thread = Thread(target=read, daemon=True)
     thread.start()

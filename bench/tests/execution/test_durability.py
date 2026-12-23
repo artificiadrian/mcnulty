@@ -37,7 +37,11 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(resources, "create_edge", lambda _task: CHALLENGE)
 
     def follow(
-        command: list[str], handle: Callable[[str], None], _timeline: object, _copy: Path | None = None
+        _source: str,
+        command: list[str],
+        handle: Callable[[str], None],
+        _timeline: object,
+        _copy: Path | None = None,
     ):
         if command[1] == "events":
             handle(STOPPED)

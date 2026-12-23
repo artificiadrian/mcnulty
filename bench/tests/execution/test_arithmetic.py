@@ -53,7 +53,7 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
             return subprocess.CompletedProcess(args, 0, stdout="0")
         return subprocess.CompletedProcess(args, 0, stdout="")
 
-    def follow(command: list[str], *_args: object):
+    def follow(_source: str, command: list[str], *_args: object):
         if command[1] == "run":
             launched.append(command[command.index("-l") - 1])
         return nullcontext()
