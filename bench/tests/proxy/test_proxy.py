@@ -376,7 +376,7 @@ def test_stored_conversations_are_priced_from_their_last_reply():
     follow_up = RequestBody.model_validate({"model": "m", "previous_response_id": "first"})
     assert budget.earlier_tokens(follow_up) is None
     with redirect_stdout(StringIO()):
-        admitted = budget.admit(key, RequestBody(model="m"))
+        admitted = budget.admit(key, RequestBody(model="m"), None)
         assert isinstance(admitted, RequestRow)
         reply = ResponseBody.model_validate({"id": "first"})
         budget.settle(admitted, Success(reply, Tokens(inputs=100, cached=0, written=0, outputs=10), 5))
@@ -789,9 +789,7 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
                     assert drain.result(timeout=3)
                 else:
                     assert not server.drain(0.01)
-                    partial = capsys.readouterr().out
-                    with pytest.raises(ValueError, match="missing response"):
-                        ledger(StringIO(partial), projected=0)
+                    budget.abandon()
             finally:
                 release.set()
                 server.shutdown()
@@ -799,8 +797,51 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
             assert call.result() == (200, RESPONSE)
             assert server.drain(2)
             assert server.diagnostics == NO_REFUSALS
-    if reply_in_time:
-        assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == RESPONSE_COST / 1e9
+    # A reply that arrives after its request was recorded as lost adds no second row.
+    verified = ledger(StringIO(capsys.readouterr().out), projected=0)
+    highest = len(json.dumps({"model": "gpt-6-luna"})) * 125 + 128_000 * 500
+    lost = 0 if reply_in_time else highest / 1e9
+    assert (verified.usd, verified.lost_usd) == (lost or RESPONSE_COST / 1e9, lost)
+
+
+def test_a_proxy_stopped_during_a_model_call_keeps_the_cost():
+    arrived, release = Event(), Event()
+
+    class Held(FakeUpstream):
+        @override
+        def do_POST(self):
+            arrived.set()
+            release.wait(20)
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    with serve(Held) as upstream, ThreadPoolExecutor(max_workers=1) as pool:
+        env = {
+            "PROXY_TOKEN": "run-token", "CENTS": "50", "PROXY_PORT": str(port), "OPENAI_API_KEY": "key",
+            "OPENAI_BASE_URL": f"http://127.0.0.1:{upstream}/v1",
+        }  # fmt: skip
+        process = subprocess.Popen(
+            [sys.executable, "-u", "-m", "bench.proxy.server"],
+            env=os.environ | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )  # fmt: skip
+        try:
+            for _ in range(100):
+                with suppress(ConnectionRefusedError), socket.create_connection(("127.0.0.1", port)):
+                    break
+                assert not arrived.wait(0.1)
+            call = pool.submit(post, port)
+            assert arrived.wait(5)
+            process.terminate()
+            log, errors = process.communicate(timeout=15)
+        finally:
+            release.set()
+            process.kill()
+        assert call.exception() is not None
+    assert process.returncode == 0
+    assert read_diagnostics(errors) is not None
+    verified = ledger(StringIO(log), projected=0)
+    assert verified.usd == verified.lost_usd > 0
 
 
 def test_stalled_log_allows_settlement_but_limits_admission(

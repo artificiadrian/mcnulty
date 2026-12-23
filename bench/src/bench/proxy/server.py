@@ -153,6 +153,8 @@ class Budget:
         self._requests = 0
         self._unpriced = False
         self._stored: dict[str, int] = {}
+        self._open: dict[int, tuple[RequestRow, int | None]] = {}
+        """Admitted requests without a recorded reply, with the most each can cost."""
         self.stopping = False
         self._changed = Condition()
         self._pending: deque[Row] = deque()
@@ -208,16 +210,21 @@ class Budget:
         self._flush(row)
         return row
 
-    def admit(self, key: ModelKey, request: RequestBody):
+    def admit(self, key: ModelKey, request: RequestBody, highest: int | None):
         with self._changed:
             self._wait_for_log()
             row = self._decide(key, request)
+            if isinstance(row, RequestRow):
+                self._open[row.id] = row, highest
             self._pending.append(row)
         self._flush(row)
         return row
 
     def settle(self, request: RequestRow, reply: Reply):
         with self._changed:
+            if self._open.pop(request.id, None) is None:
+                # Shutdown already recorded this request as lost.
+                return
             match reply:
                 case Success(usage=usage, charge=charge):
                     self._spent += charge
@@ -238,6 +245,14 @@ class Budget:
             )  # fmt: skip
             self._pending.append(row)
         self._flush(row)
+
+    def abandon(self):
+        """Record every open request as lost, so a run that ends during a model call keeps its cost."""
+        with self._changed:
+            waiting = tuple(self._open.values())
+        body = error_body("no reply before the run ended", "bench_proxy")
+        for request, highest in waiting:
+            self.settle(request, UnknownCharge(body) if highest is None else Lost(body, highest))
 
     def _refusal(
         self, path: ProxyPath, model: JsonValue, status: int, message: str, code: RefusalCode = "bench_proxy"
@@ -321,13 +336,13 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
                 return self.denied(budget.refuse(path, call))
             route = head.route
             key = ModelKey(provider=route.provider, api=route.api, path=path, model=call.model)
-            admitted = budget.admit(key, call.request)
-            if isinstance(admitted, RefusedRow):
-                return self.denied(admitted)
             earlier = budget.earlier_tokens(call.request)
             highest = (
                 None if earlier is None else highest_charge(call.terms, call.request, head.size, earlier)
             )
+            admitted = budget.admit(key, call.request, highest)
+            if isinstance(admitted, RefusedRow):
+                return self.denied(admitted)
             reply = exchange(call.upstream, route, call.terms, body, secrets, highest)
             budget.settle(admitted, reply)
             self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
@@ -450,9 +465,11 @@ def main():
         while not budget.stopping:
             server.handle_request()
             server.service_actions()
-    # Workers run independently. A missing reply stays unmatched in the final ledger.
     if not server.drain(DRAIN_SECONDS):
-        sys.exit("proxy drain timed out")
+        try:
+            budget.abandon()
+        except LogUnavailable:
+            sys.exit("proxy drain timed out")
     emit_diagnostics(server.diagnostics)
 
 
