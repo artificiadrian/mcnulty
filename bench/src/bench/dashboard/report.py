@@ -3,6 +3,7 @@
 import logging
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Iterator
+from compression.zstd import ZstdError
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Literal
 
 from pydantic import TypeAdapter, ValidationError, computed_field
 
+from bench.archive import is_file, locate, open_log
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
 from bench.comparison import (
@@ -83,13 +85,9 @@ def read_events(lines: Iterable[bytes], *, live: bool, offset: int = 0) -> Itera
 
 def read_story(run_dir: Path, *, live: bool = False):
     path = run_dir / "events.jsonl"
-    try:
-        regular = S_ISREG(path.lstat().st_mode)
-    except FileNotFoundError:
-        regular = False
-    if not regular:
+    if not is_file(locate(path)):
         return Story(coverage=("Timeline missing",))
-    with path.open("rb") as file:
+    with open_log(path) as file:
         return tell(read_events(file, live=live))
 
 
@@ -192,24 +190,25 @@ class Timelines:
         try:
             run_dir = attempt_folder(batch.folder, row)
             path = run_dir / "events.jsonl"
-            if live:
+            # An attempt is packed when it ends, just before the page learns that it did.
+            if live and locate(path) == path:
                 with self.live_lock:
                     self.live = read_live(path, self.live, revision)
                     return self.live.story
             for _ in range(2):
                 with self.lock:
-                    stamp = identity(path)
+                    stamp = identity(locate(path))
                     if saved := self._cached(path, stamp, cache):
                         return saved
                 story = read_story(run_dir, live=live)
                 version = Version(stamp, story.facts)
                 with self.lock:
-                    if identity(path) != stamp:
+                    if identity(locate(path)) != stamp:
                         continue
                     return self._cached(path, stamp, cache) or save(path, version, story)
         except FileNotFoundError:
             return Story(coverage=() if live else ("Timeline missing",))
-        except ValueError, OSError:
+        except ValueError, OSError, EOFError, ZstdError:
             return Story(coverage=("Timeline unreadable",))
         return Story(coverage=("Timeline unreadable",))
 

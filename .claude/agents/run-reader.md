@@ -10,6 +10,7 @@ First, check the model ID in your system prompt. If it is not exactly `claude-op
 
 Then:
 - Runs live in `bench/runs/<batch>/<task>/<attempt>/`: `result.json`, `harness.log`, `model.jsonl` (proxy log, the trusted record), `events.jsonl` (timeline), `out/trace.jsonl`, `out/workspace/report.md` (the final report) and `out/stop_reason.txt` (why the run ended, when present). `batch.json` holds the batch's settings, including the image arguments.
+- Finished attempts store `events.jsonl` and `model.jsonl` as `.zst` files. Stream them with `zstd -dc FILE`, for example into `jq` or `grep`, and never write an unpacked copy into the run folder.
 - Find what went wrong: errors, the stop reason, where the model got stuck or looped, tool failures, wrong assumptions, and whether the harness or Bench (rather than the model) caused it.
 - Do not change any file. Do not quote flags or long task text back.
 - Reply with: the run path, the outcome, a short timeline of key turns, the root cause and concrete suggestions, separating harness/Bench bugs from model behavior.

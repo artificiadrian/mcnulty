@@ -57,10 +57,12 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 - `task/`: the files the harness got.
 - `out/`: what the harness wrote.
 - `harness.log`: the harness's standard output and standard error.
-- `events.jsonl`: the run's timeline, see below.
-- `model.jsonl` records each forwarded request and its response on separate lines with the same `id`. A recorded refusal takes one line. The proxy can return HTTP 503 without a record when all workers are busy or the log is unavailable. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
+- `events.jsonl.zst`: the run's timeline, see below.
+- `model.jsonl.zst` records each forwarded request and its response on separate lines with the same `id`. A recorded refusal takes one line. The proxy can return HTTP 503 without a record when all workers are busy or the log is unavailable. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
 
-Observer shutdown limits assume responsive local storage. Short Docker setup commands have a 30-second limit. Proxy connection, start and readiness share 30 seconds. Image builds have no such deadline. Bench allows two minutes per Docker file copy or final log read. It keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl` or `harness.final.log`. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.
+Both `.zst` logs are plain `events.jsonl` and `model.jsonl` while an attempt runs. When it ends, Bench compresses them with Zstandard and removes each original after checking that the compressed copy reads back the same. If that fails, the original stays and Bench prints a warning. The dashboard reads both forms. Use `zstd -dc FILE` to read one yourself. `uv run bench pack` compresses the logs of older batches and skips a batch that is still running.
+
+Observer shutdown limits assume responsive local storage. Short Docker setup commands have a 30-second limit. Proxy connection, start and readiness share 30 seconds. Image builds have no such deadline. Bench allows two minutes per Docker file copy or final log read. It keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl.zst` or `harness.final.log`, unless the rejected model log is identical to the kept one. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.
 
 ## Scores
 

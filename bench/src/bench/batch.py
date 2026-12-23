@@ -1,6 +1,7 @@
 """Plans a batch, previews it, runs its attempts one after another, and continues a stopped one."""
 
 import datetime
+import logging
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
@@ -8,11 +9,12 @@ from itertools import product
 from pathlib import Path
 
 from bench import paths
+from bench.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
 from bench.checkouts import checkout_revision
 from bench.dashboard.report import read_settings, settings_changes
 from bench.execution.resources import Images, build_images, read_salt
 from bench.execution.runner import run_task
-from bench.locks import batch_lock, exclusive
+from bench.locks import BusyError, batch_lock, exclusive
 from bench.results import (
     CANCELLED_EXIT,
     SUMMARY,
@@ -29,6 +31,8 @@ from bench.results import (
 from bench.revisions import pricing_revision, runner_revision
 from bench.suites.base import Status, Task
 from bench.suites.registry import SUITES
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +105,7 @@ def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], 
             continue
         task, attempt = by_id[planned.task], planned.attempt
         suite = SUITES[task.suite]
+        folder = run_dir / task.id / str(attempt)
         result = run_task(
             suite,
             paths.CHECKOUTS / task.suite,
@@ -108,12 +113,16 @@ def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], 
             batch=batch,
             images=images,
             salt=read_salt(paths.SALT) if suite.flag_variables else "",
-            run_dir=run_dir / task.id / str(attempt),
+            run_dir=folder,
             attempt=attempt,
         )
         results[index] = result
         save_summary(run_dir, results)
         print(f"{result.status:9} {result.seconds:7.0f}s  {result.task}  {result.summary[:120]}")
+        try:
+            pack_attempt(folder)
+        except (ArchiveError, OSError) as error:
+            logger.warning("%s: logs stay uncompressed: %s", attempt_id(result), error)
         if result.status is Status.CANCELLED:
             return CANCELLED_EXIT
     print(*describe_scores(results), sep="\n")
@@ -215,6 +224,24 @@ def current_code(batch: Batch):
         print("The model catalog or prices changed since this batch started.")
         pricing = None
     return replace(batch, runner_revision=runner, pricing_revision=pricing)
+
+
+def pack_batch(run_dir: Path):
+    """Pack the logs of a stopped batch. Return their size before and after, and what went wrong."""
+    before = after = 0
+    problems: list[str] = []
+    try:
+        with exclusive(batch_lock(run_dir), wait=False):
+            for folder in iter_unpacked(run_dir):
+                before += log_bytes(folder)
+                try:
+                    pack_attempt(folder)
+                except (ArchiveError, OSError) as error:
+                    problems.append(f"{folder.relative_to(run_dir)}: {error}")
+                after += log_bytes(folder)
+    except BusyError:
+        problems.append("still running")
+    return before, after, problems
 
 
 def set_aside(run_dir: Path, row: Result):

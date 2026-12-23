@@ -6,6 +6,7 @@ import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -18,6 +19,7 @@ from pydantic import ValidationError
 
 from bench import batch as batches
 from bench import paths
+from bench.archive import pack, packed
 from bench.capture import events
 from bench.capture.events import EVENT, FlagSource, Kind, Language, TimelineEvent
 from bench.comparison import (
@@ -1312,6 +1314,33 @@ def test_slow_scan_uses_the_concurrent_detail_digest(
         assert scan.result() is current.facts
     assert len(current.turns) == current.facts.turns == (1 if replace else 2)
     assert cache.summary(snapshot, row) is current.facts
+
+
+def test_packed_timelines_read_the_same(library: Library):
+    snapshot = library.find(BATCH)
+    assert snapshot
+    row = snapshot.rows[0]
+    before = library.timelines.detail(snapshot, row)
+    log = snapshot.folder / row.task / str(row.attempt) / "events.jsonl"
+    pack(log)
+    assert not log.exists()
+    assert library.timelines.detail(snapshot, row) == before
+    # The page can hold a live snapshot from just before the attempt ended.
+    live = replace(snapshot, live=True)
+    unfinished = row.model_copy(update={"status": Status.INCOMPLETE})
+    assert library.timelines.detail(live, unfinished) == before
+
+
+@pytest.mark.parametrize("damage", [b"not zstd", None])
+def test_a_damaged_packed_timeline_is_reported(library: Library, damage: bytes | None):
+    snapshot = library.find(BATCH)
+    assert snapshot
+    row = snapshot.rows[0]
+    log = snapshot.folder / row.task / str(row.attempt) / "events.jsonl"
+    pack(log)
+    copy = packed(log)
+    copy.write_bytes(copy.read_bytes()[:-8] if damage is None else damage)
+    assert library.timelines.detail(snapshot, row).coverage == ("Timeline unreadable",)
 
 
 def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pytest.MonkeyPatch):

@@ -1,4 +1,5 @@
 import subprocess
+from compression import zstd
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ from catalog import ProviderName
 from conftest import WriteOutput
 
 from bench import cli, paths
+from bench.archive import packed
 from bench.batch import run_batch
 from bench.dashboard.report import Library
 from bench.execution import evidence, resources, runner
@@ -53,7 +55,7 @@ def test_private_failure(
     attempt = folder / task.id / "1"
     for text in (
         caplog.text,
-        (attempt / "events.jsonl").read_text(encoding="utf-8"),
+        zstd.decompress(packed(attempt / "events.jsonl").read_bytes()).decode(),
         (attempt / "result.json").read_text(encoding="utf-8"),
         (folder / "summary.json").read_text(encoding="utf-8"),
         api.model_dump_json(),

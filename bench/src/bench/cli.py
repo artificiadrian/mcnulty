@@ -15,7 +15,7 @@ from catalog import PROVIDERS
 from pydantic import TypeAdapter, ValidationError
 
 from bench import paths, settings
-from bench.batch import ContinueError, continue_batch, preview, run
+from bench.batch import ContinueError, continue_batch, pack_batch, preview, run
 from bench.checkouts import checkout_revision, fetch
 from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
@@ -118,6 +118,21 @@ def start_by_hand(task: Task):
         print(f"flag:    {challenge.flag}")
     print(f"attach:  docker network connect {challenge.network} <your container>")
     print(f"stop:    uv run bench down {task.id}")
+
+
+def pack_batches(batches: list[Path]):
+    saved = 0
+    failed = False
+    for batch in batches:
+        before, after, problems = pack_batch(batch.resolve())
+        saved += before - after
+        if before:
+            print(f"{batch.name}  {before / 1e6:.1f} MB → {after / 1e6:.1f} MB", flush=True)
+        for problem in problems:
+            failed = True
+            print(f"{batch.name}: {problem}", file=sys.stderr)
+    print(f"Freed {saved / 1e6:.1f} MB")
+    return int(failed)
 
 
 def check_upstreams(parser: argparse.ArgumentParser):
@@ -266,6 +281,13 @@ def main():
     )
     continue_parser.add_argument("batch", type=Path, help="folder under runs/")
 
+    pack_parser = commands.add_parser(
+        "pack",
+        help="compress the logs of stopped batches",
+        description="Batches compress each attempt's logs when it ends. This does the same for older ones.",
+    )
+    pack_parser.add_argument("batches", nargs="*", type=Path, help="folders under runs/ (default: all)")
+
     compare_parser = commands.add_parser("compare", help="compare two batches on the tasks both scored")
     compare_parser.add_argument("before", type=Path, help="folder under runs/")
     compare_parser.add_argument("after", type=Path, help="folder under runs/")
@@ -331,6 +353,11 @@ def main():
             sys.exit(str(error))
         except KeyboardInterrupt:
             return CANCELLED_EXIT
+    elif args.command == "pack":
+        batches = args.batches or sorted(path for path in paths.RUNS.iterdir() if path.is_dir())
+        if missing := [str(path) for path in batches if not path.is_dir()]:
+            pack_parser.error(f"no batch in {', '.join(missing)}")
+        return pack_batches(batches)
     elif args.command == "watch":
         return dashboard.watch(paths.RUNS, args.port, browser=not args.no_browser)
     elif args.command == "proxy":
