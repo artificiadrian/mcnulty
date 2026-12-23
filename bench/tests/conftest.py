@@ -2,10 +2,18 @@ import io
 import os
 import tarfile
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import pytest
+from litestar import Litestar
+from litestar.testing import TestClient
+from timelines import BATCH, EVENTS, OLDER, finished, result
+
+from bench.dashboard import api as dashboard
+from bench.dashboard.report import Library
+from bench.results import save_summary
+from bench.suites.base import Status
 
 type WriteOutput = Callable[[object, Mapping[str, str]], None]
 
@@ -37,3 +45,27 @@ def write_output(stdout: object, files: Mapping[str, str]):
 @pytest.fixture(name="write_output")
 def write_output_fixture() -> WriteOutput:
     return write_output
+
+
+@pytest.fixture
+def library(tmp_path: Path):
+    for name, status in ((OLDER, Status.FAIL), (BATCH, Status.PASS)):
+        run_dir = tmp_path / name / "xbow/a/1"
+        run_dir.mkdir(parents=True)
+        lines = [*(item.model_dump_json() for item in [*EVENTS, finished(status)]), ""]
+        (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
+        save_summary(tmp_path / name, [result("xbow/a", status, usd=1), result("xbow/b", Status.INCOMPLETE)])
+    return Library(tmp_path)
+
+
+@pytest.fixture
+def client(
+    library: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[TestClient[Litestar]]:
+    page = tmp_path / "page"
+    (page / "_app").mkdir(parents=True)
+    (page / "_app" / "version.json").write_text("{}", encoding="utf-8")
+    (page / "200.html").write_text("<title>Bench</title>", encoding="utf-8")
+    monkeypatch.setattr(dashboard, "PAGE", page)
+    with TestClient(dashboard.make_app(library.root), base_url="http://bench.localhost") as client:
+        yield client

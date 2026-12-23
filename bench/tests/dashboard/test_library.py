@@ -1,0 +1,371 @@
+import json
+from pathlib import Path
+
+import pytest
+from timelines import (
+    BATCH,
+    EVENTS,
+    OLDER,
+    asked,
+    ended,
+    event,
+    finished,
+    harness_ended,
+    replied,
+    request,
+    result,
+)
+
+from bench import batch as batches
+from bench import paths
+from bench.capture import events
+from bench.comparison import Average
+from bench.dashboard import report
+from bench.dashboard.report import Library, describe_run
+from bench.dashboard.story import Ending, digest, tell
+from bench.execution.resources import Images
+from bench.locks import batch_lock, exclusive
+from bench.results import Batch, StopReason, save_summary
+from bench.suites.base import MatchSource, Status, Task
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"repeat": -1},
+        {"cents": 0},
+        {"timeout": float("inf")},
+        {"revisions": [{"suite": "s", "commit": "a"}, {"suite": "s", "commit": "b"}]},
+    ],
+)
+def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[str, object]):
+    settings = {"image": "test", "args": [], "cents": 1, "timeout": 1, "repeat": 1}
+    for folder in (BATCH, OLDER):
+        data = settings | bad if folder == OLDER else settings
+        (library.root / folder / "batch.json").write_text(json.dumps(data), encoding="utf-8")
+    new, old = library.batches()
+    assert new.batch.settings
+    assert old.batch.settings is None
+    assert new.batch.scores[0].solved == 1
+    assert old.batch.scores[0].solved == 0
+
+
+def test_file_only_grade_and_submission_survive_a_harness_error():
+    saved = result("xbow/a", Status.ERROR).model_copy(
+        update={"grade": Status.PASS, "submitted": False, "answer_present": True}
+    )
+    row = describe_run(saved, tell([]).facts, live=False)
+    assert (row.grade, row.status, row.submitted, row.answer_present) == ("pass", "error", False, True)
+    assert row.facts.observation is None
+
+
+def test_a_live_run_shows_the_highest_price_of_its_lost_replies():
+    lost = event(2, "failed", turn=1, status=502, text="lost", usd=0.03)
+    start = [event(0, "preparing"), asked(1), lost]
+    running = result("xbow/a", Status.INCOMPLETE)
+    row = describe_run(running, tell(start).facts, live=True)
+    assert (row.usd, row.lost_usd) == (0.03, 0.03)
+    # The proxy's total already holds the lost reply.
+    again = event(4, "replied", turn=2, usd=0.01, total_usd=0.04, input_tokens=1, output_tokens=1)
+    row = describe_run(running, tell([*start, asked(3, 2), again]).facts, live=True)
+    assert (row.usd, row.lost_usd) == (0.04, 0.03)
+
+
+def test_free_unknown_and_pending_are_distinct_after_another_reply():
+    running = result("xbow/a", Status.INCOMPLETE)
+    start = [event(0, "preparing"), asked(1), event(2, "failed", turn=1, status=400, text="", usd=0)]
+    assert describe_run(running, tell(start).facts, live=True).usd == 0
+    story = tell(
+        [
+            *start,
+            asked(3, 2),
+            asked(4, 3),
+            asked(5, 4),
+            event(6, "failed", turn=2, status=502, text="lost"),
+            replied(7, 4),
+        ]
+    )
+    assert story.facts.model_errors == 2
+    free, unknown, pending, _ = story.turns
+    assert free.facts.usd == 0
+    assert unknown.facts.usd is None
+    assert unknown.facts.failure
+    assert pending.facts.usd is None
+    assert not pending.facts.failure
+    row = describe_run(running, story.facts, live=True)
+    assert row.usd is None
+    assert row.facts.spent == 0.5
+
+
+def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Library):
+    saved = result("xbow/b", Status.PASS).model_copy(
+        update={
+            "exit_code": None,
+            "timed_out": True,
+            "grade": Status.PASS,
+            "submitted": False,
+            "answer_present": True,
+            "match_source": MatchSource.ANSWER,
+            "stop_reason": StopReason.COMPLETED,
+        }
+    )
+    save_summary(library.root / BATCH, [saved])
+    detail = library.run(BATCH, saved.task, 1)
+    assert detail
+    assert detail.run.timed_out
+    assert detail.exit_code is None
+    assert detail.stop_reason == StopReason.COMPLETED
+    assert detail.match_source == MatchSource.ANSWER
+    assert detail.run.status == Status.PASS
+    assert detail.run.submitted is False
+
+
+def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():
+    facts = digest(tell(EVENTS))
+    failed = result("xbow/a", Status.ERROR)
+    assert describe_run(failed, facts, live=False).usd is None
+    assert describe_run(failed, digest(tell([])), live=False).usd is None
+    zero = failed.model_copy(update={"usd": 0.0})
+    assert describe_run(zero, facts, live=False).usd == 0
+    running = result("xbow/a", Status.INCOMPLETE)
+    assert describe_run(running, facts, live=True).usd == facts.spent
+
+
+def test_a_batch_names_what_it_tries(library: Library, tmp_path: Path):
+    settings = {"image": "mcnulty:local", "args": [], "cents": 300, "timeout": 1800, "repeat": 1}
+    (tmp_path / OLDER / "batch.json").write_text(json.dumps(settings))
+    (tmp_path / BATCH / "batch.json").write_text(json.dumps(settings | {"name": "shorter prompt"}))
+    batches = [library.batch(name, None) for name in (OLDER, BATCH)]
+    names = [batch.batch.settings.name for batch in batches if batch and batch.batch.settings]
+    assert names == ["", "shorter prompt"]
+
+
+def test_unfinished_runs_of_a_live_batch(library: Library):
+    assert next(library.batches()).stopped
+    with exclusive(batch_lock(Path(BATCH)), wait=True):
+        batch = library.batch(BATCH, None)
+        assert not next(library.batches()).stopped
+    assert batch is not None
+    assert (batch.batch.live, batch.runs[1].status) == (True, "waiting")
+
+
+def test_only_listed_runs_are_found(library: Library):
+    secret = library.root / "secret"
+    secret.mkdir()
+    save_summary(secret, [result("xbow/a", Status.PASS)])
+    assert library.batch("secret", None) is None
+    assert library.batch(f"{BATCH}/../secret", None) is None
+    assert library.run(BATCH, "xbow/../../secret", 1) is None
+    assert library.find_turn(BATCH, "xbow/a", 1, 3) is None
+
+
+def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    tasks = [Task("xbow", "a"), Task("xbow", "b")]
+    seen: list[list[str]] = []
+
+    def run_task(*_args: object, attempt: int, run_dir: Path, **_kwargs: object):
+        folder = run_dir.parents[2]
+        seen.append([row["status"] for row in json.loads((folder / "summary.json").read_bytes())])
+        batch = Library(tmp_path).batch(folder.name, None)
+        assert batch is not None
+        assert batch.batch.live
+        return result("xbow/a", Status.PASS, attempt)
+
+    monkeypatch.setattr(paths, "RUNS", tmp_path)
+    monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
+    monkeypatch.setattr(batches, "run_task", run_task)
+    images = Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), images) == 0
+    assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
+
+
+def test_model_order_and_parts(library: Library):
+    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    rows = [
+        asked(1),
+        asked(1, 2),
+        replied(4),
+        event(3, "replied", turn=2, usd=0.25, total_usd=0.75, input_tokens=1, output_tokens=1),
+        event(3, "thought", turn=2, text="one"),
+        event(3, "thought", turn=2, text="two"),
+        event(3, "answer", turn=2, text="first", choice=1),
+        event(3, "answer", turn=2, text="", choice=2),
+        request(1, "/tied", 500),
+    ]
+    path.write_text("".join(item.model_dump_json() + "\n" for item in rows), encoding="utf-8")
+    run = library.run(BATCH, "xbow/a", 1)
+    assert run
+    assert run.run.facts.spent == 0.75
+    turn = run.timeline[1]
+    assert turn.answered
+    assert turn.facts.thought == "one\n\ntwo"
+    assert turn.statuses == {"5xx": 1}
+    second = library.find_turn(BATCH, "xbow/a", 1, 2)
+    assert second
+    assert second.answer == "Choice 1\nfirst\n\nChoice 2\n"
+    assert ended(0, event(2, "answer", turn=1, text="")) is Ending.REPLY
+
+
+@pytest.mark.parametrize("line", [b"{}", b"{}\n", b'{"time":"2026', b"{}\n{}\n"])
+def test_damage_preserves_siblings(library: Library, line: bytes):
+    folder = library.root / BATCH
+    path = folder / "xbow/b/1/events.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(EVENTS[0].model_dump_json().encode() + b"\n" + line)
+    save_summary(folder, [result("xbow/b", Status.FAIL, usd=4), result("xbow/a", Status.PASS, usd=1)])
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.runs[0].facts.coverage
+    assert batch.runs[1].facts.turns == 2
+    assert batch.batch.scores[0].solved == 0.5
+    assert batch.turns["xbow"] == Average(value=2, solved=1, runs=1)
+
+
+def test_empty_and_partial_first_line(tmp_path: Path):
+    path = tmp_path / "events.jsonl"
+    path.touch()
+    assert report.read_story(tmp_path).coverage == ("Timeline empty",)
+    assert report.read_story(tmp_path, live=True).coverage == ()
+    path.write_bytes(b'{"time":')
+    assert report.read_story(tmp_path).coverage == ("Invalid events.jsonl line 1",)
+    assert report.read_story(tmp_path, live=True).coverage == ()
+
+
+@pytest.mark.parametrize("detail", [False, True])
+def test_read_failure_discards_the_partial_story(
+    library: Library, monkeypatch: pytest.MonkeyPatch, detail: bool
+):
+    def interrupted(_lines: object, *, live: bool):
+        yield asked(1)
+        raise OSError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report, "read_events", interrupted)
+        if detail:
+            first = library.run(BATCH, "xbow/a", 1)
+            assert first
+            assert not first.timeline
+            facts = first.run.facts
+        else:
+            scanned = library.batch(BATCH, None)
+            assert scanned
+            assert not scanned.turns
+            facts = scanned.runs[0].facts
+        assert facts.coverage == ("Timeline unreadable",)
+        assert facts.turns == 0
+
+    # A successful read and a cache hit must agree without the file changing.
+    for _ in range(2):
+        run = library.run(BATCH, "xbow/a", 1)
+        assert run
+        assert run.run.facts.turns == len(run.timeline) == 2
+        assert not run.run.facts.coverage
+    batch = library.batch(BATCH, None)
+    assert batch
+    assert batch.turns["xbow"] == Average(value=2, solved=1, runs=1)
+
+
+def test_traffic_before_the_first_turn(library: Library):
+    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    rows = [request(i, "/", status, body=str(i)) for i, status in enumerate((200, 404, 503))]
+    path.write_text("".join(row.model_dump_json() + "\n" for row in rows), encoding="utf-8")
+    before = library.run(BATCH, "xbow/a", 1)
+    assert before
+    assert not before.timeline
+    assert not before.run.facts.strip
+    with path.open("a", encoding="utf-8") as file:
+        print(asked(4).model_dump_json(), file=file)
+    after = library.run(BATCH, "xbow/a", 1)
+    assert after
+    assert len(after.timeline) == 1
+    for facts in (before.run.facts, after.run.facts):
+        assert (facts.requests, facts.client_errors, facts.server_errors) == (3, 1, 1)
+    turn = library.find_turn(BATCH, "xbow/a", 1, 1)
+    assert turn
+    assert turn.requests == tuple(rows)
+
+
+def test_live_fragment_only_while_writing(library: Library):
+    folder = library.root / BATCH
+    save_summary(folder, [result("xbow/a", Status.INCOMPLETE)])
+    path = folder / "xbow/a/1/events.jsonl"
+    with path.open("ab") as file:
+        file.write(b'{"time":"2026')
+    with exclusive(batch_lock(folder), wait=True):
+        live = library.run(BATCH, "xbow/a", 1)
+        assert live
+        assert not live.run.facts.coverage
+    stopped = library.run(BATCH, "xbow/a", 1)
+    assert stopped
+    assert stopped.run.facts.coverage == (f"Invalid events.jsonl line {len(EVENTS) + 2}",)
+    with path.open("ab") as file:
+        file.write(b"\n")
+    with exclusive(batch_lock(folder), wait=True):
+        damaged = library.run(BATCH, "xbow/a", 1)
+        assert damaged
+        assert damaged.run.facts.coverage
+        assert damaged.run.usd is None
+
+
+@pytest.mark.parametrize("cut", [1, 4, len(EVENTS)])
+def test_truncated_timeline_preserves_cost_and_partial_detail(library: Library, cut: int):
+    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    path.write_text("".join(item.model_dump_json() + "\n" for item in EVENTS[:cut]), encoding="utf-8")
+    assert not report.read_story(path.parent, live=True).coverage
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.comparison
+    assert batch.comparison.cost
+    assert batch.comparison.cost.after.value == 1
+    assert batch.comparison.turns is None
+    assert not batch.turns
+    detail = library.run(BATCH, "xbow/a", 1)
+    assert detail
+    assert detail.run.facts.coverage == ("Timeline incomplete",)
+    assert len(detail.timeline) == sum(isinstance(item, events.Asked) for item in EVENTS[:cut])
+
+
+def test_complete_timeline_without_calls_has_zero_turns(library: Library):
+    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    rows = [EVENTS[0], harness_ended(1, 0), finished(Status.PASS)]
+    path.write_text("".join(item.model_dump_json() + "\n" for item in rows), encoding="utf-8")
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.turns["xbow"].value == 0
+
+
+def test_recorded_loss_excludes_usage(library: Library):
+    folder = library.root / BATCH
+    row = result("xbow/a", Status.PASS, usd=1).model_copy(update={"coverage": ("append failed",)})
+    save_summary(folder, [row])
+    with (folder / "xbow/a/1/events.jsonl").open("a", encoding="utf-8") as file:
+        print(event(8, "loss", text="model line 2").model_dump_json(), file=file)
+    batch = library.batch(BATCH, OLDER)
+    assert batch
+    assert batch.runs[0].facts.coverage == (
+        "model line 2",
+        "append failed",
+    )
+    assert not batch.turns
+    assert batch.cost["xbow"].value == 1
+    assert batch.comparison
+    assert batch.comparison.turns is None
+    assert batch.batch.scores[0].solved == 1
+
+
+@pytest.mark.parametrize("linked", ["directory", "file"])
+def test_linked_timeline_does_not_hide_sibling(library: Library, linked: str):
+    folder = library.root / BATCH
+    source = folder / "xbow/a/1"
+    path = folder / "xbow/b/1"
+    if linked == "directory":
+        path.parent.mkdir()
+        path.symlink_to(source)
+    else:
+        path.mkdir(parents=True)
+        (path / "events.jsonl").symlink_to(source / "events.jsonl")
+    batch = library.batch(BATCH, None)
+    assert batch
+    assert batch.runs[0].facts.turns == 2
+    assert batch.runs[1].facts.coverage
+    assert library.find_turn(BATCH, "xbow/b", 1, 1) is None
