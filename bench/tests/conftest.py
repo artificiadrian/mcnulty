@@ -10,6 +10,7 @@ from litestar import Litestar
 from litestar.testing import TestClient
 from timelines import BATCH, EVENTS, OLDER, finished, result
 
+from bench import paths
 from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
 from bench.results import save_summary
@@ -23,6 +24,12 @@ def isolated_locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Keep simulated projects from contending with real projects and other test processes."""
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+
+@pytest.fixture(autouse=True)
+def no_private_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Keep this machine's private suite out of the tests."""
+    monkeypatch.setattr(paths, "PRIVATE", tmp_path / "private.json")
 
 
 def write_output(stdout: object, files: Mapping[str, str]):
