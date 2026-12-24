@@ -5,14 +5,15 @@ import sys
 from pathlib import Path
 from types import FrameType
 
-import catalog
-from catalog import model_ids
 from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
 
 from mcnulty.agent import Limits, StopReason, check_report_path, run
 from mcnulty.kernel import PR_SET_DUMPABLE, prctl
-from mcnulty.providers import DEFAULT_ID, Model, choose, default_efforts
+from mcnulty.providers import access
+from mcnulty.providers.clients import CLIENTS
+from mcnulty.providers.registry import model_ids
+from mcnulty.providers.selection import DEFAULT_ID, Model, choose, default_efforts
 from mcnulty.worker import session
 
 
@@ -100,27 +101,26 @@ def model_access(model: Model):
     """Base URL and key for the model's provider. Bench writes them to a file so the agent's shell cannot
     read them from the environment; McNulty deletes the file and falls back to the environment when it is
     absent, as in local or hand-started use."""
-    path = Path(catalog.HARNESS_MODEL_PATH)
+    path = Path(access.HARNESS_MODEL_PATH)
     if path.is_file(follow_symlinks=False):
-        config = catalog.HarnessModel.model_validate_json(path.read_text(encoding="utf-8"))
+        config = access.HarnessModel.model_validate_json(path.read_text(encoding="utf-8"))
         path.unlink()
-        access = config.providers.get(model.provider_name)
-        if access is None:
+        proxy = config.providers.get(model.provider_name)
+        if proxy is None:
             message = f"no proxy access for {model.provider_name}"
             raise SystemExit(message)
-        return access.base_url, access.key
-    provider = catalog.PROVIDERS[model.provider_name]
+        return proxy.base_url, proxy.key
     key = os.environ.get(model.key_variable)
     if not key:
         message = f"{model.key_variable} is not set"
         raise SystemExit(message)
-    return os.environ.get(provider.url_variable) or provider.base_url, key
+    return os.environ.get(model.provider.url_variable) or model.provider.base_url, key
 
 
 def connect(model: Model):
     """Opens the provider's SDK client against Bench's proxy."""
     base_url, key = model_access(model)
-    return model.provider.connect(base_url, key)
+    return CLIENTS[model.provider_name](base_url, key)
 
 
 def harden():

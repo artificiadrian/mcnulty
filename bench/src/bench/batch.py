@@ -221,7 +221,7 @@ def current_code(batch: Batch):
         print("Bench's code changed since this batch started, so its attempts ran on different versions.")
         runner = None
     if pricing != pricing_revision():
-        print("The model catalog or prices changed since this batch started.")
+        print("The models or prices changed since this batch started.")
         pricing = None
     return replace(batch, runner_revision=runner, pricing_revision=pricing)
 

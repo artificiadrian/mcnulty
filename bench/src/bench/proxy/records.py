@@ -5,7 +5,8 @@ from enum import StrEnum
 from io import StringIO
 from typing import Annotated, Literal, NewType, Self
 
-from catalog import Api, ProviderName, Tokens
+from mcnulty.providers.base import Api, Tokens
+from mcnulty.providers.registry import ProviderName
 from pydantic import (
     AwareDatetime,
     BaseModel,

@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from catalog import HARNESS_MODEL_PATH
+from mcnulty.providers.access import HARNESS_MODEL_PATH
 
 from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.capture.model_events import ModelStream

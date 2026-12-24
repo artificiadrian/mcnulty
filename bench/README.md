@@ -28,7 +28,7 @@ Run `bench` on the machine that runs Docker. Nua-Bench and DrostBench bind-mount
 
 ## Use
 
-The suite registry in `src/bench/suites/registry.py` and the shared `catalog` package define the available suites and model prices. Local design notes describe earlier versions.
+The suite registry in `src/bench/suites/registry.py` defines the available suites. Models and prices come from McNulty's provider records in `../mcnulty/src/mcnulty/providers`. Local design notes describe earlier versions.
 
 The arithmetic task works before you fetch any repositories. Build the example image and run the task. The image reads the prompt and multiplies the two numbers without a model. The grader accepts the exact product with optional surrounding whitespace.
 
@@ -87,7 +87,7 @@ Bench resolves the requested harness image once before setup. The batch keeps th
 
 The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
 
-At planning time Bench fingerprints the runner and pricing catalog separately in `batch.json`. The runner covers Bench Python sources outside the dashboard and comparison modules. The catalog includes provider and model declarations as well as pricing logic. Even a comment edit can change a fingerprint. Preview and comparison report differences or unknown revisions. Matching fingerprints cannot verify dependencies or edits after planning. The model comparison reports coverage of the turn sample by paired task and scored attempt. On those tasks a partial timeline can still identify a different model.
+At planning time Bench fingerprints the runner and pricing catalog separately in `batch.json`. The runner covers Bench Python sources outside the dashboard and comparison modules. The catalog is McNulty's provider records: provider and model declarations as well as pricing logic. Even a comment edit can change a fingerprint. Preview and comparison report differences or unknown revisions. Matching fingerprints cannot verify dependencies or edits after planning. The model comparison reports coverage of the turn sample by paired task and scored attempt. On those tasks a partial timeline can still identify a different model.
 
 When both batches have stopped, gaps count errors, cancellations and unfinished attempts on shared planned tasks. This includes tasks with no score on one side. For graded suites with reliable plans, the possible change ranges from every missing candidate attempt failing and every missing baseline attempt passing to the opposite outcome. These are hypothetical extremes. The official change and its standard error still use only shared scored tasks. Older summaries without a grading policy show gap counts alone.
 
@@ -250,7 +250,7 @@ Once the run reaches `--cents` (default 50) the proxy refuses further requests w
 `--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export `OPENAI_API_KEY`, `DEEPINFRA_API_KEY` or both. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
 
 ```sh
-docker build -t mcnulty:local -f ../mcnulty/Dockerfile ..
+docker build -t mcnulty:local ../mcnulty
 uv run bench run argus/APEX-001-25 --image mcnulty:local --timeout 1800 --cents 300
 ```
 

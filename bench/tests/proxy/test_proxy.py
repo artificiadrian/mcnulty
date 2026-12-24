@@ -15,7 +15,9 @@ from typing import override
 from urllib.parse import urlsplit
 
 import pytest
-from catalog import PROVIDERS, Api, ProviderName, ProxyAccess, Tokens
+from mcnulty.providers.access import ProxyAccess
+from mcnulty.providers.base import Api, Tokens
+from mcnulty.providers.registry import PROVIDERS, ProviderName
 from pydantic import ValidationError
 
 from bench.capture.model_events import ModelStream

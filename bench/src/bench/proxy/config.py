@@ -1,10 +1,11 @@
-"""Translate catalog routes and trusted provider settings for the proxy and harness."""
+"""Translate provider routes and trusted provider settings for the proxy and harness."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import SplitResult, urlsplit
 
-from catalog import PROVIDERS, Api, HarnessModel, ProviderName, ProxyAccess
+from mcnulty.providers.access import HarnessModel, ProxyAccess
+from mcnulty.providers.registry import PROVIDERS, ProviderName
 
 MANUAL_PORT = 8000
 """The port for a hand-started machine. An automated run picks a random one."""
@@ -21,13 +22,14 @@ class Route:
     provider: ProviderName
     path: str
     """Path under the provider's API base URL."""
-    api: Api
+
+    @property
+    def api(self):
+        return PROVIDERS[self.provider].api
 
 
 ROUTES = {
-    proxy_path(name) + path: Route(name, path, api)
-    for name, provider in PROVIDERS.items()
-    for path, api in provider.paths.items()
+    proxy_path(name) + provider.path: Route(name, provider.path) for name, provider in PROVIDERS.items()
 }
 
 

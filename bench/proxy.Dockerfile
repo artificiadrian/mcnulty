@@ -1,18 +1,18 @@
-# The model proxy. Built from the repository root, because it needs the shared catalog package.
-# Only the built environment reaches the final image, not the catalog's source.
+# The model proxy. Built from the repository root, because it needs McNulty's provider records.
+# Only the built environment reaches the final image.
 FROM python:3.15-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
 # The environment links to this image's Python, which the final image shares.
 ENV UV_PYTHON_DOWNLOADS=never
-WORKDIR /opt/catalog
-COPY catalog/pyproject.toml catalog/uv.lock catalog/README.md ./
-COPY catalog/src src
-RUN uv sync --locked --no-dev --no-editable
-# Install only the pure Python proxy package from the allowlisted context.
-COPY bench/src/bench /tmp/bench
-RUN cp -R /tmp/bench "$(.venv/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/" \
+WORKDIR /opt/proxy
+COPY bench/pyproject.toml bench/uv.lock ./
+RUN uv sync --frozen --only-group proxy
+# Install only the pure Python packages from the allowlisted context.
+COPY bench/src/bench /tmp/packages/bench
+COPY mcnulty/src/mcnulty /tmp/packages/mcnulty
+RUN cp -R /tmp/packages/. "$(.venv/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/" \
     && .venv/bin/python -I -c 'import bench.proxy.server'
 
 FROM python:3.15-slim
-COPY --from=build /opt/catalog/.venv /opt/catalog/.venv
-ENTRYPOINT ["/opt/catalog/.venv/bin/python", "-I", "-u", "-m", "bench.proxy.server"]
+COPY --from=build /opt/proxy/.venv /opt/proxy/.venv
+ENTRYPOINT ["/opt/proxy/.venv/bin/python", "-I", "-u", "-m", "bench.proxy.server"]

@@ -5,8 +5,8 @@ Routes by path prefix. The harness gets `<PROVIDER>_BASE_URL=http://<proxy>/<pro
 `http://model-proxy:8000/deepinfra/v1/openai`, and the proxy forwards `<path>` under it to the provider's
 API base URL. Model names pass through unchanged.
 
-Runs alone in a container built from `proxy.Dockerfile`, with `catalog` for providers, prices and usage
-counting. The harness holds a per-run token, never the key. Each request is
+Runs alone in a container built from `proxy.Dockerfile`, with McNulty's provider records for
+addresses, prices and usage counting. The harness holds a per-run token, never the key. Each request is
 logged to stdout as JSON when it arrives and when it is answered, with both bodies.
 """
 
@@ -27,7 +27,8 @@ from threading import Condition
 from time import monotonic
 from typing import override
 
-from catalog import PROVIDERS, Pricing, ProviderName
+from mcnulty.providers.base import Terms
+from mcnulty.providers.registry import PROVIDERS, ProviderName
 from pydantic import JsonValue, ValidationError
 
 from bench.proxy.config import DRAIN_SECONDS, ROUTES, Route, Upstream, upstreams
@@ -83,7 +84,7 @@ class Authorized:
     model: ModelName
     request: RequestBody
     upstream: Upstream
-    terms: Pricing
+    terms: Terms
 
 
 def check_headers(path: ProxyPath, given: bytes, expected: bytes, length: str):

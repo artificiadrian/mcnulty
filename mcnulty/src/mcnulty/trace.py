@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TextIO
 
 from mcnulty.model import TOOLS, Reply, Request, ToolName, latest
-from mcnulty.providers import Model
+from mcnulty.providers.selection import Model
 
 
 class Event(StrEnum):

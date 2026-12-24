@@ -21,8 +21,7 @@ from bench.execution.runner import reported_stop
 from bench.proxy import config, server
 from bench.proxy.records import ROW, RefusedRow, ResponseRow
 from bench.results import StopReason
-
-import catalog
+from mcnulty.providers.registry import PROVIDERS, model_ids
 
 KEY = "upstream-key"
 TOKEN = "run-token"
@@ -31,10 +30,10 @@ OUTPUTS = 10
 # Sends one request per model id with McNulty's own client and prints what McNulty made of each reply.
 MCNULTY = """
 import json, sys
-from catalog import cost
 from mcnulty.cli import connect
 from mcnulty.model import Answer, Message, QuotaExhausted, Request
-from mcnulty.providers import choose
+from mcnulty.providers.base import cost
+from mcnulty.providers.selection import choose
 results = {}
 for model_id in json.loads(sys.argv[1]):
     model = choose(model_id)
@@ -56,7 +55,7 @@ CALL_MCNULTY = """
 import json, sys
 from mcnulty.cli import connect
 from mcnulty.model import Call, Message, Request
-from mcnulty.providers import choose
+from mcnulty.providers.selection import choose
 results = {}
 for model_id in json.loads(sys.argv[1]):
     model = choose(model_id)
@@ -169,7 +168,7 @@ def proxied(cents: int, upstream: type[Upstream] = Upstream) -> Iterator[int]:
     upstream.seen.clear()
     with serve(ThreadingHTTPServer(("127.0.0.1", 0), upstream)) as upstream_port:
         environment: dict[str, str] = {}
-        for provider in catalog.PROVIDERS.values():
+        for provider in PROVIDERS.values():
             environment[provider.key_variable] = KEY
             base_path = urlsplit(provider.base_url).path
             environment[provider.url_variable] = (
@@ -226,14 +225,6 @@ for reason in StopReason:
     assert reports == {reason.value: reason for reason in StopReason}
 
 
-def model_ids():
-    return [
-        f"{name}/{model}"
-        for name, provider in catalog.PROVIDERS.items()
-        for model in provider.models
-    ]
-
-
 @pytest.mark.parametrize("inputs", [1000, 300_000], ids=["short", "long-context"])
 def test_mcnulty_and_the_proxy_agree_on_every_reply(
     inputs: int, capsys: pytest.CaptureFixture[str]
@@ -253,9 +244,8 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     } == dict.fromkeys(model_ids(), True)
     assert {model: result["cost"] for model, result in results.items()} == charged
     expected = {
-        (urlsplit(provider.base_url).path + path, f"Bearer {KEY}")
-        for provider in catalog.PROVIDERS.values()
-        for path in provider.paths
+        (urlsplit(provider.base_url).path + provider.path, f"Bearer {KEY}")
+        for provider in PROVIDERS.values()
     }
     assert set(Upstream.seen) == expected
 
@@ -269,9 +259,8 @@ def test_mcnulty_parses_a_tool_call_through_the_proxy(capsys: pytest.CaptureFixt
     replies = [row for row in rows if isinstance(row, ResponseRow)]
     assert {row.status for row in replies} == {200}
     assert set(CallUpstream.seen) == {
-        (urlsplit(provider.base_url).path + path, f"Bearer {KEY}")
-        for provider in catalog.PROVIDERS.values()
-        for path in provider.paths
+        (urlsplit(provider.base_url).path + provider.path, f"Bearer {KEY}")
+        for provider in PROVIDERS.values()
     }
 
 

@@ -7,7 +7,9 @@ from openai import OpenAI
 from pydantic import BaseModel
 
 from mcnulty.model import Respond
-from mcnulty.providers import DEFAULT_ID, choose, deepinfra, openai
+from mcnulty.providers.deepinfra import client as deepinfra
+from mcnulty.providers.openai import client as openai
+from mcnulty.providers.selection import DEFAULT_ID, choose
 
 MODEL = choose(DEFAULT_ID)
 GPT_OSS = choose("deepinfra/openai/gpt-oss-120b")

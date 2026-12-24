@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from bursts import resources
-from catalog import ProviderName
+from mcnulty.providers.registry import ProviderName
 from test_proxy import RESPONSE, RESPONSE_COST, post, serve
 
 from bench.proxy.config import Upstream

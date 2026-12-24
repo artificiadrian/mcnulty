@@ -3,7 +3,7 @@ import subprocess
 from collections.abc import Mapping
 from typing import BinaryIO
 
-from catalog import PROVIDERS
+from mcnulty.providers.registry import PROVIDERS
 
 PROVIDER_VARIABLES = tuple(
     name for provider in PROVIDERS.values() for name in (provider.key_variable, provider.url_variable)

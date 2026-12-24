@@ -1,0 +1,7 @@
+# The folder also holds keys and runs. Send only what the image copies.
+*
+!README.md
+!pyproject.toml
+!uv.lock
+!src/
+**/__pycache__/

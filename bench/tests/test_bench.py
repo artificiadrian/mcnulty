@@ -65,11 +65,11 @@ def test_empty_list_is_allowed(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
     assert capsys.readouterr().out == ""
 
 
-def test_preview_tracks_evaluation_and_catalog_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_preview_tracks_evaluation_and_price_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     root = tmp_path / "bench"
     package = root / "src/bench"
-    catalog = tmp_path / "catalog/src/catalog"
-    for folder in (package, catalog):
+    providers = tmp_path / "providers"
+    for folder in (package, providers):
         folder.mkdir(parents=True)
         (folder / "__init__.py").write_bytes(b"")
     (package / "suites").mkdir()
@@ -78,7 +78,7 @@ def test_preview_tracks_evaluation_and_catalog_sources(tmp_path: Path, monkeypat
     (root / "proxy.Dockerfile").write_bytes(b"FROM a")
     monkeypatch.setattr(paths, "PACKAGE", package)
     monkeypatch.setattr(paths, "PROXY_DOCKERFILE", root / "proxy.Dockerfile")
-    monkeypatch.setattr(paths, "CATALOG", catalog)
+    monkeypatch.setattr(paths, "PROVIDERS", providers)
     monkeypatch.setattr(cli, "all_tasks", lambda: [Task("arithmetic", "product")])
     monkeypatch.setattr(sys, "argv", ["bench", "preview", "arithmetic", "--image", "agent"])
     batches: list[Batch] = []
@@ -90,21 +90,25 @@ def test_preview_tracks_evaluation_and_catalog_sources(tmp_path: Path, monkeypat
     assert cli.main() == 0
     grader.write_bytes(b"return_value = 1")
     assert cli.main() == 0
-    (catalog / "__init__.py").write_bytes(b"price = 2")
+    (providers / "openai").mkdir()
+    (providers / "openai/client.py").write_bytes(b"pass")
+    assert cli.main() == 0
+    (providers / "openai/provider.py").write_bytes(b"price = 2")
     assert cli.main() == 0
     (package / "suites/compose.yml").write_bytes(b"services: {}")
     assert cli.main() == 0
     (root / "proxy.Dockerfile").write_bytes(b"FROM b")
     assert cli.main() == 0
-    initial, ui, graded, priced, composed, proxied = batches
+    initial, ui, graded, client, priced, composed, proxied = batches
+    assert client == graded
     assert ui == initial
     assert graded.runner_revision != initial.runner_revision
     assert graded.pricing_revision == initial.pricing_revision
     assert priced.runner_revision == graded.runner_revision
     assert priced.pricing_revision != graded.pricing_revision
     assert len({row.runner_revision for row in (priced, composed, proxied)}) == 3
-    (catalog / "unavailable.py").symlink_to(tmp_path / "missing")
-    assert source_revision(catalog) is None
+    (providers / "unavailable.py").symlink_to(tmp_path / "missing")
+    assert source_revision(providers) is None
     assert source_revision(tmp_path / "missing") is None
 
 
@@ -473,7 +477,7 @@ def test_lock_scope():
 
 
 def test_build_contexts_and_import_boundaries():
-    from catalog import Api
+    from mcnulty.providers.base import Api
 
     from bench.capture.model_events import REPLIES, REQUESTS
 

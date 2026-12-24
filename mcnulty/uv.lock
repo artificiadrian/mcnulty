@@ -36,24 +36,6 @@ wheels = [
 ]
 
 [[package]]
-name = "catalog"
-version = "0.1.0"
-source = { editable = "../catalog" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2.14.4" }]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "basedpyright", specifier = ">=1.40.2" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "ruff", specifier = ">=0.17.8" },
-]
-
-[[package]]
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -204,7 +186,6 @@ name = "mcnulty"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "catalog" },
     { name = "httpx2" },
     { name = "openai" },
     { name = "pydantic" },
@@ -220,7 +201,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "catalog", editable = "../catalog" },
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "openai", specifier = ">=3.68.0" },
     { name = "pydantic", specifier = ">=2.14.4" },

@@ -3,10 +3,8 @@ import re
 from pathlib import Path
 from typing import Literal
 
-import catalog
 import httpx2
 import pytest
-from catalog import ProviderName
 from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
@@ -15,7 +13,12 @@ from mcnulty.agent import Limits
 from mcnulty.cli import connect, parse_args, read_task
 from mcnulty.kernel import Runtime
 from mcnulty.model import RUN_HELP, TOOLS, Tool
-from mcnulty.providers import PROVIDERS, Model, choose, deepinfra, openai
+from mcnulty.providers import access
+from mcnulty.providers.clients import CLIENTS
+from mcnulty.providers.deepinfra import client as deepinfra
+from mcnulty.providers.openai import client as openai
+from mcnulty.providers.registry import PROVIDERS, ProviderName, model_ids
+from mcnulty.providers.selection import Model, choose
 from mcnulty.worker import CALL_SECONDS, MAX_CALL_SECONDS, Script
 from tests.responses import GPT_OSS, MESSAGE, MODEL, openai_client
 
@@ -72,7 +75,7 @@ def test_answer_goes_to_stdout(
         message = MESSAGE | {"content": [{"type": "output_text", "text": reply}]}
         return openai_client({"output": [message]})
 
-    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
+    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.setenv("OPENAI_BASE_URL", "http://proxy.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(openai, "OpenAI", fake_openai)
@@ -94,7 +97,7 @@ def test_a_failed_model_request_stops_with_one_line(
         http = httpx2.Client(transport=httpx2.MockTransport(refuse))
         return OpenAI(api_key="fixture", http_client=http)
 
-    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
+    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(openai, "OpenAI", fake_openai)
     monkeypatch.setattr("sys.argv", ["mcnulty", "calculate", "--out", str(tmp_path)])
@@ -128,7 +131,7 @@ def test_rejects_linked_folders_before_launch(tmp_path: Path, monkeypatch: pytes
 
 
 def test_missing_key_stops_before_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
+    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.delenv("DEEPINFRA_API_KEY", raising=False)
     with pytest.raises(SystemExit, match="DEEPINFRA_API_KEY is not set"):
         _ = connect(GPT_OSS)
@@ -137,29 +140,26 @@ def test_missing_key_stops_before_the_run(tmp_path: Path, monkeypatch: pytest.Mo
 def test_model_access_reads_and_deletes_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Bench's file wins over the environment and is removed, so no shell can read the token from either."""
     path = tmp_path / "model.json"
-    access = catalog.ProxyAccess(base_url="http://model-proxy:8000/openai/v1", key="run-token")
-    config = catalog.HarnessModel(providers={ProviderName.OPENAI: access})
+    proxy = access.ProxyAccess(base_url="http://model-proxy:8000/openai/v1", key="run-token")
+    config = access.HarnessModel(providers={ProviderName.OPENAI: proxy})
     _ = path.write_text(config.model_dump_json(), encoding="utf-8")
-    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(path))
+    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(path))
     monkeypatch.setenv("OPENAI_BASE_URL", "http://env.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "env-key")
-    assert cli.model_access(MODEL) == (access.base_url, access.key)
+    assert cli.model_access(MODEL) == (proxy.base_url, proxy.key)
     assert not path.exists()
 
 
-def test_mcnulty_has_terms_for_exactly_the_catalogs_models():
-    """Prices live in `catalog`; McNulty adds only output limits and efforts."""
-    ours = [f"{name}/{model}" for name, provider in PROVIDERS.items() for model in provider.models]
-    assert sorted(ours) == sorted(catalog.model_ids())
-    assert sorted(PROVIDERS) == sorted(catalog.PROVIDERS)
+def test_every_provider_has_a_client():
+    assert CLIENTS.keys() == PROVIDERS.keys() == set(ProviderName)
 
 
 @pytest.mark.parametrize("model", [MODEL, GPT_OSS], ids=["openai", "deepinfra"])
-def test_without_a_url_setting_the_catalog_decides(
+def test_without_a_url_setting_the_provider_decides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: Model
 ):
-    provider = catalog.PROVIDERS[model.provider_name]
-    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
+    provider = model.provider
+    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.setenv(provider.key_variable, "fixture")
     monkeypatch.delenv(provider.url_variable, raising=False)
     assert cli.model_access(model) == (provider.base_url, "fixture")
@@ -206,7 +206,7 @@ def test_every_default_effort_is_accepted_and_shown(capsys: pytest.CaptureFixtur
         _ = parse_args(["--help"])
     # The help breaks lines at spaces and at hyphens in model names.
     shown = "".join(capsys.readouterr().out.split())
-    for model_id in catalog.model_ids():
+    for model_id in model_ids():
         model = choose(model_id)
         assert model.effort == model.terms.default_effort
         assert f"{model.effort}for{model_id}" in shown

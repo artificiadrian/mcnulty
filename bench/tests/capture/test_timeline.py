@@ -6,8 +6,9 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from catalog import Api, ProviderName, Tokens
 from conftest import WriteOutput
+from mcnulty.providers.base import Api, Tokens
+from mcnulty.providers.registry import ProviderName
 from pydantic import JsonValue
 
 from bench.capture.events import Asked

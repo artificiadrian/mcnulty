@@ -1,13 +1,18 @@
 # The context is the repository root, which also holds keys and runs. Send only what the image copies.
 *
-!catalog/pyproject.toml
-!catalog/uv.lock
-!catalog/README.md
-!catalog/src/
+!bench/pyproject.toml
+!bench/uv.lock
 !bench/src/bench/__init__.py
 !bench/src/bench/proxy/__init__.py
 !bench/src/bench/proxy/config.py
 !bench/src/bench/proxy/records.py
 !bench/src/bench/proxy/server.py
 !bench/src/bench/proxy/upstream.py
+!mcnulty/src/mcnulty/__init__.py
+!mcnulty/src/mcnulty/providers/__init__.py
+!mcnulty/src/mcnulty/providers/access.py
+!mcnulty/src/mcnulty/providers/base.py
+!mcnulty/src/mcnulty/providers/registry.py
+!mcnulty/src/mcnulty/providers/*/__init__.py
+!mcnulty/src/mcnulty/providers/*/provider.py
 **/__pycache__/

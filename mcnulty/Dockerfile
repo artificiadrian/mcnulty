@@ -4,13 +4,10 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
 # The environment links to this image's Python, which the final image shares. A downloaded Python would
 # stay behind in this stage.
 ENV UV_PYTHON_DOWNLOADS=never
-# Built from the repository root for the shared catalog, which sits beside McNulty as in the repository.
-COPY catalog/pyproject.toml catalog/uv.lock catalog/README.md /opt/catalog/
-COPY catalog/src /opt/catalog/src
 WORKDIR /opt/mcnulty
-COPY mcnulty/pyproject.toml mcnulty/uv.lock mcnulty/README.md ./
+COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-editable --no-install-project
-COPY mcnulty/src src
+COPY src src
 RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.15-slim

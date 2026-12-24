@@ -36,7 +36,7 @@ McNulty is an agent loop around a single tool: a persistent Python interpreter i
 You need Docker and an OpenAI API key. Live runs cost money.
 
 ```sh
-docker build -t mcnulty:local -f mcnulty/Dockerfile .
+docker build -t mcnulty:local mcnulty
 mkdir -p runs/first
 docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.internal:host-gateway \
   -v "$PWD/runs/first:/out" mcnulty:local \
@@ -151,14 +151,13 @@ The results cover 8 of the 71 Argus tasks and 8 of the 100 DrostBench tasks, tak
 
 | Folder | What it holds |
 |---|---|
-| [`mcnulty/`](mcnulty/README.md) | The agent and its image |
+| [`mcnulty/`](mcnulty/README.md) | The agent, its image, and the providers, models and prices it supports |
 | [`bench/`](bench/README.md) | The benchmark and its dashboard |
-| [`catalog/`](catalog/README.md) | Providers, models and prices that both use |
 
 Each project has its own tests with simulated model responses. Two more check that the projects work together, also without paying for a model:
 
 ```sh
-docker build -t mcnulty:local -f mcnulty/Dockerfile .
+docker build -t mcnulty:local mcnulty
 uv run --project bench pytest test_integration.py test_contract.py
 ```
 

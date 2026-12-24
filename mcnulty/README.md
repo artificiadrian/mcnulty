@@ -9,7 +9,7 @@ The [root README](../README.md) covers the philosophy, results and caveats.
 Build the image from this directory. Live runs cost money.
 
 ```sh
-docker build -t mcnulty:local -f Dockerfile ..
+docker build -t mcnulty:local .
 mkdir -p runs/first
 docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.internal:host-gateway \
   -v "$PWD/runs/first:/out" mcnulty:local \

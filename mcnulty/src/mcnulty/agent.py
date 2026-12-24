@@ -25,7 +25,7 @@ from mcnulty.model import (
     Request,
     Respond,
 )
-from mcnulty.providers import Model
+from mcnulty.providers.selection import Model
 from mcnulty.worker import Execution, Script, SessionError
 
 type Worker = Callable[[Script], Execution]

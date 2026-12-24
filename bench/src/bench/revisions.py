@@ -10,13 +10,16 @@ from bench import paths
 # These only read finished runs. `page` is the built dashboard.
 READERS = ("comparison.py", "dashboard", "delivery.py", "page")
 
+# McNulty's own side of its providers. It changes neither prices nor how usage is counted.
+CLIENTS = ("client.py", "clients.py", "selection.py")
+
 
 def iter_files(folder: Path, exclude: tuple[str, ...] = ()) -> Iterator[Path]:
     for path in sorted(folder.iterdir()):
         if path.name in exclude or path.name == "__pycache__" or path.name.startswith("."):
             continue
         if path.is_dir(follow_symlinks=False):
-            yield from iter_files(path)
+            yield from iter_files(path, exclude)
         else:
             yield path
 
@@ -44,4 +47,4 @@ def runner_revision():
 
 
 def pricing_revision():
-    return source_revision(paths.CATALOG)
+    return source_revision(paths.PROVIDERS, exclude=CLIENTS)

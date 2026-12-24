@@ -8,7 +8,6 @@ authors = [
 ]
 requires-python = ">=3.15"
 dependencies = [
-    "catalog",
     "httpx2>=2.18.1",
     "openai>=3.68.0",
     "pydantic>=2.14.4",
@@ -52,9 +51,6 @@ reportMatchNotExhaustive = "error"
 [tool.pytest]
 strict = true
 filterwarnings = ["error"]
-
-[tool.uv.sources]
-catalog = { path = "../catalog", editable = true }
 
 [dependency-groups]
 dev = [

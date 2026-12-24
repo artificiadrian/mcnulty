@@ -5,10 +5,10 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-import catalog
 import pytest
-from catalog import ProviderName
 from conftest import WriteOutput
+from mcnulty.providers import access
+from mcnulty.providers.registry import ProviderName
 
 from bench import cli, paths
 from bench.archive import packed
@@ -478,14 +478,14 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monke
     """The proxy address and token reach the harness only as a file, never as environment variables its own
     shell could read."""
     created: list[tuple[str, ...]] = []
-    delivered: list[catalog.HarnessModel] = []
+    delivered: list[access.HarnessModel] = []
 
     def command(*args: str, **_kwargs: object):
         if args[0] == "create":
             created.append(args)
         if args[0] == "cp" and args[2].endswith(":/run/"):
             text = (Path(args[1]) / "model.json").read_text(encoding="utf-8")
-            delivered.append(catalog.HarnessModel.model_validate_json(text))
+            delivered.append(access.HarnessModel.model_validate_json(text))
         return "0"
 
     monkeypatch.setattr(runner, "docker", command)
@@ -504,7 +504,7 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monke
     assert "-e" not in create
     assert all("run-token" not in arg for arg in create)
     [model] = delivered
-    assert model.providers[ProviderName.OPENAI] == catalog.ProxyAccess(
+    assert model.providers[ProviderName.OPENAI] == access.ProxyAccess(
         base_url="http://model-proxy:23456/openai/v1", key="run-token"
     )
 

@@ -6,7 +6,6 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Literal, TypeIs, get_args
 
-from catalog import Api, count_tokens
 from openai import BadRequestError, OpenAI, RateLimitError
 from openai.types.responses import (
     EasyInputMessageParam,
@@ -33,20 +32,19 @@ from mcnulty.model import (
     Message,
     Output,
     OutputText,
-    Provider,
     QuotaExhausted,
     Reasoning,
     Refusal,
     Reply,
     Request,
     Respond,
-    Terms,
     Tool,
     Usage,
     cut_off,
     decide,
     latest,
 )
+from mcnulty.providers.openai.provider import count_tokens
 
 
 def tool_param(tool: Tool) -> FunctionToolParam:
@@ -150,7 +148,7 @@ def usage_of(response: Response):
     usage = response.usage
     try:
         return Usage(
-            tokens=count_tokens(Api.RESPONSES, usage.model_dump()),
+            tokens=count_tokens(usage.model_dump()),
             details=UsageDetails(reasoning_tokens=usage.output_tokens_details.reasoning_tokens),
         )
     except ValueError:
@@ -214,12 +212,3 @@ def respond(client: OpenAI, request: Request):
 def connect(base_url: str, api_key: str) -> Generator[Respond]:
     with OpenAI(api_key=api_key, base_url=base_url) as client:
         yield partial(respond, client)
-
-
-PROVIDER = Provider(
-    models={
-        # High effort: at medium it reasoned little before each call and guessed instead of testing.
-        "gpt-6-luna": Terms(128_000, ("none", "minimal", "low", "medium", "high", "xhigh", "max"), "high")
-    },
-    connect=connect,
-)

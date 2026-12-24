@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
 
-from catalog import PROVIDERS
+from mcnulty.providers.registry import PROVIDERS
 from pydantic import TypeAdapter, ValidationError
 
 from bench import paths, settings

@@ -15,7 +15,7 @@ def test_interrupted_controller(tmp_path: Path, stop: signal.Signals):
 import json, os, sys, time
 from tests.responses import CALL, openai_client
 from mcnulty import cli
-from mcnulty.providers import openai as openai_provider
+from mcnulty.providers.openai import client as openai_client_module
 from mcnulty.worker import session
 from contextlib import contextmanager
 
@@ -30,8 +30,8 @@ def ready(*args):
         yield execute
 
 call = CALL | dict(arguments=json.dumps(dict(code="open('partial', 'w').write('ok')", timeout=None)))
-os.environ["OPENAI_API_KEY"] = "fixture"
-openai_provider.OpenAI = lambda **_kwargs: openai_client({"output":[call]})
+os.environ |= {"OPENAI_API_KEY": "fixture", "OPENAI_BASE_URL": "http://proxy.invalid/v1"}
+openai_client_module.OpenAI = lambda **_kwargs: openai_client({"output":[call]})
 cli.session = ready
 cli.main()
 """

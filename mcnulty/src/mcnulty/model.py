@@ -1,15 +1,14 @@
 """Provider-neutral model types. A `details` field holds the provider's own record, which only that
 provider and the trace read."""
 
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
-from catalog import Pricing, Tokens, cost
 from pydantic import BaseModel, ValidationError
 
+from mcnulty.providers.base import Pricing, Tokens, cost
 from mcnulty.worker import Script
 
 SHOWN_PROBLEMS = 3
@@ -132,18 +131,6 @@ class Malformed:
     problem: str
 
 
-@dataclass(frozen=True, slots=True)
-class Terms:
-    """McNulty's own facts about a model. Prices are in `catalog`."""
-
-    max_output_tokens: int
-    """Per reply, reasoning included."""
-    efforts: tuple[str, ...]
-    """Accepted reasoning efforts."""
-    default_effort: str
-    """One of `efforts`, used when none is given."""
-
-
 class Usage(BaseModel, frozen=True, strict=True):
     tokens: Tokens
     details: BaseModel
@@ -246,11 +233,3 @@ class ContextFull(Exception):
 
 type Respond = Callable[[Request], Reply]
 """Sends a request. Raises QuotaExhausted, ContextFull or the SDK's error."""
-
-
-@dataclass(frozen=True, slots=True)
-class Provider:
-    models: Mapping[str, Terms]
-    """Keyed by the provider's model name."""
-    connect: Callable[[str, str], AbstractContextManager[Respond]]
-    """Opens an SDK client for the given API base URL and key."""

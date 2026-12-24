@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcnulty import cli
-from mcnulty.providers import openai
+from mcnulty.providers.openai import client as openai
 from tests.responses import CALL, MESSAGE, openai_client
 
 CHECK = """

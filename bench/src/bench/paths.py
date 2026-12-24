@@ -5,8 +5,8 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parent
 BENCH = PACKAGE.parents[1]
 REPOSITORY = BENCH.parent
-"""The proxy image's build context, because it needs the shared catalog."""
-CATALOG = REPOSITORY / "catalog/src/catalog"
+"""The proxy image's build context, because it needs McNulty's provider records."""
+PROVIDERS = REPOSITORY / "mcnulty/src/mcnulty/providers"
 PROXY_DOCKERFILE = BENCH / "proxy.Dockerfile"
 CHECKOUTS = BENCH / "checkouts"
 RUNS = BENCH / "runs"

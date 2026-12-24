@@ -5,7 +5,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import Annotated, Literal
 
-from catalog import Api
+from mcnulty.providers.base import Api
 from pydantic import Field, JsonValue, ValidationError
 
 from bench.capture.events import (

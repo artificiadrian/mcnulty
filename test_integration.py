@@ -1,6 +1,6 @@
 """Run Bench with the McNulty image and the model proxy against a fake OpenAI API on this machine.
 
-Build the image first: `docker build -t mcnulty:local -f mcnulty/Dockerfile .`. Run from this folder with
+Build the image first: `docker build -t mcnulty:local mcnulty`. Run from this folder with
 `uv run --project bench pytest test_integration.py`.
 """
 
@@ -16,12 +16,11 @@ from typing import ClassVar
 
 import pytest
 
-from catalog import HARNESS_MODEL_PATH
-
 from bench import cli, paths
 from bench.archive import open_log
 from bench.execution import resources
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
+from mcnulty.providers.access import HARNESS_MODEL_PATH
 
 KEY = "upstream-key"
 PROXY_PORT = 23456

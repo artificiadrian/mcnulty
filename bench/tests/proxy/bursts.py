@@ -17,7 +17,7 @@ from typing import override
 from urllib.parse import urlsplit
 
 import pytest
-from catalog import ProviderName
+from mcnulty.providers.registry import ProviderName
 from test_proxy import RESPONSE, post, serve
 
 from bench.capture.model_events import ModelStream

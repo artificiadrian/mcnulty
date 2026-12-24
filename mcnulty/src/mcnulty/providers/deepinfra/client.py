@@ -6,7 +6,6 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Literal, TypeIs, get_args
 
-from catalog import Api, count_tokens
 from openai import BadRequestError, OpenAI, RateLimitError
 from openai.types.chat import (
     ChatCompletion,
@@ -31,18 +30,17 @@ from mcnulty.model import (
     Message,
     Output,
     OutputText,
-    Provider,
     QuotaExhausted,
     Reasoning,
     Reply,
     Request,
     Respond,
-    Terms,
     Tool,
     Usage,
     cut_off,
     decide,
 )
+from mcnulty.providers.deepinfra.provider import count_tokens
 
 Effort = Literal["none", "low", "medium", "high", "xhigh"]
 
@@ -73,7 +71,7 @@ class ChatUsage(BaseModel, frozen=True, strict=True):
 class UsageDetails(BaseModel, frozen=True, strict=True):
     reasoning_tokens: NonNegativeInt | None
     estimated_cost: NonNegativeFloat | None
-    """DeepInfra's own price for the reply in USD, to compare with the catalog's."""
+    """DeepInfra's own price for the reply in USD, to compare with ours."""
 
 
 class ReplyDetails(BaseModel, frozen=True):
@@ -143,7 +141,7 @@ def usage_of(completion: ChatCompletion):
     try:
         details = ChatUsage.model_validate(usage)
         return Usage(
-            tokens=count_tokens(Api.CHAT, usage),
+            tokens=count_tokens(usage),
             details=UsageDetails(
                 reasoning_tokens=details.completion_tokens_details.reasoning_tokens
                 if details.completion_tokens_details
@@ -210,13 +208,3 @@ def respond(client: OpenAI, request: Request):
 def connect(base_url: str, api_key: str) -> Generator[Respond]:
     with OpenAI(api_key=api_key, base_url=base_url) as client:
         yield partial(respond, client)
-
-
-# High effort: at medium gpt-oss planned too little to follow up on what it found.
-PROVIDER = Provider(
-    models={
-        "openai/gpt-oss-120b": Terms(65_536, ("low", "medium", "high"), "high"),
-        "Qwen/Qwen4-35B-A3B": Terms(65_536, ("none", "low", "high", "xhigh"), "high"),
-    },
-    connect=connect,
-)

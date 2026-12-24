@@ -6,7 +6,6 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from catalog import Tokens, model_ids
 from openai import BadRequestError, OpenAI, RateLimitError
 from pydantic import BaseModel
 
@@ -37,7 +36,11 @@ from mcnulty.model import (
     Usage,
     decide,
 )
-from mcnulty.providers import choose, deepinfra, openai
+from mcnulty.providers.base import Tokens
+from mcnulty.providers.deepinfra import client as deepinfra
+from mcnulty.providers.openai import client as openai
+from mcnulty.providers.registry import model_ids
+from mcnulty.providers.selection import choose
 from mcnulty.worker import Execution, Script, SessionError, session
 from tests.responses import (
     CALL,
