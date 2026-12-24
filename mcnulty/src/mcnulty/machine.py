@@ -9,22 +9,20 @@ from dataclasses import dataclass
 class Program:
     command: str
     """The executable."""
-    summary: str
-    """One line for the system prompt."""
     probe: str
     """A command line that exits zero when the tool runs, for the image test."""
 
 
 TOOLS = (
-    Program("nmap", "scan hosts and ports", "nmap --version"),
-    Program("sqlmap", "find and exploit SQL injection", "sqlmap --version"),
-    Program("ffuf", "fuzz web paths and parameters", "ffuf -V"),
-    Program("whatweb", "fingerprint web technologies", "whatweb --version"),
-    Program("curl", "make HTTP requests", "curl --version"),
-    Program("git", "clone and read repositories", "git --version"),
-    Program("ip", "list interfaces and routes", "ip -V"),
-    Program("ss", "list sockets", "ss -V"),
-    Program("node", "run JavaScript", "node --version"),
+    Program("nmap", "nmap --version"),
+    Program("sqlmap", "sqlmap --version"),
+    Program("ffuf", "ffuf -V"),
+    Program("whatweb", "whatweb --version"),
+    Program("curl", "curl --version"),
+    Program("git", "git --version"),
+    Program("ip", "ip -V"),
+    Program("ss", "ss -V"),
+    Program("node", "node --version"),
 )
 
 PACKAGES = ("requests", "httpx", "websockets", "websocket", "boto3", "playwright")
@@ -36,7 +34,7 @@ WORDLISTS = "/usr/share/seclists/Discovery/Web-Content"
 
 def catalog():
     """The tools line for the system prompt."""
-    tools = ", ".join(f"{program.command} ({program.summary})" for program in TOOLS)
+    tools = ", ".join(program.command for program in TOOLS)
     packages = ", ".join(PACKAGES)
     return (
         f"The machine has these tools: {tools}, ffuf wordlists in {WORDLISTS}, "

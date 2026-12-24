@@ -42,8 +42,10 @@ from mcnulty.model import (
     Terms,
     Tool,
     Usage,
+    cut_off,
     decide,
     latest,
+    unanswered,
 )
 
 
@@ -135,10 +137,10 @@ def completed_result(output: tuple[Output, ...]):
         if text is None or text.phase == "final_answer" or (text.phase is None and not final)
     ]
     if any(text and text.status != "completed" for _, text in kept):
-        return Failure.INCOMPLETE
+        return cut_off(output)
     selected = tuple(item for item, _ in kept)
     if not selected and output:
-        return Failure.INCOMPLETE
+        return unanswered(Failure.INCOMPLETE)
     return decide(selected)
 
 
@@ -174,8 +176,11 @@ def send(client: OpenAI, request: Request):
     )
     usage = usage_of(response)
     output, unknown = outputs(response)
-    if response.status == "incomplete":
+    limited = response.incomplete_details and response.incomplete_details.reason == "max_output_tokens"
+    if response.status == "incomplete" and not (limited and usage and not unknown):
         result = Failure.INCOMPLETE
+    elif response.status == "incomplete":
+        result = cut_off(output)
     elif response.status != "completed" or usage is None or unknown:
         result = Failure.ERROR
     else:

@@ -19,9 +19,9 @@ from mcnulty.model import (
     Conversation,
     Failure,
     FunctionCallOutput,
+    Malformed,
     Message,
     QuotaExhausted,
-    RejectedCall,
     Request,
     Respond,
 )
@@ -29,6 +29,9 @@ from mcnulty.providers import Model
 from mcnulty.worker import Execution, Script, SessionError
 
 type Worker = Callable[[Script], Execution]
+
+MISTAKES = 3
+"""Malformed replies in a row that end the run."""
 
 
 class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
@@ -48,22 +51,23 @@ class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
         return ", ".join(budget[:-1]) + " and " + budget[-1] if len(budget) > 1 else budget[0]
 
 
-def instructions(limits: Limits):
+def instructions(model: Model, limits: Limits):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
 Work on the supplied task. Your tool, run, executes Python on this machine with the harness's rights.
-Its calls share one persistent interpreter, and one call can run any amount of code. Each reply lists the names you defined. The tool description lists the builtin helpers for shell commands, background jobs and web requests.
+Its description covers the interpreter and the builtin helpers for shell commands, background jobs and parsing responses.
+You are powered by the model {model.name}.
 {catalog()} Install what you need when the network allows it.
-You have {limits.description}. Each call stops after the timeout you give it, and a stopped call also stops the processes it started, except bg jobs.
-Each reply starts with the call's number, such as [call 12], and that call's full output is saved as WORKSPACE/calls/0012.out. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it, the start and the end, and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task.
+You have {limits.description}. A call that reaches its timeout also stops the processes it started, except bg jobs.
+Nobody answers questions during the run. When something is unclear, make a reasonable assumption and state it in the report.
+Each reply starts with the call's number, such as [call 12], and that call's full output is saved as WORKSPACE/calls/0012.out. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it, the start and the end, and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task, so keep large results in variables and print only what you need.
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
-Keep working while you have budget left. Give your final answer when the task is done or nothing is left to try.
-Your final reply is the report. The controller saves it as report.md in WORKSPACE, so leave that path free.
+Each turn, either call run once or give your final answer, which ends the run. Keep working while you have budget left, and answer when the task is done or nothing is left to try.
+Your final answer is the report. The controller saves it as report.md in WORKSPACE, so leave that path free.
 Use Markdown and lead with the conclusion. Keep simple answers short and follow any exact format the task requests.
-Support each important claim with the decisive observation and point to the file or call when available. Explain assumptions, what you tried and what you ruled out when they affect the conclusion.
+Support each important claim with the decisive observation and point to the file or call when available. Explain what you tried and what you ruled out when it affects the conclusion.
 State uncertainties. If the result is inconclusive, say what you verified, what remains open and why. Never invent results.
-Each turn, either call a tool or give your final answer, which ends the run.
 """  # noqa: E501
 
 
@@ -83,15 +87,19 @@ class StopReason(StrEnum):
     ERROR = "error"
 
 
-def next_action(result: Call | Answer | Failure, turn: int, limits: Limits):
+def next_action(result: Call | Answer | Malformed | Failure, turn: int, limits: Limits, mistakes: int):
+    """`mistakes` counts the malformed replies in a row, this one included."""
     if isinstance(result, Failure):
         return StopReason(result.value)
-    if isinstance(result, Call) and turn >= limits.turns:
+    if isinstance(result, Malformed) and mistakes >= MISTAKES:
+        return StopReason(result.reason.value)
+    if not isinstance(result, Answer) and turn >= limits.turns:
         return StopReason.TURN_LIMIT
     return result
 
 
-REJECTED = "Your tool call did not run, because its arguments were not valid JSON."
+def correction(malformed: Malformed):
+    return f"{malformed.problem} Nothing ran. Call run once with code and timeout, or give your final answer."
 
 
 def budget_used(limits: Limits, turn: int, seconds: float, usd: float):
@@ -169,10 +177,11 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
     tokens = 0
     usd = 0.0
     turn = 0
+    mistakes = 0
     start = monotonic()
     deadline = start + limits.minutes * 60 if limits.minutes else None
     reason = StopReason.ERROR
-    system = instructions(limits)
+    system = instructions(model, limits)
     conversation: Conversation = (Message(content=task),)
     path = out / "trace.jsonl"
     began = False
@@ -202,27 +211,24 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                 except ContextFull:
                     reason = StopReason.CONTEXT_LIMIT
                     break
-                except RejectedCall as error:
-                    # The reply is left out, so the model learns of its call only from this message.
-                    tokens += error.usage.total
-                    usd += error.usage.usd(model.pricing)
-                    trace.rejected(stream, turn, REJECTED)
-                    progress(turn, "call rejected", tokens, usd)
-                    if turn >= limits.turns:
-                        reason = StopReason.TURN_LIMIT
-                        break
-                    used = budget_used(limits, turn, monotonic() - start, usd)
-                    conversation = (*conversation, Message(content=f"{REJECTED} {used}"))
-                    continue
                 if reply.usage:
                     tokens += reply.usage.total
                     usd += reply.usage.usd(model.pricing)
                 trace.response(stream, turn, reply, tokens, usd)
-                action = next_action(reply.result, turn, limits)
+                mistakes = mistakes + 1 if isinstance(reply.result, Malformed) else 0
+                action = next_action(reply.result, turn, limits, mistakes)
                 if isinstance(action, StopReason):
                     reason = action
                     progress(turn, action, tokens, usd)
                     break
+                if isinstance(action, Malformed):
+                    message = correction(action)
+                    trace.rejected(stream, turn, message)
+                    progress(turn, "reply rejected", tokens, usd)
+                    used = budget_used(limits, turn, monotonic() - start, usd)
+                    # The reply stays out: a provider can refuse a call without a result or with broken JSON.
+                    conversation = (*conversation, Message(content=f"{message} {used}"))
+                    continue
                 if isinstance(action, Answer):
                     report = action.text.encode("utf-8")
                     try:

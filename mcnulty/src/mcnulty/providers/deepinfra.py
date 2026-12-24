@@ -19,7 +19,7 @@ from openai.types.chat import (
     ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
 )
-from pydantic import BaseModel, JsonValue, NonNegativeFloat, NonNegativeInt, TypeAdapter, ValidationError
+from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt
 
 from mcnulty.model import (
     TOOLS,
@@ -34,13 +34,13 @@ from mcnulty.model import (
     Provider,
     QuotaExhausted,
     Reasoning,
-    RejectedCall,
     Reply,
     Request,
     Respond,
     Terms,
     Tool,
     Usage,
+    cut_off,
     decide,
 )
 
@@ -155,17 +155,6 @@ def usage_of(completion: ChatCompletion):
         return None
 
 
-JSON = TypeAdapter(JsonValue)
-
-
-def is_json(text: str):
-    try:
-        _ = JSON.validate_json(text)
-    except ValidationError:
-        return False
-    return True
-
-
 def send(client: OpenAI, request: Request):
     if not is_effort(request.effort):
         message = f"DeepInfra does not accept effort {request.effort!r}"
@@ -185,16 +174,12 @@ def send(client: OpenAI, request: Request):
     finish: list[str] = [choice.finish_reason for choice in completion.choices]
     match finish:
         case ["length"]:
-            result = Failure.INCOMPLETE
+            # Without valid usage the reply cannot be charged, so the run ends.
+            result = Failure.INCOMPLETE if usage is None else cut_off(output)
         case ["content_filter"]:
             result = Failure.REFUSAL
         case ["stop" | "tool_calls"] if usage is not None:
             result = decide(output)
-            # DeepInfra passes on arguments that are not JSON. Resending them could fail every later request.
-            if result is Failure.INVALID_ARGUMENTS and not all(
-                is_json(item.arguments) for item in output if isinstance(item, FunctionCall)
-            ):
-                raise RejectedCall(usage)
         case _:
             result = Failure.ERROR
     return Reply(

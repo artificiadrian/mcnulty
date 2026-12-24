@@ -21,7 +21,8 @@ CALL_SECONDS = 300
 MAX_CALL_SECONDS = 86_400
 # The kernel stops a call itself. This much later the controller gives up on it.
 GRACE_SECONDS = 30
-# A reply holds at most OUTPUT_BYTES of output, two name lists and a jobs line. JSON escapes grow them.
+# A reply holds at most OUTPUT_BYTES of output, two name lists, reminders and a jobs line. JSON escapes
+# grow them.
 REPLY_BYTES = 64 * OUTPUT_BYTES
 # The kernel runs on the first python3 on PATH, which in the image is the machine's own Python and not the
 # controller's environment, so it imports what the model installs. It runs from its file, so `ps` shows a
@@ -60,6 +61,7 @@ class KernelReply(BaseModel, frozen=True, extra="forbid", strict=True):
     saved: bool
     """Whether the call's full output reached its file."""
     names: str
+    reminders: tuple[str, ...]
     jobs: str
 
 
@@ -75,11 +77,13 @@ class Execution:
     """The names the interpreter holds after the call, when they changed since the last reply."""
     jobs: str = ""
     """Background jobs still running or finished since the last reply."""
+    reminders: tuple[str, ...] = ()
+    """What the call rebuilt although it already exists."""
 
     @property
     def message(self):
         header = f"[call {self.call}, exit {self.exit_code}]" if self.exit_code else f"[call {self.call}]"
-        lines = (f"jobs: {self.jobs}" if self.jobs else "", self.state)
+        lines = (f"jobs: {self.jobs}" if self.jobs else "", self.state, *self.reminders)
         footer = "".join(f"\n[{line}]" for line in lines if line)
         return f"{header}\n{self.output}{footer}"
 
@@ -90,7 +94,9 @@ def execution(reply: KernelReply, workspace: Path):
         full = call_file(workspace, reply.call).resolve()
         where = f"full output is {full}" if reply.saved else "the full output could not be saved"
         output = f"{reply.head}\n[… {reply.cut} bytes cut; {where} …]\n{reply.tail}"
-    return Execution(reply.call, output, reply.status, bool(reply.cut), reply.names, reply.jobs)
+    return Execution(
+        reply.call, output, reply.status, bool(reply.cut), reply.names, reply.jobs, reply.reminders
+    )
 
 
 class SessionError(RuntimeError):

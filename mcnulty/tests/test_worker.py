@@ -650,3 +650,73 @@ def test_a_job_read_returns_the_rest_next_time(tmp_path: Path):
         start = f"j = bg('head -c {CAPTURE_BYTES + 10} /dev/zero')\nwait(j)\n"
         code = start + "len(j.read().stdout), len(j.read().stdout)"
         assert call(worker, code, 30).output == f"({CAPTURE_BYTES}, 10)\n"
+
+
+def run_all(tmp_path: Path, *codes: str):
+    with session(tmp_path / "workspace") as worker:
+        return [worker(Script(timeout=None, code=code)) for code in codes]
+
+
+SHADOW = "def sh(cmd): return 'mine'"
+
+
+def test_replacing_a_builtin_helper_is_pointed_out_twice(tmp_path: Path):
+    results = run_all(tmp_path, SHADOW, "print(sh('x'))", SHADOW, SHADOW, "del sh\nsh('echo real')")
+    [line] = results[0].reminders
+    assert line.startswith(
+        "already a builtin helper, and del brings it back: sh: Run `cmd` with a fresh bash"
+    )
+    assert results[0].message.endswith(f"\n[{line}]")
+    assert results[1].output == "mine\n"
+    assert [len(result.reminders) for result in results] == [1, 0, 1, 0, 0]
+    assert results[4].output == "real\n"
+
+
+def test_every_helper_has_a_description(tmp_path: Path):
+    names = ("sh", "ash", "bg", "wait", "as_json", "find_links", "find_forms")
+    [result] = run_all(tmp_path, " = ".join(names) + " = 1")
+    [line] = result.reminders
+    described = line.partition("back: ")[2].split("; ")
+    assert [part.partition(": ")[0] for part in described] == list(names)
+    assert all(part.partition(": ")[2] for part in described)
+
+
+DEFINE = "def total(items, start=0):\n    return sum(items, start)"
+
+
+def test_the_same_function_again_is_pointed_out_twice(tmp_path: Path):
+    commented = DEFINE.replace("\n", "  # add\n")
+    results = run_all(tmp_path, DEFINE, commented + "\ntotal([1])", DEFINE, DEFINE)
+    line = "still defined from an earlier call with the same code: total"
+    assert [result.reminders for result in results] == [(), (line,), (line,), ()]
+    assert results[1].output == "1\n"
+
+
+@pytest.mark.parametrize(
+    "codes",
+    [
+        pytest.param((DEFINE, DEFINE.replace("start)", "start) + 1")), id="edited"),
+        pytest.param((DEFINE, "del total", DEFINE), id="deleted"),
+        pytest.param((DEFINE, "total = 3", DEFINE), id="rebound"),
+        pytest.param((DEFINE, "1 / 0\n" + DEFINE), id="failed-before"),
+        pytest.param((DEFINE, DEFINE + "\n)"), id="syntax-error"),
+        pytest.param(
+            ("token = 1\ndef f(t=token): return t", "def f(t=token): return t"), id="computed-default"
+        ),
+        pytest.param(("import json", "import json"), id="import"),
+        pytest.param(("def f(sh, bg=1):\n    wait = 2\n    return sh", "[sh for sh in ()]"), id="local-name"),
+        pytest.param(("sh = sh",), id="same-helper"),
+        pytest.param(("def f(): pass\nglobals()[1] = 2", "x = 1"), id="odd-key"),
+    ],
+)
+def test_ordinary_code_gets_no_reminder(tmp_path: Path, codes: tuple[str, ...]):
+    assert [result.reminders for result in run_all(tmp_path, *codes)] == [()] * len(codes)
+
+
+def test_a_failed_or_stopped_call_reports_what_it_bound(tmp_path: Path):
+    with session(tmp_path / "workspace") as worker:
+        failed = worker(Script(timeout=None, code=SHADOW + "\n1 / 0"))
+        _ = worker(Script(timeout=None, code=DEFINE))
+        stopped = worker(Script(timeout=1, code=DEFINE + "\nimport time; time.sleep(30)"))
+    assert (failed.exit_code, len(failed.reminders)) == (1, 1)
+    assert (stopped.exit_code, len(stopped.reminders)) == (1, 1)

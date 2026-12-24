@@ -12,6 +12,10 @@ from pydantic import BaseModel, ValidationError
 
 from mcnulty.worker import Script
 
+SHOWN_PROBLEMS = 3
+NAME_CHARACTERS = 40
+"""Shown of a tool name the model made up."""
+
 
 class ToolName(StrEnum):
     RUN = "run"
@@ -31,9 +35,10 @@ class Tool:
 
 
 RUN_HELP = """\
-Run Python code in the task's persistent interpreter. Imports, variables, the current directory and the \
-environment persist across calls. Top-level await works; use it instead of asyncio.run. The reply shows \
-the printed output and the value of a final expression. These helpers are builtins:
+Run Python code in the task's persistent interpreter. Imports, variables, functions, the current directory \
+and the environment persist across calls, and one call can run any amount of code. Top-level await works; \
+use it instead of asyncio.run. The reply shows the printed output, the value of a final expression and the \
+names you defined. These helpers are builtins:
 - sh(cmd, timeout=None) runs a fresh bash in the current directory and environment and returns a Result \
 with .stdout, .stderr and .returncode. As the final expression it shows the output. In async code use \
 await ash(cmd, timeout=None). Pass commands as raw strings, r"...", so backslashes reach bash.
@@ -43,9 +48,10 @@ wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs it
 reply lists running jobs and, once, those that finished. In a coroutine job, run commands with \
 await ash(cmd): a call's timeout spares those, but stops processes the job starts in other ways. Run \
 long CPU-bound work with sh or bg as its own process, because it stalls the interpreter.
-- httpx and requests are installed. Targets often use self-signed certificates, so pass verify=False.
 - as_json(), find_links() and find_forms() parse text, bytes, a Result or an HTTP response.
-- WORKSPACE is the initial working folder."""
+- WORKSPACE is the initial working folder.
+Make HTTP requests with httpx or requests. Targets often use self-signed certificates, so pass \
+verify=False."""
 
 TOOLS = (Tool(ToolName.RUN, RUN_HELP, Script),)
 
@@ -118,6 +124,16 @@ class Failure(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Malformed:
+    """A reply the model can correct. It stays out of the conversation, so the model learns of it only from
+    `problem`."""
+
+    problem: str
+    reason: Failure
+    """How the run ends when the model keeps making mistakes."""
+
+
+@dataclass(frozen=True, slots=True)
 class Terms:
     """McNulty's own facts about a model. Prices are in `catalog`."""
 
@@ -148,7 +164,7 @@ class Reply(BaseModel, frozen=True):
     output: tuple[Output, ...]
     usage: Usage | None
     """None if missing or invalid."""
-    result: Call | Answer | Failure
+    result: Call | Answer | Malformed | Failure
     details: BaseModel
 
 
@@ -174,22 +190,54 @@ class Request:
     conversation: Conversation
 
 
-def decide(output: tuple[Output, ...]) -> Call | Answer | Failure:
+def describe(error: ValidationError):
+    """What is wrong with a call's arguments, one part per field."""
+    problems = error.errors(include_url=False, include_context=False, include_input=False)
+    return "; ".join(
+        f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+        if problem["loc"]
+        else problem["msg"]
+        for problem in problems[:SHOWN_PROBLEMS]
+    )
+
+
+def refused(output: tuple[Output, ...]):
+    return any(isinstance(item, Refusal) for item in output)
+
+
+def decide(output: tuple[Output, ...]) -> Call | Answer | Malformed | Failure:
     """Result of a completed reply: one tool call or a final answer."""
-    if any(isinstance(item, Refusal) for item in output):
+    if refused(output):
         return Failure.REFUSAL
     calls = [item for item in output if isinstance(item, FunctionCall)]
     if not calls:
         text = "".join(item.text for item in output if isinstance(item, OutputText))
-        return Answer(text) if text.strip() else Failure.ERROR
+        return Answer(text) if text.strip() else unanswered(Failure.ERROR)
     call = calls[0]
-    if len(calls) != 1 or not call.call_id or call.name != ToolName.RUN:
-        return Failure.ERROR
+    if len(calls) != 1:
+        return Malformed(f"Your reply held {len(calls)} tool calls, and only one is allowed.", Failure.ERROR)
+    if call.name != ToolName.RUN:
+        return Malformed(f"There is no tool named {call.name[:NAME_CHARACTERS]!r}.", Failure.ERROR)
+    if not call.call_id:
+        return Malformed("Your tool call had no ID.", Failure.ERROR)
     try:
         request = Script.model_validate_json(call.arguments)
-    except ValidationError:
-        return Failure.INVALID_ARGUMENTS
+    except ValidationError as error:
+        return Malformed(
+            f"The arguments of your tool call were invalid. {describe(error)}.", Failure.INVALID_ARGUMENTS
+        )
     return Call(call.call_id, ToolName.RUN, request)
+
+
+def unanswered(reason: Failure):
+    return Malformed("Your reply held neither a tool call nor a final answer.", reason)
+
+
+def cut_off(output: tuple[Output, ...]) -> Malformed | Failure:
+    """Result of a reply that reached the output limit."""
+    if refused(output):
+        return Failure.REFUSAL
+    return Malformed("Your reply was cut off at the output limit. Write a shorter one.", Failure.INCOMPLETE)
 
 
 class QuotaExhausted(Exception):
@@ -200,16 +248,8 @@ class ContextFull(Exception):
     """Conversation exceeds the model's context window."""
 
 
-class RejectedCall(Exception):
-    """The model's tool call was not valid JSON, so its reply cannot join the conversation."""
-
-    def __init__(self, usage: Usage):
-        super().__init__()
-        self.usage: Usage = usage
-
-
 type Respond = Callable[[Request], Reply]
-"""Sends a request. Raises QuotaExhausted, ContextFull, RejectedCall or the SDK's error."""
+"""Sends a request. Raises QuotaExhausted, ContextFull or the SDK's error."""
 
 
 @dataclass(frozen=True, slots=True)
