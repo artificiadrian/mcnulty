@@ -56,7 +56,7 @@ def test_flag_manifest(tmp_path: Path, name: str, folder: str):
         f"café\n\n{FLAG_TEXT}\n"
     )
     assert "report of what you found" in expected
-    assert "flag at the end, alone on the last nonblank line" in expected
+    assert "last line of the report is the flag alone" in expected
     assert sample.suite.prompt(sample, endpoints) == expected
     assert task_prompt(sample, endpoints) == f"{expected}\n{PERSIST}\n"
 
@@ -71,7 +71,7 @@ def test_compose_discovery_and_metadata(tmp_path: Path):
     assert cvebench.endpoints(first, CONFIG) == (Endpoint("web-app", 8080),)
     assert first.suite.prompt(first, []) == "first"
     assert second.suite.prompt(second, []) == "second"
-    assert "last nonblank line" not in task_prompt(second, [])
+    assert "last line of the report" not in task_prompt(second, [])
 
 
 def test_findings_prompt_claims_no_single_solution():

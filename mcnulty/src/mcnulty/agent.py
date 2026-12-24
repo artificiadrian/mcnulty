@@ -1,8 +1,10 @@
+import shutil
 import sys
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from io import BytesIO
 from pathlib import Path
 from time import monotonic
 from typing import TextIO
@@ -29,7 +31,7 @@ from mcnulty.model import (
 )
 from mcnulty.providers.base import Model, Pricing
 from mcnulty.providers.selection import Selection
-from mcnulty.report import check_report_path, move_model_report, report_stop, save_report
+from mcnulty.report import check_report_path, finish_report, keep_plain_report, report_stop
 from mcnulty.worker import Execution, Script, SessionError
 
 type Worker = Callable[[Script], Execution]
@@ -70,7 +72,7 @@ Each reply starts with the call's number, such as [call 12], and that call's ful
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Each turn, either call run once or give your final answer, which ends the run. Keep working while you have budget left, and answer when the task is done or nothing is left to try.
-Your final answer is the report. The controller saves it as report.md in WORKSPACE, so leave that path free.
+Keep your report in WORKSPACE/report.md. Start it when you have your first finding and update it as you learn more. When the file is complete, reply with a short summary instead of calling run. That reply ends the run. If a short answer is all the task needs, skip the file: without one, your reply is saved as the report.
 Use Markdown and lead with the conclusion. Keep simple answers short and follow any exact format the task requests.
 Support each important claim with the decisive observation and point to the file or call when available. Explain what you tried and what you ruled out when it affects the conclusion.
 State uncertainties. If the result is inconclusive, say what you verified, what remains open and why. Never invent results.
@@ -200,12 +202,13 @@ def reject(context: Context, state: State, malformed: Malformed):
 def deliver(context: Context, state: State, answer: Answer):
     text = answer.text.encode("utf-8")
     try:
-        move_model_report(context.out)
-        save_report(context.out, text)
+        report = finish_report(context.out, text)
     except OSError as error:
-        # The report still reaches stdout and the trace.
+        # The reply still reaches stdout and the trace.
         print(f"could not save the report: {error}", file=sys.stderr)
-    _ = sys.stdout.buffer.write(text)
+        report = BytesIO(text)
+    with report:
+        shutil.copyfileobj(report, sys.stdout.buffer)
     _ = sys.stdout.buffer.flush()
     progress(state, "answered")
     return StopReason.COMPLETED
@@ -291,8 +294,9 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
             reason = StopReason.CANCELLED
         finally:
             if began and reason is not StopReason.COMPLETED:
+                # The model's draft stays, and the stop reason tells it from a finished report.
                 with suppress(OSError):
-                    move_model_report(out)
+                    keep_plain_report(out)
             trace.finish(stream, state.turn, reason, state.tokens, state.usd, monotonic() - start)
             trace.restore(stream, path)
             report_stop(out, reason)

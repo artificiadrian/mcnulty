@@ -1,4 +1,5 @@
 import json
+import os
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from functools import partial
@@ -411,7 +412,7 @@ def test_interrupted_work_is_preserved_without_a_report(tmp_path: Path):
     assert events_of(tmp_path)[-1]["reason"] == "cancelled"
 
 
-def test_interrupted_worker_cannot_claim_the_report_path(tmp_path: Path):
+def test_an_interrupted_run_keeps_the_draft(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     report = tmp_path / "workspace/report.md"
 
     def interrupted(_request: Script) -> Execution:
@@ -420,31 +421,90 @@ def test_interrupted_worker_cannot_claim_the_report_path(tmp_path: Path):
 
     with client_for({"output": [CALL]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(), interrupted) is StopReason.CANCELLED
-    assert not report.exists()
-    assert (tmp_path / "workspace/report.md.model").read_bytes() == b"draft"
+    assert report.read_bytes() == b"draft"
+    assert (tmp_path / "stop_reason.txt").read_bytes() == b"cancelled\n"
+    assert capsys.readouterr().out == ""
 
 
-@pytest.mark.parametrize("linked", [True, False])
-def test_a_model_file_at_the_report_path_moves_aside(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: bool
+def test_a_report_built_over_several_calls_survives_the_turn_limit(tmp_path: Path):
+    report = tmp_path / "workspace/report.md"
+
+    def add_finding(_request: Script):
+        with report.open("ab") as stream:
+            _ = stream.write(b"finding \xff\r\n")
+        return Execution(0, "")
+
+    # A call requested on the last turn never runs.
+    with client_for({"output": [CALL]}, {"output": [CALL]}, {"output": [CALL]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(turns=3), add_finding) is StopReason.TURN_LIMIT
+    assert report.read_bytes() == b"finding \xff\r\n" * 2
+
+
+def test_the_model_file_is_the_report(tmp_path: Path, capfdbinary: pytest.CaptureFixture[bytes]):
+    report = tmp_path / "workspace/report.md"
+    # The text starts after the first block read.
+    text = b" " * 70_000 + b"# Findings\n\xff\n"
+
+    def write(_request: Script):
+        _ = report.write_bytes(text)
+        return Execution(0, "")
+
+    with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), write) is StopReason.COMPLETED
+    assert report.read_bytes() == text
+    assert capfdbinary.readouterr().out == text
+    assert not (tmp_path / "workspace/report.md.model").exists()
+
+
+def occupy(kind: str, report: Path, target: Path):
+    match kind:
+        case "blank":
+            _ = report.write_bytes(b" \n")
+        case "symlink":
+            report.symlink_to(target)
+        case "hardlink":
+            report.hardlink_to(target)
+        case "folder":
+            report.mkdir()
+        case _:
+            os.mkfifo(report)
+
+
+@pytest.mark.parametrize("kind", ["blank", "symlink", "hardlink", "folder", "pipe"])
+def test_the_reply_is_the_report_without_a_usable_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
 ):
     report = tmp_path / "workspace/report.md"
     target = tmp_path / "other"
+    _ = target.write_bytes(b"outside")
 
-    def occupy(_request: Script):
-        if linked:
-            report.symlink_to(target)
-        else:
-            _ = report.write_bytes(b"draft")
-        return Execution(1, "")
+    def work(_request: Script):
+        occupy(kind, report, target)
+        return Execution(0, "")
 
     with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
-        assert run(respond, MODEL, "test", tmp_path, Limits(), occupy) is StopReason.COMPLETED
+        assert run(respond, MODEL, "test", tmp_path, Limits(), work) is StopReason.COMPLETED
     assert capsys.readouterr().out == "42"
-    assert not target.exists()
     assert report.read_bytes() == b"42"
-    moved = tmp_path / "workspace/report.md.model"
-    assert moved.is_symlink() if linked else moved.read_bytes() == b"draft"
+    assert target.read_bytes() == b"outside"
+    assert (tmp_path / "workspace/report.md.model").exists(follow_symlinks=False)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "folder", "pipe"])
+def test_a_stopped_run_leaves_only_a_plain_draft(tmp_path: Path, kind: str):
+    report = tmp_path / "workspace/report.md"
+    target = tmp_path / "other"
+    _ = target.write_bytes(b"outside")
+
+    def work(_request: Script):
+        occupy(kind, report, target)
+        return Execution(0, "")
+
+    with client_for({"output": [CALL]}, {"output": [CALL]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(turns=2), work) is StopReason.TURN_LIMIT
+    assert not report.exists(follow_symlinks=False)
+    assert target.read_bytes() == b"outside"
+    assert (tmp_path / "workspace/report.md.model").exists(follow_symlinks=False)
 
 
 def test_a_deleted_trace_is_restored(tmp_path: Path):
