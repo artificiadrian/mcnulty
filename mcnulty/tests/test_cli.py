@@ -4,8 +4,10 @@ from pathlib import Path
 from typing import Literal
 
 import catalog
+import httpx2
 import pytest
 from catalog import ProviderName
+from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
 from mcnulty import cli
@@ -80,6 +82,28 @@ def test_answer_goes_to_stdout(
     assert output.out == (tmp_path / "out/workspace/report.md").read_bytes() == reply.encode()
     assert not (tmp_path / "out/answer.txt").exists()
     assert output.err == b"turn 1: answered, 110 tokens, $0.00\n"
+
+
+def test_a_failed_model_request_stops_with_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    def refuse(_request: httpx2.Request):
+        return httpx2.Response(401, json={"error": {"message": "Incorrect\nkey", "code": "invalid_api_key"}})
+
+    def fake_openai(**_kwargs: object):
+        http = httpx2.Client(transport=httpx2.MockTransport(refuse))
+        return OpenAI(api_key="fixture", http_client=http)
+
+    monkeypatch.setattr(catalog, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(openai, "OpenAI", fake_openai)
+    monkeypatch.setattr("sys.argv", ["mcnulty", "calculate", "--out", str(tmp_path)])
+    with pytest.raises(SystemExit, match=r"^model request failed: Error code: 401 ") as stopped:
+        cli.main()
+    # Python prints a text exit code to stderr and exits with 1.
+    assert "\n" not in str(stopped.value.code)
+    assert capsys.readouterr().out == ""
+    assert (tmp_path / "stop_reason.txt").read_text(encoding="utf-8") == "error\n"
 
 
 @pytest.mark.parametrize("linked", ["out", "workspace"])

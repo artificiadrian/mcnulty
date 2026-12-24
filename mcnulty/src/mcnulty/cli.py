@@ -7,6 +7,7 @@ from types import FrameType
 
 import catalog
 from catalog import model_ids
+from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
 
 from mcnulty.agent import Limits, StopReason, check_report_path, run
@@ -141,6 +142,10 @@ def main():
     try:
         with connect(args.model) as respond, session(args.out / "workspace") as execute:
             reason = run(respond, args.model, task, args.out, args.limits, execute)
+    except OpenAIError as error:
+        # The run has recorded its end. The client already retried, so a traceback would add nothing.
+        message = f"model request failed: {' '.join(str(error).split())}"
+        raise SystemExit(message) from error
     finally:
         if args.out.is_dir(follow_symlinks=False):
             give_to_owner(args.out)
