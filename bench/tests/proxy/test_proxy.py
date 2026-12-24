@@ -729,7 +729,11 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
     assert log.usd == 0.03003
 
 
-def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+@pytest.mark.parametrize("trickle", [False, True])
+def test_overload_and_client_deadline(
+    trickle: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """A client that never finishes its headers is dropped, and is not mistaken for a probe."""
     monkeypatch.setattr("bench.proxy.server.MAX_CLIENTS", 1)
     monkeypatch.setattr("bench.proxy.server.CLIENT_SECONDS", 0.4)
     expected = ProxyDiagnostics(capacity=3, log_unavailable=0, budget=0, probes=0)
@@ -742,7 +746,20 @@ def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: p
             status, body = post(port, retry=True)
             assert status == 503
             assert body["error"]["code"] == "bench_proxy"
-        _ = idle.recv(512)
+        if trickle:
+            # Each line restarts the idle timeout, so only the deadline can end the connection.
+            idle.settimeout(0.1)
+        dropped = False
+        while not dropped:
+            try:
+                assert idle.recv(512) == b""
+                dropped = True
+            except TimeoutError:
+                assert trickle
+                with suppress(ConnectionError):
+                    idle.sendall(b"X-Slow: 1\r\n")
+            except ConnectionError:
+                dropped = True
         assert post(port)[0] == 200
     assert len(seen) == 1
     assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == RESPONSE_COST / 1e9

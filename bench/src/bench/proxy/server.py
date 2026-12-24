@@ -285,6 +285,8 @@ def _handler(server: ProxyServer, routes: Mapping[str, Route], token: str, budge
 
     @final
     class Proxy(BaseHTTPRequestHandler):
+        connection: socket.socket
+
         def reply(self, status: int, body: bytes, content_type: str = "application/json", retry: bool = True):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -307,6 +309,11 @@ def _handler(server: ProxyServer, routes: Mapping[str, Route], token: str, budge
         def version_string(self):
             # Drop the Server banner so a port scan cannot fingerprint the proxy as a Python service.
             return ""
+
+        @override
+        def parse_request(self):
+            # Headers cut off at the deadline parse like complete ones, and would count as a probe.
+            return super().parse_request() and not server.expired(self.connection)
 
         def not_a_target(self):
             server.probed()
@@ -436,6 +443,11 @@ class ProxyServer(ThreadingHTTPServer):
                 if isinstance(request, socket.socket):
                     _ = self.active.pop(request, None)
                 self.changed.notify_all()
+
+    def expired(self, client: socket.socket):
+        """Whether the client's deadline has passed, so nothing more is read from it."""
+        with self.changed:
+            return self.active.get(client) == float("inf")
 
     def drain(self, seconds: float):
         with self.changed:
