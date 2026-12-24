@@ -19,6 +19,7 @@ import pytest
 from catalog import HARNESS_MODEL_PATH
 
 from bench import cli, paths
+from bench.archive import open_log
 from bench.execution import resources
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
 
@@ -117,6 +118,12 @@ def listed(*args: str):
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=True).stdout.split()
 
 
+def read_log(log: Path):
+    """A finished attempt's log, which Bench keeps compressed."""
+    with open_log(log) as stream:
+        return stream.read()
+
+
 def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(paths, "RUNS", tmp_path)
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
@@ -145,14 +152,14 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert result["stop_reason"] == "completed"
     assert (out / "workspace/report.md").read_text(encoding="utf-8") == "42"
     assert (out / "workspace/partial").read_text(encoding="utf-8") == "42"
-    requests = [ROW.validate_json(line) for line in (run / "model.jsonl").read_bytes().splitlines()]
+    requests = [ROW.validate_json(line) for line in read_log(run / "model.jsonl").splitlines()]
     assert [row.status for row in requests if not isinstance(row, RequestRow)] == [200, 401, 200, 200]
     # The proxy's log is the record of the run, outside the harness.
     replies = [row for row in requests if isinstance(row, ResponseRow) and row.status == 200]
     for row, turn in zip(replies, TURNS, strict=True):
         assert isinstance(row.response, ResponseBody)
         assert row.response.model_dump(exclude_unset=True)["output"] == [turn]
-    timeline = [json.loads(row) for row in (run / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    timeline = [json.loads(row) for row in read_log(run / "events.jsonl").splitlines()]
     kinds = [event["kind"] for event in timeline]
     assert kinds[:3] == ["preparing", "services_ready", "harness_started"]
     assert kinds[-2:] == ["harness_ended", "finished"]
@@ -169,7 +176,7 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert (web["status"], web["received"]) == (200, "42")
     assert result["image"].startswith("sha256:")
     assert result["proxy"] == {"capacity": 0, "log_unavailable": 0, "budget": 0, "probes": 1}
-    assert KEY not in (run / "model.jsonl").read_text(encoding="utf-8")
+    assert KEY.encode() not in read_log(run / "model.jsonl")
     project = "name=bench-arithmetic-product"
     assert listed("ps", "-aq", "--filter", project) == []
     assert listed("network", "ls", "-q", "--filter", project) == []
