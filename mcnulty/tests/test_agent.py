@@ -63,6 +63,8 @@ from tests.responses import (
     client_for,
 )
 
+WORKSPACE = Path("/out/workspace")
+
 CUT_OFF = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
 REFUSED = dict(type="message", content=[dict(type="refusal", refusal="declined")])
 
@@ -81,7 +83,9 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     trace = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
     events: list[dict[str, object]] = [json.loads(line) for line in trace.splitlines()]
     assert [event["turn"] for event in events] == [0, 1, 1, 1, 2, 2, 2]
-    assert events[0]["instructions"] == instructions(MODEL.model, Limits(turns=2))
+    assert events[0]["instructions"] == instructions(
+        MODEL.model, Limits(turns=2), (tmp_path / "workspace").resolve()
+    )
     assert "You have 2 turns." in trace
     assert events[1]["input"] == [{"type": "message", "role": "user", "content": "calculate"}]
     assert events[4]["input"] == [
@@ -113,7 +117,10 @@ def test_deepinfra_resends_the_conversation(tmp_path: Path):
         assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), execute) == "completed"
     assert (tmp_path / "workspace/report.md").read_text(encoding="utf-8") == "42"
     first, second = sent
-    system = {"role": "system", "content": instructions(GPT_OSS.model, Limits())}
+    system = {
+        "role": "system",
+        "content": instructions(GPT_OSS.model, Limits(), (tmp_path / "workspace").resolve()),
+    }
     task = {"role": "user", "content": "calculate"}
     output = {"role": "tool", "tool_call_id": "call_test", "content": "[call 1]\n42\n"}
     assert first.messages == (system, task)
@@ -524,8 +531,8 @@ def test_turn_limit(tmp_path: Path):
 
 
 def test_prompt_states_every_limit():
-    assert "You have 200 turns." in instructions(MODEL.model, Limits())
-    both = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5))
+    assert "You have 200 turns." in instructions(MODEL.model, Limits(), WORKSPACE)
+    both = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE)
     assert "You have 9 turns, 30 minutes and $2.50 of model spending." in both
 
 
@@ -717,16 +724,24 @@ def test_budget_names_only_the_limits_set(limits: Limits, seconds: float, usd: f
 @pytest.mark.parametrize("choice", CHOICES, ids=[choice.id for choice in CHOICES])
 def test_prompt_names_the_model(choice: Selection):
     model = choice.model
-    assert f"\nYou are powered by the model {model.name}.\n" in instructions(model, Limits())
+    assert f"\nYou are powered by the model {model.name}.\n" in instructions(model, Limits(), WORKSPACE)
+
+
+def test_prompt_gives_full_paths():
+    text = instructions(MODEL.model, Limits(), WORKSPACE)
+    assert "Your workspace is the folder /out/workspace. " in text
+    assert "/out/workspace/calls/0012.out" in text
+    assert "Keep your report in /out/workspace/report.md. " in text
+    assert "WORKSPACE" not in text + RUN_HELP
 
 
 def test_prompt_states_the_output_cap():
-    assert f"at most {OUTPUT_BYTES // 1024} KiB" in instructions(MODEL.model, Limits())
+    assert f"at most {OUTPUT_BYTES // 1024} KiB" in instructions(MODEL.model, Limits(), WORKSPACE)
 
 
 def test_prompt_lines_end_sentences():
     """A line break inside a sentence is noise to the model."""
-    lines = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5)).splitlines()
+    lines = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE).splitlines()
     assert [line for line in lines if not line.endswith(".")] == []
 
 

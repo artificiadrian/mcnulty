@@ -26,8 +26,8 @@ def running_loop():
 @final
 class Job:
     """A `bg` job: a shell command on the helper loop or a coroutine on the model loop, which keeps running
-    between calls. Its stdout and stderr go to files under WORKSPACE/bg, and each reply reports it while it
-    runs and once when it ends."""
+    between calls. Its stdout and stderr go to files in the workspace's bg folder, and each reply reports it
+    while it runs and once when it ends."""
 
     def __init__(
         self,
@@ -132,5 +132,4 @@ class Job:
 
     @override
     def __repr__(self):
-        name = self.paths[0].stem
-        return f"<job {self.summary(self.done)}; output in WORKSPACE/bg/{name}.out and .err>"
+        return f"<job {self.summary(self.done)}; output in {self.paths[0]} and .err>"

@@ -302,7 +302,8 @@ def test_sh_follows_python_but_its_own_changes_end_with_it(tmp_path: Path):
         assert back.output == f"{root}\nmark=unset\n {root}\n"
         _ = call(worker, "os.mkdir('sub'); os.chdir('sub'); os.environ['MARK'] = 'py'")
         assert call(worker, "sh('pwd; echo $MARK')").output == f"{root / 'sub'}\npy\n"
-        assert call(worker, "WORKSPACE").output == f"PosixPath('{root}')\n"
+        shown = call(worker, "bg('true')").output
+        assert f"output in {root}/bg/0001.out and .err" in shown
         _ = call(worker, "print('in calls')")
     assert (directory / "calls/0006.out").read_bytes() == b"in calls\n"
     assert not (directory / "sub/calls").exists()

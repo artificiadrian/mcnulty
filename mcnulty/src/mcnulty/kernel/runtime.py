@@ -125,7 +125,6 @@ class Runtime:
             "as_json": as_json,
             "find_links": find_links,
             "find_forms": find_forms,
-            "WORKSPACE": self.origin,
         }
 
     def bg(self, target: str | Coroutine[object, object, object]):

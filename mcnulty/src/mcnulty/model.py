@@ -41,14 +41,13 @@ names you defined. These helpers are builtins:
 - sh(cmd, timeout=None) runs a fresh bash in the current directory and environment and returns a Result \
 with .stdout, .stderr and .returncode. As the final expression it shows the output. In async code use \
 await ash(cmd, timeout=None). Pass commands as raw strings, r"...", so backslashes reach bash.
-- bg(cmd) or bg(coroutine) starts a job that keeps running after the call, with output in WORKSPACE/bg/. \
-A job has .done, .read() for new output, .result() and .cancel(), and can be awaited. \
+- bg(cmd) or bg(coroutine) starts a job that keeps running after the call, with output in bg/ in your \
+workspace. A job has .done, .read() for new output, .result() and .cancel(), and can be awaited. \
 wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs it waits for all. Each \
 reply lists running jobs and, once, those that finished. In a coroutine job, run commands with \
 await ash(cmd): a call's timeout spares those, but stops processes the job starts in other ways. Run \
 long CPU-bound work with sh or bg as its own process, because it stalls the interpreter.
 - as_json(), find_links() and find_forms() parse text, bytes, a Result or an HTTP response.
-- WORKSPACE is the initial working folder.
 Make HTTP requests with httpx or requests. Targets often use self-signed certificates, so pass \
 verify=False."""
 

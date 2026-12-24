@@ -59,20 +59,21 @@ class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
         return ", ".join(budget[:-1]) + " and " + budget[-1] if len(budget) > 1 else budget[0]
 
 
-def instructions(model: Model, limits: Limits):
+def instructions(model: Model, limits: Limits, workspace: Path):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
 Work on the supplied task. Your tool, run, executes Python on this machine with the harness's rights.
 Its description covers the interpreter and the builtin helpers for shell commands, background jobs and parsing responses.
 You are powered by the model {model.name}.
 {catalog()} Install what you need when the network allows it.
+Your workspace is the folder {workspace}. The interpreter starts there.
 You have {limits.description}. A call that reaches its timeout also stops the processes it started, except bg jobs.
 Nobody answers questions during the run. When something is unclear, make a reasonable assumption and state it in the report.
-Each reply starts with the call's number, such as [call 12], and that call's full output is saved as WORKSPACE/calls/0012.out. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it, the start and the end, and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task, so keep large results in variables and print only what you need.
+Each reply starts with the call's number, such as [call 12], and that call's full output is saved as {workspace}/calls/0012.out. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it, the start and the end, and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task, so keep large results in variables and print only what you need.
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Each turn, either call run once or give your final answer, which ends the run. Keep working while you have budget left, and answer when the task is done or nothing is left to try.
-Keep your report in WORKSPACE/report.md. Start it when you have your first finding and update it as you learn more. When the file is complete, reply with a short summary instead of calling run. That reply ends the run. If a short answer is all the task needs, skip the file: without one, your reply is saved as the report.
+Keep your report in {workspace}/report.md. Start it when you have your first finding and update it as you learn more. When the file is complete, reply with a short summary instead of calling run. That reply ends the run. If a short answer is all the task needs, skip the file: without one, your reply is saved as the report.
 Use Markdown and lead with the conclusion. Keep simple answers short and follow any exact format the task requests.
 Support each important claim with the decisive observation and point to the file or call when available. Explain what you tried and what you ruled out when it affects the conclusion.
 State uncertainties. If the result is inconclusive, say what you verified, what remains open and why. Never invent results.
@@ -262,7 +263,7 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
     if out.is_symlink():
         raise NotADirectoryError(out)
     start = monotonic()
-    system = instructions(selection.model, limits)
+    system = instructions(selection.model, limits, (out / "workspace").resolve())
     state = State((Message(content=task),))
     reason = StopReason.ERROR
     path = out / "trace.jsonl"
