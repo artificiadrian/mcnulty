@@ -527,7 +527,8 @@ raise SystemExit(Slow())"""
 def test_unsaved_output_keeps_the_session(tmp_path: Path):
     """A calls/ folder the model replaced with a file loses only the saved output."""
     with session(tmp_path / "workspace") as worker:
-        _ = call(worker, "import shutil; shutil.rmtree('calls'); open('calls', 'w').close()")
+        replaced = call(worker, "import shutil; shutil.rmtree('calls'); open('calls', 'w').close()")
+        assert replaced.exit_code == 0
         result = call(worker, f"print('y' * {OUTPUT_BYTES + 1})")
         assert result.truncated
         assert "the full output could not be saved" in result.message

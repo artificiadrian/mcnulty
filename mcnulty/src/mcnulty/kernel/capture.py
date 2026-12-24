@@ -5,6 +5,7 @@ import subprocess
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from io import FileIO
 from pathlib import Path
 from threading import Lock, Thread
 from typing import final
@@ -57,14 +58,15 @@ class Recording:
     """The output of one call. A thread fills it from a pipe until `finish`; later output is drained and
     dropped."""
 
-    def __init__(self, transcript: Path):
-        self.transcript = transcript
+    def __init__(self, sink: FileIO | None):
+        self.sink = sink
+        """The call's file, or None once it cannot be written."""
         self.lock = Lock()
         self.head = bytearray()
         """The first OUTPUT_BYTES, which is everything when nothing is cut."""
         self.tail = bytearray()
         self.total = 0
-        self.saved = True
+        self.saved = sink is not None
         self.finished = False
 
     def add(self, chunk: bytes):
@@ -79,20 +81,21 @@ class Recording:
             return True
 
     def drain(self, reader: int):
-        sink = open_transcript(self.transcript)
-        self.saved = sink is not None
         while chunk := os.read(reader, 65536):
-            if self.add(chunk) and sink is not None:
+            if self.add(chunk) and self.sink is not None:
                 try:
-                    _ = sink.write(chunk)
+                    _ = self.sink.write(chunk)
                 except OSError:
-                    sink.close()
-                    sink = None
                     self.saved = False
-        if sink is not None:
-            with suppress(OSError):
-                sink.close()
+                    self.close()
+        self.close()
         os.close(reader)
+
+    def close(self):
+        if self.sink is not None:
+            with suppress(OSError):
+                self.sink.close()
+            self.sink = None
 
     def finish(self, status: int):
         with self.lock:
@@ -106,16 +109,18 @@ class Recording:
 def capture(run: Callable[[], int], seconds: int, transcript: Path, watchdog: Watchdog, null: int):
     """Run one call, capturing its combined output and stopping it after `seconds`. `run` returns the exit
     status."""
-    recording = Recording(transcript)
     try:
         before = snapshot()
         reader, writer = os.pipe()
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         return unstarted(error)
+    # Opened before the model's code runs, so the code finds its file and may move or delete the folder.
+    recording = Recording(open_transcript(transcript))
     thread = Thread(target=recording.drain, args=(reader,), daemon=True)
     try:
         thread.start()
     except RuntimeError as error:
+        recording.close()
         os.close(reader)
         os.close(writer)
         return unstarted(error)
