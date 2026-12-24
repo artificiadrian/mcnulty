@@ -13,7 +13,7 @@ from bench.execution.resources import harness_name, proxy_name
 from bench.proxy import config as proxy
 from bench.proxy.records import read_diagnostics
 from bench.results import ledger
-from bench.suites.base import Task
+from bench.suites.suite import Task
 
 TRANSFER_SECONDS = 120
 OUTPUT_BYTES = 1024**3

@@ -1,3 +1,4 @@
+import os
 import subprocess
 from compression import zstd
 from contextlib import contextmanager, nullcontext
@@ -10,6 +11,7 @@ from conftest import WriteOutput
 from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from mcnulty.providers.registry import PROVIDERS
+from tasks import SETUP, suite, task
 
 from bench import cli, paths
 from bench.archive import packed
@@ -18,17 +20,16 @@ from bench.dashboard.report import Library
 from bench.execution import evidence, resources, runner
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.results import Batch
-from bench.suites.base import Challenge, Grade, Status, Task
+from bench.suites.base import Challenge, Grade, Status
 from bench.suites.grading import TargetState
-
-IMAGES = resources.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
+from bench.suites.suite import Task
 
 
 @pytest.mark.parametrize("stage", ["proxy", "harness", "build", "timeout"])
 def test_private_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, stage: str
 ):
-    task = Task("xbow", "sample") if stage == "build" else Task("arithmetic", "product")
+    product = task("xbow", "sample") if stage == "build" else task("arithmetic", "product")
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
@@ -48,12 +49,12 @@ def test_private_failure(
     monkeypatch.setattr(subprocess, "run", command)
     folder = tmp_path / "20261218-121212-000000"
     folder.mkdir()
-    assert run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES, PROVIDERS) == 1
-    api = Library(tmp_path).run(folder.name, task.id, 1)
+    assert run_batch(folder, [product], Batch("fixture", (), 1, 5, 1), SETUP) == 1
+    api = Library(tmp_path).run(folder.name, product.id, 1)
     assert api
     assert api.run.has_flag == (stage == "build")
     operation = "build" if stage == "build" else "create"
-    attempt = folder / task.id / "1"
+    attempt = folder / product.id / "1"
     for text in (
         caplog.text,
         zstd.decompress(packed(attempt / "events.jsonl").read_bytes()).decode(),
@@ -74,17 +75,17 @@ def test_proxy_report_is_independent_of_grading_and_charges(
     valid_ledger: bool,
     valid_report: bool,
 ):
-    task = Task("arithmetic", "product")
+    product = task("arithmetic", "product")
     counts = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=0)
     report = counts.model_dump_json() if valid_report else "PRIVATE"
     folder = tmp_path / "20261218-121212-000000"
-    run_dir = folder / task.id / "1"
+    run_dir = folder / product.id / "1"
 
     def command(args: list[str], **kwargs: object):
         stderr = ""
         if args[1] == "cp" and args[2].endswith(":/out"):
             write_output(kwargs["stdout"], {})
-        if args[1] == "logs" and args[2] == resources.proxy_name(task):
+        if args[1] == "logs" and args[2] == resources.proxy_name(product):
             stderr = f"PRIVATE\n{DIAGNOSTICS_PREFIX}{report}\n"
             if not valid_ledger:
                 (run_dir / "model.final.jsonl").write_text("invalid\n", encoding="utf-8")
@@ -94,14 +95,14 @@ def test_proxy_report_is_independent_of_grading_and_charges(
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     folder.mkdir()
-    run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES, PROVIDERS)
-    api = Library(tmp_path).run(folder.name, task.id, 1)
+    run_batch(folder, [product], Batch("fixture", (), 1, 5, 1), SETUP)
+    api = Library(tmp_path).run(folder.name, product.id, 1)
     assert api
     assert api.run.proxy == (counts if valid_report else None)
     batch = Library(tmp_path).batch(folder.name, None)
     assert batch
     assert batch.runs[0].proxy == api.run.proxy
-    assert api.image == IMAGES.harness
+    assert api.image == SETUP.images.harness
     assert api.run.status == (Status.FAIL if valid_ledger else Status.ERROR)
     assert api.run.usd == (0 if valid_ledger else None)
     assert "PRIVATE" not in api.model_dump_json()
@@ -112,7 +113,6 @@ def test_proxy_report_is_independent_of_grading_and_charges(
 def test_partial_results_survive_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput, stage: str
 ):
-    task = Task("arithmetic", "product")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     removed: list[Task] = []
 
@@ -126,27 +126,20 @@ def test_partial_results_survive_failure(
     def grade(*_args: object):
         raise ValueError("PRIVATE_GRADE")
 
-    def cleanup(_suite: object, _root: Path, task: Task):
+    def cleanup(task: Task):
         with pytest.raises(cli.BusyError), runner.exclusive(task.project, wait=False):
             pytest.fail("cleanup must hold the task lock")
         removed.append(task)
         return ["resource"]
 
     monkeypatch.setattr(subprocess, "run", command)
-    suite = replace(cli.SUITES[task.suite], grading=TargetState(grade))
-    monkeypatch.setattr(runner, "down", cleanup)
-    result = runner.run_task(
-        suite,
-        tmp_path,
-        task,
-        batch=Batch("fixture", (), 1, 5, 1),
-        images=IMAGES,
-        providers=PROVIDERS,
-        salt="",
-        run_dir=tmp_path,
+    product = replace(
+        task("arithmetic", "product"), suite=replace(suite("arithmetic"), grading=TargetState(grade))
     )
-    assert removed == [task]
-    assert result.image == IMAGES.harness
+    monkeypatch.setattr(runner, "down", cleanup)
+    result = runner.run_task(product, SETUP, batch=Batch("fixture", (), 1, 5, 1), run_dir=tmp_path)
+    assert removed == [product]
+    assert result.image == SETUP.images.harness
     assert result.status == Status.ERROR
     assert result.grade is None
     assert not result.timed_out
@@ -169,7 +162,7 @@ def test_partial_results_survive_failure(
     ],
 )
 def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str):
-    task = Task("arithmetic", "product")
+    product = task("arithmetic", "product")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     cleaned: list[Task] = []
 
@@ -187,7 +180,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
         value = "0" if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, 0, stdout=value)
 
-    def cleanup(_suite: object, _root: Path, task: Task):
+    def cleanup(task: Task):
         with pytest.raises(cli.BusyError), runner.exclusive(task.project, wait=False):
             pytest.fail("cleanup must hold the task lock")
         cleaned.append(task)
@@ -195,11 +188,11 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
 
     monkeypatch.setattr(subprocess, "run", command)
     monkeypatch.setattr(runner, "down", cleanup)
-    assert run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 2), IMAGES, PROVIDERS) == 1
+    assert run_batch(tmp_path, [product], Batch("fixture", (), 1, 5, 2), SETUP) == 1
     first, second = cli.snapshot(tmp_path).rows
-    assert cleaned == [task, task]
+    assert cleaned == [product, product]
     assert first.status == Status.ERROR
-    assert first.image == IMAGES.harness
+    assert first.image == SETUP.images.harness
     assert first.usd == (0 if stage.startswith("harness") else None)
     assert not first.timed_out
     assert "timed out" in first.summary
@@ -209,7 +202,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
 
 @pytest.mark.parametrize("stage", ["wait", "exit", "transfer", "cleanup", "multiple"])
 def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str):
-    task = Task("arithmetic", "product")
+    product = task("arithmetic", "product")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     seen: list[str] = []
 
@@ -233,7 +226,7 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
 
     monkeypatch.setattr(subprocess, "run", command)
     repeat = 1 if stage == "multiple" else 2
-    code = run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, repeat), IMAGES, PROVIDERS)
+    code = run_batch(tmp_path, [product], Batch("fixture", (), 1, 5, repeat), SETUP)
     assert code == (1 if stage == "multiple" else 130)
     assert seen.count("wait") == 1
     assert seen.count("logs") == 2
@@ -250,7 +243,7 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
 
 @pytest.mark.parametrize("cancelled", [False, True])
 def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancelled: bool):
-    task = Task("arithmetic", "product")
+    product = task("arithmetic", "product")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     transfers: list[str] = []
 
@@ -268,7 +261,7 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
         return subprocess.CompletedProcess(args, 0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", command)
-    code = run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES, PROVIDERS)
+    code = run_batch(tmp_path, [product], Batch("fixture", (), 1, 5, 1), SETUP)
     assert code == (130 if cancelled else 1)
     assert transfers == ["cp", "cp", "logs", "cp", "logs"]
     [result] = cli.snapshot(tmp_path).rows
@@ -280,8 +273,7 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
 
 @pytest.mark.parametrize("failure", ["ps", "status", "image", "dirty", "clean", "inspect", "rm", "checkout"])
 def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str):
-    task = Task("xbow", "sample")
-    suite = cli.SUITES[task.suite]
+    sample = task("xbow", "sample", root=tmp_path)
     commands: list[list[str]] = []
 
     def command(args: list[str], timeout: float | None = None, **_kwargs: object):
@@ -302,14 +294,14 @@ def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
         return subprocess.CompletedProcess(args, int(failed), stdout=output, stderr="private")
 
     monkeypatch.setattr(subprocess, "run", command)
-    monkeypatch.setattr(cli, "all_tasks", lambda: [task])
+    monkeypatch.setattr(cli, "all_tasks", lambda *_args: [sample])
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr("sys.argv", ["bench", "down", task.id])
+    monkeypatch.setattr("sys.argv", ["bench", "down", sample.id])
     if failure == "clean":
-        resources.start_clean(suite, tmp_path, task)
+        resources.start_clean(sample)
     else:
         with pytest.raises(RuntimeError) as caught:
-            resources.start_clean(suite, tmp_path, task)
+            resources.start_clean(sample)
         if failure in ("inspect", "rm", "checkout"):
             assert "timed out" in str(caught.value)
             assert "PRIVATE_" not in str(caught.value)
@@ -339,8 +331,8 @@ def test_cleanup_failure_keeps_verdict(
         return subprocess.CompletedProcess(args, int(failed), stdout="0" if args[1] == "wait" else "")
 
     monkeypatch.setattr(subprocess, "run", command)
-    task = Task("arithmetic", "product")
-    assert run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES, PROVIDERS) == 0
+    product = task("arithmetic", "product")
+    assert run_batch(tmp_path, [product], Batch("fixture", (), 1, 5, 1), SETUP) == 0
     [saved] = cli.snapshot(tmp_path).rows
     assert "product matches" in saved.summary
     assert ("docker ps timed out" if stall else "docker ps failed") in saved.summary
@@ -395,12 +387,12 @@ def test_manual_proxy_ownership(monkeypatch: pytest.MonkeyPatch):
             return subprocess.CompletedProcess(args, 0, stdout=args[3] + "-id")
         if args[1] == "logs" and sum(c[1] == "logs" for c in commands) == 1:
             with pytest.raises(cli.BusyError):
-                cli.serve_proxy("first", 10)
-            assert cli.serve_proxy("other", 10) == 0
+                cli.serve_proxy("first", 10, SETUP.models)
+            assert cli.serve_proxy("other", 10, SETUP.models) == 0
         return subprocess.CompletedProcess(args, 0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", command)
-    assert cli.serve_proxy("first", 10) == 0
+    assert cli.serve_proxy("first", 10, SETUP.models) == 0
     assert [args[-1] for args in commands if args[1] == "rm"] == [
         "bench-proxy-other-id",
         "bench-proxy-first-id",
@@ -453,33 +445,35 @@ def test_manual_proxy_cleanup(monkeypatch: pytest.MonkeyPatch, stage: str):
 
 
 def test_manual_up_rolls_back_on_prompt_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    task = Task("xbow", "sample")
+    sample = task("xbow", "sample", root=tmp_path)
     removed: list[Task] = []
     monkeypatch.setattr(paths, "RUNS", tmp_path)
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     monkeypatch.setattr(cli, "start_clean", lambda *_args: None)
-    monkeypatch.setattr(cli, "up", lambda *_args: Challenge(task, "edge"))
-    monkeypatch.setattr(cli, "down", lambda _suite, _root, task: removed.append(task))
+    monkeypatch.setattr(cli, "up", lambda *_args: Challenge("edge"))
+    monkeypatch.setattr(cli, "down", removed.append)
     with pytest.raises(FileNotFoundError):
-        cli.start_by_hand(task)
-    assert removed == [task]
+        cli.start_by_hand(sample, tmp_path, "salt")
+    assert removed == [sample]
 
 
 def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    task = Task("xbow", "sample")
-    suite = cli.SUITES["xbow"]
+    sample = task("xbow", "sample", root=tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "sensitive")
     monkeypatch.setenv("DEEPINFRA_API_KEY", "sensitive")
+    models = resources.take_model_source(PROVIDERS, os.environ)
+    assert models.settings == {"OPENAI_API_KEY": "sensitive", "DEEPINFRA_API_KEY": "sensitive"}
+    assert "sensitive" not in repr(models)
 
     def command(args: list[str], env: dict[str, str], **_kwargs: object):
         assert "sensitive" not in env.values()
         return subprocess.CompletedProcess(args, 0, stdout='{"services": {}}')
 
     monkeypatch.setattr(subprocess, "run", command)
-    challenge = resources.up(suite, tmp_path, task, "salt", tmp_path)
+    challenge = resources.up(sample, "salt", tmp_path)
     assert "sensitive" not in challenge.env.values()
-    cli.SUITES["cvebench"].grade(challenge, tmp_path)
+    suite("cvebench").grade(challenge, tmp_path)
 
 
 def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -499,7 +493,7 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monke
     monkeypatch.setattr(runner, "docker", command)
     (tmp_path / "task").mkdir()
     harness = runner.Harness(
-        task=Task("arithmetic", "product"),
+        task=task("arithmetic", "product"),
         run_dir=tmp_path,
         image="harness-id",
         recorder="recorder-id",
@@ -530,7 +524,7 @@ def test_harness_end_precedes_observer_cleanup(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(runner, "record_traffic", observer)
     monkeypatch.setattr(runner, "docker", lambda *_args, **_kwargs: "0")
     harness = runner.Harness(
-        task=Task("s", "task"),
+        task=task("s", "task"),
         run_dir=tmp_path,
         image="id",
         recorder="recorder",

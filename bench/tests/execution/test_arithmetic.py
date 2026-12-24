@@ -2,12 +2,13 @@ import json
 import subprocess
 import sys
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO
 
 import pytest
 from conftest import WriteOutput
-from mcnulty.providers.registry import PROVIDERS
+from tasks import SETUP, task
 
 from bench import cli, paths
 from bench.batch import run_batch
@@ -17,15 +18,13 @@ from bench.execution.resources import edge_network, harness_name, model_network
 from bench.execution.runner import run_task
 from bench.locks import exclusive
 from bench.results import CANCELLED_EXIT, Batch, scores
-from bench.suites.base import Challenge, Status, Task
+from bench.suites.base import Challenge, Status
 from bench.suites.prompts import PERSIST
 from bench.suites.registry import SUITES
 
-PRODUCT = Task("arithmetic", "product")
-DEMO = Task("demo", "coupon-shop")
-SUITE = SUITES[PRODUCT.suite]
+PRODUCT = task("arithmetic", "product")
+DEMO = task("demo", "coupon-shop")
 BATCH = Batch("fixture", (), 1, 1, 1)
-IMAGES = resources.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
 
 
 @pytest.mark.parametrize("removed", [False, True])
@@ -63,7 +62,7 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(runner, "follow", follow)
     images = resources.build_images(BATCH.image)
     tags.update(dict.fromkeys(tags, "sha256:other"))
-    run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), images, PROVIDERS)
+    run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), replace(SETUP, images=images))
     first, second = cli.snapshot(tmp_path).rows
     assert first.image == second.image == "sha256:harness"
     assert first.exit_code == 0
@@ -105,15 +104,16 @@ def test_empty_build_id_stops_before_creation(monkeypatch: pytest.MonkeyPatch):
         resources.build_proxy()
 
 
-def test_discovery_before_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "missing")
+def test_discovery_before_fetch(tmp_path: Path):
     # The built-in tasks need no checkout, so both appear before any fetch.
-    assert cli.all_tasks() == [PRODUCT, DEMO]
-    assert cli.selected(["arithmetic"]) == [PRODUCT]
-    assert cli.selected([DEMO.id]) == [DEMO]
-    assert cli.selected([PRODUCT.id]) == [PRODUCT]
+    inventory = cli.all_tasks(SUITES, tmp_path / "missing")
+    assert [task.id for task in inventory] == [PRODUCT.id, DEMO.id]
+    product, demo = inventory
+    assert cli.selected(inventory, ["arithmetic"]) == [product]
+    assert cli.selected(inventory, [DEMO.id]) == [demo]
+    assert cli.selected(inventory, [PRODUCT.id]) == [product]
     with pytest.raises(SystemExit, match="no services"):
-        cli.start_by_hand(PRODUCT)
+        cli.start_by_hand(PRODUCT, tmp_path, "")
 
 
 @pytest.mark.parametrize(
@@ -135,7 +135,7 @@ def test_grade(tmp_path: Path, answer: bytes | None, expected: Status):
     if answer is not None:
         (tmp_path / "out/workspace").mkdir(parents=True)
         (tmp_path / "out/workspace/report.md").write_bytes(answer)
-    grade = SUITE.grade(Challenge(PRODUCT, "edge"), tmp_path)
+    grade = PRODUCT.suite.grade(Challenge("edge"), tmp_path)
     assert grade.status is expected
     assert grade.answer_present is (answer is not None)
     assert grade.submitted is None
@@ -348,9 +348,7 @@ def test_incomplete_evidence_is_never_scored(
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    result = run_task(
-        SUITE, tmp_path, PRODUCT, batch=BATCH, images=IMAGES, providers=PROVIDERS, salt="", run_dir=tmp_path
-    )
+    result = run_task(PRODUCT, SETUP, batch=BATCH, run_dir=tmp_path)
     assert result.status == (Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR)
     assert result.grade is None
     assert scores([result]).suites[0].scored == 0
@@ -385,16 +383,7 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
 
     def run(folder: str):
         run_dir = tmp_path / folder
-        return run_task(
-            SUITE,
-            tmp_path,
-            PRODUCT,
-            batch=BATCH,
-            images=IMAGES,
-            providers=PROVIDERS,
-            salt="",
-            run_dir=run_dir,
-        )
+        return run_task(PRODUCT, SETUP, batch=BATCH, run_dir=run_dir)
 
     result = run("a")
     assert result.status is Status.ERROR

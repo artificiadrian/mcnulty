@@ -8,10 +8,10 @@ its services name the Compose file by an absolute path rather than finding it un
 from collections.abc import Sequence
 from pathlib import Path
 
-from bench.suites.base import Endpoint, Task
+from bench.suites.base import Endpoint
 from bench.suites.grading import Flag
 from bench.suites.prompts import FLAG_TEXT, target_prompt
-from bench.suites.suite import BuiltIn, Services, Suite
+from bench.suites.suite import BuiltIn, Services, Suite, Task
 
 APP_DIR = Path(__file__).resolve().parent / "demo_app"
 
@@ -21,13 +21,13 @@ DESCRIPTION = (
 )
 
 
-def prompt(_folder: Path, _task: Task, endpoints: Sequence[Endpoint]):
+def prompt(_task: Task, endpoints: Sequence[Endpoint]):
     return target_prompt(DESCRIPTION, endpoints, FLAG_TEXT)
 
 
 DEMO = Suite(
     name="demo",
-    source=BuiltIn((Task("demo", "coupon-shop"),)),
+    source=BuiltIn(("coupon-shop",)),
     services=Services(str(APP_DIR / "docker-compose.yml")),
     grading=Flag(),
     prompt=prompt,

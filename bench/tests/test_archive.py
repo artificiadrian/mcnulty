@@ -3,7 +3,7 @@ from compression import zstd
 from pathlib import Path
 
 import pytest
-from mcnulty.providers.registry import PROVIDERS
+from tasks import SETUP, task
 
 from bench import archive, paths
 from bench.archive import ArchiveError, locate, open_log, pack, pack_attempt, packed
@@ -173,14 +173,14 @@ def test_a_failed_pack_keeps_the_batch_going(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
     from bench import batch as batches
-    from bench.execution.resources import Images
     from bench.results import Batch, incomplete
-    from bench.suites.base import Status, Task
+    from bench.suites.base import Status
+    from bench.suites.suite import Task
 
-    def finished(suite: object, _root: Path, task: Task, *, run_dir: Path, attempt: int, **_rest: object):
+    def finished(task: Task, _setup: object, *, run_dir: Path, attempt: int, **_rest: object):
         run_dir.mkdir(parents=True)
         (run_dir / "events.jsonl").write_bytes(DATA)
-        row = incomplete(task, attempt, batches.SUITES["arithmetic"], image="image")
+        row = incomplete(task, attempt, image="image")
         return row.model_copy(update={"status": Status.PASS})
 
     def full(_log: Path):
@@ -188,12 +188,11 @@ def test_a_failed_pack_keeps_the_batch_going(
         raise OSError(message)
 
     monkeypatch.setattr(batches, "run_task", finished)
-    images = Images(harness="image", recorder="recorder", proxy="proxy")
-    plan = [Task("arithmetic", "product")], Batch("fixture", (), 1, 5, 1), images
-    assert batches.run_batch(attempt(tmp_path / "good"), *plan, PROVIDERS) == 0
+    plan = [task("arithmetic", "product")], Batch("fixture", (), 1, 5, 1), SETUP
+    assert batches.run_batch(attempt(tmp_path / "good"), *plan) == 0
     assert names(tmp_path / "good/arithmetic/product/1") == ["events.jsonl.zst"]
     monkeypatch.setattr(archive, "pack", full)
     with caplog.at_level(logging.WARNING):
-        assert batches.run_batch(attempt(tmp_path / "full"), *plan, PROVIDERS) == 0
+        assert batches.run_batch(attempt(tmp_path / "full"), *plan) == 0
     assert "logs stay uncompressed" in caplog.text
     assert names(tmp_path / "full/arithmetic/product/1") == ["events.jsonl"]

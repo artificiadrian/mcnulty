@@ -3,17 +3,14 @@
 import subprocess
 from pathlib import Path
 
-from bench import paths
 from bench.locks import exclusive
-from bench.suites.registry import PINS
+from bench.suites.base import Pin
 
 RESET_SECONDS = 30
 
 
-def fetch(name: str):
-    """Check out the suite at its pinned commit, downloading only that commit."""
-    pin = PINS[name]
-    target = paths.CHECKOUTS / name
+def fetch(pin: Pin, target: Path):
+    """Check out `pin` in the folder `target`, downloading only that commit."""
     git = ["git", "-C", str(target)]
     if not target.exists():
         target.mkdir(parents=True)
@@ -23,11 +20,9 @@ def fetch(name: str):
     if head.stdout.strip() != pin.commit:
         subprocess.run([*git, "fetch", "-q", "--depth", "1", "origin", pin.commit], check=True, text=True)
         subprocess.run([*git, "checkout", "-q", "--detach", pin.commit], check=True, text=True)
-    print(f"{name}: {pin.commit[:8]}")
 
 
-def checkout_revision(name: str):
-    root = paths.CHECKOUTS / name
+def checkout_revision(root: Path):
     # Git would otherwise walk up to the Bench repository.
     if not (root / ".git").exists():
         return None

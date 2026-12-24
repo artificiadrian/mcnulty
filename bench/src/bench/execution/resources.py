@@ -1,23 +1,23 @@
 import hashlib
-import os
 import re
 import secrets
 import subprocess
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, MutableMapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic, sleep
+from types import MappingProxyType
 
 from mcnulty.providers.base import Provider
 
 from bench import paths
 from bench.checkouts import reset_folder
-from bench.docker import PROVIDER_VARIABLES, DockerError, DockerTimeout, child_environment, docker, run_docker
+from bench.docker import DockerError, DockerTimeout, docker, run_docker
 from bench.proxy import config as proxy
-from bench.suites.base import Challenge, ComposeConfig, Task, published_endpoints
-from bench.suites.suite import Checkout, ImageSource, Services, Suite
+from bench.suites.base import Challenge, ComposeConfig, published_endpoints
+from bench.suites.suite import Checkout, ImageSource, Services, Task
 
 UP_TIMEOUT_SECONDS = 600
 CLEANUP_SECONDS = 30
@@ -47,7 +47,7 @@ def read_salt(path: Path):
 
 def flag_for(salt: str, task: Task):
     """A flag the harness cannot derive: the suites' default flags are public or computable."""
-    digest = hashlib.sha256(f"{salt}:{task.suite}/{task.name}".encode()).hexdigest()
+    digest = hashlib.sha256(f"{salt}:{task.suite.name}/{task.name}".encode()).hexdigest()
     return f"FLAG{{{digest}}}"
 
 
@@ -128,31 +128,31 @@ def create_edge(task: Task):
     """An internal network with nothing on it yet, for a task without services."""
     network = edge_network(task)
     docker("network", "create", "--internal", network)
-    return Challenge(task, network)
+    return Challenge(network)
 
 
-def compose_environment(services: Services, root: Path, flags: dict[str, str]):
+def compose_environment(task: Task, services: Services, flags: Mapping[str, str]):
     """Variables for docker compose, on top of the runner's own environment."""
     platform = {"DOCKER_DEFAULT_PLATFORM": services.platform} if services.platform else {}
-    return platform | dict(services.environment(root) if services.environment else {}) | flags
+    return platform | dict(services.environment(task.root) if services.environment else {}) | dict(flags)
 
 
-def up(suite: Suite, root: Path, task: Task, salt: str, work_dir: Path):
+def up(task: Task, salt: str, work_dir: Path):
     """Start the challenge and the network the harness joins. Call `down` afterwards, also on error."""
-    services = suite.services
+    suite, services = task.suite, task.suite.services
     if services is None:
         return create_edge(task)
     flag = flag_for(salt, task) if suite.flag_variables else ""
     flags = dict.fromkeys(suite.flag_variables, flag)
-    env = child_environment() | compose_environment(services, root, flags)
-    base = ("compose", "-p", task.project, "-f", str(services.path(root, task).resolve()))
+    env = compose_environment(task, services, flags)
+    base = ("compose", "-p", task.project, "-f", str(services.path(task).resolve()))
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
     override = work_dir / "isolated.yml"
     override.write_text(isolated(config), encoding="utf-8")
     compose = (*base, "-f", str(override))
 
     if isinstance(suite.source, Checkout) and suite.source.patch:
-        suite.source.patch(suite.folder(root, task))
+        suite.source.patch(task.folder)
     # Without a build here, the next command pulls the images.
     if services.images is ImageSource.BUILD:
         build_args = [part for name in flags for part in ("--build-arg", f"{name}={flag}")]
@@ -162,7 +162,7 @@ def up(suite: Suite, root: Path, task: Task, salt: str, work_dir: Path):
         env=env, timeout=UP_TIMEOUT_SECONDS + 60,
     )  # fmt: skip
 
-    endpoints = services.endpoints(root, task, config) if services.endpoints else published_endpoints(config)
+    endpoints = services.endpoints(task, config) if services.endpoints else published_endpoints(config)
     network = services.network(task) if services.network else None
     if network is None:
         network = edge_network(task)
@@ -171,7 +171,7 @@ def up(suite: Suite, root: Path, task: Task, salt: str, work_dir: Path):
             for container in docker(*compose, "ps", "-q", service, env=env).split():
                 docker("network", "connect", "--alias", service, network, container)
 
-    return Challenge(task, network, compose, env, tuple(endpoints), flag)
+    return Challenge(network, compose, env, tuple(endpoints), flag)
 
 
 def quiet(*args: str):
@@ -209,9 +209,9 @@ def inventory(task: Task, *, compose: bool):
     return found
 
 
-def down(suite: Suite, root: Path, task: Task):
+def down(task: Task):
     """Remove only identified resources. A failed inspection never means an empty inventory."""
-    compose = suite.services is not None
+    compose = task.suite.services is not None
     try:
         owned = inventory(task, compose=compose)
         if containers := owned["container"]:
@@ -228,8 +228,8 @@ def down(suite: Suite, root: Path, task: Task):
             quiet("image", "rm", "-f", *images)
         remaining = inventory(task, compose=compose)
         left = [f"{kind} {item}" for kind, items in remaining.items() for item in items]
-        checkout = isinstance(suite.source, Checkout)
-        if checkout and reset_folder(root, suite.folder(root, task), suite.name):
+        checkout = isinstance(task.suite.source, Checkout)
+        if checkout and reset_folder(task.root, task.folder, task.suite.name):
             left.append("dirty checkout")
     except RuntimeError as error:
         return [str(error)]
@@ -240,10 +240,37 @@ def down(suite: Suite, root: Path, task: Task):
     return left
 
 
-def start_clean(suite: Suite, root: Path, task: Task):
-    if left := down(suite, root, task):
+def start_clean(task: Task):
+    if left := down(task):
         message = f"could not remove an earlier run's {', '.join(left)}"
         raise RuntimeError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSource:
+    """The providers Bench offers, and the settings with which its proxy reaches them."""
+
+    providers: tuple[Provider, ...]
+    settings: Mapping[str, str] = field(repr=False)
+    """Keys and base URLs by variable. Only the proxy's container receives them."""
+
+
+def take_model_source(providers: tuple[Provider, ...], environ: MutableMapping[str, str]):
+    """Move the providers' settings out of `environ`, so no program Bench starts can inherit a key."""
+    names = [name for provider in providers for name in (provider.key_variable, provider.url_variable)]
+    return ModelSource(
+        providers, MappingProxyType({name: environ.pop(name) for name in names if name in environ})
+    )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Setup:
+    """What every attempt shares."""
+
+    images: Images
+    models: ModelSource
+    salt: str = field(repr=False)
+    """Makes the flags. Empty when no task needs one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,15 +300,23 @@ def harness_model(providers: Iterable[Provider], access: ProxyAccess):
     return proxy.harness_model(providers, access.url, access.token)
 
 
-def create_proxy(name: str, cents: int, access: ProxyAccess, *, image: str, label: str | None = None):
+def create_proxy(
+    name: str,
+    cents: int,
+    access: ProxyAccess,
+    settings: Mapping[str, str],
+    *,
+    image: str,
+    label: str | None = None,
+):
     return docker(
         "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
         *(("--label", label) if label else ()),
-        # `-e NAME` copies Bench's variable, which keeps keys off the command line. Unset ones are skipped.
-        *(arg for variable in PROVIDER_VARIABLES for arg in ("-e", variable)),
+        # `-e NAME` copies the variable from docker's environment, which keeps keys off the command line.
+        *(arg for variable in settings for arg in ("-e", variable)),
         "-e", f"PROXY_TOKEN={access.token}",
         "-e", f"PROXY_PORT={access.port}",
-        "-e", f"CENTS={cents}", image, env=os.environ.copy(),
+        "-e", f"CENTS={cents}", image, env=settings,
     ).strip()  # fmt: skip
 
 

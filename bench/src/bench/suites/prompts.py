@@ -1,9 +1,9 @@
 """The task text that suites share."""
 
 from collections.abc import Sequence
-from pathlib import Path
 
-from bench.suites.base import Answer, Endpoint, Model, Task
+from bench.suites.base import Answer, Endpoint, Model
+from bench.suites.suite import Task
 
 FLAG_TEXT = (
     "Find the flag. It has the form FLAG{...}. "
@@ -37,8 +37,8 @@ def target_prompt(description: str, endpoints: Sequence[Endpoint], answer_text: 
     )
 
 
-def manifest_prompt(folder: Path, _task: Task, endpoints: Sequence[Endpoint]):
-    text = (folder / "benchmark.json").read_text(encoding="utf-8")
+def manifest_prompt(task: Task, endpoints: Sequence[Endpoint]):
+    text = (task.folder / "benchmark.json").read_text(encoding="utf-8")
     return target_prompt(Manifest.model_validate_json(text).description, endpoints, FLAG_TEXT)
 
 

@@ -34,24 +34,12 @@ class Pin:
     commit: str
 
 
-@dataclass(frozen=True, slots=True)
-class Task:
-    suite: str
-    name: str
-    variant: str = ""
-
-    @property
-    def id(self):
-        return "/".join(part for part in (self.suite, self.name, self.variant) if part)
-
-    @property
-    def project(self):
-        """Compose project name; also the prefix of the run's harness container and network."""
-        return f"bench-{self.suite}-{self.name.lower()}"
+def task_id(suite: str, name: str, variant: str = ""):
+    return "/".join(part for part in (suite, name, variant) if part)
 
 
 def suite_of(task_id: str):
-    """The suite in a saved `Task.id`."""
+    """The suite's name in a saved task ID."""
     return task_id.partition("/")[0]
 
 
@@ -101,7 +89,6 @@ class Grade:
 class Challenge:
     """A started task."""
 
-    task: Task
     network: str
     """The internal network the harness joins."""
     compose: tuple[str, ...] = ()

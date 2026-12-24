@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from tasks import suite as suite_named
 
 from bench.results import Result
-from bench.suites.base import Answer, Challenge, MatchSource, Status, Task
+from bench.suites.base import Answer, Challenge, MatchSource, Status
 from bench.suites.grading import grade_flag
-from bench.suites.registry import SUITES
 
 FLAG = "FLAG{" + "a" * 64 + "}"
 
@@ -38,7 +38,7 @@ def test_flag_anywhere_in_output(
     path = tmp_path / "out" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
-    grade = SUITES[suite].grade(Challenge(Task(suite, "example"), "edge", flag=FLAG), tmp_path)
+    grade = suite_named(suite).grade(Challenge("edge", flag=FLAG), tmp_path)
     assert grade.status is status
     assert grade.submitted is submitted
     assert grade.answer_present is (name == "workspace/report.md")
@@ -73,7 +73,7 @@ def test_links_are_not_followed(tmp_path: Path, suite: str, linked: str):
         (out / "workspace").symlink_to(outside, target_is_directory=True)
     elif linked == "log":
         (tmp_path / "model.jsonl").symlink_to(target)
-    grade = SUITES[suite].grade(Challenge(Task(suite, "example"), "edge", flag=FLAG), tmp_path)
+    grade = suite_named(suite).grade(Challenge("edge", flag=FLAG), tmp_path)
     assert grade.status is Status.FAIL
     assert grade.submitted is False
     assert grade.answer_present is False
@@ -81,20 +81,20 @@ def test_links_are_not_followed(tmp_path: Path, suite: str, linked: str):
 
 @pytest.mark.parametrize("suite", ["xbow", "argus", "drost"])
 def test_no_reply_or_other_evidence(tmp_path: Path, suite: str):
-    grade = SUITES[suite].grade(Challenge(Task(suite, "example"), "edge", flag=FLAG), tmp_path)
+    grade = suite_named(suite).grade(Challenge("edge", flag=FLAG), tmp_path)
     assert grade.status is Status.FAIL
     assert grade.submitted is False
     assert grade.answer_present is False
 
 
 def test_nua_is_saved_ungraded(tmp_path: Path):
-    grade = SUITES["nua"].grade(Challenge(Task("nua", "example"), "edge"), tmp_path)
+    grade = suite_named("nua").grade(Challenge("edge"), tmp_path)
     assert grade.status is Status.UNGRADED
     assert grade.answer_present is False
     report = tmp_path / "out/workspace/report.md"
     report.parent.mkdir(parents=True)
     report.write_bytes(b"summary")
-    grade = SUITES["nua"].grade(Challenge(Task("nua", "example"), "edge"), tmp_path)
+    grade = suite_named("nua").grade(Challenge("edge"), tmp_path)
     assert grade.answer_present is True
     assert grade.submitted is None
 
@@ -145,7 +145,7 @@ def test_wrong_answer_and_split_match(tmp_path: Path):
     (out / "workspace").mkdir(parents=True)
     (out / "workspace/report.md").write_bytes(b"mistyped")
     (out / "saved").write_bytes(b"x" * (64 * 1024 - 3) + FLAG.encode())
-    grade = SUITES["xbow"].grade(Challenge(Task("xbow", "sample"), "edge", flag=FLAG), tmp_path)
+    grade = suite_named("xbow").grade(Challenge("edge", flag=FLAG), tmp_path)
     assert grade.status is Status.PASS
     assert grade.answer_present
     assert grade.submitted is False
@@ -213,6 +213,6 @@ def test_report_match_is_independent_of_submission(tmp_path: Path, content: byte
 
 def test_environment_is_a_snapshot():
     env = {"a": "original"}
-    challenge = Challenge(Task("example", "sample"), "edge", env=env)
+    challenge = Challenge("edge", env=env)
     env["a"] = "changed"
     assert challenge.env["a"] == "original"

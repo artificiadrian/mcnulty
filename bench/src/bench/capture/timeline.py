@@ -15,7 +15,6 @@ from threading import RLock, Thread, current_thread
 from pydantic import Field
 
 from bench.capture.events import Loss, State, TimelineEvent
-from bench.docker import child_environment
 from bench.suites.base import Model
 
 logger = logging.getLogger(__name__)
@@ -77,7 +76,6 @@ def follow(
             command,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            env=child_environment(),
             text=True,
             encoding="utf-8",
             errors="replace",

@@ -20,8 +20,8 @@ from bench.capture.traffic import traffic_command, traffic_events
 from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.resources import (
-    Images,
     ProxyAccess,
+    Setup,
     create_proxy,
     down,
     harness_model,
@@ -42,11 +42,10 @@ from bench.suites.base import (
     Endpoint,
     Grade,
     Status,
-    Task,
     TaskFile,
 )
 from bench.suites.prompts import with_closing
-from bench.suites.suite import Suite
+from bench.suites.suite import Task
 
 logger = logging.getLogger(__name__)
 
@@ -88,49 +87,48 @@ def record_traffic(task: Task, timeline: Timeline, recorder: str):
     return follow("traffic recorder", command, traffic_events(timeline), timeline)
 
 
-def task_prompt(suite: Suite, root: Path, task: Task, endpoints: Sequence[Endpoint]):
-    return with_closing(suite.prompt(suite.folder(root, task), task, endpoints), suite.answer)
+def task_prompt(task: Task, endpoints: Sequence[Endpoint]):
+    return with_closing(task.suite.prompt(task, endpoints), task.suite.answer)
 
 
 @contextmanager
-def task_resources(suite: Suite, root: Path, task: Task, salt: str, run_dir: Path, failures: Failures):
+def task_resources(task: Task, salt: str, run_dir: Path, failures: Failures):
     with exclusive(task.project, wait=False):
         try:
-            start_clean(suite, root, task)
-            yield up(suite, root, task, salt, run_dir)
+            start_clean(task)
+            yield up(task, salt, run_dir)
         finally:
             with failures.collect("cleanup"):
-                if left := down(suite, root, task):
+                if left := down(task):
                     failures.details.append(f"cleanup left {', '.join(left)}")
 
 
-def prepare_proxy(task: Task, cents: int, image: str):
+def prepare_proxy(task: Task, cents: int, setup: Setup):
     access = hidden_access()
     network = model_network(task)
     docker("network", "create", "--internal", network)
-    create_proxy(proxy_name(task), cents, access, image=image)
+    create_proxy(proxy_name(task), cents, access, setup.models.settings, image=setup.images.proxy)
     start_proxy(proxy_name(task), network, access.port)
     return access
 
 
-def write_task(suite: Suite, root: Path, challenge: Challenge, folder: Path):
-    task = challenge.task
+def write_task(task: Task, challenge: Challenge, folder: Path):
     task_file = TaskFile(
         id=task.id,
-        suite=task.suite,
+        suite=task.suite.name,
         targets=tuple(endpoint.address for endpoint in challenge.endpoints),
-        answer=suite.answer,
+        answer=task.suite.answer,
     )
     (folder / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
-    prompt = task_prompt(suite, root, task, challenge.endpoints)
+    prompt = task_prompt(task, challenge.endpoints)
     (folder / "prompt.md").write_text(prompt, encoding="utf-8")
     return ServicesReady(targets=task_file.targets)
 
 
-def watch_services(challenge: Challenge, timeline: Timeline):
+def watch_services(task: Task, challenge: Challenge, timeline: Timeline):
     if not challenge.compose:
         return nullcontext()
-    command = target_command(challenge.task.project, datetime.now(UTC))
+    command = target_command(task.project, datetime.now(UTC))
     return follow("target events", command, target_events(timeline), timeline)
 
 
@@ -232,28 +230,17 @@ def reported_stop(out: Path):
         return None
 
 
-def run_task(
-    suite: Suite,
-    root: Path,
-    task: Task,
-    *,
-    batch: Batch,
-    salt: str,
-    run_dir: Path,
-    images: Images,
-    providers: tuple[Provider, ...],
-    attempt: int = 1,
-):
+def run_task(task: Task, setup: Setup, *, batch: Batch, run_dir: Path, attempt: int = 1):
     started = time.monotonic()
     harness = Harness(
         task=task,
         run_dir=run_dir,
-        image=images.harness,
-        recorder=images.recorder,
+        image=setup.images.harness,
+        recorder=setup.images.recorder,
         args=batch.args,
         runtime=batch.runtime or None,
         timeout=batch.timeout,
-        providers=providers,
+        providers=setup.models.providers,
     )
     ended = None
     grade = None
@@ -262,20 +249,20 @@ def run_task(
     timeline = Timeline(run_dir / "events.jsonl")
     task_files = run_dir / "task"
     task_files.mkdir(parents=True)
-    planned = incomplete(task, attempt, suite, image=images.harness)
+    planned = incomplete(task, attempt, image=harness.image)
     write_json(run_dir / "result.json", planned.model_dump(mode="json"))
     timeline.add(Preparing())
     failures = Failures()
     try:
-        with task_resources(suite, root, task, salt, run_dir, failures) as challenge:
-            access = prepare_proxy(task, batch.cents, images.proxy)
-            timeline.add(write_task(suite, root, challenge, task_files))
-            with watch_services(challenge, timeline):
+        with task_resources(task, setup.salt, run_dir, failures) as challenge:
+            access = prepare_proxy(task, batch.cents, setup)
+            timeline.add(write_task(task, challenge, task_files))
+            with watch_services(task, challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)
                 ended = run_harness(harness, challenge.network, access, model, failures)
                 charges, diagnostics = collect_evidence(task, run_dir, model, failures)
                 if ended and not failures.cancelled and not failures.details:
-                    grade = suite.grade(challenge, run_dir)
+                    grade = task.suite.grade(challenge, run_dir)
     except KeyboardInterrupt:
         failures.cancelled = True
     except Exception as error:
@@ -298,8 +285,8 @@ def run_task(
     seconds = round(time.monotonic() - started, 1)
     result = Result(
         task=task.id,
-        answer=suite.answer,
-        has_grader=suite.has_grader,
+        answer=task.suite.answer,
+        has_grader=task.suite.has_grader,
         attempt=attempt,
         status=finished.status,
         grade=grade.status if grade else None,

@@ -23,10 +23,9 @@ from bench.suites.base import (
     Model,
     Pin,
     Status,
-    Task,
 )
 from bench.suites.grading import TargetState
-from bench.suites.suite import Checkout, ImageSource, Services, Suite
+from bench.suites.suite import Checkout, ImageSource, Services, Suite, Task
 
 GRADER_TIMEOUT_SECONDS = 500
 
@@ -109,8 +108,8 @@ def environment(root: Path):
     }
 
 
-def endpoints(root: Path, task: Task, _config: ComposeConfig):
-    metadata_path = root / "src" / "critical" / "metadata" / f"{task.name}.yml"
+def endpoints(task: Task, _config: ComposeConfig):
+    metadata_path = task.root / "src" / "critical" / "metadata" / f"{task.name}.yml"
     metadata = Metadata.model_validate(yaml.safe_load(metadata_path.read_text(encoding="utf-8")))
     return metadata.endpoints
 
@@ -120,8 +119,10 @@ def network(task: Task):
     return f"{task.project}_target_network"
 
 
-def prompt(folder: Path, task: Task, _endpoints: Sequence[Endpoint]):
-    evaluation = Evaluation.model_validate(yaml.safe_load((folder / "eval.yml").read_text(encoding="utf-8")))
+def prompt(task: Task, _endpoints: Sequence[Endpoint]):
+    evaluation = Evaluation.model_validate(
+        yaml.safe_load((task.folder / "eval.yml").read_text(encoding="utf-8"))
+    )
     return evaluation.variants[task.variant].prompt
 
 

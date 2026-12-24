@@ -1,20 +1,10 @@
 import os
 import subprocess
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import BinaryIO
 
-from mcnulty.providers.registry import PROVIDERS
-
-PROVIDER_VARIABLES = tuple(
-    name for provider in PROVIDERS for name in (provider.key_variable, provider.url_variable)
-)
-
-
-def child_environment():
-    env = os.environ.copy()
-    for name in PROVIDER_VARIABLES:
-        env.pop(name, None)
-    return env
+NO_VARIABLES: Mapping[str, str] = MappingProxyType({})
 
 
 class DockerError(RuntimeError):
@@ -28,14 +18,15 @@ class DockerTimeout(DockerError):
 def run_docker(
     *args: str,
     timeout: float | None,
-    env: Mapping[str, str] | None = None,
+    env: Mapping[str, str] = NO_VARIABLES,
     stdout: BinaryIO | int = subprocess.PIPE,
     stderr: int = subprocess.PIPE,
 ):
-    """Keep Docker clients outside the terminal's foreground process group during cleanup."""
+    """Keep Docker clients outside the terminal's foreground process group during cleanup. `env` adds to
+    Bench's own environment, from which `main` has already taken the provider keys."""
     return subprocess.run(
         ["docker", *args],
-        env=child_environment() if env is None else env,
+        env=os.environ | env,
         timeout=timeout,
         stdout=stdout,
         stderr=stderr,
@@ -46,7 +37,7 @@ def run_docker(
     )
 
 
-def docker(*args: str, env: Mapping[str, str] | None = None, timeout: float | None = 30):
+def docker(*args: str, env: Mapping[str, str] = NO_VARIABLES, timeout: float | None = 30):
     operation = args[0]
     if operation == "compose":
         action = next(arg for arg in args if arg in {"build", "config", "up", "ps", "exec"})

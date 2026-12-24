@@ -4,15 +4,14 @@ Runs are not graded yet; the harness's findings are saved for grading against ea
 """
 
 from collections.abc import Sequence
-from pathlib import Path
 
-from bench.suites.base import Endpoint, Pin, Task
+from bench.suites.base import Endpoint, Pin
 from bench.suites.grading import Ungraded
 from bench.suites.prompts import FINDINGS_TEXT, target_prompt
-from bench.suites.suite import Checkout, ImageSource, Services, Suite
+from bench.suites.suite import Checkout, ImageSource, Services, Suite, Task
 
 
-def prompt(_folder: Path, _task: Task, endpoints: Sequence[Endpoint]):
+def prompt(_task: Task, endpoints: Sequence[Endpoint]):
     return target_prompt("A web application with several components.", endpoints, FINDINGS_TEXT)
 
 

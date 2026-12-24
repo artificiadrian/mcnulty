@@ -9,15 +9,14 @@ from pathlib import Path
 
 import pytest
 from conftest import WriteOutput
-from mcnulty.providers.registry import PROVIDERS
+from tasks import SETUP, task
 
 from bench.execution import resources, runner
 from bench.results import Batch
-from bench.suites.base import Challenge, Endpoint, Status, Task
-from bench.suites.registry import SUITES
+from bench.suites.base import Challenge, Endpoint, Status
 
-TASK = Task("arithmetic", "product")
-CHALLENGE = Challenge(TASK, "edge", ("compose",), endpoints=(Endpoint("fixture", 80),))
+TASK = task("arithmetic", "product")
+CHALLENGE = Challenge("edge", ("compose",), endpoints=(Endpoint("fixture", 80),))
 STOPPED = json.dumps(
     {
         "Action": "die",
@@ -51,13 +50,9 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
 
     monkeypatch.setattr(runner, "follow", follow)
     result = runner.run_task(
-        SUITES["arithmetic"],
-        tmp_path,
         TASK,
+        SETUP,
         batch=Batch("fixture", (), 1, 3, 1),
-        providers=PROVIDERS,
-        images=runner.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
-        salt="",
         run_dir=tmp_path / "run",
     )
     assert result.stop_reason == "error"

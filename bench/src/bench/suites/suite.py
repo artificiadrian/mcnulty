@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from bench.suites.base import Challenge, ComposeConfig, Endpoint, Pin, Task
+from bench.suites.base import Challenge, ComposeConfig, Endpoint, Pin, task_id
 from bench.suites.grading import Flag, Grading, Ungraded, expected_answer, grade_run
 
 TASK = "{task}"
@@ -17,7 +17,7 @@ TASK = "{task}"
 class BuiltIn:
     """Tasks that ship with Bench, which never changes their files."""
 
-    tasks: tuple[Task, ...]
+    names: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,14 +50,14 @@ class Services:
     """Docker platform, such as `linux/amd64`. Empty means the machine's own."""
     environment: Callable[[Path], Mapping[str, str]] | None = None
     """More variables for docker compose, from the checkout's path."""
-    endpoints: Callable[[Path, Task, ComposeConfig], Sequence[Endpoint]] | None = None
+    endpoints: Callable[[Task, ComposeConfig], Sequence[Endpoint]] | None = None
     """None means the ports the Compose file publishes, which are the ones a player is meant to reach."""
     network: Callable[[Task], str] | None = None
     """An existing Compose network for the harness to join. None means the runner creates a network with
     only the endpoints on it, so the harness cannot reach internal services such as databases."""
 
-    def path(self, root: Path, task: Task):
-        return root / self.compose_file.replace(TASK, task.name)
+    def path(self, task: Task):
+        return task.root / self.compose_file.replace(TASK, task.name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,8 +67,8 @@ class Suite:
     services: Services | None
     """None for tasks without containers of their own."""
     grading: Grading
-    prompt: Callable[[Path, Task, Sequence[Endpoint]], str]
-    """Writes the task text from the task's folder and the addresses the harness can reach."""
+    prompt: Callable[[Task, Sequence[Endpoint]], str]
+    """Writes the task text, given the addresses the harness can reach."""
 
     def __post_init__(self):
         if isinstance(self.source, Checkout) and self.services is None:
@@ -90,20 +90,39 @@ class Suite:
     def tasks(self, root: Path) -> tuple[Task, ...]:
         """Tasks in name order. None are found before a checkout is fetched."""
         match self.source, self.services:
-            case BuiltIn(tasks), _:
-                return tasks
+            case BuiltIn(names), _:
+                return tuple(Task(self, root, name) for name in names)
             case Checkout(names=names, variants=variants), Services(compose_file=pattern):
                 position = Path(pattern).parts.index(TASK)
                 return tuple(
-                    Task(self.name, path.relative_to(root).parts[position], variant)
+                    Task(self, root, path.relative_to(root).parts[position], variant)
                     for path in sorted(root.glob(pattern.replace(TASK, names)))
                     for variant in variants
                 )
             case _:
                 return ()
 
-    def folder(self, root: Path, task: Task):
-        return self.services.path(root, task).parent if self.services else root
-
     def grade(self, challenge: Challenge, run_dir: Path):
         return grade_run(self.grading, challenge, run_dir)
+
+
+@dataclass(frozen=True, slots=True)
+class Task:
+    suite: Suite
+    root: Path
+    """The suite's checkout."""
+    name: str
+    variant: str = ""
+
+    @property
+    def id(self):
+        return task_id(self.suite.name, self.name, self.variant)
+
+    @property
+    def project(self):
+        """Compose project name; also the prefix of the run's harness container and network."""
+        return f"bench-{self.suite.name}-{self.name.lower()}"
+
+    @property
+    def folder(self):
+        return self.suite.services.path(self).parent if self.suite.services else self.root

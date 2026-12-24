@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from conftest import WriteOutput
 from mcnulty.providers.base import Api, ProviderName, Tokens
-from mcnulty.providers.registry import PROVIDERS
 from pydantic import JsonValue
+from tasks import SETUP, task
 
 from bench.capture.events import Asked
 from bench.capture.model_events import ModelStream
@@ -667,8 +667,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     from bench.execution import runner
     from bench.results import Batch, Result
-    from bench.suites.base import Status, Task
-    from bench.suites.registry import SUITES
+    from bench.suites.base import Status
 
     def command(args: list[str], **kwargs: object):
         if args[1] == "cp" and args[2].endswith(":/out"):
@@ -679,13 +678,9 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     (tmp_path / "events.jsonl").mkdir()
     result = runner.run_task(
-        SUITES["arithmetic"],
-        tmp_path,
-        Task("arithmetic", "product"),
+        task("arithmetic", "product"),
+        SETUP,
         batch=Batch("fixture", (), 1, 1, 1),
-        providers=PROVIDERS,
-        images=runner.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
-        salt="",
         run_dir=tmp_path,
     )
     assert result.status == Status.PASS

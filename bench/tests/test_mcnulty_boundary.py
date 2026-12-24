@@ -22,6 +22,22 @@ def test_bench_imports_only_the_provider_records():
     assert {name for name in found if name.partition(".")[0] == "mcnulty"} == RECORDS
 
 
+def importers(name: str):
+    """The Bench modules that import `name`, relative to the package."""
+    return {
+        str(path.relative_to(paths.PACKAGE))
+        for path in paths.PACKAGE.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_bytes()))
+        if isinstance(node, ast.ImportFrom) and any(alias.name == name for alias in node.names)
+    }
+
+
+def test_only_the_entry_points_read_the_registries():
+    """Everything below them receives the suites and providers it needs as arguments."""
+    assert importers("SUITES") == {"cli.py"}
+    assert importers("PROVIDERS") == {"cli.py", "proxy/server.py"}
+
+
 def test_the_records_load_no_sdk_and_no_agent():
     """The proxy imports them beside the provider key."""
     script = "import sys, bench.proxy.server; print(*sys.modules)"

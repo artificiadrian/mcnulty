@@ -17,7 +17,7 @@ from litestar.static_files import create_static_files_router
 
 from bench.dashboard.report import BatchDetail, BatchSummary, Library, RunDetail
 from bench.dashboard.story import Bodies, TurnDetail, bodies, show_turn
-from bench.suites.base import Task
+from bench.suites.base import task_id
 
 GC_THRESHOLD = 100_000
 PAGE = Path(__file__).parents[1] / "page"
@@ -74,7 +74,7 @@ def make_app(runs: Path):
         attempt: FromPath[int],
         variant: FromPath[str] = "",
     ) -> RunDetail:
-        return found(library.run(name, Task(suite, task, variant).id, attempt))
+        return found(library.run(name, task_id(suite, task, variant), attempt))
 
     def current(name: str, task: str, attempt: int, number: int, revision: str):
         turn = found(library.find_turn(name, task, attempt, number, revision))
@@ -97,7 +97,7 @@ def make_app(runs: Path):
     ) -> TurnDetail:
         if first < 0 or (limit is not None and limit < 1):
             raise HTTPException(status_code=400, detail="Invalid request range")
-        turn = current(name, Task(suite, task, variant).id, attempt, number, revision)
+        turn = current(name, task_id(suite, task, variant), attempt, number, revision)
         return show_turn(turn, first=first, limit=limit, only_errors=errors)
 
     @get(paths("{attempt:int}/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
@@ -111,7 +111,7 @@ def make_app(runs: Path):
         index: FromPath[int],
         variant: FromPath[str] = "",
     ) -> Bodies:
-        turn = current(name, Task(suite, task, variant).id, attempt, number, revision)
+        turn = current(name, task_id(suite, task, variant), attempt, number, revision)
         return found(bodies(turn, index))
 
     # Every other address is the page's own. It never reaches a file of a run.

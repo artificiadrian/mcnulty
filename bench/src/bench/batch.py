@@ -8,13 +8,10 @@ from dataclasses import asdict, dataclass, replace
 from itertools import product
 from pathlib import Path
 
-from mcnulty.providers.base import Provider
-
-from bench import paths
 from bench.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
 from bench.checkouts import checkout_revision
 from bench.dashboard.report import read_settings, settings_changes
-from bench.execution.resources import Images, build_images, read_salt
+from bench.execution.resources import ModelSource, Setup, build_images
 from bench.execution.runner import run_task
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.results import (
@@ -30,9 +27,9 @@ from bench.results import (
     save_summary,
     write_json,
 )
-from bench.revisions import pricing_revision, runner_revision
-from bench.suites.base import Status, Task
-from bench.suites.registry import SUITES
+from bench.revisions import CodeRevisions
+from bench.suites.base import Status
+from bench.suites.suite import Task
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +68,7 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
 
     count = plan.attempts
     print(f"Attempts  {count}   Tasks  {len(plan.tasks)}   Rounds  {plan.repeat}")
-    for suite, total in Counter(task.suite for task in plan.tasks).items():
+    for suite, total in Counter(task.suite.name for task in plan.tasks).items():
         print(f"Attempts in {suite}  {total * plan.repeat}")
     dollars, cents = divmod(count * batch.cents, 100)
     print(f"Combined soft limit ${dollars}.{cents:02} (in-flight calls can exceed it)")
@@ -83,31 +80,23 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
         print(f"  {task.id}")
 
 
-def run(tasks: list[Task], batch: Batch, images: Images, providers: tuple[Provider, ...]):
-    run_dir = paths.RUNS / batch_name(datetime.datetime.now(datetime.UTC))
+def run(tasks: list[Task], batch: Batch, setup: Setup, runs: Path):
+    """Run a new batch in its own folder below `runs`."""
+    run_dir = runs / batch_name(datetime.datetime.now(datetime.UTC))
     run_dir.mkdir(parents=True)
     print(f"logs in {run_dir}", flush=True)
     write_json(run_dir / "batch.json", asdict(batch))
     with exclusive(batch_lock(run_dir), wait=True):
-        return run_batch(run_dir, tasks, batch, images, providers)
+        return run_batch(run_dir, tasks, batch, setup)
 
 
-def run_batch(
-    run_dir: Path, tasks: list[Task], batch: Batch, images: Images, providers: tuple[Provider, ...]
-):
+def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
     plan = Plan(tuple(tasks), batch.repeat)
-    results = [incomplete(task, attempt, SUITES[task.suite], image=images.harness) for attempt, task in plan]
-    return run_unfinished(run_dir, results, tasks, batch, images, providers)
+    results = [incomplete(task, attempt, image=setup.images.harness) for attempt, task in plan]
+    return run_unfinished(run_dir, results, tasks, batch, setup)
 
 
-def run_unfinished(
-    run_dir: Path,
-    results: list[Result],
-    tasks: Iterable[Task],
-    batch: Batch,
-    images: Images,
-    providers: tuple[Provider, ...],
-):
+def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], batch: Batch, setup: Setup):
     """Run every attempt that has no result yet, in plan order."""
     save_summary(run_dir, results)
     by_id = {task.id: task for task in tasks}
@@ -115,19 +104,8 @@ def run_unfinished(
         if planned.status is not Status.INCOMPLETE:
             continue
         task, attempt = by_id[planned.task], planned.attempt
-        suite = SUITES[task.suite]
         folder = run_dir / task.id / str(attempt)
-        result = run_task(
-            suite,
-            paths.CHECKOUTS / task.suite,
-            task,
-            batch=batch,
-            images=images,
-            providers=providers,
-            salt=read_salt(paths.SALT) if suite.flag_variables else "",
-            run_dir=folder,
-            attempt=attempt,
-        )
+        result = run_task(task, setup, batch=batch, run_dir=folder, attempt=attempt)
         results[index] = result
         save_summary(run_dir, results)
         print(f"{result.status:9} {result.seconds:7.0f}s  {result.task}  {result.summary[:120]}")
@@ -158,7 +136,12 @@ def attempt_id(row: Result):
 
 
 def continue_batch(
-    run_dir: Path, inventory: list[Task], providers: tuple[Provider, ...], named: Iterable[str] = ()
+    run_dir: Path,
+    inventory: list[Task],
+    models: ModelSource,
+    salt: str,
+    code: CodeRevisions,
+    named: Iterable[str] = (),
 ):
     """Finish a stopped batch in its own folder, with its saved settings and harness image.
 
@@ -189,31 +172,30 @@ def continue_batch(
             return 0
         tasks = {task.id: task for task in inventory}
         check_unchanged(batch, again, tasks)
-        images = build_images(harness_image(rows))
+        setup = Setup(images=build_images(harness_image(rows)), models=models, salt=salt)
         print(f"continuing {run_dir}")
         print(f"Kept attempts  {len(rows) - len(again)}   Attempts to run  {len(again)}")
         print(f"Combined soft limit ${len(again) * batch.cents / 100:.2f}", flush=True)
         for row in again:
             print(f"  {attempt_id(row)}  was {row.status}")
-        write_json(run_dir / "batch.json", asdict(current_code(batch)))
+        write_json(run_dir / "batch.json", asdict(with_code(batch, code)))
         for row in again:
             set_aside(run_dir, row)
         results = [
-            incomplete(tasks[row.task], row.attempt, SUITES[tasks[row.task].suite], image=images.harness)
-            if row in again
-            else row
+            incomplete(tasks[row.task], row.attempt, image=setup.images.harness) if row in again else row
             for row in rows
         ]
-        return run_unfinished(run_dir, results, tasks.values(), batch, images, providers)
+        return run_unfinished(run_dir, results, tasks.values(), batch, setup)
 
 
 def check_unchanged(batch: Batch, again: list[Result], tasks: dict[str, Task]):
     if missing := sorted({row.task for row in again} - tasks.keys()):
         message = f"tasks no longer available: {', '.join(missing)}"
         raise ContinueError(message)
-    needed = {tasks[row.task].suite for row in again}
+    checkouts = {task.suite.name: task.root for task in (tasks[row.task] for row in again)}
     for revision in batch.revisions:
-        if revision.suite in needed and checkout_revision(revision.suite) != revision.commit:
+        root = checkouts.get(revision.suite)
+        if root and checkout_revision(root) != revision.commit:
             message = f"the {revision.suite} checkout is not at the batch's commit {revision.commit}"
             raise ContinueError(message)
 
@@ -228,13 +210,13 @@ def harness_image(rows: list[Result]):
     return image
 
 
-def current_code(batch: Batch):
+def with_code(batch: Batch, code: CodeRevisions):
     """The settings to save, without a revision that no longer describes every attempt."""
     runner, pricing = batch.runner_revision, batch.pricing_revision
-    if runner != runner_revision():
+    if runner != code.runner:
         print("Bench's code changed since this batch started, so its attempts ran on different versions.")
         runner = None
-    if pricing != pricing_revision():
+    if pricing != code.pricing:
         print("The models or prices changed since this batch started.")
         pricing = None
     return replace(batch, runner_revision=runner, pricing_revision=pricing)

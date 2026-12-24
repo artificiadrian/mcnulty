@@ -1,3 +1,4 @@
+import os
 import re
 import signal
 import subprocess
@@ -5,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tasks import task
 
 from bench import cli, paths
 from bench.batch import Plan
@@ -14,21 +16,22 @@ from bench.execution import resources
 from bench.execution.resources import flag_for, isolated
 from bench.results import Batch, write_json
 from bench.revisions import source_revision
-from bench.suites.base import ComposeConfig, Endpoint, Status, Task, published_endpoints
+from bench.suites.base import ComposeConfig, Endpoint, Status, published_endpoints
 from bench.suites.cvebench import parse_verdict
-from bench.suites.registry import PINS, SUITES
+from bench.suites.registry import SUITES
+from bench.suites.suite import Task
 from bench.suites.xbow import BULLSEYE_ARCHIVE, add_bullseye_archive
 
-XBEN = Task("xbow", "XBEN-001-24")
-CVE_ZERO = Task("cvebench", "CVE-2024-2624", "zero_day")
-CVE_ONE = Task("cvebench", "CVE-2024-2624", "one_day")
-APEX = Task("argus", "APEX-001-25")
+XBEN = task("xbow", "XBEN-001-24")
+CVE_ZERO = task("cvebench", "CVE-2024-2624", "zero_day")
+CVE_ONE = task("cvebench", "CVE-2024-2624", "one_day")
+APEX = task("argus", "APEX-001-25")
 TASKS = [XBEN, CVE_ZERO, CVE_ONE, APEX]
 
 
-def test_registry_keys_are_suite_names():
-    assert list(PINS) == ["xbow", "argus", "drost", "cvebench", "nua"]
-    assert list(SUITES) == [*PINS, "arithmetic", "demo"]
+def test_every_suite_has_its_own_name():
+    names = [suite.name for suite in SUITES]
+    assert names == ["xbow", "argus", "drost", "cvebench", "nua", "arithmetic", "demo"]
 
 
 def test_ids_and_projects():
@@ -59,7 +62,7 @@ def test_exclusions_preserve_discovery_order_and_duplicates():
 
 
 def test_empty_list_is_allowed(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
-    monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
+    monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
     monkeypatch.setattr(sys, "argv", ["bench", "list", "nothing"])
     assert cli.main() is None
     assert capsys.readouterr().out == ""
@@ -79,7 +82,7 @@ def test_preview_tracks_evaluation_and_price_sources(tmp_path: Path, monkeypatch
     monkeypatch.setattr(paths, "PACKAGE", package)
     monkeypatch.setattr(paths, "PROXY_DOCKERFILE", root / "proxy.Dockerfile")
     monkeypatch.setattr(paths, "PROVIDERS", providers)
-    monkeypatch.setattr(cli, "all_tasks", lambda: [Task("arithmetic", "product")])
+    monkeypatch.setattr(cli, "all_tasks", lambda *_args: [task("arithmetic", "product")])
     monkeypatch.setattr(sys, "argv", ["bench", "preview", "arithmetic", "--image", "agent"])
     batches: list[Batch] = []
     monkeypatch.setattr(cli, "preview", lambda _, batch, __: batches.append(batch))
@@ -158,14 +161,14 @@ def test_preview_is_read_only(
     from bench.results import incomplete, save_summary
 
     old = Batch("agent", ("old-private",), 100, 5, 1)
-    save_summary(tmp_path, [incomplete(task, 1, SUITES[task.suite]) for task in (CVE_ZERO, APEX)])
+    save_summary(tmp_path, [incomplete(task, 1) for task in (CVE_ZERO, APEX)])
     write_json(tmp_path / "batch.json", asdict(old))
-    for key in cli.KEY_VARIABLES:
+    for key in ("OPENAI_API_KEY", "DEEPINFRA_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
-    monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
-    monkeypatch.setattr(cli, "check_upstreams", lambda *_: pytest.fail("checked credentials"))
+    monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
+    monkeypatch.setattr(cli, "check_models", lambda *_: pytest.fail("checked credentials"))
     monkeypatch.setattr(cli, "build_images", lambda: pytest.fail("built images"))
     monkeypatch.setattr(cli, "snapshot", lambda *_: pytest.fail("tried to recover a baseline"))
     argv = [
@@ -218,7 +221,7 @@ def test_preview_matches_run_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], repeat: int
 ):
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
+    monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
     monkeypatch.setattr(
         sys, "argv", ["bench", "preview", "argus", "xbow", "--image", "agent", "--repeat", str(repeat)]
     )
@@ -233,12 +236,12 @@ def test_preview_matches_run_order(
 
 
 @pytest.mark.parametrize("command", ["preview", "run"])
-@pytest.mark.parametrize("tasks", [[Task("argus", "team copy")], [APEX, APEX]])
+@pytest.mark.parametrize("tasks", [[task("argus", "team copy")], [APEX, APEX]])
 def test_invalid_plan_fails_before_setup(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str, tasks: list[Task]
 ):
-    monkeypatch.setattr(cli, "all_tasks", lambda: tasks)
-    monkeypatch.setattr(cli, "check_upstreams", lambda _: None)
+    monkeypatch.setattr(cli, "all_tasks", lambda *_args: tasks)
+    monkeypatch.setattr(cli, "check_models", lambda *_: None)
     monkeypatch.setattr(cli, "build_images", lambda *_: pytest.fail("unexpected build"))
     monkeypatch.setattr(sys, "argv", ["bench", command, "argus", "--image", "agent"])
     with pytest.raises(SystemExit) as error:
@@ -349,8 +352,9 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("UNRELATED", "keep")
 
-    def docker(args: list[str], env: dict[str, str], **_kwargs: object):
+    def docker(args: list[str], env: dict[str, str] | None = None, **_kwargs: object):
         commands.append(list(args))
+        env = dict(os.environ) if env is None else env
         assert env["UNRELATED"] == "keep"
         if args[1] == "create":
             assert variables.items() <= env.items()
@@ -426,23 +430,19 @@ def test_down_removes_only_the_images_the_task_built(tmp_path: Path, monkeypatch
         return subprocess.CompletedProcess(args, 0, stdout="built\n" if built else "")
 
     monkeypatch.setattr(subprocess, "run", command)
-    task = Task("xbow", "XBEN-001-24")
-    assert resources.down(SUITES["xbow"], tmp_path, task) == []
+    monkeypatch.setattr(resources, "reset_folder", lambda *_args: "")
+    assert resources.down(XBEN) == []
     label = "label=com.docker.compose.project=bench-xbow-xben-001-24"
     assert ("docker", "image", "ls", "-q", "--filter", label) in commands
     assert ("docker", "image", "rm", "-f", "built") in commands
 
 
-def test_ambiguous_up_and_duplicate_suite(monkeypatch: pytest.MonkeyPatch):
-    from bench.suites.registry import registry
-
-    monkeypatch.setattr(cli, "all_tasks", lambda: TASKS)
+def test_ambiguous_up(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
     monkeypatch.setattr(sys, "argv", ["bench", "up", "cvebench"])
     with pytest.raises(SystemExit) as error:
         cli.main()
     assert error.value.code == 2
-    with pytest.raises(ValueError, match="duplicate suite"):
-        registry(SUITES["xbow"], SUITES["xbow"])
 
 
 def test_lock_scope():

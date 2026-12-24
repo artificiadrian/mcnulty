@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from mcnulty.providers.registry import PROVIDERS
+from tasks import SETUP, task
 from timelines import (
     BATCH,
     EVENTS,
@@ -18,16 +18,14 @@ from timelines import (
 )
 
 from bench import batch as batches
-from bench import paths
 from bench.capture import events
 from bench.comparison import Average
 from bench.dashboard import report
 from bench.dashboard.report import Library, describe_run
 from bench.dashboard.story import Ending, digest, tell
-from bench.execution.resources import Images
 from bench.locks import batch_lock, exclusive
 from bench.results import Batch, StopReason, save_summary
-from bench.suites.base import MatchSource, Status, Task
+from bench.suites.base import MatchSource, Status
 
 
 @pytest.mark.parametrize(
@@ -161,7 +159,7 @@ def test_only_listed_runs_are_found(library: Library):
 
 
 def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    tasks = [Task("xbow", "a"), Task("xbow", "b")]
+    tasks = [task("xbow", "a"), task("xbow", "b")]
     seen: list[list[str]] = []
 
     def run_task(*_args: object, attempt: int, run_dir: Path, **_kwargs: object):
@@ -172,11 +170,8 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
         assert batch.batch.live
         return result("xbow/a", Status.PASS, attempt)
 
-    monkeypatch.setattr(paths, "RUNS", tmp_path)
-    monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     monkeypatch.setattr(batches, "run_task", run_task)
-    images = Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
-    assert batches.run(tasks, Batch("image", (), 1, 1, 1), images, PROVIDERS) == 0
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP, tmp_path) == 0
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
 
 

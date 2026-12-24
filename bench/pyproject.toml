@@ -60,7 +60,7 @@ exclude = ["*.md"]
 # "recommended" asks for annotations on every class attribute and every partly inferred return,
 # which buries the suite files in ceremony; external data is validated with pydantic instead.
 typeCheckingMode = "standard"
-# A suite works by overriding Suite's defaults; @override turns a misspelled override into an error.
+# A misspelled override would silently fall back to the base class.
 reportImplicitOverride = "error"
 reportMatchNotExhaustive = "error"
 # The suite checkouts hold thousands of unrelated files.

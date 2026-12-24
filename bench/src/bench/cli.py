@@ -6,7 +6,7 @@ import secrets
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
@@ -20,9 +20,11 @@ from bench.checkouts import checkout_revision, fetch
 from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard.report import Library
-from bench.docker import DockerError, child_environment
+from bench.docker import DockerError
 from bench.execution.resources import (
+    ModelSource,
     ProxyAccess,
+    Setup,
     build_images,
     build_proxy,
     create_proxy,
@@ -32,6 +34,7 @@ from bench.execution.resources import (
     remove_manual_proxy,
     start_clean,
     start_proxy,
+    take_model_source,
     up,
 )
 from bench.execution.runner import task_prompt
@@ -47,15 +50,18 @@ from bench.results import (
     snapshot,
     unique_attempts,
 )
-from bench.revisions import pricing_revision, runner_revision
-from bench.suites.base import Task
-from bench.suites.registry import PINS, SUITES
-
-KEY_VARIABLES = tuple(provider.key_variable for provider in PROVIDERS)
+from bench.revisions import code_revisions
+from bench.suites.registry import SUITES
+from bench.suites.suite import Checkout, Suite, Task
 
 
-def all_tasks():
-    return [task for name, suite in SUITES.items() for task in suite.tasks(paths.CHECKOUTS / name)]
+def all_tasks(suites: Iterable[Suite], checkouts: Path):
+    return [task for suite in suites for task in suite.tasks(checkouts / suite.name)]
+
+
+def salt_for(tasks: Iterable[Task], path: Path):
+    """The salt of the tasks' flags. Reads or creates its file only when a task has a flag."""
+    return read_salt(path) if any(task.suite.flag_variables for task in tasks) else ""
 
 
 def select(tasks: list[Task], patterns: list[str], exclude: list[str] | None = None):
@@ -73,41 +79,44 @@ def select(tasks: list[Task], patterns: list[str], exclude: list[str] | None = N
     ]
 
 
-def selected(patterns: list[str], exclude: list[str] | None = None, *, preview: bool = False):
-    inventory = all_tasks()
-    if preview:
-        for name in sorted(PINS.keys() - {task.suite for task in inventory}):
-            if any(fnmatch.fnmatchcase(name, pattern.partition("/")[0]) for pattern in patterns):
-                print(f"no inventory for {name}. Run 'bench fetch {name}'", file=sys.stderr)
-        for pattern in patterns:
-            if not select(inventory, [pattern]):
-                print(f"no task matches {pattern!r}", file=sys.stderr)
+def explain_missing(inventory: list[Task], suites: Iterable[Suite], patterns: list[str], exclude: list[str]):
+    """Say on stderr which patterns select or remove nothing, and which suites still need a fetch."""
+    found = {task.suite.name for task in inventory}
+    for name in sorted(suite.name for suite in suites if suite.name not in found):
+        if any(fnmatch.fnmatchcase(name, pattern.partition("/")[0]) for pattern in patterns):
+            print(f"no inventory for {name}. Run 'bench fetch {name}'", file=sys.stderr)
+    for pattern in patterns:
+        if not select(inventory, [pattern]):
+            print(f"no task matches {pattern!r}", file=sys.stderr)
     tasks = select(inventory, patterns)
-    for pattern in exclude or ():
+    for pattern in exclude:
         remaining = select(tasks, ["*"], [pattern])
-        if preview and len(remaining) == len(tasks):
+        if len(remaining) == len(tasks):
             print(f"--exclude {pattern!r} removed nothing", file=sys.stderr)
         tasks = remaining
+
+
+def selected(inventory: list[Task], patterns: list[str], exclude: list[str] | None = None):
+    tasks = select(inventory, patterns, exclude)
     if not tasks:
         sys.exit(f"no task matches {' '.join(patterns)}; see `bench list`")
     return tasks
 
 
-def start_by_hand(task: Task):
-    suite, root = SUITES[task.suite], paths.CHECKOUTS / task.suite
-    if suite.services is None:
+def start_by_hand(task: Task, runs: Path, salt: str):
+    if task.suite.services is None:
         sys.exit(f"{task.id} has no services to start. Use `bench run`.")
-    work_dir = paths.RUNS / "up" / task.id
+    work_dir = runs / "up" / task.id
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
         with exclusive(task.project, wait=False):
-            start_clean(suite, root, task)
+            start_clean(task)
             try:
-                challenge = up(suite, root, task, read_salt(paths.SALT), work_dir)
-                prompt = task_prompt(suite, root, task, challenge.endpoints)
+                challenge = up(task, salt, work_dir)
+                prompt = task_prompt(task, challenge.endpoints)
                 (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
             except BaseException:
-                if left := down(suite, root, task):
+                if left := down(task):
                     print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
                 raise
     except (BusyError, RuntimeError) as error:
@@ -135,17 +144,18 @@ def pack_batches(batches: list[Path]):
     return int(failed)
 
 
-def check_upstreams(parser: argparse.ArgumentParser):
+def check_models(models: ModelSource, parser: argparse.ArgumentParser):
     """Stops before any container starts when no provider key is set or a base URL is wrong."""
     try:
-        found = routes(PROVIDERS, os.environ)
+        found = routes(models.providers, models.settings)
     except ValueError as error:
         parser.error(str(error))
     if not any(route.upstream for route in found.values()):
-        parser.error(f"set {' or '.join(KEY_VARIABLES)}")
+        names = " or ".join(provider.key_variable for provider in models.providers)
+        parser.error(f"set {names}")
 
 
-def serve_proxy(network: str, cents: int):
+def serve_proxy(network: str, cents: int, models: ModelSource):
     """Run a model proxy on `network` for a machine started by hand, until Ctrl-C.
 
     The settings go to stderr and the proxy's record to stdout, so the record can be redirected to a file.
@@ -157,18 +167,16 @@ def serve_proxy(network: str, cents: int):
         label = f"bench.proxy-owner={secrets.token_hex(16)}"
         container = None
         try:
-            container = create_proxy(name, cents, access, image=image, label=label)
+            container = create_proxy(name, cents, access, models.settings, image=image, label=label)
             if not container:
                 message = "docker create returned no proxy ID"
                 raise RuntimeError(message)
             start_proxy(container, network, access.port)
             print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
-            settings = proxy_settings(PROVIDERS, access)
+            settings = proxy_settings(models.providers, access)
             print("  " + " ".join(f"-e {key}={value}" for key, value in settings.items()), file=sys.stderr)
             print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
-            return subprocess.run(
-                ["docker", "logs", "-f", container], env=child_environment(), check=False
-            ).returncode
+            return subprocess.run(["docker", "logs", "-f", container], check=False).returncode
         finally:
             remove_manual_proxy(container, label)
 
@@ -213,11 +221,14 @@ seconds = option(TypeAdapter[float](Seconds), float)
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    models = take_model_source(PROVIDERS, os.environ)
+    keys = [provider.key_variable for provider in models.providers]
+    pins = {suite.name: suite.source.pin for suite in SUITES if isinstance(suite.source, Checkout)}
     parser = argparse.ArgumentParser(prog="bench", description="Run a harness against benchmarks.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     fetch_parser = commands.add_parser("fetch", help="check out suites at their pinned commits")
-    names = list(PINS)
+    names = list(pins)
     fetch_parser.add_argument("suites", nargs="*", choices=names, default=names)
 
     list_parser = commands.add_parser("list", help="print task ids")
@@ -253,7 +264,7 @@ def main():
         parents=[options],
         help="run the harness on tasks, one after another",
         epilog="Arguments after -- go to the image's command. The harness reaches the model API "
-        f"through Bench's proxy, which sends each model to its provider with {' or '.join(KEY_VARIABLES)} "
+        f"through Bench's proxy, which sends each model to its provider with {' or '.join(keys)} "
         "from this environment.",
     )
     preview_parser = commands.add_parser(
@@ -297,7 +308,7 @@ def main():
     proxy_parser = commands.add_parser(
         "proxy",
         help="run the model proxy on a Docker network for a machine started by hand",
-        epilog=f"The proxy uses {' and '.join(KEY_VARIABLES)} from this environment.",
+        epilog=f"The proxy uses {' and '.join(keys)} from this environment.",
     )
     proxy_parser.add_argument("--network", required=True, help="existing Docker network of the machine")
     proxy_parser.add_argument(
@@ -313,21 +324,22 @@ def main():
     args = parser.parse_args(argv)
     if args.command == "fetch":
         for name in args.suites:
-            fetch(name)
+            fetch(pins[name], paths.CHECKOUTS / name)
+            print(f"{name}: {pins[name].commit[:8]}")
     elif args.command == "list":
-        for task in select(all_tasks(), args.patterns):
+        for task in select(all_tasks(SUITES, paths.CHECKOUTS), args.patterns):
             print(task.id)
     elif args.command == "up":
-        matches = selected([args.task])
+        matches = selected(all_tasks(SUITES, paths.CHECKOUTS), [args.task])
         if len(matches) != 1:
             up_parser.error("select exactly one task")
-        start_by_hand(matches[0])
+        start_by_hand(matches[0], paths.RUNS, salt_for(matches, paths.SALT))
     elif args.command == "down":
         failed = False
-        for task in selected(args.patterns):
+        for task in selected(all_tasks(SUITES, paths.CHECKOUTS), args.patterns):
             try:
                 with exclusive(task.project, wait=False):
-                    left = down(SUITES[task.suite], paths.CHECKOUTS / task.suite, task)
+                    left = down(task)
             except BusyError as error:
                 left = [str(error)]
             if left:
@@ -343,10 +355,13 @@ def main():
         if comparison:
             print(*describe_comparison(comparison), sep="\n")
     elif args.command == "continue":
-        check_upstreams(continue_parser)
+        check_models(models, continue_parser)
+        inventory = all_tasks(SUITES, paths.CHECKOUTS)
+        salt = salt_for(inventory, paths.SALT)
+        code = code_revisions(paths.PACKAGE, paths.PROXY_DOCKERFILE, paths.PROVIDERS)
         try:
             with cancellation_handler():
-                return continue_batch(args.batch, all_tasks(), PROVIDERS, args.again)
+                return continue_batch(args.batch, inventory, models, salt, code, args.again)
         except (BusyError, ContinueError, DockerError) as error:
             sys.exit(str(error))
         except KeyboardInterrupt:
@@ -359,10 +374,10 @@ def main():
     elif args.command == "watch":
         return dashboard.watch(paths.RUNS, args.port, browser=not args.no_browser)
     elif args.command == "proxy":
-        check_upstreams(proxy_parser)
+        check_models(models, proxy_parser)
         try:
             with cancellation_handler():
-                return serve_proxy(args.network, args.cents)
+                return serve_proxy(args.network, args.cents, models)
         except KeyboardInterrupt:
             return 0
         except (BusyError, RuntimeError) as error:
@@ -371,13 +386,17 @@ def main():
         planning = args.command == "preview"
         command = preview_parser if planning else run_parser
         if not planning:
-            check_upstreams(run_parser)
-        tasks = selected(args.patterns, args.exclude, preview=planning)
+            check_models(models, run_parser)
+        inventory = all_tasks(SUITES, paths.CHECKOUTS)
+        if planning:
+            explain_missing(inventory, SUITES, args.patterns, args.exclude)
+        tasks = selected(inventory, args.patterns, args.exclude)
         try:
-            unique_attempts(tuple(incomplete(task, 1, SUITES[task.suite]) for task in tasks))
+            unique_attempts(tuple(incomplete(task, 1) for task in tasks))
         except ValueError:
             command.error("selected tasks have invalid or duplicate IDs")
-        suites = sorted({task.suite for task in tasks} & PINS.keys())
+        code = code_revisions(paths.PACKAGE, paths.PROXY_DOCKERFILE, paths.PROVIDERS)
+        checkouts = {task.suite.name: task.root for task in tasks if isinstance(task.suite.source, Checkout)}
         batch = Batch(
             args.image,
             image_args,
@@ -386,9 +405,11 @@ def main():
             args.repeat,
             args.name,
             runtime=args.runtime or "",
-            revisions=tuple(Revision(name, checkout_revision(name)) for name in suites),
-            runner_revision=runner_revision(),
-            pricing_revision=pricing_revision(),
+            revisions=tuple(
+                Revision(name, checkout_revision(root)) for name, root in sorted(checkouts.items())
+            ),
+            runner_revision=code.runner,
+            pricing_revision=code.pricing,
         )
         if planning:
             try:
@@ -398,8 +419,10 @@ def main():
             return 0
         try:
             with cancellation_handler():
-                images = build_images(batch.image)
-                return run(tasks, batch, images, PROVIDERS)
+                setup = Setup(
+                    images=build_images(batch.image), models=models, salt=salt_for(tasks, paths.SALT)
+                )
+                return run(tasks, batch, setup, paths.RUNS)
         except DockerError as error:
             sys.exit(str(error))
         except KeyboardInterrupt:

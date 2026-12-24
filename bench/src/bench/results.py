@@ -24,8 +24,8 @@ from pydantic.dataclasses import dataclass as checked_dataclass
 
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
-from bench.suites.base import Answer, MatchSource, Model, Status, Task, suite_of
-from bench.suites.suite import Suite
+from bench.suites.base import Answer, MatchSource, Model, Status, suite_of
+from bench.suites.suite import Task
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
@@ -170,9 +170,9 @@ class Batch:
             raise ValueError(message)
 
 
-def incomplete(task: Task, attempt: int, suite: Suite, *, image: str | None = None):
+def incomplete(task: Task, attempt: int, *, image: str | None = None):
     return Result(
-        task=task.id, answer=suite.answer, has_grader=suite.has_grader, attempt=attempt,
+        task=task.id, answer=task.suite.answer, has_grader=task.suite.has_grader, attempt=attempt,
         status=Status.INCOMPLETE, grade=None, submitted=None, reason="no final result yet", detail="",
         seconds=0, exit_code=None, image=image,
     )  # fmt: skip

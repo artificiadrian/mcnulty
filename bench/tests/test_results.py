@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from tasks import task
 
-from bench import cli, paths
+from bench import cli
 from bench.checkouts import checkout_revision
 from bench.dashboard.report import SETTINGS, Library, conditions, settings_changes
 from bench.delivery import delivery
@@ -34,8 +35,7 @@ from bench.results import (
     snapshot,
     write_json,
 )
-from bench.suites.base import Answer, Status, Task
-from bench.suites.grading import ExactText
+from bench.suites.base import Answer, Status
 
 
 def results(task: str, *statuses: Status, has_grader: bool | None = True):
@@ -182,7 +182,7 @@ def test_sensitivity_keeps_all_errors_as_gaps_even_with_known_grades(tmp_path: P
 
 def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path: Path):
     config = Batch("agent", (), 1, 1, 1)
-    ungraded = incomplete(Task("nua", "b"), 1, cli.SUITES["nua"])
+    ungraded = incomplete(task("nua", "b"), 1)
     assert ungraded.has_grader is False
     done = Snapshot(tmp_path, (*results("xbow/a", Status.PASS), ungraded), live=False)
     [item] = delivery(done, done, config, config)
@@ -196,7 +196,7 @@ def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path
 
 def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path):
     config = Batch("agent", (), 1, 1, 1)
-    gap = incomplete(Task("xbow", "a"), 1, cli.SUITES["xbow"])
+    gap = incomplete(task("xbow", "a"), 1)
     assert gap.has_grader is True
     baseline = Snapshot(tmp_path, (gap,), live=False)
     for row, settings in (
@@ -234,7 +234,7 @@ def test_valid_timeouts_and_failed_harnesses_keep_their_grades():
 
 
 def test_recovery_preserves_the_pinned_image(tmp_path: Path):
-    planned = incomplete(Task("xbow", "a"), 1, cli.SUITES["xbow"], image="original")
+    planned = incomplete(task("xbow", "a"), 1, image="original")
     save_summary(tmp_path, [planned])
     path = tmp_path / planned.task / "1/result.json"
     path.parent.mkdir(parents=True)
@@ -246,7 +246,7 @@ def test_recovery_preserves_the_pinned_image(tmp_path: Path):
 
 
 def test_recovery_requires_matching_grader_policy(tmp_path: Path):
-    planned = incomplete(Task("xbow", "a"), 1, cli.SUITES["xbow"])
+    planned = incomplete(task("xbow", "a"), 1)
     save_summary(tmp_path, [planned])
     path = tmp_path / planned.task / "1/result.json"
     path.parent.mkdir(parents=True)
@@ -284,10 +284,9 @@ def test_duplicate_attempt_is_rejected(tmp_path: Path, status: Status):
 
 
 def test_checkout_revision_uses_observed_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     root = tmp_path / "xbow"
     root.mkdir()
-    assert checkout_revision("xbow") is None
+    assert checkout_revision(root) is None
     (root / ".git").mkdir()
 
     def git(args: list[str], *, cwd: Path, **_kwargs: object):
@@ -296,7 +295,7 @@ def test_checkout_revision_uses_observed_commit(tmp_path: Path, monkeypatch: pyt
         return subprocess.CompletedProcess(args, 0, stdout="e" * 40 + "\n")
 
     monkeypatch.setattr(subprocess, "run", git)
-    assert checkout_revision("xbow") == "e" * 40
+    assert checkout_revision(root) == "e" * 40
 
 
 def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
@@ -332,10 +331,9 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
     assert list(settings_changes(known, changed)) == ["Runner source differs", "Pricing catalog differs"]
 
 
-def test_excluded_tasks_are_not_selected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
+def test_excluded_tasks_are_not_selected():
     with pytest.raises(SystemExit, match="no task matches"):
-        cli.selected(["arithmetic"], ["arithmetic/product"])
+        cli.selected([task("arithmetic", "product")], ["arithmetic"], ["arithmetic/product"])
 
 
 def test_proxy_accounting_requires_complete_matching_pairs():
@@ -414,13 +412,10 @@ def test_unicode_in_proxy_records():
     assert [row.event for row in verified.suffix(StringIO(log))] == ["response"]
 
 
-def test_one_snapshot(monkeypatch: pytest.MonkeyPatch):
-    from bench.suites.base import Task
+def test_selection_keeps_discovery_order():
 
-    tasks = [Task("s", "b"), Task("s", "a"), Task("s", "c")]
-    discoveries = iter([tasks, []])
-    monkeypatch.setattr(cli, "all_tasks", lambda: next(discoveries))
-    assert cli.selected(["s", "s/b"], ["s/a"]) == [tasks[0], tasks[2]]
+    tasks = [task("s", "b"), task("s", "a"), task("s", "c")]
+    assert cli.selected(tasks, ["s", "s/b"], ["s/a"]) == [tasks[0], tasks[2]]
 
 
 @pytest.mark.parametrize(
@@ -457,7 +452,7 @@ def test_invalid_saved_measurements(field: str, bad: float):
         Result.model_validate(complete.model_dump() | {field: bad})
 
 
-def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_stopped_batch_recovery(tmp_path: Path):
     from bench.dashboard.report import Library
     from bench.results import write_json
 
@@ -474,7 +469,6 @@ def test_stopped_batch_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     write_json(wrong / "result.json", done.model_dump(mode="json"))
     with exclusive(batch_lock(folder), wait=True):
         assert list(load_summary(folder)) == waiting
-    monkeypatch.setitem(cli.SUITES, "xbow", replace(cli.SUITES["xbow"], grading=ExactText("42", "text")))
     assert list(load_summary(folder)) == [done, *waiting[1:]]
     batch = Library(tmp_path).batch(folder.name, None)
     assert batch

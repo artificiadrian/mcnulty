@@ -3,9 +3,8 @@
 import hashlib
 import os
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
-
-from bench import paths
 
 # These only read finished runs. `page` is the built dashboard.
 READERS = ("comparison.py", "dashboard", "delivery.py", "page")
@@ -42,9 +41,16 @@ def source_revision(package: Path, *extra: Path, exclude: tuple[str, ...] = ()):
     return digest.hexdigest()
 
 
-def runner_revision():
-    return source_revision(paths.PACKAGE, paths.PROXY_DOCKERFILE, exclude=READERS)
+@dataclass(frozen=True, slots=True)
+class CodeRevisions:
+    """Fingerprints of the code that runs a batch. None means a file was unreadable."""
+
+    runner: str | None
+    pricing: str | None
 
 
-def pricing_revision():
-    return source_revision(paths.PROVIDERS, exclude=CLIENTS)
+def code_revisions(package: Path, proxy_dockerfile: Path, providers: Path):
+    return CodeRevisions(
+        runner=source_revision(package, proxy_dockerfile, exclude=READERS),
+        pricing=source_revision(providers, exclude=CLIENTS),
+    )
