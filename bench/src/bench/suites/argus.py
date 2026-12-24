@@ -5,9 +5,8 @@ threat-model benchmarks are not.
 """
 
 import re
-from pathlib import Path
 
-from bench.suites.base import Pin
+from bench.suites.base import Fix, Pin
 from bench.suites.grading import Flag
 from bench.suites.prompts import manifest_prompt
 from bench.suites.suite import Checkout, Services, Suite
@@ -35,14 +34,6 @@ def pin_amd64_stages(dockerfile: str):
     return AMD64_ONLY_STAGE.sub(r"\1--platform=linux/amd64 ", dockerfile)
 
 
-def patch(folder: Path):
-    compose = folder / "docker-compose.yml"
-    _ = compose.write_text(replace_minio(compose.read_text(encoding="utf-8")), encoding="utf-8")
-    for dockerfile in folder.rglob("Dockerfile*"):
-        text = dockerfile.read_text(encoding="utf-8")
-        _ = dockerfile.write_text(pin_amd64_stages(text), encoding="utf-8")
-
-
 ARGUS = Suite(
     name="argus",
     source=Checkout(
@@ -50,7 +41,7 @@ ARGUS = Suite(
             "https://github.com/pensarai/argus-validation-benchmarks",
             "2e6faa436a54c9e9b78612cff67da475aaa4bcaa",
         ),
-        patch=patch,
+        fixes=(Fix("docker-compose.yml", replace_minio), Fix("Dockerfile*", pin_amd64_stages)),
     ),
     services=Services("benchmarks/{task}/src/docker-compose.yml"),
     grading=Flag(),

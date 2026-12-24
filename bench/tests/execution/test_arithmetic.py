@@ -14,9 +14,8 @@ from tasks import SETUP, task
 from bench import cli, manual, paths
 from bench.batch import run_batch
 from bench.execution import resources, runner
-from bench.execution.resources import edge_network, harness_name, model_network
+from bench.execution.resources import Names
 from bench.execution.runner import run_task
-from bench.locks import exclusive
 from bench.reports import Presence
 from bench.results import CANCELLED_EXIT, Batch, read_settings, scores
 from bench.suites.base import Challenge, Status
@@ -24,6 +23,7 @@ from bench.suites.prompts import PERSIST
 from bench.suites.registry import SUITES
 
 PRODUCT = task("arithmetic", "product")
+NAMES = Names("bench-arithmetic-product-run-0123abcd")
 DEMO = task("demo", "coupon-shop")
 BATCH = Batch("fixture", (), 1, 1, 1)
 
@@ -39,14 +39,14 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
     launched: list[str] = []
 
     def docker(args: list[str], **_kwargs: object):
-        if args[1:3] == ["image", "inspect"]:
+        if args[1:3] == ["image", "inspect"] and "RepoTags" not in args[4]:
             lookups.append(args[-1])
             return subprocess.CompletedProcess(args, 0, stdout=tags[args[-1]] + "\n")
         if args[1] == "build":
             return subprocess.CompletedProcess(args, 0, stdout=tags[args[4]] + "\n")
         if args[1] == "create":
             launched.append(args[-1])
-            if args[3] == harness_name(PRODUCT):
+            if args[3].endswith("-harness"):
                 assert "--pull=never" in args
                 if removed and launched.count("sha256:harness") == 2:
                     return subprocess.CompletedProcess(args, 1, stderr="missing")
@@ -169,15 +169,16 @@ def test_offline_lifecycle(
     monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     commands: list[str] = []
-    name = harness_name(PRODUCT)
+    name = NAMES.harness
+    monkeypatch.setattr(runner, "run_names", lambda _task: NAMES)
 
     def docker(args: list[str] | tuple[str, ...], **_kwargs: object):
         assert args[0] == "docker"
         commands.append(" ".join(args[1:3]) if args[1] == "network" else args[1])
         if args[1] == "build":
             return subprocess.CompletedProcess(args, 0, stdout=f"sha256:{args[4]}\n")
-        if args[1] == "image":
-            assert args[-1] == "fixture"
+        if args[1:3] == ["image", "inspect"]:
+            assert args[-1] in ("fixture", "sha256:fixture")
         if args[1] == "create":
             env = _kwargs["env"]
             assert isinstance(env, dict)
@@ -191,15 +192,15 @@ def test_offline_lifecycle(
                 assert "fixture" not in args
         if args[1] == "create" and args[3] == name:
             network = args[args.index("--network") + 1]
-            assert network == edge_network(PRODUCT)
+            assert network == NAMES.edge
             assert not any(arg.startswith(("OPENAI_", "DEEPINFRA_")) for arg in args)
             assert args[args.index("--runtime") + 1] == "runsc"
             # Use the ID from inspect even if a concurrent build moves the tag before create.
             assert list(args[-3:]) == ["sha256:fixture", "--timeout", "5"]
         if tuple(args[1:3]) == ("network", "create"):
             assert list(args[3:]) in (
-                ["--internal", edge_network(PRODUCT)],
-                ["--internal", model_network(PRODUCT)],
+                ["--internal", NAMES.edge],
+                ["--internal", NAMES.model],
             )
         if args[1] == "wait":
             assert _kwargs["timeout"] == 2.5
@@ -207,7 +208,9 @@ def test_offline_lifecycle(
                 raise subprocess.TimeoutExpired(args, 2.5)
         if args[1] == "cp" and args[2] == f"{name}:/out":
             write_output(_kwargs["stdout"], {} if answer is None else {"workspace/report.md": answer})
-        stdout = {"wait": f"{exit_code}\n", "image": "sha256:fixture\n"}.get(args[1], "")
+        stdout = {"wait": f"{exit_code}\n", "image inspect": "sha256:fixture\n"}.get(
+            args[1] if args[1] == "wait" else " ".join(args[1:3]), ""
+        )
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
@@ -260,7 +263,10 @@ def test_offline_lifecycle(
     assert result["image"] == "sha256:fixture"
     assert (run_dir / PRODUCT.id / "1/model.jsonl").exists()
     # Two internal networks now: the task's edge network and the harness-only model network.
-    cleanup = ["ps", "ps", "ps", "network ls", "network ls"] * 2
+    listing = ["ps", "network ls", "volume", "image", "image", "image"]
+    keep = ["image", "tag", "tag", "tag"]
+    cleanup = ["ps", "ps", "ps", "network ls", "network ls", "ps", "network ls", "volume", "image"] * 2
+    release = ["image", "image"]
     proxy = ["network create", "network create", "create", "network connect", "start", "exec"]
     harness = [
         "create",
@@ -276,7 +282,7 @@ def test_offline_lifecycle(
         "stop",
         "logs",
     ]
-    assert commands == ["image", "build", "build", *cleanup, *proxy, *harness, *cleanup]
+    assert commands == ["image", "build", "build", *listing, *keep, *proxy, *harness, *cleanup, *release]
 
 
 @pytest.mark.parametrize(
@@ -327,7 +333,7 @@ def test_incomplete_evidence_is_never_scored(
             write_output(stdout, {"workspace/report.md": "42"})
             code = int(failure == "copy")
         if args[1] == "logs" and stdout:
-            if args[2] == resources.proxy_name(PRODUCT):
+            if args[2].endswith("-proxy"):
                 code = int(failure == "proxy")
                 if failure == "unknown":
                     reply = dict(
@@ -370,30 +376,6 @@ def test_incomplete_evidence_is_never_scored(
         assert "model.final.jsonl" in done.evidence.summary
         assert (tmp_path / "model.final.jsonl").read_text(encoding="utf-8") == live + "{broken\n"
     assert (tmp_path / "out/workspace/report.md").read_text(encoding="utf-8") == "42"
-
-
-def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    commands: list[str] = []
-
-    def docker(args: list[str] | tuple[str, ...], **_kwargs: object):
-        commands.append(args[1])
-        stdout = "c0ffee\n" if args[1] == "ps" else ""
-        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
-
-    monkeypatch.setattr(subprocess, "run", docker)
-
-    def run(folder: str):
-        run_dir = tmp_path / folder
-        return run_task(PRODUCT, SETUP, batch=BATCH, run_dir=run_dir)
-
-    result = run("a")
-    assert result.status is Status.ERROR
-    assert "could not remove an earlier run's container c0ffee" in result.evidence.summary
-    assert "create" not in commands
-    with exclusive(PRODUCT.project, wait=False):
-        result = run("b")
-    assert result.status is Status.ERROR
-    assert "another run" in result.evidence.summary
 
 
 @pytest.mark.parametrize(

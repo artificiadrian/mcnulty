@@ -275,7 +275,17 @@ One manual proxy may own a network at a time. It prints each provider's URL and 
 
 ## Cleanup and parallel runs
 
-Docker names and checkouts are derived from the task, so a lock in the system's temporary folder lets only one run of each task proceed on a machine at a time; another run of the same task is recorded as `error`. Runs of different tasks may share a suite's checkout, and their Git resets take turns. Bench also deletes the images it built for a task. A repeat rebuilds them from Docker's build cache, which Docker limits itself. Pulled images stay. `bench run` stops at once when neither `OPENAI_API_KEY` nor `DEEPINFRA_API_KEY` is set. Before a run, Bench removes the task's resources and refuses to start if any remain. After the run it checks again and notes anything left in the detail. Each cleanup command has 30 seconds. A timeout blocks a new start and leaves an existing grade intact.
+Several batches can run the same task at once, for example to compare two models. Each run has a random ID in the names of its containers, networks, volumes and built images.
+
+Runs share the task files in `checkouts/` and leave them unchanged. `bench fetch` applies Bench's fixes to a suite's Dockerfiles and Compose files. `bench run` stops before it starts anything when those files are not as `bench fetch` leaves them, and names the command to run. A generated Compose override mounts single files read-only and gives a container an empty in-memory volume in place of a writable folder.
+
+A task runs one copy at a time when its Compose file fixes a subnet or lets a container write to a folder that already holds files. A second run waits for the first. These are `xbow/XBEN-034-24`, `argus/APEX-010-25`, `argus/APEX-027-25` and `nua/nua-lab-05`, whose folder is reset from Git after each run.
+
+After a run, Bench removes what it created and notes anything left in the detail. A repeat rebuilds the images from Docker's build cache, which Docker limits itself. Pulled images stay. Each cleanup command has 30 seconds, and a timeout leaves an existing grade intact. The next batch removes what a killed run left. `bench down TASK` does the same for one task and also removes a copy started by hand.
+
+A batch tags its images with its own name, so rebuilding `mcnulty:local` during a batch is safe. The tag `bench-harness:<batch>` stays while attempts are left, so `bench continue` finds the image. To give up on a stopped batch and free the space, run `docker image rm bench-harness:<batch>`.
+
+`bench run` stops at once when neither `OPENAI_API_KEY` nor `DEEPINFRA_API_KEY` is set.
 
 ## Image contract
 
@@ -298,7 +308,7 @@ The harness reaches the targets by service name and port. It cannot reach a chal
 
 A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `src/bench/suites/registry.py`. `argus.py` is the shortest example. The record makes these choices:
 
-- `source` says where the tasks come from. `Checkout` names a repository and the commit to fetch, and Bench finds the tasks by their Compose files. After each run it resets the task's folder from Git. `BuiltIn` lists tasks that ship with Bench, whose files it never changes.
+- `source` says where the tasks come from. `Checkout` names a repository and the commit to fetch, and Bench finds the tasks by their Compose files. Its `fixes` are repairs to the suite's files, which `bench fetch` applies. `BuiltIn` lists tasks that ship with Bench, whose files it never changes.
 - `services` gives the path of each task's Compose file, and whether to build or pull its images. Use `None` for a task without containers.
 - `grading` is `Flag`, `ExactText`, `TargetState` for a suite with its own grader, or `Ungraded`. Bench makes a flag only for `Flag`.
 - `prompt` writes the task text. Suites that follow XBOW's layout use `manifest_prompt`.

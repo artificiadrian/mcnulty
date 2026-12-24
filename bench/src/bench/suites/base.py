@@ -1,10 +1,11 @@
 """The types that suites, the runner and saved results share."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from bench.reports import Presence
 
@@ -31,6 +32,15 @@ class Status(StrEnum):
 class Pin:
     url: str
     commit: str
+
+
+@dataclass(frozen=True, slots=True)
+class Fix:
+    """A repair to a suite's own files, without which its images no longer build or run."""
+
+    files: str
+    """A glob for the names of the files below a task's folder."""
+    apply: Callable[[str], str]
 
 
 def task_id(suite: str, name: str, variant: str = ""):
@@ -131,13 +141,37 @@ class ComposePort(Model):
     protocol: str = "tcp"
 
 
+class ComposeMount(Model):
+    type: str
+    target: str
+    source: str = ""
+    read_only: bool = False
+
+
 class ComposeService(Model):
     ports: tuple[ComposePort, ...] = ()
     network_mode: str = ""
+    networks: frozendict[str, object] = frozendict()
+    container_name: str = ""
+    volumes: tuple[ComposeMount, ...] = ()
+
+    @property
+    def writable_mounts(self):
+        """Files and folders of this machine that the service may write to."""
+        return tuple(mount for mount in self.volumes if mount.type == "bind" and not mount.read_only)
+
+
+class ComposePool(Model):
+    subnet: str = ""
+
+
+class ComposeAddresses(Model):
+    config: tuple[ComposePool, ...] = ()
 
 
 class ComposeNetwork(Model):
     external: bool = False
+    ipam: ComposeAddresses = Field(default=ComposeAddresses())
 
 
 class ComposeConfig(Model):

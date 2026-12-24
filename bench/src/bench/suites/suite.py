@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from bench.suites.base import Challenge, ComposeConfig, Endpoint, Pin, task_id
+from bench.suites.base import Challenge, ComposeConfig, Endpoint, Fix, Pin, task_id
 from bench.suites.grading import Flag, Grading, Ungraded, expected_answer, grade_run
 
 TASK = "{task}"
@@ -22,15 +22,14 @@ class BuiltIn:
 
 @dataclass(frozen=True, slots=True)
 class Checkout:
-    """Tasks fetched at a pinned commit. The runner resets each task's folder from git after its run, which
-    deletes every uncommitted file there."""
+    """Tasks fetched at a pinned commit. `bench fetch` applies the fixes and deletes every other change in the
+    tasks' folders. A run leaves the folders alone."""
 
     pin: Pin
     names: str = "*"
     """A glob for the task names among the folders that hold a Compose file."""
     variants: tuple[str, ...] = ("",)
-    patch: Callable[[Path], None] | None = None
-    """Fixes the files in a task's folder before the build."""
+    fixes: tuple[Fix, ...] = ()
 
 
 class ImageSource(StrEnum):
@@ -52,9 +51,9 @@ class Services:
     """More variables for docker compose, from the checkout's path."""
     endpoints: Callable[[Task, ComposeConfig], Sequence[Endpoint]] | None = None
     """None means the ports the Compose file publishes, which are the ones a player is meant to reach."""
-    network: Callable[[Task], str] | None = None
-    """An existing Compose network for the harness to join. None means the runner creates a network with
-    only the endpoints on it, so the harness cannot reach internal services such as databases."""
+    network: str = ""
+    """The Compose file's key of a network for the harness to join. Empty means the runner creates a network
+    with only the endpoints on it, so the harness cannot reach internal services such as databases."""
 
     def path(self, task: Task):
         return task.root / self.compose_file.replace(TASK, task.name)
@@ -120,7 +119,7 @@ class Task:
 
     @property
     def project(self):
-        """Compose project name; also the prefix of the run's harness container and network."""
+        """Compose project name of a copy started by hand, and the start of every run's."""
         return f"bench-{self.suite.name}-{self.name.lower()}"
 
     @property

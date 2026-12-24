@@ -10,11 +10,10 @@ from typing import IO
 from bench.attempts import Charges
 from bench.capture.model_events import ModelStream
 from bench.docker import DockerError, docker, run_docker
-from bench.execution.resources import harness_name, proxy_name
+from bench.execution.resources import Names
 from bench.proxy import config as proxy
 from bench.proxy.records import read_diagnostics
 from bench.results import ledger
-from bench.suites.suite import Task
 
 TRANSFER_SECONDS = 120
 OUTPUT_BYTES = 1024**3
@@ -149,10 +148,10 @@ def copy_output(name: str, run_dir: Path, model: ModelStream):
         raise DockerError(message)
 
 
-def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Failures):
+def collect_evidence(names: Names, run_dir: Path, model: ModelStream, failures: Failures):
     charges = None
     diagnostics = None
-    name = harness_name(task)
+    name = names.harness
     live = run_dir / "harness.log"
     with failures.collect("save harness log"):
         final, _ = fetch_log(name, live, include_stderr=True)
@@ -163,11 +162,11 @@ def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Fa
     drained = False
     with failures.collect("drain proxy"):
         grace = proxy.DRAIN_SECONDS + 2
-        _ = docker("stop", "--timeout", str(grace), proxy_name(task), timeout=grace + 5)
+        _ = docker("stop", "--timeout", str(grace), names.proxy, timeout=grace + 5)
         drained = True
     with failures.collect("save proxy log"):
         live = run_dir / "model.jsonl"
-        final, diagnostics = fetch_log(proxy_name(task), live, include_stderr=False)
+        final, diagnostics = fetch_log(names.proxy, live, include_stderr=False)
         verified = save_proxy_log(final, live, model)
         if drained:
             charges = verified

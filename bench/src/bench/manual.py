@@ -5,14 +5,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+from bench.checkouts import restore
 from bench.execution.resources import (
     ModelSource,
+    Names,
     ProxyAccess,
     build_proxy,
     create_proxy,
     down,
     proxy_settings,
+    read_blueprint,
     remove_manual_proxy,
+    run_projects,
     start_clean,
     start_proxy,
     up,
@@ -20,7 +24,7 @@ from bench.execution.resources import (
 from bench.execution.runner import task_prompt
 from bench.locks import BusyError, exclusive
 from bench.proxy.config import MANUAL_PORT
-from bench.suites.suite import Task
+from bench.suites.suite import Checkout, Task
 
 
 def start_by_hand(task: Task, runs: Path, salt: str):
@@ -30,13 +34,14 @@ def start_by_hand(task: Task, runs: Path, salt: str):
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
         with exclusive(task.project, wait=False):
-            start_clean(task)
+            names = Names(task.project)
+            start_clean(names)
             try:
-                challenge = up(task, salt, work_dir)
+                challenge = up(task, names, read_blueprint(task, names, salt), work_dir)
                 prompt = task_prompt(task, challenge.endpoints)
                 _ = (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
             except BaseException:
-                if left := down(task):
+                if left := down(names):
                     print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
                 raise
     except (BusyError, RuntimeError) as error:
@@ -49,15 +54,34 @@ def start_by_hand(task: Task, runs: Path, salt: str):
     print(f"stop:    uv run bench down {task.id}")
 
 
+def remove_copy(names: Names):
+    try:
+        with exclusive(names.project, wait=False):
+            return down(names)
+    except BusyError as error:
+        return [str(error)]
+
+
 def remove(tasks: list[Task]):
-    """Remove what the tasks' runs left. Returns whether everything is gone."""
+    """Remove the copies of the tasks started by hand and what killed runs left. Returns whether everything
+    is gone."""
     clean = True
-    for task in tasks:
-        try:
-            with exclusive(task.project, wait=False):
-                left = down(task)
-        except BusyError as error:
-            left = [str(error)]
+    try:
+        runs = run_projects()
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
+        return False
+    for project, task in {task.project: task for task in tasks}.items():
+        copies = [Names(project), *(run for run in runs if run.project.startswith(f"{project}-run-"))]
+        left = [item for names in copies for item in remove_copy(names)]
+        source = task.suite.source
+        if not left and isinstance(source, Checkout):
+            try:
+                left = [
+                    str(path) for path in restore(task.suite.name, task.root, [task.folder], source.fixes)
+                ]
+            except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+                left = [f"changes in the checkout: {error}"]
         if left:
             clean = False
             print(f"{task.id}: could not remove {', '.join(left)}", file=sys.stderr)

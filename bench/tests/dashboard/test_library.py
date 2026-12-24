@@ -159,6 +159,7 @@ def test_only_listed_runs_are_found(library: Library):
     assert library.find_turn(BATCH, "xbow/a", 1, 3) is None
 
 
+@pytest.mark.usefixtures("no_docker")
 def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     tasks = [task("xbow", "a"), task("xbow", "b")]
     seen: list[list[str]] = []

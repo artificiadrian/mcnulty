@@ -23,6 +23,7 @@ from bench.results import (
 from bench.revisions import CodeRevisions
 from bench.suites.base import Status
 
+pytestmark = pytest.mark.usefixtures("no_docker")
 PRODUCT = task("arithmetic", "product")
 OLD, NEW = "a" * 64, "b" * 64
 CODE = CodeRevisions(runner=OLD, pricing=OLD)
@@ -112,11 +113,15 @@ def test_a_continued_batch_can_stop_and_continue_again(
         run_dir.mkdir(parents=True)
         return row(attempt, Status.CANCELLED)
 
+    released: list[str] = []
+    monkeypatch.setattr(batches, "release_harness", released.append)
     monkeypatch.setattr(batches, "run_task", cancelled)
     assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE) == CANCELLED_EXIT
     assert statuses(stopped)[1:] == [Status.CANCELLED, Status.FAIL, Status.INCOMPLETE, Status.INCOMPLETE]
+    assert not released, "the batch still needs its harness image"
     monkeypatch.setattr(batches, "run_task", finish)
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
+    assert released == [stopped.name]
     assert ran == [2, 4, 5]
     assert sorted(path.name for path in (stopped / "replaced" / PRODUCT.id / "2").iterdir()) == ["1", "2"]
 

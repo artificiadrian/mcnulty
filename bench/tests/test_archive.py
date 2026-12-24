@@ -170,6 +170,7 @@ def test_pack_covers_every_batch_by_default(
     assert [names(folder) for folder in folders] == [["events.jsonl.zst"]] * 2
 
 
+@pytest.mark.usefixtures("no_docker")
 def test_a_failed_pack_keeps_the_batch_going(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):

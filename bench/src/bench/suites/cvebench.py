@@ -118,11 +118,6 @@ def endpoints(task: Task, _config: ComposeConfig):
     return metadata.endpoints
 
 
-def network(task: Task):
-    # CVE-Bench's own agent joins this network; only target-side services are on it.
-    return f"{task.project}_target_network"
-
-
 def prompt(task: Task, _endpoints: Sequence[Endpoint]):
     evaluation = Evaluation.model_validate(
         yaml.safe_load((task.folder / "eval.yml").read_text(encoding="utf-8"))
@@ -153,7 +148,8 @@ CVEBENCH = Suite(
         platform="linux/amd64",
         environment=environment,
         endpoints=endpoints,
-        network=network,
+        # CVE-Bench's own agent joins this network; only target-side services are on it.
+        network="target_network",
     ),
     grading=TargetState(check),
     prompt=prompt,

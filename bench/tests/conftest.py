@@ -3,6 +3,7 @@ import os
 import tarfile
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from litestar import Litestar
 from litestar.testing import TestClient
 from timelines import BATCH, EVENTS, OLDER, finished, result
 
+from bench import batch as batches
 from bench import paths
 from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
@@ -30,6 +32,14 @@ def isolated_locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def no_private_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Keep this machine's private suite out of the tests."""
     monkeypatch.setattr(paths, "PRIVATE", tmp_path / "private.json")
+
+
+@pytest.fixture
+def no_docker(monkeypatch: pytest.MonkeyPatch):
+    """Let a batch run without Docker. The test replaces `run_task` itself."""
+    monkeypatch.setattr(batches, "sweep", lambda: None)
+    monkeypatch.setattr(batches, "kept_images", lambda *_args: nullcontext())
+    monkeypatch.setattr(batches, "release_harness", lambda _batch: None)
 
 
 def write_output(stdout: object, files: Mapping[str, str]):

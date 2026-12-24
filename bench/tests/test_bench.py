@@ -426,8 +426,7 @@ def test_down_removes_only_the_images_the_task_built(monkeypatch: pytest.MonkeyP
         return subprocess.CompletedProcess(args, 0, stdout="built\n" if built else "")
 
     monkeypatch.setattr(subprocess, "run", command)
-    monkeypatch.setattr(resources, "reset_folder", lambda *_args: "")
-    assert resources.down(XBEN) == []
+    assert resources.down(resources.Names(XBEN.project)) == []
     label = "label=com.docker.compose.project=bench-xbow-xben-001-24"
     assert ("docker", "image", "ls", "-q", "--filter", label) in commands
     assert ("docker", "image", "rm", "-f", "built") in commands

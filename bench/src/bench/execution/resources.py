@@ -1,10 +1,12 @@
 import hashlib
+import json
+import logging
 import re
 import secrets
 import subprocess
 import tempfile
 from collections.abc import Iterable, Mapping, MutableMapping
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic, sleep
@@ -12,12 +14,14 @@ from time import monotonic, sleep
 from mcnulty.providers.base import Provider
 
 from bench import paths
-from bench.checkouts import reset_folder
 from bench.docker import DockerError, DockerTimeout, docker, run_docker
 from bench.frozen import frozen
+from bench.locks import BusyError, batch_lock, exclusive, is_locked, lock_path
 from bench.proxy import config as proxy
-from bench.suites.base import Challenge, ComposeConfig, published_endpoints
-from bench.suites.suite import Checkout, ImageSource, Services, Task
+from bench.suites.base import Challenge, ComposeConfig, ComposeMount, ComposeService, published_endpoints
+from bench.suites.suite import ImageSource, Services, Task
+
+logger = logging.getLogger(__name__)
 
 UP_TIMEOUT_SECONDS = 600
 CLEANUP_SECONDS = 30
@@ -28,6 +32,45 @@ PROXY_READY_SECONDS = 30
 PROXY_PORTS = range(10_000, 32_768)
 RECORDER_IMAGE = "bench-recorder"
 RECORDER_FOLDER = paths.PACKAGE / "recorder"
+HARNESS_IMAGE = "bench-harness"
+RUN_PROJECT = re.compile(r"bench-[a-z0-9_-]+-run-[0-9a-f]{8}")
+"""Finds the project of a run in the name of anything it created."""
+
+
+@dataclass(frozen=True, slots=True)
+class Names:
+    """What one copy of a task calls its containers and networks. Everything Compose creates for it, images
+    included, starts with the project name too."""
+
+    project: str
+
+    @property
+    def edge(self):
+        """The network with only the task's endpoints and the harness on it."""
+        return f"{self.project}-edge"
+
+    @property
+    def model(self):
+        """The harness-only network the proxy joins, kept off the task network so a scan of the targets'
+        subnet does not turn up the proxy as a stray internal service to chase."""
+        return f"{self.project}-model"
+
+    @property
+    def harness(self):
+        return f"{self.project}-harness"
+
+    @property
+    def proxy(self):
+        return f"{self.project}-proxy"
+
+    @property
+    def recorder(self):
+        return f"{self.project}-recorder"
+
+
+def run_names(task: Task):
+    """Names no other run has, so several runs of a task can go on at once."""
+    return Names(f"{task.project}-run-{secrets.token_hex(4)}")
 
 
 def read_salt(path: Path):
@@ -51,9 +94,57 @@ def flag_for(salt: str, task: Task):
     return f"FLAG{{{digest}}}"
 
 
+def holds_files(folder: Path):
+    """Whether a mounted folder brings content. A hidden file such as .gitkeep only keeps it in Git."""
+    return any(path.is_file() and not path.name.startswith(".") for path in folder.rglob("*"))
+
+
+def shared_state(config: ComposeConfig):
+    """What two copies of the task cannot both have, or nothing when they can run at once."""
+    for name, network in sorted(config.networks.items()):
+        if any(pool.subnet for pool in network.ipam.config):
+            return f"network {name} has a fixed subnet"
+    for name, service in sorted(config.services.items()):
+        for mount in service.writable_mounts:
+            if holds_files(Path(mount.source)):
+                return f"service {name} can write to a folder of the checkout"
+    return ""
+
+
+def without_host_writes(mount: ComposeMount, volumes: dict[str, str]):
+    """The mount that replaces a writable one: the same file read-only, or an empty volume for a folder.
+    Services that share a folder share its volume."""
+    source = Path(mount.source)
+    if source.is_file():
+        return mount.model_dump() | {"read_only": True}
+    name = volumes.setdefault(mount.source, f"bench-folder-{len(volumes)}")
+    # nocopy, because a mounted folder also hides what the image has there.
+    return {"type": "volume", "source": name, "target": mount.target, "volume": {"nocopy": True}}
+
+
+def service_override(service: ComposeService, volumes: dict[str, str]):
+    lines = ["ports: !reset []"]
+    if service.container_name:
+        # Docker allows a container name once. Other services may use it as a host name, so that stays.
+        lines.append("container_name: !reset null")
+        aliases = {network: {"aliases": [service.container_name]} for network in sorted(service.networks)}
+        if aliases:
+            lines.append(f"networks: {json.dumps(aliases)}")
+    mounts = [
+        without_host_writes(mount, volumes)
+        for mount in service.writable_mounts
+        if not holds_files(Path(mount.source))
+    ]
+    if mounts:
+        # Compose expands variables in the override too.
+        lines.append(f"volumes: {json.dumps(mounts).replace('$', '$$')}")
+    return "".join(f"    {line}\n" for line in lines)
+
+
 def isolated(config: ComposeConfig):
-    """A compose override that publishes no port on the host and makes every network internal. A harness
-    can send requests through a target, so the target must not reach the internet or the host either."""
+    """A compose override that publishes no port on the host, makes every network internal and keeps a copy
+    of the task from touching other copies or the checkout. A harness can send requests through a target, so
+    the target must not reach the internet or the host either."""
     for name, service in sorted(config.services.items()):
         # A service without a network, or on another service's, adds no way out.
         mode = service.network_mode
@@ -64,31 +155,23 @@ def isolated(config: ComposeConfig):
         if network.external:
             message = f"network {name} is external, so it cannot be made internal"
             raise RuntimeError(message)
-    services = "".join(f"  {name}:\n    ports: !reset []\n" for name in sorted(config.services))
+    folders: dict[str, str] = {}
+    # Writing the services also collects the volumes that replace their folders.
+    services = "".join(
+        [
+            f"  {name}:\n{service_override(service, folders)}"
+            for name, service in sorted(config.services.items())
+        ]
+    )
     networks = "".join(f"  {name}:\n    internal: true\n" for name in sorted(config.networks))
-    return f"services:\n{services}" + (f"networks:\n{networks}" if networks else "")
-
-
-def edge_network(task: Task):
-    return f"{task.project}-edge"
-
-
-def model_network(task: Task):
-    """The harness-only network the proxy joins, kept off the task network so a scan of the targets'
-    subnet does not turn up the proxy as a stray internal service to chase."""
-    return f"{task.project}-model"
-
-
-def harness_name(task: Task):
-    return f"{task.project}-harness"
-
-
-def proxy_name(task: Task):
-    return f"{task.project}-proxy"
-
-
-def recorder_name(task: Task):
-    return f"{task.project}-recorder"
+    # In memory and open to every user: a plain volume would belong to root.
+    options = json.dumps({"type": "tmpfs", "device": "tmpfs", "o": "mode=1777"})
+    volumes = "".join(f"  {name}:\n    driver_opts: {options}\n" for name in folders.values())
+    return (
+        f"services:\n{services}"
+        + (f"networks:\n{networks}" if networks else "")
+        + (f"volumes:\n{volumes}" if volumes else "")
+    )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -124,11 +207,32 @@ def build_proxy():
     return build_image(PROXY_IMAGE, "-f", str(paths.PROXY_DOCKERFILE), str(paths.REPOSITORY))
 
 
-def create_edge(task: Task):
+@contextmanager
+def kept_images(images: Images, batch: str):
+    """Give the images tags of the batch's own, because rebuilding a tag deletes the image it named before,
+    and another batch builds the proxy and the recorder again. The harness's tag stays until
+    `release_harness`, so a stopped batch can continue."""
+    # A rebuild cannot delete an image without a tag, and removing its only tag would delete it.
+    if docker("image", "inspect", "--format", "{{len .RepoTags}}", images.harness).strip() != "0":
+        _ = docker("tag", images.harness, f"{HARNESS_IMAGE}:{batch}")
+    own = {f"{PROXY_IMAGE}:{batch}": images.proxy, f"{RECORDER_IMAGE}:{batch}": images.recorder}
+    try:
+        for tag, image in own.items():
+            _ = docker("tag", image, tag)
+        yield
+    finally:
+        quiet("image", "rm", *own)
+
+
+def release_harness(batch: str):
+    """Remove the batch's tag, and with it an image that has no other tag or container."""
+    quiet("image", "rm", f"{HARNESS_IMAGE}:{batch}")
+
+
+def create_edge(names: Names):
     """An internal network with nothing on it yet, for a task without services."""
-    network = edge_network(task)
-    _ = docker("network", "create", "--internal", network)
-    return Challenge(network)
+    _ = docker("network", "create", "--internal", names.edge)
+    return Challenge(names.edge)
 
 
 def compose_environment(task: Task, services: Services, flags: Mapping[str, str]):
@@ -137,25 +241,45 @@ def compose_environment(task: Task, services: Services, flags: Mapping[str, str]
     return platform | dict(services.environment(task.root) if services.environment else {}) | dict(flags)
 
 
-def up(task: Task, salt: str, work_dir: Path):
-    """Start the challenge and the network the harness joins. Call `down` afterwards, also on error."""
-    suite, services = task.suite, task.suite.services
+@dataclass(frozen=True, slots=True)
+class Blueprint:
+    """A task's services as Compose read them, before anything starts."""
+
+    services: Services
+    config: ComposeConfig
+    env: Mapping[str, str] = field(repr=False)
+    flag: str = field(repr=False)
+
+
+def read_blueprint(task: Task, names: Names, salt: str):
+    """None for a task without services."""
+    services = task.suite.services
     if services is None:
-        return create_edge(task)
-    flag = flag_for(salt, task) if suite.flag_variables else ""
-    flags = dict.fromkeys(suite.flag_variables, flag)
-    env = compose_environment(task, services, flags)
-    base = ("compose", "-p", task.project, "-f", str(services.path(task).resolve()))
+        return None
+    flag = flag_for(salt, task) if task.suite.flag_variables else ""
+    env = compose_environment(task, services, dict.fromkeys(task.suite.flag_variables, flag))
+    base = compose_command(task, services, names)
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
+    return Blueprint(services, config, frozen(env), flag)
+
+
+def compose_command(task: Task, services: Services, names: Names):
+    return ("compose", "-p", names.project, "-f", str(services.path(task).resolve()))
+
+
+def up(task: Task, names: Names, blueprint: Blueprint | None, work_dir: Path):
+    """Start the challenge and the network the harness joins. Call `down` afterwards, also on error."""
+    if blueprint is None:
+        return create_edge(names)
+    services, config, env, flag = blueprint.services, blueprint.config, blueprint.env, blueprint.flag
     override = work_dir / "isolated.yml"
     _ = override.write_text(isolated(config), encoding="utf-8")
-    compose = (*base, "-f", str(override))
+    compose = (*compose_command(task, services, names), "-f", str(override))
 
-    if isinstance(suite.source, Checkout) and suite.source.patch:
-        suite.source.patch(task.folder)
     # Without a build here, the next command pulls the images.
     if services.images is ImageSource.BUILD:
-        build_args = [part for name in flags for part in ("--build-arg", f"{name}={flag}")]
+        variables = [f"{name}={flag}" for name in task.suite.flag_variables]
+        build_args = [part for variable in variables for part in ("--build-arg", variable)]
         _ = docker(*compose, "build", *build_args, env=env, timeout=None)
     _ = docker(
         *compose, "up", "-d", "--wait", "--wait-timeout", str(UP_TIMEOUT_SECONDS),
@@ -163,13 +287,17 @@ def up(task: Task, salt: str, work_dir: Path):
     )  # fmt: skip
 
     endpoints = services.endpoints(task, config) if services.endpoints else published_endpoints(config)
-    network = services.network(task) if services.network else None
-    if network is None:
-        network = edge_network(task)
+    if services.network:
+        network = f"{names.project}_{services.network}"
+    else:
+        network = names.edge
         _ = docker("network", "create", "--internal", network)
         for service in sorted({endpoint.service for endpoint in endpoints}):
+            # A target may send the harness to a service by its container name.
+            hosts = dict.fromkeys(name for name in (service, config.services[service].container_name) if name)
+            aliases = [part for host in hosts for part in ("--alias", host)]
             for container in docker(*compose, "ps", "-q", service, env=env).split():
-                _ = docker("network", "connect", "--alias", service, network, container)
+                _ = docker("network", "connect", *aliases, network, container)
 
     return Challenge(network, compose, frozen(env), tuple(endpoints), flag)
 
@@ -186,64 +314,88 @@ def quiet(*args: str):
         raise DockerTimeout(message) from None
 
 
-def inventory(task: Task, *, compose: bool):
+def inventory(names: Names):
     """Select exact Bench names and resources with this Compose project's label."""
-    containers = (recorder_name(task), harness_name(task), proxy_name(task))
-    networks = (edge_network(task), model_network(task))
 
     def matching(*args: str):
         return docker(*args, timeout=CLEANUP_SECONDS).split()
 
-    def named(names: tuple[str, ...], *args: str):
-        return [item for name in names for item in matching(*args, "--filter", f"name=^{re.escape(name)}$")]
+    def named(own: tuple[str, ...], *args: str):
+        return [item for name in own for item in matching(*args, "--filter", f"name=^{re.escape(name)}$")]
 
-    found = {
-        "container": named(containers, "ps", "-aq"),
-        "network": named(networks, "network", "ls", "-q"),
+    label = ("--filter", f"label=com.docker.compose.project={names.project}")
+    containers = named((names.recorder, names.harness, names.proxy), "ps", "-aq")
+    networks = named((names.edge, names.model), "network", "ls", "-q")
+    return {
+        "container": [*containers, *matching("ps", "-aq", *label)],
+        "network": [*networks, *matching("network", "ls", "-q", *label)],
+        "volume": matching("volume", "ls", "-q", *label),
+        "image": matching("image", "ls", "-q", *label),
     }
-    if compose:
-        label = f"label=com.docker.compose.project={task.project}"
-        found["container"] += matching("ps", "-aq", "--filter", label)
-        for kind in ("network", "volume", "image"):
-            found.setdefault(kind, []).extend(matching(kind, "ls", "-q", "--filter", label))
-    return found
 
 
-def down(task: Task):
-    """Remove only identified resources. A failed inspection never means an empty inventory."""
-    compose = task.suite.services is not None
+def down(names: Names):
+    """Remove only identified resources and return what is left. A failed inspection never means an empty
+    inventory."""
     try:
-        owned = inventory(task, compose=compose)
+        owned = inventory(names)
         if containers := owned["container"]:
             quiet("rm", "-f", "-v", *containers)
         for network in owned["network"]:
-            names = "{{range .Containers}}{{.Name}} {{end}}"
-            attached = docker("network", "inspect", "-f", names, network, timeout=CLEANUP_SECONDS)
+            members = "{{range .Containers}}{{.Name}} {{end}}"
+            attached = docker("network", "inspect", "-f", members, network, timeout=CLEANUP_SECONDS)
             for name in attached.split():
                 quiet("network", "disconnect", "-f", network, name)
             quiet("network", "rm", network)
-        if volumes := owned.get("volume"):
+        if volumes := owned["volume"]:
             quiet("volume", "rm", *volumes)
-        if images := owned.get("image"):
+        if images := owned["image"]:
             quiet("image", "rm", "-f", *images)
-        remaining = inventory(task, compose=compose)
-        left = [f"{kind} {item}" for kind, items in remaining.items() for item in items]
-        checkout = isinstance(task.suite.source, Checkout)
-        if checkout and reset_folder(task.root, task.folder, task.suite.name):
-            left.append("dirty checkout")
+        return [f"{kind} {item}" for kind, items in inventory(names).items() for item in items]
     except RuntimeError as error:
         return [str(error)]
-    except subprocess.TimeoutExpired:
-        return ["checkout reset timed out"]
     except OSError:
         return ["cleanup command failed"]
-    return left
 
 
-def start_clean(task: Task):
-    if left := down(task):
+def start_clean(names: Names):
+    if left := down(names):
         message = f"could not remove an earlier run's {', '.join(left)}"
         raise RuntimeError(message)
+
+
+def run_projects():
+    """The projects of all runs that left something in Docker, live ones included."""
+    listings = (
+        ("ps", "-a", "--format", "{{.Names}}"),
+        ("network", "ls", "--format", "{{.Name}}"),
+        ("volume", "ls", "--format", "{{.Name}}"),
+        ("image", "ls", "--format", "{{.Repository}}"),
+    )
+    names = [name for listing in listings for name in docker(*listing, timeout=CLEANUP_SECONDS).split()]
+    found = {match[0] for name in names if (match := RUN_PROJECT.match(name))}
+    return tuple(Names(project) for project in sorted(found))
+
+
+def sweep():
+    """Remove what killed batches and runs left. A lock file here shows whose it was, and a free lock that the
+    owner is dead. Without the file the owner may use another temporary folder and still be alive."""
+    for names in run_projects():
+        path = lock_path(names.project)
+        if not path.exists():
+            logger.warning("%s has no lock file here, so it stays. `bench down` removes it.", names.project)
+            continue
+        with suppress(BusyError), exclusive(names.project, wait=False):
+            if left := down(names):
+                logger.warning("a killed run left %s", ", ".join(left))
+            else:
+                path.unlink(missing_ok=True)
+    # Docker refuses to remove the tags while the runs' containers exist.
+    for repository in (PROXY_IMAGE, RECORDER_IMAGE):
+        for tag in docker("image", "ls", "--format", "{{.Tag}}", repository, timeout=CLEANUP_SECONDS).split():
+            lock = batch_lock(Path(tag))
+            if lock_path(lock).exists() and not is_locked(lock):
+                quiet("image", "rm", f"{repository}:{tag}")
 
 
 @dataclass(frozen=True, slots=True)

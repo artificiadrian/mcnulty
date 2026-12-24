@@ -33,8 +33,8 @@ from bench.arguments import (
     read_command,
 )
 from bench.attempts import Unfinished, parse_result, save_result, unique_attempts
-from bench.batch import ContinueError, continue_batch, pack_batch, preview, run
-from bench.checkouts import checkout_revision, fetch
+from bench.batch import ContinueError, continue_batch, pack_batch, preview, run, unready_checkout
+from bench.checkouts import checkout_revision, fetch, restore
 from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
@@ -166,10 +166,16 @@ def cancellation_handler():
 
 
 def fetch_suites(names: Iterable[str], here: Installation):
-    pins = {suite.name: suite.source.pin for suite in here.suites if isinstance(suite.source, Checkout)}
+    suites = {suite.name: suite for suite in here.suites}
     for name in names:
-        fetch(pins[name], here.checkouts / name)
-        print(f"{name}: {pins[name].commit[:8]}")
+        source, root = suites[name].source, here.checkouts / name
+        if not isinstance(source, Checkout):
+            continue
+        fetch(source.pin, root)
+        folders = [task.folder for task in suites[name].tasks(root)]
+        if left := restore(name, root, folders, source.fixes):
+            sys.exit(f"{name}: could not restore {left[0]}")
+        print(f"{name}: {source.pin.commit[:8]}")
 
 
 def start_task(name: str, here: Installation):
@@ -177,6 +183,8 @@ def start_task(name: str, here: Installation):
     if len(matches) != 1:
         message = "select exactly one task"
         raise UsageError(message)
+    if problem := unready_checkout(matches):
+        sys.exit(problem)
     start_by_hand(matches[0], here.runs, salt_for(matches, here.salt))
 
 
@@ -216,6 +224,8 @@ def preview_batch(command: Preview, here: Installation):
 def start_batch(command: Run, here: Installation):
     check_models(here.models)
     tasks, batch = plan(command, here.tasks(), here)
+    if problem := unready_checkout(tasks):
+        sys.exit(problem)
     try:
         with cancellation_handler():
             salt = salt_for(tasks, here.salt)

@@ -33,24 +33,24 @@ from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Prepari
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import traffic_command, traffic_events
+from bench.checkouts import restore
 from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.resources import (
+    Names,
     ProxyAccess,
     Setup,
     create_proxy,
     down,
     harness_model,
-    harness_name,
     hidden_access,
-    model_network,
-    proxy_name,
-    recorder_name,
-    start_clean,
+    read_blueprint,
+    run_names,
+    shared_state,
     start_proxy,
     up,
 )
-from bench.locks import BusyError, exclusive
+from bench.locks import BusyError, exclusive, is_locked, lock_path
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import CANCELLED_EXIT, Batch, plan_attempt, write_json
 from bench.settings import HARNESS_LIMITS
@@ -61,22 +61,22 @@ from bench.suites.base import (
     TaskFile,
 )
 from bench.suites.prompts import with_closing
-from bench.suites.suite import Task
+from bench.suites.suite import Checkout, Task
 
 logger = logging.getLogger(__name__)
 
 STOP_SECONDS = 30
 
 
-def record_traffic(task: Task, timeline: Timeline, recorder: str):
+def record_traffic(names: Names, timeline: Timeline, recorder: str):
     """Record the running harness's web requests. Model calls are left out: the proxy records those."""
-    address = f"{{{{(index .NetworkSettings.Networks {json.dumps(model_network(task))}).IPAddress}}}}"
+    address = f"{{{{(index .NetworkSettings.Networks {json.dumps(names.model)}).IPAddress}}}}"
     try:
-        proxy_address = docker("inspect", "-f", address, proxy_name(task), timeout=5).strip()
+        proxy_address = docker("inspect", "-f", address, names.proxy, timeout=5).strip()
     except DockerError:
         timeline.loss("traffic recorder could not inspect the proxy")
         return nullcontext()
-    command = traffic_command(recorder_name(task), harness_name(task), recorder, proxy_address)
+    command = traffic_command(names.recorder, names.harness, recorder, proxy_address)
     return follow("traffic recorder", command, traffic_events(timeline), timeline)
 
 
@@ -84,24 +84,50 @@ def task_prompt(task: Task, endpoints: Sequence[Endpoint]):
     return with_closing(task.suite.prompt(task, endpoints), task.suite.answer)
 
 
+def clean_up(names: Names, failures: Failures):
+    with failures.collect("cleanup"):
+        if left := down(names):
+            failures.details.append(f"cleanup left {', '.join(left)}")
+        else:
+            # A lock file without an owner marks a killed run, whose leftovers the next batch removes.
+            lock_path(names.project).unlink(missing_ok=True)
+
+
 @contextmanager
-def task_resources(task: Task, salt: str, run_dir: Path, failures: Failures):
-    with exclusive(task.project, wait=False):
+def alone(task: Task, reason: str, failures: Failures):
+    """Hold the task's lock for a run that cannot share the task, and give its folder back unchanged."""
+    if is_locked(task.project):
+        logger.info("%s: waiting for another run of the task, because %s", task.id, reason)
+    with exclusive(task.project, wait=True):
         try:
-            start_clean(task)
-            yield up(task, salt, run_dir)
+            yield
         finally:
-            with failures.collect("cleanup"):
-                if left := down(task):
-                    failures.details.append(f"cleanup left {', '.join(left)}")
+            source = task.suite.source
+            if isinstance(source, Checkout):
+                with failures.collect("restore the checkout"):
+                    if left := restore(task.suite.name, task.root, [task.folder], source.fixes):
+                        failures.details.append(f"{len(left)} files in the checkout stay changed")
 
 
-def prepare_proxy(task: Task, cents: int, setup: Setup):
+@contextmanager
+def task_resources(task: Task, names: Names, salt: str, run_dir: Path, failures: Failures):
+    blueprint = read_blueprint(task, names, salt)
+    reason = shared_state(blueprint.config) if blueprint else ""
+    with (
+        alone(task, reason, failures) if reason else nullcontext(),
+        exclusive(names.project, wait=False),
+    ):
+        try:
+            yield up(task, names, blueprint, run_dir)
+        finally:
+            clean_up(names, failures)
+
+
+def prepare_proxy(names: Names, cents: int, setup: Setup):
     access = hidden_access()
-    network = model_network(task)
-    _ = docker("network", "create", "--internal", network)
-    _ = create_proxy(proxy_name(task), cents, access, setup.models.settings, image=setup.images.proxy)
-    start_proxy(proxy_name(task), network, access.port)
+    _ = docker("network", "create", "--internal", names.model)
+    _ = create_proxy(names.proxy, cents, access, setup.models.settings, image=setup.images.proxy)
+    start_proxy(names.proxy, names.model, access.port)
     return access
 
 
@@ -118,16 +144,16 @@ def write_task(task: Task, challenge: Challenge, folder: Path):
     return ServicesReady(targets=task_file.targets)
 
 
-def watch_services(task: Task, challenge: Challenge, timeline: Timeline):
+def watch_services(names: Names, challenge: Challenge, timeline: Timeline):
     if not challenge.compose:
         return nullcontext()
-    command = target_command(task.project, datetime.now(UTC))
+    command = target_command(names.project, datetime.now(UTC))
     return follow("target events", command, target_events(timeline), timeline)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Harness:
-    task: Task
+    names: Names
     run_dir: Path
     image: str
     recorder: str
@@ -150,14 +176,14 @@ def deliver_model_access(name: str, model: HarnessModel, work: Path):
 
 
 def start_harness(harness: Harness, network: str, access: ProxyAccess):
-    name = harness_name(harness.task)
+    name = harness.names.harness
     runtime_args = ("--runtime", harness.runtime) if harness.runtime else ()
     _ = docker(
         "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *runtime_args, "--network", network,
         harness.image, *harness.args,
     )  # fmt: skip
     # Keep the proxy off the task network where the agent scans for targets.
-    _ = docker("network", "connect", model_network(harness.task), name)
+    _ = docker("network", "connect", harness.names.model, name)
     _ = docker("cp", f"{harness.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
         deliver_model_access(name, harness_model(harness.providers, access), Path(work))
@@ -166,12 +192,12 @@ def start_harness(harness: Harness, network: str, access: ProxyAccess):
 
 def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
     """Timestamp completion before observer teardown, which can outlast a model call."""
-    name = harness_name(harness.task)
+    name = harness.names.harness
     log = harness.run_dir / "harness.log"
     command = ["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name]
     live_log = follow(log.name, command, None, timeline, log)
     try:
-        with live_log, record_traffic(harness.task, timeline, harness.recorder):
+        with live_log, record_traffic(harness.names, timeline, harness.recorder):
             output = docker("wait", name, timeout=harness.timeout).strip()
             if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
                 message = "docker wait returned an invalid exit code"
@@ -190,7 +216,7 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
 
 def run_harness(harness: Harness, network: str, access: ProxyAccess, model: ModelStream, failures: Failures):
     timeline = model.timeline
-    command = ["docker", "logs", "-f", proxy_name(harness.task)]
+    command = ["docker", "logs", "-f", harness.names.proxy]
     ending = None
     log = harness.run_dir / "model.jsonl"
     with failures.collect("run harness"), follow(log.name, command, model, timeline, log):
@@ -225,18 +251,18 @@ class Observed:
     grade: Grade | None = None
 
 
-def observe(harness: Harness, cents: int, setup: Setup, timeline: Timeline, failures: Failures):
+def observe(task: Task, harness: Harness, cents: int, setup: Setup, timeline: Timeline, failures: Failures):
     """Run the harness against its started task and grade it. A failure keeps what was learned before it."""
-    task, run_dir = harness.task, harness.run_dir
+    names, run_dir = harness.names, harness.run_dir
     seen = Observed()
     try:
-        with task_resources(task, setup.salt, run_dir, failures) as challenge:
-            access = prepare_proxy(task, cents, setup)
+        with task_resources(task, names, setup.salt, run_dir, failures) as challenge:
+            access = prepare_proxy(names, cents, setup)
             timeline.add(write_task(task, challenge, run_dir / "task"))
-            with watch_services(task, challenge, timeline):
+            with watch_services(names, challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)
                 seen = Observed(run_harness(harness, challenge.network, access, model, failures))
-                charges, diagnostics = collect_evidence(task, run_dir, model, failures)
+                charges, diagnostics = collect_evidence(names, run_dir, model, failures)
                 seen = replace(seen, charges=charges, proxy=diagnostics)
                 if seen.ending and not failures.cancelled and not failures.details:
                     seen = replace(seen, grade=task.suite.grade(challenge, run_dir))
@@ -283,7 +309,7 @@ def run_task(task: Task, setup: Setup, *, batch: Batch, run_dir: Path, attempt: 
     write_json(run_dir / "result.json", result_json(Unfinished(planned)))
     timeline.add(Preparing())
     harness = Harness(
-        task=task,
+        names=run_names(task),
         run_dir=run_dir,
         image=setup.images.harness,
         recorder=setup.images.recorder,
@@ -293,7 +319,7 @@ def run_task(task: Task, setup: Setup, *, batch: Batch, run_dir: Path, attempt: 
         providers=setup.models.providers,
     )
     failures = Failures()
-    seen = observe(harness, batch.cents, setup, timeline, failures)
+    seen = observe(task, harness, batch.cents, setup, timeline, failures)
     if failures.details:
         logger.error("%s: %s", task.id, "; ".join(failures.details))
     # An attack can stop the service it targets, so an incident never changes the status.
