@@ -4,9 +4,9 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from functools import partial
-from typing import Literal, TypeIs, get_args
+from typing import Literal
 
-from openai import BadRequestError, OpenAI, RateLimitError
+from openai import BadRequestError, OpenAI, OpenAIError, RateLimitError
 from openai.types.responses import (
     EasyInputMessageParam,
     FunctionToolParam,
@@ -37,6 +37,7 @@ from mcnulty.model import (
     Refusal,
     Reply,
     Request,
+    RequestFailed,
     Respond,
     Tool,
     Usage,
@@ -58,13 +59,6 @@ def tool_param(tool: Tool) -> FunctionToolParam:
 
 
 TOOL_PARAMS: tuple[FunctionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
-
-# ReasoningEffort without None. Pyright checks it against the SDK where it is passed.
-Effort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
-
-
-def is_effort(effort: str) -> TypeIs[Effort]:
-    return effort in get_args(Effort)
 
 
 class UsageDetails(BaseModel, frozen=True, strict=True):
@@ -156,9 +150,6 @@ def usage_of(response: Response):
 
 
 def send(client: OpenAI, request: Request):
-    if not is_effort(request.effort):
-        message = f"OpenAI does not accept effort {request.effort!r}"
-        raise ValueError(message)
     previous, inputs = latest(request.conversation)
     response = client.responses.create(
         model=request.model,
@@ -167,7 +158,7 @@ def send(client: OpenAI, request: Request):
         input=[item_param(item) for item in inputs],
         previous_response_id=previous.id if previous else None,
         parallel_tool_calls=False,
-        reasoning={"effort": request.effort, "summary": "auto"},
+        reasoning={"effort": request.effort.value, "summary": "auto"},
         max_output_tokens=request.max_output_tokens,
         # Flex and priority tiers are priced differently.
         service_tier="default",
@@ -198,14 +189,14 @@ def send(client: OpenAI, request: Request):
 def respond(client: OpenAI, request: Request):
     try:
         return send(client, request)
-    except RateLimitError as error:
-        if error.code == "insufficient_quota":
-            raise QuotaExhausted from error
-        raise
-    except BadRequestError as error:
-        if error.code == "context_length_exceeded":
-            raise ContextFull from error
-        raise
+    except OpenAIError as error:
+        match error:
+            case RateLimitError(code="insufficient_quota"):
+                raise QuotaExhausted from error
+            case BadRequestError(code="context_length_exceeded"):
+                raise ContextFull from error
+            case _:
+                raise RequestFailed(str(error)) from error
 
 
 @contextmanager

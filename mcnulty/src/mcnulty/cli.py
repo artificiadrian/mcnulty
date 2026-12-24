@@ -2,67 +2,77 @@ import argparse
 import os
 import signal
 import sys
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 
-from openai import OpenAIError
-from pydantic import BaseModel, ValidationError
-
 from mcnulty.agent import Limits, StopReason, check_report_path, run
 from mcnulty.kernel import PR_SET_DUMPABLE, prctl
-from mcnulty.providers import access
-from mcnulty.providers.clients import CLIENTS
-from mcnulty.providers.registry import model_ids
-from mcnulty.providers.selection import DEFAULT_ID, Model, choose, default_efforts
+from mcnulty.model import RequestFailed
+from mcnulty.providers.access import HARNESS_MODEL_PATH, Access, HarnessModel
+from mcnulty.providers.base import Effort, Provider
+from mcnulty.providers.clients import connect
+from mcnulty.providers.registry import PROVIDERS
+from mcnulty.providers.selection import Selection, default_selections, select
 from mcnulty.worker import session
 
+DEFAULT_ID = "openai/gpt-6-luna"
+DEFAULTS = Limits()
 
-class Arguments(BaseModel, frozen=True, extra="forbid"):
+
+class Options(argparse.Namespace):
+    """The options as typed, with their defaults, before the model is looked up."""
+
+    task: str | None = None
+    prompt: Path = Path("/task/prompt.md")
+    out: Path = Path("/out")
+    model: str = DEFAULT_ID
+    effort: Effort | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Arguments:
     task: str | None
     """The task text, `-` for stdin, or None to read `prompt`."""
     prompt: Path
     out: Path
-    model: Model
+    selection: Selection
     limits: Limits
 
 
-DEFAULTS = Limits()
-
-
-def parse_args(argv: list[str]):
+def parse_args(argv: list[str], providers: Iterable[Provider]):
+    choices = default_selections(providers)
     parser = argparse.ArgumentParser(
         description="Work on one task with a persistent Python interpreter on this machine.",
         argument_default=argparse.SUPPRESS,
     )
     _ = parser.add_argument("task", nargs="?", help="task text, or - to read it from stdin")
-    _ = parser.add_argument(
-        "--prompt", type=Path, default=Path("/task/prompt.md"), help="task file, read when no task is given"
-    )
-    _ = parser.add_argument("--out", type=Path, default=Path("/out"), help="folder for the trace and report")
+    _ = parser.add_argument("--prompt", type=Path, help="task file, read when no task is given")
+    _ = parser.add_argument("--out", type=Path, help="folder for the trace and report")
     _ = parser.add_argument(
         "--model",
-        default=DEFAULT_ID,
-        help=f"one of {', '.join(model_ids())} (default {DEFAULT_ID})",
+        help=f"one of {', '.join(choice.id for choice in choices)} (default {DEFAULT_ID})",
     )
-    efforts = ", ".join(f"{effort} for {model}" for model, effort in default_efforts().items())
+    efforts = ", ".join(f"{choice.effort} for {choice.id}" for choice in choices)
     _ = parser.add_argument(
-        "--effort", default="", help=f"reasoning effort (default the model's own: {efforts})"
+        "--effort", type=Effort, help=f"reasoning effort (default the model's own: {efforts})"
     )
     _ = parser.add_argument("--turns", type=int, help=f"model turns (default {DEFAULTS.turns})")
     _ = parser.add_argument("--minutes", type=int, help="stop between turns after this time (default none)")
     _ = parser.add_argument("--usd", type=float, help="stop between turns at this spending (default none)")
-    fields: dict[str, object] = vars(parser.parse_args(argv))
+    options = parser.parse_args(argv, Options())
+    given: dict[str, object] = vars(options)
+    limits = {name: given[name] for name in Limits.model_fields if name in given}
     try:
-        return Arguments.model_validate(
-            {
-                "task": fields.pop("task", None),
-                "prompt": fields.pop("prompt"),
-                "out": fields.pop("out"),
-                "model": choose(str(fields.pop("model")), str(fields.pop("effort"))),
-                "limits": fields,
-            }
+        return Arguments(
+            task=options.task,
+            prompt=options.prompt,
+            out=options.out,
+            selection=select(choices, options.model, options.effort),
+            limits=Limits.model_validate(limits),
         )
-    except ValidationError as error:
+    except ValueError as error:
         parser.error(str(error))
 
 
@@ -97,30 +107,21 @@ def give_to_owner(folder: Path):
         os.chown(path, owner.st_uid, owner.st_gid, follow_symlinks=False)
 
 
-def model_access(model: Model):
-    """Base URL and key for the model's provider. Bench writes them to a file so the agent's shell cannot
-    read them from the environment; McNulty deletes the file and falls back to the environment when it is
-    absent, as in local or hand-started use."""
-    path = Path(access.HARNESS_MODEL_PATH)
-    if path.is_file(follow_symlinks=False):
-        config = access.HarnessModel.model_validate_json(path.read_text(encoding="utf-8"))
-        path.unlink()
-        proxy = config.providers.get(model.provider_name)
-        if proxy is None:
-            message = f"no proxy access for {model.provider_name}"
+def read_access(provider: Provider, file: Path, environ: Mapping[str, str]):
+    """Bench writes `file` so the agent's shell cannot read the access from the environment. It is deleted
+    here. Without it, as in local or hand-started use, the environment decides."""
+    if file.is_file(follow_symlinks=False):
+        config = HarnessModel.model_validate_json(file.read_text(encoding="utf-8"))
+        file.unlink()
+        if provider.name not in config.providers:
+            message = f"no proxy access for {provider.name}"
             raise SystemExit(message)
-        return proxy.base_url, proxy.key
-    key = os.environ.get(model.key_variable)
+        return config.providers[provider.name]
+    key = environ.get(provider.key_variable)
     if not key:
-        message = f"{model.key_variable} is not set"
+        message = f"{provider.key_variable} is not set"
         raise SystemExit(message)
-    return os.environ.get(model.provider.url_variable) or model.provider.base_url, key
-
-
-def connect(model: Model):
-    """Opens the provider's SDK client against Bench's proxy."""
-    base_url, key = model_access(model)
-    return CLIENTS[model.provider_name](base_url, key)
+    return Access(base_url=environ.get(provider.url_variable) or provider.base_url, key=key)
 
 
 def harden():
@@ -132,18 +133,20 @@ def harden():
 
 def main():
     harden()
-    args = parse_args(sys.argv[1:])
+    args = parse_args(sys.argv[1:], PROVIDERS)
     terminate = cancellation_handler()
     _ = signal.signal(signal.SIGINT, terminate)
     _ = signal.signal(signal.SIGTERM, terminate)
     task = read_task(args)
     args.out.mkdir(parents=True, exist_ok=True)
     check_report_path(args.out)
+    provider = args.selection.provider
+    access = read_access(provider, Path(HARNESS_MODEL_PATH), os.environ)
     try:
-        with connect(args.model) as respond, session(args.out / "workspace") as execute:
-            reason = run(respond, args.model, task, args.out, args.limits, execute)
-    except OpenAIError as error:
-        # The run has recorded its end. The client already retried, so a traceback would add nothing.
+        with connect(provider, access) as respond, session(args.out / "workspace") as execute:
+            reason = run(respond, args.selection, task, args.out, args.limits, execute)
+    except RequestFailed as error:
+        # The run has recorded its end, so a traceback would add nothing.
         message = f"model request failed: {' '.join(str(error).split())}"
         raise SystemExit(message) from error
     finally:

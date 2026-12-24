@@ -6,7 +6,7 @@ from typing import BinaryIO
 from mcnulty.providers.registry import PROVIDERS
 
 PROVIDER_VARIABLES = tuple(
-    name for provider in PROVIDERS.values() for name in (provider.key_variable, provider.url_variable)
+    name for provider in PROVIDERS for name in (provider.key_variable, provider.url_variable)
 )
 
 

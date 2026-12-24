@@ -3,6 +3,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+from mcnulty.providers.registry import PROVIDERS
 
 from bench import batch as batches
 from bench import cli
@@ -66,7 +67,7 @@ def contents(folder: Path):
 
 def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int]):
     kept = (stopped / PRODUCT.id / "1/result.json").read_bytes()
-    assert batches.continue_batch(stopped, [PRODUCT]) == 1
+    assert batches.continue_batch(stopped, [PRODUCT], PROVIDERS) == 1
     assert ran == [2, 4, 5]
     assert statuses(stopped) == [Status.PASS, Status.PASS, Status.FAIL, Status.PASS, Status.PASS]
     assert (stopped / PRODUCT.id / "1/result.json").read_bytes() == kept
@@ -82,10 +83,10 @@ def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int])
 def test_a_finished_batch_has_nothing_to_continue(
     stopped: Path, ran: list[int], capsys: pytest.CaptureFixture[str]
 ):
-    batches.continue_batch(stopped, [PRODUCT])
+    batches.continue_batch(stopped, [PRODUCT], PROVIDERS)
     ran.clear()
     before = contents(stopped)
-    assert batches.continue_batch(stopped, [PRODUCT]) == 0
+    assert batches.continue_batch(stopped, [PRODUCT], PROVIDERS) == 0
     assert not ran
     assert contents(stopped) == before
     assert "Nothing to continue" in capsys.readouterr().out
@@ -101,10 +102,10 @@ def test_a_continued_batch_can_stop_and_continue_again(
         return row(attempt, Status.CANCELLED)
 
     monkeypatch.setattr(batches, "run_task", cancelled)
-    assert batches.continue_batch(stopped, [PRODUCT]) == CANCELLED_EXIT
+    assert batches.continue_batch(stopped, [PRODUCT], PROVIDERS) == CANCELLED_EXIT
     assert statuses(stopped)[1:] == [Status.CANCELLED, Status.FAIL, Status.INCOMPLETE, Status.INCOMPLETE]
     monkeypatch.setattr(batches, "run_task", finish)
-    batches.continue_batch(stopped, [PRODUCT])
+    batches.continue_batch(stopped, [PRODUCT], PROVIDERS)
     assert ran == [2, 4, 5]
     assert sorted(path.name for path in (stopped / "replaced" / PRODUCT.id / "2").iterdir()) == ["1", "2"]
 
@@ -113,7 +114,7 @@ def test_a_result_saved_before_a_hard_kill_is_kept(stopped: Path, ran: list[int]
     path = stopped / PRODUCT.id / "5"
     path.mkdir()
     (path / "result.json").write_text(row(5, Status.PASS).model_dump_json(), encoding="utf-8")
-    batches.continue_batch(stopped, [PRODUCT])
+    batches.continue_batch(stopped, [PRODUCT], PROVIDERS)
     assert ran == [2, 4]
 
 
@@ -121,7 +122,7 @@ def test_changed_code_leaves_the_revision_unknown(
     stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     monkeypatch.setattr(batches, "runner_revision", lambda: NEW)
-    batches.continue_batch(stopped, [PRODUCT])
+    batches.continue_batch(stopped, [PRODUCT], PROVIDERS)
     assert ran
     settings = read_settings(stopped)
     assert settings
@@ -133,13 +134,13 @@ def test_the_agents_own_errors_stay(stopped: Path, ran: list[int]):
     crashed = row(1, Status.ERROR).model_copy(update={"exit_code": 1})
     late = row(2, Status.ERROR).model_copy(update={"timed_out": True})
     save_summary(stopped, [crashed, late, row(3, Status.ERROR)])
-    batches.continue_batch(stopped, [PRODUCT])
+    batches.continue_batch(stopped, [PRODUCT], PROVIDERS)
     assert ran == [3]
     assert load_summary(stopped)[:2] == (crashed, late)
 
 
 def test_a_named_attempt_runs_again_whatever_its_result(stopped: Path, ran: list[int]):
-    batches.continue_batch(stopped, [PRODUCT], [f"{PRODUCT.id}/3"])
+    batches.continue_batch(stopped, [PRODUCT], PROVIDERS, [f"{PRODUCT.id}/3"])
     assert ran == [2, 3, 4, 5]
     assert (stopped / "replaced" / PRODUCT.id / "3/1/result.json").is_file()
 
@@ -161,7 +162,9 @@ def test_a_refused_batch_stays_untouched(
         (stopped / "summary.json").write_text("[{}]", encoding="utf-8")
     before = contents(stopped)
     with pytest.raises(batches.ContinueError):
-        batches.continue_batch(stopped, inventory, [f"{PRODUCT.id}/9"] if problem == "name" else [])
+        batches.continue_batch(
+            stopped, inventory, PROVIDERS, [f"{PRODUCT.id}/9"] if problem == "name" else []
+        )
     assert not ran
     assert contents(stopped) == before
 

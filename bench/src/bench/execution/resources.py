@@ -4,10 +4,13 @@ import re
 import secrets
 import subprocess
 import tempfile
+from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic, sleep
+
+from mcnulty.providers.base import Provider
 
 from bench import paths
 from bench.checkouts import reset_folder
@@ -260,14 +263,14 @@ def hidden_access():
     return ProxyAccess(secrets.choice(PROXY_PORTS))
 
 
-def proxy_settings(access: ProxyAccess):
+def proxy_settings(providers: Iterable[Provider], access: ProxyAccess):
     """Harness environment for every provider's SDK to use the proxy. Used for a hand-started machine."""
-    return proxy.harness_variables(access.url, access.token)
+    return proxy.harness_variables(providers, access.url, access.token)
 
 
-def harness_model(access: ProxyAccess):
+def harness_model(providers: Iterable[Provider], access: ProxyAccess):
     """The harness's model access, delivered as a file so it stays out of the environment."""
-    return proxy.harness_model(access.url, access.token)
+    return proxy.harness_model(providers, access.url, access.token)
 
 
 def create_proxy(name: str, cents: int, access: ProxyAccess, *, image: str, label: str | None = None):

@@ -21,25 +21,33 @@ from bench.execution.runner import reported_stop
 from bench.proxy import config, server
 from bench.proxy.records import ROW, RefusedRow, ResponseRow
 from bench.results import StopReason
-from mcnulty.providers.registry import PROVIDERS, model_ids
+from mcnulty.providers.registry import PROVIDERS
+from mcnulty.providers.selection import default_selections
 
+MODEL_IDS = [choice.id for choice in default_selections(PROVIDERS)]
 KEY = "upstream-key"
 TOKEN = "run-token"
 OUTPUTS = 10
 
 # Sends one request per model id with McNulty's own client and prints what McNulty made of each reply.
 MCNULTY = """
-import json, sys
-from mcnulty.cli import connect
+import json, os, sys
+from pathlib import Path
+from mcnulty.cli import read_access
 from mcnulty.model import Answer, Message, QuotaExhausted, Request
 from mcnulty.providers.base import cost
-from mcnulty.providers.selection import choose
+from mcnulty.providers.clients import connect
+from mcnulty.providers.registry import PROVIDERS
+from mcnulty.providers.selection import default_selections
 results = {}
+choices = {choice.id: choice for choice in default_selections(PROVIDERS)}
 for model_id in json.loads(sys.argv[1]):
-    model = choose(model_id)
-    request = Request(model.name, model.effort, model.terms.max_output_tokens, "test", (Message(content="hi"),))
+    choice = choices[model_id]
+    model = choice.model
+    access = read_access(choice.provider, Path("absent.json"), os.environ)
+    request = Request(model.name, choice.effort, model.max_output_tokens, "test", (Message(content="hi"),))
     try:
-        with connect(model) as respond:
+        with connect(choice.provider, access) as respond:
             reply = respond(request)
     except QuotaExhausted:
         results[model_id] = "quota"
@@ -52,15 +60,21 @@ print(json.dumps(results))
 
 # Sends one request per model id and prints the tool of the call McNulty parsed from each reply.
 CALL_MCNULTY = """
-import json, sys
-from mcnulty.cli import connect
+import json, os, sys
+from pathlib import Path
+from mcnulty.cli import read_access
 from mcnulty.model import Call, Message, Request
-from mcnulty.providers.selection import choose
+from mcnulty.providers.clients import connect
+from mcnulty.providers.registry import PROVIDERS
+from mcnulty.providers.selection import default_selections
 results = {}
+choices = {choice.id: choice for choice in default_selections(PROVIDERS)}
 for model_id in json.loads(sys.argv[1]):
-    model = choose(model_id)
-    request = Request(model.name, model.effort, model.terms.max_output_tokens, "test", (Message(content="run id"),))
-    with connect(model) as respond:
+    choice = choices[model_id]
+    model = choice.model
+    access = read_access(choice.provider, Path("absent.json"), os.environ)
+    request = Request(model.name, choice.effort, model.max_output_tokens, "test", (Message(content="run id"),))
+    with connect(choice.provider, access) as respond:
         reply = respond(request)
     result = reply.result
     results[model_id] = result.tool if isinstance(result, Call) else str(result)
@@ -168,22 +182,22 @@ def proxied(cents: int, upstream: type[Upstream] = Upstream) -> Iterator[int]:
     upstream.seen.clear()
     with serve(ThreadingHTTPServer(("127.0.0.1", 0), upstream)) as upstream_port:
         environment: dict[str, str] = {}
-        for provider in PROVIDERS.values():
+        for provider in PROVIDERS:
             environment[provider.key_variable] = KEY
             base_path = urlsplit(provider.base_url).path
             environment[provider.url_variable] = (
                 f"http://127.0.0.1:{upstream_port}{base_path}"
             )
-        upstreams = config.upstreams(environment)
+        routes = config.routes(PROVIDERS, environment)
         budget = server.Budget(cents * 10_000_000)
         with serve(
-            server.ProxyServer(("127.0.0.1", 0), upstreams, TOKEN, budget)
+            server.ProxyServer(("127.0.0.1", 0), routes, TOKEN, budget)
         ) as port:
             yield port
 
 
 def mcnulty(port: int, model_ids: list[str], snippet: str = MCNULTY) -> dict[str, object]:
-    variables = config.harness_variables(f"http://127.0.0.1:{port}", TOKEN)
+    variables = config.harness_variables(PROVIDERS, f"http://127.0.0.1:{port}", TOKEN)
     environment = child_environment() | variables
     output = subprocess.run(
         [
@@ -231,7 +245,7 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
 ):
     Upstream.inputs = inputs
     with proxied(cents=1000) as port:
-        results = mcnulty(port, model_ids())
+        results = mcnulty(port, MODEL_IDS)
     rows = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
     replies = [row for row in rows if isinstance(row, ResponseRow)]
     charged = {}
@@ -241,11 +255,11 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     assert {row.status for row in replies} == {200}
     assert {
         model: result["answered"] for model, result in results.items()
-    } == dict.fromkeys(model_ids(), True)
+    } == dict.fromkeys(MODEL_IDS, True)
     assert {model: result["cost"] for model, result in results.items()} == charged
     expected = {
         (urlsplit(provider.base_url).path + provider.path, f"Bearer {KEY}")
-        for provider in PROVIDERS.values()
+        for provider in PROVIDERS
     }
     assert set(Upstream.seen) == expected
 
@@ -253,21 +267,21 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
 def test_mcnulty_parses_a_tool_call_through_the_proxy(capsys: pytest.CaptureFixture[str]):
     """A run tool call round-trips through the proxy and McNulty parses it for every model."""
     with proxied(cents=1000, upstream=CallUpstream) as port:
-        results = mcnulty(port, model_ids(), snippet=CALL_MCNULTY)
-    assert results == dict.fromkeys(model_ids(), "run")
+        results = mcnulty(port, MODEL_IDS, snippet=CALL_MCNULTY)
+    assert results == dict.fromkeys(MODEL_IDS, "run")
     rows = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
     replies = [row for row in rows if isinstance(row, ResponseRow)]
     assert {row.status for row in replies} == {200}
     assert set(CallUpstream.seen) == {
         (urlsplit(provider.base_url).path + provider.path, f"Bearer {KEY}")
-        for provider in PROVIDERS.values()
+        for provider in PROVIDERS
     }
 
 
 def test_a_spent_budget_stops_mcnulty(capsys: pytest.CaptureFixture[str]):
     with proxied(cents=0) as port:
-        results = mcnulty(port, model_ids())
-    assert results == dict.fromkeys(model_ids(), "quota")
+        results = mcnulty(port, MODEL_IDS)
+    assert results == dict.fromkeys(MODEL_IDS, "quota")
     assert Upstream.seen == []
     rows = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
     refusals = [row for row in rows if isinstance(row, RefusedRow)]

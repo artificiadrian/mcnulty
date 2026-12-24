@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 from conftest import WriteOutput
 from mcnulty.providers import access
-from mcnulty.providers.registry import ProviderName
+from mcnulty.providers.base import ProviderName
+from mcnulty.providers.registry import PROVIDERS
 
 from bench import cli, paths
 from bench.archive import packed
@@ -47,7 +48,7 @@ def test_private_failure(
     monkeypatch.setattr(subprocess, "run", command)
     folder = tmp_path / "20261218-121212-000000"
     folder.mkdir()
-    assert run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES) == 1
+    assert run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES, PROVIDERS) == 1
     api = Library(tmp_path).run(folder.name, task.id, 1)
     assert api
     assert api.run.has_flag == (stage == "build")
@@ -93,7 +94,7 @@ def test_proxy_report_is_independent_of_grading_and_charges(
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     folder.mkdir()
-    run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES)
+    run_batch(folder, [task], Batch("fixture", (), 1, 5, 1), IMAGES, PROVIDERS)
     api = Library(tmp_path).run(folder.name, task.id, 1)
     assert api
     assert api.run.proxy == (counts if valid_report else None)
@@ -135,7 +136,14 @@ def test_partial_results_survive_failure(
     suite = replace(cli.SUITES[task.suite], grading=TargetState(grade))
     monkeypatch.setattr(runner, "down", cleanup)
     result = runner.run_task(
-        suite, tmp_path, task, batch=Batch("fixture", (), 1, 5, 1), images=IMAGES, salt="", run_dir=tmp_path
+        suite,
+        tmp_path,
+        task,
+        batch=Batch("fixture", (), 1, 5, 1),
+        images=IMAGES,
+        providers=PROVIDERS,
+        salt="",
+        run_dir=tmp_path,
     )
     assert removed == [task]
     assert result.image == IMAGES.harness
@@ -187,7 +195,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
 
     monkeypatch.setattr(subprocess, "run", command)
     monkeypatch.setattr(runner, "down", cleanup)
-    assert run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 2), IMAGES) == 1
+    assert run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 2), IMAGES, PROVIDERS) == 1
     first, second = cli.snapshot(tmp_path).rows
     assert cleaned == [task, task]
     assert first.status == Status.ERROR
@@ -225,7 +233,7 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
 
     monkeypatch.setattr(subprocess, "run", command)
     repeat = 1 if stage == "multiple" else 2
-    code = run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, repeat), IMAGES)
+    code = run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, repeat), IMAGES, PROVIDERS)
     assert code == (1 if stage == "multiple" else 130)
     assert seen.count("wait") == 1
     assert seen.count("logs") == 2
@@ -260,7 +268,7 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
         return subprocess.CompletedProcess(args, 0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", command)
-    code = run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES)
+    code = run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES, PROVIDERS)
     assert code == (130 if cancelled else 1)
     assert transfers == ["cp", "cp", "logs", "cp", "logs"]
     [result] = cli.snapshot(tmp_path).rows
@@ -332,7 +340,7 @@ def test_cleanup_failure_keeps_verdict(
 
     monkeypatch.setattr(subprocess, "run", command)
     task = Task("arithmetic", "product")
-    assert run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES) == 0
+    assert run_batch(tmp_path, [task], Batch("fixture", (), 1, 5, 1), IMAGES, PROVIDERS) == 0
     [saved] = cli.snapshot(tmp_path).rows
     assert "product matches" in saved.summary
     assert ("docker ps timed out" if stall else "docker ps failed") in saved.summary
@@ -498,13 +506,14 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monke
         args=(),
         runtime=None,
         timeout=1,
+        providers=PROVIDERS,
     )
     runner.start_harness(harness, "task-network", resources.ProxyAccess(23456, "run-token"))
     [create] = created
     assert "-e" not in create
     assert all("run-token" not in arg for arg in create)
     [model] = delivered
-    assert model.providers[ProviderName.OPENAI] == access.ProxyAccess(
+    assert model.providers[ProviderName.OPENAI] == access.Access(
         base_url="http://model-proxy:23456/openai/v1", key="run-token"
     )
 
@@ -528,6 +537,7 @@ def test_harness_end_precedes_observer_cleanup(tmp_path: Path, monkeypatch: pyte
         args=(),
         runtime=None,
         timeout=1,
+        providers=PROVIDERS,
     )
     ended = runner.wait_for_harness(harness, runner.Timeline(tmp_path / "events.jsonl"), evidence.Failures())
     assert ended.exit_code == 0

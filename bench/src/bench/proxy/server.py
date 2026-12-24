@@ -27,11 +27,11 @@ from threading import Condition
 from time import monotonic
 from typing import override
 
-from mcnulty.providers.base import Terms
-from mcnulty.providers.registry import PROVIDERS, ProviderName
+from mcnulty.providers.base import Model
+from mcnulty.providers.registry import PROVIDERS
 from pydantic import JsonValue, ValidationError
 
-from bench.proxy.config import DRAIN_SECONDS, ROUTES, Route, Upstream, upstreams
+from bench.proxy.config import DRAIN_SECONDS, Route, Upstream, routes
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
     LogEvent,
@@ -81,18 +81,17 @@ class RequestHead:
 
 @dataclass(frozen=True, slots=True)
 class Authorized:
-    model: ModelName
+    model: Model
     request: RequestBody
     upstream: Upstream
-    terms: Terms
 
 
-def check_headers(path: ProxyPath, given: bytes, expected: bytes, length: str):
+def check_headers(routes: Mapping[str, Route], path: ProxyPath, given: bytes, expected: bytes, length: str):
     if not hmac.compare_digest(given, expected):
         return Refusal(401, NOTICE)
-    route = ROUTES.get(path)
+    route = routes.get(path)
     if route is None:
-        return Refusal(404, f"only {', '.join(ROUTES)}")
+        return Refusal(404, f"only {', '.join(routes)}")
     length = length.strip().lstrip("0")
     if not length.isascii() or not length.isdecimal() or len(length) > len(str(MAX_BODY_BYTES)):
         return Refusal(400, "invalid or missing Content-Length")
@@ -102,22 +101,23 @@ def check_headers(path: ProxyPath, given: bytes, expected: bytes, length: str):
     return RequestHead(route, size)
 
 
-def parse_request(head: RequestHead, body: bytes, upstream: Upstream | None):
+def parse_request(head: RequestHead, body: bytes):
     if len(body) != head.size:
         return Refusal(400, "incomplete request body")
     try:
         request = RequestBody.model_validate_json(body)
     except ValidationError:
         return Refusal(400, "invalid request body")
-    provider = PROVIDERS[head.route.provider]
-    model = request.model
-    if not isinstance(model, str) or model not in provider.models:
-        return Refusal(403, f"model must be one of {', '.join(provider.models)}", model)
+    provider, upstream = head.route.provider, head.route.upstream
+    model = next((model for model in provider.models if model.name == request.model), None)
+    if model is None:
+        names = ", ".join(model.name for model in provider.models)
+        return Refusal(403, f"model must be one of {names}", request.model)
     if upstream is None:
-        return Refusal(403, f"{provider.key_variable} is not set for the proxy", model)
+        return Refusal(403, f"{provider.key_variable} is not set for the proxy", model.name)
     if request.stream:
-        return Refusal(400, "streaming is not supported", model)
-    return Authorized(ModelName(model), request, upstream, provider.models[model])
+        return Refusal(400, "streaming is not supported", model.name)
+    return Authorized(model, request, upstream)
 
 
 def log(row: Row):
@@ -276,9 +276,9 @@ class Budget:
         )
 
 
-def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget):
+def _handler(server: ProxyServer, routes: Mapping[str, Route], token: str, budget: Budget):
     authorization = f"Bearer {token}".encode()
-    secrets = (token, *(upstream.key for upstream in upstreams.values()))
+    secrets = (token, *(route.upstream.key for route in routes.values() if route.upstream))
 
     class Proxy(BaseHTTPRequestHandler):
         def reply(self, status: int, body: bytes, content_type: str = "application/json", retry: bool = True):
@@ -321,6 +321,7 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
         def forward(self):
             path = ProxyPath(self.path)
             head = check_headers(
+                routes,
                 path,
                 self.headers.get("Authorization", "").encode(),
                 authorization,
@@ -332,19 +333,21 @@ def _handler(server: ProxyServer, upstreams: Mapping[ProviderName, Upstream], to
                     server.probed()
                 return self.denied(budget.refuse(path, head))
             body = self.rfile.read(head.size)
-            call = parse_request(head, body, upstreams.get(head.route.provider))
+            call = parse_request(head, body)
             if isinstance(call, Refusal):
                 return self.denied(budget.refuse(path, call))
-            route = head.route
-            key = ModelKey(provider=route.provider, api=route.api, path=path, model=call.model)
+            provider = head.route.provider
+            key = ModelKey(
+                provider=provider.name, api=provider.api, path=path, model=ModelName(call.model.name)
+            )
             earlier = budget.earlier_tokens(call.request)
             highest = (
-                None if earlier is None else highest_charge(call.terms, call.request, head.size, earlier)
+                None if earlier is None else highest_charge(call.model, call.request, head.size, earlier)
             )
             admitted = budget.admit(key, call.request, highest)
             if isinstance(admitted, RefusedRow):
                 return self.denied(admitted)
-            reply = exchange(call.upstream, route, call.terms, body, secrets, highest)
+            reply = exchange(provider, call.upstream, call.model, body, secrets, highest)
             budget.settle(admitted, reply)
             self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
 
@@ -362,10 +365,8 @@ type Connection = socket.socket | tuple[bytes, socket.socket]
 class ProxyServer(ThreadingHTTPServer):
     """Refuse excess connections before allocating a worker or reading a body."""
 
-    def __init__(
-        self, address: tuple[str, int], upstreams: Mapping[ProviderName, Upstream], token: str, budget: Budget
-    ):
-        super().__init__(address, _handler(self, upstreams, token, budget))
+    def __init__(self, address: tuple[str, int], routes: Mapping[str, Route], token: str, budget: Budget):
+        super().__init__(address, _handler(self, routes, token, budget))
         self.active: dict[socket.socket, float] = {}
         self.changed = Condition()
         self._capacity = 0
@@ -461,7 +462,7 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    with ProxyServer(("", int(port)), upstreams(os.environ), token, budget) as server:
+    with ProxyServer(("", int(port)), routes(PROVIDERS, os.environ), token, budget) as server:
         server.timeout = 0.1
         while not budget.stopping:
             server.handle_request()

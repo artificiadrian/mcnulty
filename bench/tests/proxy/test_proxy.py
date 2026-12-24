@@ -15,15 +15,17 @@ from typing import override
 from urllib.parse import urlsplit
 
 import pytest
-from mcnulty.providers.access import ProxyAccess
-from mcnulty.providers.base import Api, Tokens
-from mcnulty.providers.registry import PROVIDERS, ProviderName
+from mcnulty.providers.access import Access
+from mcnulty.providers.base import Api, Provider, ProviderName, Tokens
+from mcnulty.providers.deepinfra.provider import PROVIDER as DEEPINFRA
+from mcnulty.providers.openai.provider import PROVIDER as OPENAI
+from mcnulty.providers.registry import PROVIDERS
 from pydantic import ValidationError
 
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
 from bench.proxy import server as proxy_server
-from bench.proxy.config import Upstream, harness_model, harness_variables, upstreams
+from bench.proxy.config import Route, Upstream, harness_model, harness_variables, read_upstream, routes
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
     ROW,
@@ -128,7 +130,7 @@ def running(server: ThreadingHTTPServer, expected: ProxyDiagnostics = NO_REFUSAL
 @contextmanager
 def proxy(
     cents: int,
-    providers: tuple[ProviderName, ...] = tuple(ProviderName),
+    providers: tuple[Provider, ...] = PROVIDERS,
     upstream_handler: type[BaseHTTPRequestHandler] = FakeUpstream,
     expected: ProxyDiagnostics = NO_REFUSALS,
 ) -> Iterator[int]:
@@ -136,13 +138,12 @@ def proxy(
     seen.clear()
     with serve(upstream_handler) as upstream:
         budget = Budget(cents * 10_000_000)
-        # Keep each provider's base path, as the real base URLs have.
-        base = {ProviderName.OPENAI: "/v1", ProviderName.DEEPINFRA: "/v1/openai"}
-        upstreams = {
-            name: Upstream(urlsplit(f"http://127.0.0.1:{upstream}{base[name]}"), f"{name}-key")
-            for name in providers
-        }
-        server = ProxyServer(("127.0.0.1", 0), upstreams, "run-token", budget)
+        environ: dict[str, str] = {}
+        for provider in providers:
+            path = urlsplit(provider.base_url).path
+            environ[provider.key_variable] = f"{provider.name}-key"
+            environ[provider.url_variable] = f"http://127.0.0.1:{upstream}{path}"
+        server = ProxyServer(("127.0.0.1", 0), routes(PROVIDERS, environ), "run-token", budget)
         with running(server, expected) as port:
             yield port
 
@@ -295,7 +296,7 @@ def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
 
 
 def test_a_provider_without_a_key_is_refused():
-    with proxy(cents=1, providers=(ProviderName.OPENAI,)) as port:
+    with proxy(cents=1, providers=(OPENAI,)) as port:
         status, body = post(port, "/deepinfra/v1/openai/chat/completions", model="openai/gpt-oss-120b")
     assert status == 403
     assert body["error"]["message"] == "DEEPINFRA_API_KEY is not set for the proxy"
@@ -362,8 +363,8 @@ def test_lost_reply_of_an_unseen_conversation_has_no_known_price(
 
 
 def test_highest_charge_covers_the_stored_conversation_and_every_choice():
-    luna = PROVIDERS[ProviderName.OPENAI].models["gpt-6-luna"]
-    qwen = PROVIDERS[ProviderName.DEEPINFRA].models["Qwen/Qwen4-35B-A3B"]
+    [luna] = OPENAI.models
+    _, qwen = DEEPINFRA.models
     plain = RequestBody.model_validate({"model": "m"})
     assert highest_charge(luna, plain, 100, 400) == 500 * 125 + 128_000 * 500
     choices = RequestBody.model_validate({"model": "m", "max_tokens": 10, "n": 3})
@@ -487,20 +488,21 @@ def test_invalid_or_short_request_is_refused(length: str | None, capsys: pytest.
 
 def test_upstreams_take_api_base_urls():
     keys = {"OPENAI_API_KEY": "openai-key", "DEEPINFRA_API_KEY": "deepinfra-key"}
-    assert upstreams(keys) == {
-        ProviderName.OPENAI: Upstream(urlsplit("https://api.openai.com/v1"), "openai-key"),
-        ProviderName.DEEPINFRA: Upstream(urlsplit("https://api.deepinfra.com/v1/openai"), "deepinfra-key"),
+    openai = Upstream(urlsplit("https://api.openai.com/v1"), "openai-key")
+    deepinfra = Upstream(urlsplit("https://api.deepinfra.com/v1/openai"), "deepinfra-key")
+    assert routes(PROVIDERS, keys) == {
+        "/openai/v1/responses": Route(OPENAI, openai),
+        "/deepinfra/v1/openai/chat/completions": Route(DEEPINFRA, deepinfra),
     }
     local = {
         "DEEPINFRA_API_KEY": "deepinfra-key",
         "DEEPINFRA_BASE_URL": "http://host.docker.internal:9000/v1/openai/",
     }
-    assert upstreams(local) == {
-        ProviderName.DEEPINFRA: Upstream(
-            urlsplit("http://host.docker.internal:9000/v1/openai"), "deepinfra-key"
-        )
-    }
-    assert upstreams({"DEEPINFRA_BASE_URL": "https://api.deepinfra.com"}) == {}
+    assert read_upstream(OPENAI, local) is None
+    assert read_upstream(DEEPINFRA, local) == Upstream(
+        urlsplit("http://host.docker.internal:9000/v1/openai"), "deepinfra-key"
+    )
+    assert read_upstream(DEEPINFRA, {"DEEPINFRA_BASE_URL": "https://api.deepinfra.com"}) is None
 
 
 @pytest.mark.parametrize(
@@ -529,7 +531,7 @@ def test_upstreams_refuse_other_base_urls(base_url: str):
     with pytest.raises(
         ValueError, match="DEEPINFRA_BASE_URL must be an http\\(s\\) API base URL ending in /v1/openai"
     ):
-        _ = upstreams({"DEEPINFRA_API_KEY": "deepinfra-key", "DEEPINFRA_BASE_URL": base_url})
+        _ = read_upstream(DEEPINFRA, {"DEEPINFRA_API_KEY": "deepinfra-key", "DEEPINFRA_BASE_URL": base_url})
 
 
 @pytest.mark.parametrize(
@@ -538,13 +540,13 @@ def test_upstreams_refuse_other_base_urls(base_url: str):
 def test_override_preserves_the_base(base: str):
     key = "test-key"
     url = f"{base}/v1"
-    assert upstreams({"OPENAI_API_KEY": key, "OPENAI_BASE_URL": url})[ProviderName.OPENAI] == Upstream(
+    assert read_upstream(OPENAI, {"OPENAI_API_KEY": key, "OPENAI_BASE_URL": url}) == Upstream(
         urlsplit(url), key
     )
 
 
 def test_harness_variables_point_every_sdk_at_the_proxy():
-    assert harness_variables("http://model-proxy:8000", "run-token") == {
+    assert harness_variables(PROVIDERS, "http://model-proxy:8000", "run-token") == {
         "OPENAI_BASE_URL": "http://model-proxy:8000/openai/v1",
         "OPENAI_API_KEY": "run-token",
         "DEEPINFRA_BASE_URL": "http://model-proxy:8000/deepinfra/v1/openai",
@@ -553,11 +555,11 @@ def test_harness_variables_point_every_sdk_at_the_proxy():
 
 
 def test_harness_model_points_every_provider_at_the_proxy():
-    model = harness_model("http://model-proxy:8000", "run-token")
-    assert model.providers[ProviderName.OPENAI] == ProxyAccess(
+    model = harness_model(PROVIDERS, "http://model-proxy:8000", "run-token")
+    assert model.providers[ProviderName.OPENAI] == Access(
         base_url="http://model-proxy:8000/openai/v1", key="run-token"
     )
-    assert model.providers[ProviderName.DEEPINFRA] == ProxyAccess(
+    assert model.providers[ProviderName.DEEPINFRA] == Access(
         base_url="http://model-proxy:8000/deepinfra/v1/openai", key="run-token"
     )
 
@@ -773,7 +775,9 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
     with serve(Held) as upstream:
         target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
         with (
-            ProxyServer(("127.0.0.1", 0), {ProviderName.OPENAI: target}, "run-token", budget) as server,
+            ProxyServer(
+                ("127.0.0.1", 0), {"/openai/v1/responses": Route(OPENAI, target)}, "run-token", budget
+            ) as server,
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
             thread = Thread(target=server.serve_forever, args=(0.01,))
@@ -870,7 +874,9 @@ def test_stalled_log_allows_settlement_but_limits_admission(
     budget = Budget(10_000_000)
     with serve(Together) as upstream:
         target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
-        server = ProxyServer(("127.0.0.1", 0), {ProviderName.OPENAI: target}, "run-token", budget)
+        server = ProxyServer(
+            ("127.0.0.1", 0), {"/openai/v1/responses": Route(OPENAI, target)}, "run-token", budget
+        )
         # The retried `auth="guess"` call is an unauthenticated poke, so it also counts as a probe.
         expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=1)
         with running(server, expected) as port, ThreadPoolExecutor(max_workers=4) as clients:

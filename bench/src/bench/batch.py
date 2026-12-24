@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass, replace
 from itertools import product
 from pathlib import Path
 
+from mcnulty.providers.base import Provider
+
 from bench import paths
 from bench.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
 from bench.checkouts import checkout_revision
@@ -81,22 +83,31 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
         print(f"  {task.id}")
 
 
-def run(tasks: list[Task], batch: Batch, images: Images):
+def run(tasks: list[Task], batch: Batch, images: Images, providers: tuple[Provider, ...]):
     run_dir = paths.RUNS / batch_name(datetime.datetime.now(datetime.UTC))
     run_dir.mkdir(parents=True)
     print(f"logs in {run_dir}", flush=True)
     write_json(run_dir / "batch.json", asdict(batch))
     with exclusive(batch_lock(run_dir), wait=True):
-        return run_batch(run_dir, tasks, batch, images)
+        return run_batch(run_dir, tasks, batch, images, providers)
 
 
-def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, images: Images):
+def run_batch(
+    run_dir: Path, tasks: list[Task], batch: Batch, images: Images, providers: tuple[Provider, ...]
+):
     plan = Plan(tuple(tasks), batch.repeat)
     results = [incomplete(task, attempt, SUITES[task.suite], image=images.harness) for attempt, task in plan]
-    return run_unfinished(run_dir, results, tasks, batch, images)
+    return run_unfinished(run_dir, results, tasks, batch, images, providers)
 
 
-def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], batch: Batch, images: Images):
+def run_unfinished(
+    run_dir: Path,
+    results: list[Result],
+    tasks: Iterable[Task],
+    batch: Batch,
+    images: Images,
+    providers: tuple[Provider, ...],
+):
     """Run every attempt that has no result yet, in plan order."""
     save_summary(run_dir, results)
     by_id = {task.id: task for task in tasks}
@@ -112,6 +123,7 @@ def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], 
             task,
             batch=batch,
             images=images,
+            providers=providers,
             salt=read_salt(paths.SALT) if suite.flag_variables else "",
             run_dir=folder,
             attempt=attempt,
@@ -145,7 +157,9 @@ def attempt_id(row: Result):
     return f"{row.task}/{row.attempt}"
 
 
-def continue_batch(run_dir: Path, inventory: list[Task], named: Iterable[str] = ()):
+def continue_batch(
+    run_dir: Path, inventory: list[Task], providers: tuple[Provider, ...], named: Iterable[str] = ()
+):
     """Finish a stopped batch in its own folder, with its saved settings and harness image.
 
     `named` attempts, such as `argus/APEX-001-25/2`, run again whatever their result.
@@ -190,7 +204,7 @@ def continue_batch(run_dir: Path, inventory: list[Task], named: Iterable[str] = 
             else row
             for row in rows
         ]
-        return run_unfinished(run_dir, results, tasks.values(), batch, images)
+        return run_unfinished(run_dir, results, tasks.values(), batch, images, providers)
 
 
 def check_unchanged(batch: Batch, again: list[Result], tasks: dict[str, Task]):

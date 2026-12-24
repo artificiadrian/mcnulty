@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 
-from mcnulty.providers.base import Pricing, Tokens, cost
+from mcnulty.providers.base import Effort, Pricing, Tokens, cost
 from mcnulty.worker import Script
 
 SHOWN_PROBLEMS = 3
@@ -170,7 +170,7 @@ def latest(conversation: Conversation) -> tuple[Reply | None, tuple[Input, ...]]
 class Request:
     model: str
     """Provider's model name."""
-    effort: str
+    effort: Effort
     max_output_tokens: int
     instructions: str
     conversation: Conversation
@@ -231,5 +231,9 @@ class ContextFull(Exception):
     """Conversation exceeds the model's context window."""
 
 
+class RequestFailed(Exception):
+    """Any other failed request. The client already retried."""
+
+
 type Respond = Callable[[Request], Reply]
-"""Sends a request. Raises QuotaExhausted, ContextFull or the SDK's error."""
+"""Sends a request. Raises QuotaExhausted, ContextFull or RequestFailed."""

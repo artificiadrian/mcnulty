@@ -186,30 +186,41 @@ name = "mcnulty"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "httpx2" },
-    { name = "openai" },
     { name = "pydantic" },
+]
+
+[package.optional-dependencies]
+deepinfra = [
+    { name = "openai" },
+]
+openai = [
+    { name = "openai" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "basedpyright" },
     { name = "httpx" },
+    { name = "httpx2" },
+    { name = "mcnulty", extra = ["deepinfra", "openai"] },
     { name = "pytest" },
     { name = "ruff" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx2", specifier = ">=2.18.1" },
-    { name = "openai", specifier = ">=3.68.0" },
+    { name = "openai", marker = "extra == 'deepinfra'", specifier = ">=3.68.0" },
+    { name = "openai", marker = "extra == 'openai'", specifier = ">=3.68.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
 ]
+provides-extras = ["openai", "deepinfra"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "basedpyright", specifier = ">=1.40.2" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "httpx2", specifier = ">=2.18.1" },
+    { name = "mcnulty", extras = ["openai", "deepinfra"] },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.7" },
 ]

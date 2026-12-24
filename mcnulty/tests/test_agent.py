@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from openai import BadRequestError, OpenAI, RateLimitError
+from openai import OpenAI
 from pydantic import BaseModel
 
 from mcnulty import agent
@@ -31,6 +31,7 @@ from mcnulty.model import (
     Message,
     Reply,
     Request,
+    RequestFailed,
     Respond,
     ToolName,
     Usage,
@@ -39,8 +40,7 @@ from mcnulty.model import (
 from mcnulty.providers.base import Tokens
 from mcnulty.providers.deepinfra import client as deepinfra
 from mcnulty.providers.openai import client as openai
-from mcnulty.providers.registry import model_ids
-from mcnulty.providers.selection import choose
+from mcnulty.providers.selection import Selection
 from mcnulty.worker import Execution, Script, SessionError, session
 from tests.responses import (
     CALL,
@@ -49,6 +49,7 @@ from tests.responses import (
     CHAT_TOOL_CALL,
     CHAT_TOOL_CALL_ARGUMENTS,
     CHAT_USAGE,
+    CHOICES,
     GPT_OSS,
     INVALID_USAGE,
     MESSAGE,
@@ -79,7 +80,7 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     trace = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
     events: list[dict[str, object]] = [json.loads(line) for line in trace.splitlines()]
     assert [event["turn"] for event in events] == [0, 1, 1, 1, 2, 2, 2]
-    assert events[0]["instructions"] == instructions(MODEL, Limits(turns=2))
+    assert events[0]["instructions"] == instructions(MODEL.model, Limits(turns=2))
     assert "You have 2 turns." in trace
     assert events[1]["input"] == [{"type": "message", "role": "user", "content": "calculate"}]
     assert events[4]["input"] == [
@@ -111,7 +112,7 @@ def test_deepinfra_resends_the_conversation(tmp_path: Path):
         assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), execute) == "completed"
     assert (tmp_path / "workspace/report.md").read_text(encoding="utf-8") == "42"
     first, second = sent
-    system = {"role": "system", "content": instructions(GPT_OSS, Limits())}
+    system = {"role": "system", "content": instructions(GPT_OSS.model, Limits())}
     task = {"role": "user", "content": "calculate"}
     output = {"role": "tool", "tool_call_id": "call_test", "content": "[call 1]\n42\n"}
     assert first.messages == (system, task)
@@ -294,7 +295,7 @@ def test_the_correction_shows_little_of_a_made_up_name():
 
 def test_deepinfra_unknown_error_body_raises(tmp_path: Path):
     unknown = httpx2.Response(400, text="bad gateway")
-    with chat_client_for(unknown) as respond, pytest.raises(BadRequestError):
+    with chat_client_for(unknown) as respond, pytest.raises(RequestFailed):
         _ = run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call)
 
 
@@ -353,8 +354,8 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
     with session(tmp_path / "workspace") as execute:
         assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), execute) == "refusal"
     first, second = seen
-    assert (second.model, second.effort) == (GPT_OSS.name, GPT_OSS.effort)
-    assert second.max_output_tokens == GPT_OSS.terms.max_output_tokens
+    assert (second.model, second.effort) == (GPT_OSS.model.name, GPT_OSS.effort)
+    assert second.max_output_tokens == GPT_OSS.model.max_output_tokens
     task = Message(content="calculate")
     assert first.conversation == (task,)
     output = FunctionCallOutput(call_id="call_test", output="[call 1]\n42\n")
@@ -463,8 +464,8 @@ def test_turn_limit(tmp_path: Path):
 
 
 def test_prompt_states_every_limit():
-    assert "You have 200 turns." in instructions(MODEL, Limits())
-    both = instructions(MODEL, Limits(turns=9, minutes=30, usd=2.5))
+    assert "You have 200 turns." in instructions(MODEL.model, Limits())
+    both = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5))
     assert "You have 9 turns, 30 minutes and $2.50 of model spending." in both
 
 
@@ -525,7 +526,7 @@ def test_spent_quota_is_a_cost_limit(tmp_path: Path):
 
 
 def test_other_rate_limits_are_errors(tmp_path: Path):
-    with refusing_client(429, "rate_limit_exceeded", []) as respond, pytest.raises(RateLimitError):
+    with refusing_client(429, "rate_limit_exceeded", []) as respond, pytest.raises(RequestFailed):
         _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
     lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
     events: list[dict[str, object]] = [json.loads(line) for line in lines]
@@ -538,7 +539,7 @@ def test_full_context_is_an_outcome(tmp_path: Path):
 
 
 def test_other_bad_requests_are_errors(tmp_path: Path):
-    with refusing_client(400, "invalid_value", []) as respond, pytest.raises(BadRequestError):
+    with refusing_client(400, "invalid_value", []) as respond, pytest.raises(RequestFailed):
         _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
 
 
@@ -653,19 +654,19 @@ def test_budget_names_only_the_limits_set(limits: Limits, seconds: float, usd: f
     assert budget_used(limits, 3, seconds, usd) == text
 
 
-@pytest.mark.parametrize("model_id", model_ids())
-def test_prompt_names_the_model(model_id: str):
-    model = choose(model_id)
+@pytest.mark.parametrize("choice", CHOICES, ids=[choice.id for choice in CHOICES])
+def test_prompt_names_the_model(choice: Selection):
+    model = choice.model
     assert f"\nYou are powered by the model {model.name}.\n" in instructions(model, Limits())
 
 
 def test_prompt_states_the_output_cap():
-    assert f"at most {OUTPUT_BYTES // 1024} KiB" in instructions(MODEL, Limits())
+    assert f"at most {OUTPUT_BYTES // 1024} KiB" in instructions(MODEL.model, Limits())
 
 
 def test_prompt_lines_end_sentences():
     """A line break inside a sentence is noise to the model."""
-    lines = instructions(MODEL, Limits(turns=9, minutes=30, usd=2.5)).splitlines()
+    lines = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5)).splitlines()
     assert [line for line in lines if not line.endswith(".")] == []
 
 

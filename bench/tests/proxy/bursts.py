@@ -17,13 +17,13 @@ from typing import override
 from urllib.parse import urlsplit
 
 import pytest
-from mcnulty.providers.registry import ProviderName
+from mcnulty.providers.openai.provider import PROVIDER as OPENAI
 from test_proxy import RESPONSE, post, serve
 
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
 from bench.proxy import server
-from bench.proxy.config import Upstream
+from bench.proxy.config import Route, Upstream
 from bench.proxy.records import Row
 from bench.results import ledger
 
@@ -76,9 +76,9 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
     stream = StringIO()
     with serve(Provider) as upstream, redirect_stdout(stream):
         target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
+        routes = {"/openai/v1/responses": Route(OPENAI, target)}
         budget = server.Budget(100_000_000)
-        providers = {ProviderName.OPENAI: target}
-        with server.ProxyServer(("127.0.0.1", 0), providers, "run-token", budget) as listener:
+        with server.ProxyServer(("127.0.0.1", 0), routes, "run-token", budget) as listener:
             port = listener.server_port
             thread = Thread(target=listener.serve_forever, args=(0.01,))
             thread.start()

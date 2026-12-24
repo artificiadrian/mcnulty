@@ -7,6 +7,7 @@ from typing import BinaryIO
 
 import pytest
 from conftest import WriteOutput
+from mcnulty.providers.registry import PROVIDERS
 
 from bench import cli, paths
 from bench.batch import run_batch
@@ -62,7 +63,7 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(runner, "follow", follow)
     images = resources.build_images(BATCH.image)
     tags.update(dict.fromkeys(tags, "sha256:other"))
-    run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), images)
+    run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), images, PROVIDERS)
     first, second = cli.snapshot(tmp_path).rows
     assert first.image == second.image == "sha256:harness"
     assert first.exit_code == 0
@@ -347,7 +348,9 @@ def test_incomplete_evidence_is_never_scored(
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    result = run_task(SUITE, tmp_path, PRODUCT, batch=BATCH, images=IMAGES, salt="", run_dir=tmp_path)
+    result = run_task(
+        SUITE, tmp_path, PRODUCT, batch=BATCH, images=IMAGES, providers=PROVIDERS, salt="", run_dir=tmp_path
+    )
     assert result.status == (Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR)
     assert result.grade is None
     assert scores([result]).suites[0].scored == 0
@@ -382,7 +385,16 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
 
     def run(folder: str):
         run_dir = tmp_path / folder
-        return run_task(SUITE, tmp_path, PRODUCT, batch=BATCH, images=IMAGES, salt="", run_dir=run_dir)
+        return run_task(
+            SUITE,
+            tmp_path,
+            PRODUCT,
+            batch=BATCH,
+            images=IMAGES,
+            providers=PROVIDERS,
+            salt="",
+            run_dir=run_dir,
+        )
 
     result = run("a")
     assert result.status is Status.ERROR

@@ -1,10 +1,10 @@
-"""The file through which a caller such as Bench hands McNulty its model access."""
+"""How to reach a provider, and the file through which a caller such as Bench hands that to McNulty."""
 
 from collections.abc import Mapping
 
 from pydantic import BaseModel
 
-from mcnulty.providers.registry import ProviderName
+from mcnulty.providers.base import ProviderName
 
 HARNESS_MODEL_PATH = "/run/mcnulty/model.json"
 """Read once at startup in place of environment variables, so the agent's own shell cannot read the proxy
@@ -12,16 +12,14 @@ address or token. McNulty deletes it after reading and falls back to the environ
 as in local or hand-started use."""
 
 
-class ProxyAccess(BaseModel, frozen=True, strict=True):
-    """How the harness reaches one provider through the caller's proxy."""
-
+class Access(BaseModel, frozen=True, strict=True):
     base_url: str
-    """The provider's API base URL on the proxy, with the provider's own base path."""
+    """The API base URL, the provider's own or a proxy's."""
     key: str
-    """The run token the proxy accepts, not a real provider key."""
+    """The provider's key, or the token a proxy accepts."""
 
 
 class HarnessModel(BaseModel, frozen=True, strict=True):
     """The file's content, one entry per provider."""
 
-    providers: Mapping[ProviderName, ProxyAccess]
+    providers: Mapping[ProviderName, Access]

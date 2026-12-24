@@ -30,6 +30,6 @@ def test_the_records_load_no_sdk_and_no_agent():
     ).stdout.split()
     assert not {"openai", "httpx", "httpx2"} & set(loaded)
     ours = {name for name in loaded if name.partition(".")[0] == "mcnulty"}
-    folders = {f"mcnulty.providers.{name}" for name in PROVIDERS}
+    folders = {f"mcnulty.providers.{provider.name}" for provider in PROVIDERS}
     providers = folders | {f"{folder}.provider" for folder in folders}
     assert ours == {"mcnulty", "mcnulty.providers"} | RECORDS | providers

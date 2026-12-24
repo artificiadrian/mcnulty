@@ -1,5 +1,6 @@
 import io
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -10,32 +11,32 @@ from pydantic import BaseModel, ValidationError
 
 from mcnulty import cli
 from mcnulty.agent import Limits
-from mcnulty.cli import connect, parse_args, read_task
+from mcnulty.cli import parse_args, read_access, read_task
 from mcnulty.kernel import Runtime
 from mcnulty.model import RUN_HELP, TOOLS, Tool
-from mcnulty.providers import access
-from mcnulty.providers.clients import CLIENTS
-from mcnulty.providers.deepinfra import client as deepinfra
+from mcnulty.providers.access import Access, HarnessModel
+from mcnulty.providers.base import Effort, Provider, ProviderName
+from mcnulty.providers.clients import connect
 from mcnulty.providers.openai import client as openai
-from mcnulty.providers.registry import PROVIDERS, ProviderName, model_ids
-from mcnulty.providers.selection import Model, choose
+from mcnulty.providers.registry import PROVIDERS
+from mcnulty.providers.selection import select
 from mcnulty.worker import CALL_SECONDS, MAX_CALL_SECONDS, Script
-from tests.responses import GPT_OSS, MESSAGE, MODEL, openai_client
+from tests.responses import CHOICES, GPT_OSS, MESSAGE, MODEL, openai_client
 
 
 def test_defaults_and_overrides():
-    defaults = parse_args([])
+    defaults = parse_args([], PROVIDERS)
     assert defaults.task is None
     assert defaults.prompt == Path("/task/prompt.md")
     assert defaults.out == Path("/out")
     assert defaults.limits == Limits()
-    assert defaults.model == MODEL
-    assert parse_args(["--effort", "high"]).model == choose(MODEL.id, "high")
-    assert parse_args(["--effort", "low"]).model == Model(id=MODEL.id, effort="low")
-    assert parse_args(["--model", GPT_OSS.id]).model == GPT_OSS
-    assert parse_args(["--turns", "4"]).limits == Limits(turns=4)
-    assert parse_args(["--minutes", "30", "--usd", "2.5"]).limits == Limits(minutes=30, usd=2.5)
-    assert parse_args(["--prompt", "task", "--out", "out"]).out == Path("out")
+    assert defaults.selection == MODEL
+    assert parse_args(["--effort", "high"], PROVIDERS).selection == select(CHOICES, MODEL.id, Effort.HIGH)
+    assert parse_args(["--effort", "low"], PROVIDERS).selection == replace(MODEL, effort=Effort.LOW)
+    assert parse_args(["--model", GPT_OSS.id], PROVIDERS).selection == GPT_OSS
+    assert parse_args(["--turns", "4"], PROVIDERS).limits == Limits(turns=4)
+    assert parse_args(["--minutes", "30", "--usd", "2.5"], PROVIDERS).limits == Limits(minutes=30, usd=2.5)
+    assert parse_args(["--prompt", "task", "--out", "out"], PROVIDERS).out == Path("out")
 
 
 @pytest.mark.parametrize(
@@ -54,17 +55,20 @@ def test_defaults_and_overrides():
 )
 def test_invalid_options(args: list[str]):
     with pytest.raises(SystemExit) as error:
-        _ = parse_args(args)
+        _ = parse_args(args, PROVIDERS)
     assert error.value.code == 2
 
 
 def test_task_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     prompt = tmp_path / "prompt.md"
     _ = prompt.write_text("from the file", encoding="utf-8")
-    assert read_task(parse_args(["from the argument", "--prompt", str(prompt)])) == "from the argument"
-    assert read_task(parse_args(["--prompt", str(prompt)])) == "from the file"
+    assert (
+        read_task(parse_args(["from the argument", "--prompt", str(prompt)], PROVIDERS))
+        == "from the argument"
+    )
+    assert read_task(parse_args(["--prompt", str(prompt)], PROVIDERS)) == "from the file"
     monkeypatch.setattr("sys.stdin", io.StringIO("from stdin"))
-    assert read_task(parse_args(["-"])) == "from stdin"
+    assert read_task(parse_args(["-"], PROVIDERS)) == "from stdin"
 
 
 @pytest.mark.parametrize("reply", ["42", "# Résultat\r\n\r\n42\n"])
@@ -75,7 +79,7 @@ def test_answer_goes_to_stdout(
         message = MESSAGE | {"content": [{"type": "output_text", "text": reply}]}
         return openai_client({"output": [message]})
 
-    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
+    monkeypatch.setattr(cli, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.setenv("OPENAI_BASE_URL", "http://proxy.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(openai, "OpenAI", fake_openai)
@@ -97,7 +101,7 @@ def test_a_failed_model_request_stops_with_one_line(
         http = httpx2.Client(transport=httpx2.MockTransport(refuse))
         return OpenAI(api_key="fixture", http_client=http)
 
-    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
+    monkeypatch.setattr(cli, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(openai, "OpenAI", fake_openai)
     monkeypatch.setattr("sys.argv", ["mcnulty", "calculate", "--out", str(tmp_path)])
@@ -120,7 +124,7 @@ def test_rejects_linked_folders_before_launch(tmp_path: Path, monkeypatch: pytes
     else:
         out.symlink_to(other)
 
-    def unexpected(_model: Model):
+    def unexpected(*_args: object):
         pytest.fail("unexpected model connection")
 
     monkeypatch.setattr(cli, "connect", unexpected)
@@ -130,51 +134,31 @@ def test_rejects_linked_folders_before_launch(tmp_path: Path, monkeypatch: pytes
     assert not list(other.iterdir())
 
 
-def test_missing_key_stops_before_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
-    monkeypatch.delenv("DEEPINFRA_API_KEY", raising=False)
+def test_missing_key_stops_before_the_run(tmp_path: Path):
     with pytest.raises(SystemExit, match="DEEPINFRA_API_KEY is not set"):
-        _ = connect(GPT_OSS)
+        _ = read_access(GPT_OSS.provider, tmp_path / "absent.json", {})
 
 
-def test_model_access_reads_and_deletes_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_access_reads_and_deletes_the_file(tmp_path: Path):
     """Bench's file wins over the environment and is removed, so no shell can read the token from either."""
     path = tmp_path / "model.json"
-    proxy = access.ProxyAccess(base_url="http://model-proxy:8000/openai/v1", key="run-token")
-    config = access.HarnessModel(providers={ProviderName.OPENAI: proxy})
-    _ = path.write_text(config.model_dump_json(), encoding="utf-8")
-    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(path))
-    monkeypatch.setenv("OPENAI_BASE_URL", "http://env.invalid/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "env-key")
-    assert cli.model_access(MODEL) == (proxy.base_url, proxy.key)
+    proxy = Access(base_url="http://model-proxy:8000/openai/v1", key="run-token")
+    _ = path.write_text(
+        HarnessModel(providers={ProviderName.OPENAI: proxy}).model_dump_json(), encoding="utf-8"
+    )
+    environ = {"OPENAI_BASE_URL": "http://env.invalid/v1", "OPENAI_API_KEY": "env-key"}
+    assert read_access(MODEL.provider, path, environ) == proxy
     assert not path.exists()
 
 
-def test_every_provider_has_a_client():
-    assert CLIENTS.keys() == PROVIDERS.keys() == set(ProviderName)
-
-
-@pytest.mark.parametrize("model", [MODEL, GPT_OSS], ids=["openai", "deepinfra"])
-def test_without_a_url_setting_the_provider_decides(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: Model
-):
-    provider = model.provider
-    monkeypatch.setattr(access, "HARNESS_MODEL_PATH", str(tmp_path / "absent.json"))
-    monkeypatch.setenv(provider.key_variable, "fixture")
-    monkeypatch.delenv(provider.url_variable, raising=False)
-    assert cli.model_access(model) == (provider.base_url, "fixture")
-    monkeypatch.setenv(provider.url_variable, "")
-    assert cli.model_access(model) == (provider.base_url, "fixture")
-
-
-SDK_EFFORTS = {ProviderName.OPENAI: openai.is_effort, ProviderName.DEEPINFRA: deepinfra.is_effort}
-
-
-def test_every_listed_effort_is_one_the_sdk_accepts():
-    assert SDK_EFFORTS.keys() == PROVIDERS.keys()
-    for name, provider in PROVIDERS.items():
-        for terms in provider.models.values():
-            assert all(map(SDK_EFFORTS[name], terms.efforts)), name
+@pytest.mark.parametrize("provider", PROVIDERS, ids=[provider.name for provider in PROVIDERS])
+def test_without_a_url_setting_the_provider_decides(tmp_path: Path, provider: Provider):
+    expected = Access(base_url=provider.base_url, key="fixture")
+    for unset in ({}, {provider.url_variable: ""}):
+        environ = {provider.key_variable: "fixture"} | unset
+        assert read_access(provider, tmp_path / "absent.json", environ) == expected
+    with connect(provider, expected) as respond:
+        assert callable(respond)
 
 
 def test_limits_reject_unknown_fields():
@@ -203,13 +187,11 @@ def test_the_tool_description_names_every_helper(tmp_path: Path):
 
 def test_every_default_effort_is_accepted_and_shown(capsys: pytest.CaptureFixture[str]):
     with pytest.raises(SystemExit):
-        _ = parse_args(["--help"])
+        _ = parse_args(["--help"], PROVIDERS)
     # The help breaks lines at spaces and at hyphens in model names.
     shown = "".join(capsys.readouterr().out.split())
-    for model_id in model_ids():
-        model = choose(model_id)
-        assert model.effort == model.terms.default_effort
-        assert f"{model.effort}for{model_id}" in shown
+    for choice in CHOICES:
+        assert f"{choice.model.default_effort}for{choice.id}" in shown
 
 
 def test_a_call_timeout_defaults_and_is_clamped():

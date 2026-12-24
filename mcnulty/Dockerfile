@@ -6,9 +6,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
 ENV UV_PYTHON_DOWNLOADS=never
 WORKDIR /opt/mcnulty
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --locked --no-dev --no-editable --no-install-project
+RUN uv sync --locked --no-dev --all-extras --no-editable --no-install-project
 COPY src src
-RUN uv sync --locked --no-dev --no-editable
+RUN uv sync --locked --no-dev --all-extras --no-editable
 
 FROM python:3.15-slim
 

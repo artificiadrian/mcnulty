@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel
 
-from mcnulty.providers.base import Api, CacheCounts, Pricing, Provider, Terms, tokens
+from mcnulty.providers.base import Api, CacheCounts, Effort, Model, Pricing, Provider, ProviderName, tokens
 
 
 class ReplyUsage(BaseModel, frozen=True, strict=True):
@@ -17,20 +17,22 @@ def count_tokens(usage: object):
 
 
 PROVIDER = Provider(
+    name=ProviderName.OPENAI,
     base_url="https://api.openai.com/v1",
     key_variable="OPENAI_API_KEY",
     url_variable="OPENAI_BASE_URL",
     path="/responses",
     api=Api.RESPONSES,
     count_tokens=count_tokens,
-    models={
-        "gpt-6-luna": Terms(
+    models=(
+        Model(
+            name="gpt-6-luna",
             # Cache writes at the default 30-minute retention. McNulty does not ask for longer.
             pricing=Pricing(fresh=100, cached=10, written=125, output=500, long_context=272_000),
             max_output_tokens=128_000,
-            efforts=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+            efforts=tuple(Effort),
             # At medium it reasoned little before each call and guessed instead of testing.
-            default_effort="high",
-        )
-    },
+            default_effort=Effort.HIGH,
+        ),
+    ),
 )

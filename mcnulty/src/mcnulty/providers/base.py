@@ -2,16 +2,33 @@
 beside the real key, so neither this module nor a `provider.py` imports an SDK or the agent. Prices are in
 billionths of a USD per token, so a budget adds up exactly."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
 from pydantic import BaseModel, NonNegativeInt, model_validator
 
 
+class ProviderName(StrEnum):
+    OPENAI = "openai"
+    DEEPINFRA = "deepinfra"
+
+
 class Api(StrEnum):
     RESPONSES = "responses"
     CHAT = "chat"
+
+
+class Effort(StrEnum):
+    """How much a model reasons before it answers."""
+
+    NONE = "none"
+    MINIMAL = "minimal"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -25,15 +42,15 @@ class Pricing:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Terms:
-    """The facts about one model."""
-
+class Model:
+    name: str
+    """The provider's own name for it."""
     pricing: Pricing
     max_output_tokens: int
     """Per reply, reasoning included."""
-    efforts: tuple[str, ...]
+    efforts: tuple[Effort, ...]
     """Accepted reasoning efforts."""
-    default_effort: str
+    default_effort: Effort
     """One of `efforts`, used when none is given."""
 
 
@@ -70,6 +87,7 @@ def tokens(inputs: int, outputs: int, cache: CacheCounts | None):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Provider:
+    name: ProviderName
     base_url: str
     """API base URL, the one `path` hangs off."""
     key_variable: str
@@ -81,8 +99,7 @@ class Provider:
     api: Api
     count_tokens: Callable[[object], Tokens]
     """Reads a reply's usage, as an SDK object or JSON. Raises ValueError when it holds no valid counts."""
-    models: Mapping[str, Terms]
-    """Keyed by the provider's model name."""
+    models: tuple[Model, ...]
 
 
 def cost(pricing: Pricing, tokens: Tokens):

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from mcnulty.providers.registry import ProviderName
+from mcnulty.providers.base import ProviderName
 from pydantic import Field, NonNegativeInt, PlainSerializer, TypeAdapter
 
 from bench.proxy.records import RefusalCode

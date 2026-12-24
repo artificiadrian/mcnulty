@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from mcnulty.providers.registry import PROVIDERS
 from timelines import (
     BATCH,
     EVENTS,
@@ -175,7 +176,7 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     monkeypatch.setattr(batches, "run_task", run_task)
     images = Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id")
-    assert batches.run(tasks, Batch("image", (), 1, 1, 1), images) == 0
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), images, PROVIDERS) == 0
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
 
 

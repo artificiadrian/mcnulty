@@ -4,9 +4,16 @@
 
 ## Data and boundaries
 
-- **Parse and validate external data once at the boundary.** Use Pydantic for known Python record shapes. Pass typed records and read named fields. Keep raw payloads only for forwarding or preservation.
+- **Parse and validate external data once at the boundary.** That includes arguments, environment variables, files and replies. Use Pydantic for known Python record shapes. Past the boundary, pass only parsed, immutable, precisely typed records and read named fields. Use an enum for a fixed set of choices, never a plain string that later code checks again. Keep raw payloads only for forwarding or preservation.
 - **Give each fact one authoritative representation.** Derive other forms only at consumer boundaries. Declare providers, routes, formats, model capabilities and prices explicitly. Never guess from payload shape or silently accept unknown formats. Extend neutral types to preserve provider details.
 - **Make illegal states unrepresentable.** Model alternatives as unions of immutable records, each with only the fields valid for that case. Give distinct operations precise return types so callers can rely on what they request.
+
+## Information flow
+
+- **Look things up once, at the entry point, and pass the result down.** `main` reads arguments, the environment and registries such as `PROVIDERS`, and turns names into records. Everything below receives those records as arguments. A function's signature then shows all it depends on.
+- **Records are plain data.** They hold the records they refer to, such as `selection.provider`, never a name to look up later. A record, property or validator never reads a registry, the environment or other global state, and its module never imports a registry.
+- **One field per thing.** Never store or expose both a record and its name or ID. Derive the name from the record, as in `provider.name`.
+- **Keep provider details in the provider's folder.** Its facts, prices, SDK client and SDK errors live there. Outside it, code sees only the shared types. Each SDK is an optional extra of `mcnulty`, so reading prices never needs one.
 
 ## Functional design
 

@@ -4,9 +4,8 @@ conversation."""
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from functools import partial
-from typing import Literal, TypeIs, get_args
 
-from openai import BadRequestError, OpenAI, RateLimitError
+from openai import BadRequestError, OpenAI, OpenAIError, RateLimitError
 from openai.types.chat import (
     ChatCompletion,
     ChatCompletionAssistantMessageParam,
@@ -34,6 +33,7 @@ from mcnulty.model import (
     Reasoning,
     Reply,
     Request,
+    RequestFailed,
     Respond,
     Tool,
     Usage,
@@ -41,12 +41,6 @@ from mcnulty.model import (
     decide,
 )
 from mcnulty.providers.deepinfra.provider import count_tokens
-
-Effort = Literal["none", "low", "medium", "high", "xhigh"]
-
-
-def is_effort(effort: str) -> TypeIs[Effort]:
-    return effort in get_args(Effort)
 
 
 def tool_param(tool: Tool) -> ChatCompletionFunctionToolParam:
@@ -154,16 +148,13 @@ def usage_of(completion: ChatCompletion):
 
 
 def send(client: OpenAI, request: Request):
-    if not is_effort(request.effort):
-        message = f"DeepInfra does not accept effort {request.effort!r}"
-        raise ValueError(message)
     completion = client.chat.completions.create(
         model=request.model,
         messages=list(messages(request.instructions, request.conversation)),
         tools=list(TOOL_PARAMS),
         # DeepInfra's docs do not list this parameter, so a reply can still hold several calls.
         parallel_tool_calls=False,
-        reasoning_effort=request.effort,
+        reasoning_effort=request.effort.value,
         max_tokens=request.max_output_tokens,
     )
     usage = usage_of(completion)
@@ -193,15 +184,15 @@ def send(client: OpenAI, request: Request):
 def respond(client: OpenAI, request: Request):
     try:
         return send(client, request)
-    except RateLimitError as error:
-        # Bench's proxy uses OpenAI's code for a spent budget.
-        if error.code == "insufficient_quota":
-            raise QuotaExhausted from error
-        raise
-    except BadRequestError as error:
-        if error.code == "context_length_exceeded":
-            raise ContextFull from error
-        raise
+    except OpenAIError as error:
+        match error:
+            # Bench's proxy uses OpenAI's code for a spent budget.
+            case RateLimitError(code="insufficient_quota"):
+                raise QuotaExhausted from error
+            case BadRequestError(code="context_length_exceeded"):
+                raise ContextFull from error
+            case _:
+                raise RequestFailed(str(error)) from error
 
 
 @contextmanager

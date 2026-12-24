@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 from conftest import WriteOutput
-from mcnulty.providers.base import Api, Tokens
-from mcnulty.providers.registry import ProviderName
+from mcnulty.providers.base import Api, ProviderName, Tokens
+from mcnulty.providers.registry import PROVIDERS
 from pydantic import JsonValue
 
 from bench.capture.events import Asked
@@ -683,6 +683,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         tmp_path,
         Task("arithmetic", "product"),
         batch=Batch("fixture", (), 1, 1, 1),
+        providers=PROVIDERS,
         images=runner.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
         salt="",
         run_dir=tmp_path,

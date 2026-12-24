@@ -3,6 +3,7 @@ from compression import zstd
 from pathlib import Path
 
 import pytest
+from mcnulty.providers.registry import PROVIDERS
 
 from bench import archive, paths
 from bench.archive import ArchiveError, locate, open_log, pack, pack_attempt, packed
@@ -189,10 +190,10 @@ def test_a_failed_pack_keeps_the_batch_going(
     monkeypatch.setattr(batches, "run_task", finished)
     images = Images(harness="image", recorder="recorder", proxy="proxy")
     plan = [Task("arithmetic", "product")], Batch("fixture", (), 1, 5, 1), images
-    assert batches.run_batch(attempt(tmp_path / "good"), *plan) == 0
+    assert batches.run_batch(attempt(tmp_path / "good"), *plan, PROVIDERS) == 0
     assert names(tmp_path / "good/arithmetic/product/1") == ["events.jsonl.zst"]
     monkeypatch.setattr(archive, "pack", full)
     with caplog.at_level(logging.WARNING):
-        assert batches.run_batch(attempt(tmp_path / "full"), *plan) == 0
+        assert batches.run_batch(attempt(tmp_path / "full"), *plan, PROVIDERS) == 0
     assert "logs stay uncompressed" in caplog.text
     assert names(tmp_path / "full/arithmetic/product/1") == ["events.jsonl"]

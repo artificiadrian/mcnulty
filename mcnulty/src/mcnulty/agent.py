@@ -25,7 +25,8 @@ from mcnulty.model import (
     Request,
     Respond,
 )
-from mcnulty.providers.selection import Model
+from mcnulty.providers.base import Model
+from mcnulty.providers.selection import Selection
 from mcnulty.worker import Execution, Script, SessionError
 
 type Worker = Callable[[Script], Execution]
@@ -170,7 +171,7 @@ def save_report(out: Path, data: bytes):
             os.unlink(name, dir_fd=directory)
 
 
-def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, worker: Worker):
+def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
     if out.is_symlink():
         raise NotADirectoryError(out)
@@ -181,12 +182,13 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
     start = monotonic()
     deadline = start + limits.minutes * 60 if limits.minutes else None
     reason = StopReason.ERROR
+    model = selection.model
     system = instructions(model, limits)
     conversation: Conversation = (Message(content=task),)
     path = out / "trace.jsonl"
     began = False
     with path.open("x+", encoding="utf-8") as stream:
-        trace.start(stream, model, system, task, limits.model_dump())
+        trace.start(stream, selection, system, task, limits.model_dump())
         try:
             check_report_path(out)
             # From here on, a file at the report path is the model's.
@@ -199,9 +201,7 @@ def run(respond: Respond, model: Model, task: str, out: Path, limits: Limits, wo
                     reason = StopReason.TIME_LIMIT
                     break
                 turn += 1
-                request = Request(
-                    model.name, model.effort, model.terms.max_output_tokens, system, conversation
-                )
+                request = Request(model.name, selection.effort, model.max_output_tokens, system, conversation)
                 trace.request(stream, turn, request)
                 try:
                     reply = respond(request)

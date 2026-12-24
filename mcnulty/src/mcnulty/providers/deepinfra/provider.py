@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel
 
-from mcnulty.providers.base import Api, CacheCounts, Pricing, Provider, Terms, tokens
+from mcnulty.providers.base import Api, CacheCounts, Effort, Model, Pricing, Provider, ProviderName, tokens
 
 
 class ReplyUsage(BaseModel, frozen=True, strict=True):
@@ -17,6 +17,7 @@ def count_tokens(usage: object):
 
 
 PROVIDER = Provider(
+    name=ProviderName.DEEPINFRA,
     base_url="https://api.deepinfra.com/v1/openai",
     key_variable="DEEPINFRA_API_KEY",
     url_variable="DEEPINFRA_BASE_URL",
@@ -24,19 +25,21 @@ PROVIDER = Provider(
     api=Api.CHAT,
     count_tokens=count_tokens,
     # Cache writes cost nothing extra, so the write price equals the input price.
-    models={
-        "openai/gpt-oss-120b": Terms(
+    models=(
+        Model(
+            name="openai/gpt-oss-120b",
             pricing=Pricing(fresh=37, cached=19, written=37, output=170),
             max_output_tokens=65_536,
-            efforts=("low", "medium", "high"),
+            efforts=(Effort.LOW, Effort.MEDIUM, Effort.HIGH),
             # At medium it planned too little to follow up on what it found.
-            default_effort="high",
+            default_effort=Effort.HIGH,
         ),
-        "Qwen/Qwen4-35B-A3B": Terms(
+        Model(
+            name="Qwen/Qwen4-35B-A3B",
             pricing=Pricing(fresh=60, cached=3, written=60, output=360),
             max_output_tokens=65_536,
-            efforts=("none", "low", "high", "xhigh"),
-            default_effort="high",
+            efforts=(Effort.NONE, Effort.LOW, Effort.HIGH, Effort.XHIGH),
+            default_effort=Effort.HIGH,
         ),
-    },
+    ),
 )

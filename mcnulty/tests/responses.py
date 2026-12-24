@@ -9,10 +9,12 @@ from pydantic import BaseModel
 from mcnulty.model import Respond
 from mcnulty.providers.deepinfra import client as deepinfra
 from mcnulty.providers.openai import client as openai
-from mcnulty.providers.selection import DEFAULT_ID, choose
+from mcnulty.providers.registry import PROVIDERS
+from mcnulty.providers.selection import default_selections, select
 
-MODEL = choose(DEFAULT_ID)
-GPT_OSS = choose("deepinfra/openai/gpt-oss-120b")
+CHOICES = default_selections(PROVIDERS)
+MODEL = select(CHOICES, "openai/gpt-6-luna")
+GPT_OSS = select(CHOICES, "deepinfra/openai/gpt-oss-120b")
 
 USAGE = {
     "input_tokens": 100,
@@ -57,12 +59,14 @@ def openai_client(*turns: dict[str, object], sent: list[OpenAIRequest] | None = 
         if sent is not None:
             sent.append(body)
         assert body.instructions.startswith("Work on the supplied task.")
-        assert body.model == MODEL.name
+        assert body.model == MODEL.model.name
         assert body.tools == openai.TOOL_PARAMS
         assert not body.parallel_tool_calls
         assert body.reasoning == {"effort": MODEL.effort, "summary": "auto"}
-        assert body.max_output_tokens == MODEL.terms.max_output_tokens
-        reply = dict(id="resp_test", model=MODEL.name, status="completed", object="response", usage=USAGE)
+        assert body.max_output_tokens == MODEL.model.max_output_tokens
+        reply = dict(
+            id="resp_test", model=MODEL.model.name, status="completed", object="response", usage=USAGE
+        )
         return httpx2.Response(200, json=reply | next(replies))
 
     http = httpx2.Client(transport=httpx2.MockTransport(respond))
@@ -120,13 +124,14 @@ def chat_client_for(
         if sent is not None:
             sent.append(body)
         assert body.messages[0]["role"] == "system"
-        assert body.model == GPT_OSS.name
+        assert body.model == GPT_OSS.model.name
         assert body.tools == deepinfra.TOOL_PARAMS
         assert not body.parallel_tool_calls
         assert body.reasoning_effort == GPT_OSS.effort
-        assert body.max_tokens == GPT_OSS.terms.max_output_tokens
+        assert body.max_tokens == GPT_OSS.model.max_output_tokens
         reply = dict(
-            id="chatcmpl_test", object="chat.completion", created=0, model=GPT_OSS.name, usage=CHAT_USAGE,
+            id="chatcmpl_test", object="chat.completion", created=0,
+            model=GPT_OSS.model.name, usage=CHAT_USAGE,
         )  # fmt: skip
         turn = next(replies)
         return turn if isinstance(turn, httpx2.Response) else httpx2.Response(200, json=reply | turn)

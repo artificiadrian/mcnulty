@@ -10,7 +10,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from mcnulty.providers.access import HARNESS_MODEL_PATH
+from mcnulty.providers.access import HARNESS_MODEL_PATH, HarnessModel
+from mcnulty.providers.base import Provider
 
 from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.capture.model_events import ModelStream
@@ -142,16 +143,18 @@ class Harness:
     args: tuple[str, ...]
     runtime: str | None
     timeout: float
+    providers: tuple[Provider, ...]
+    """Those the harness may reach through the proxy."""
 
 
-def deliver_model_access(name: str, access: ProxyAccess, work: Path):
+def deliver_model_access(name: str, model: HarnessModel, work: Path):
     """Copy the harness's model access to a file inside the container, in place of environment variables, so
     the agent's own shell cannot read the proxy address or token from the environment. McNulty deletes it
     once it has read it, before it runs any model-chosen command."""
     target = PurePosixPath(HARNESS_MODEL_PATH)
     folder = work / target.parent.name
     folder.mkdir()
-    (folder / target.name).write_text(harness_model(access).model_dump_json(), encoding="utf-8")
+    (folder / target.name).write_text(model.model_dump_json(), encoding="utf-8")
     docker("cp", str(folder), f"{name}:{target.parent.parent}/", timeout=TRANSFER_SECONDS)
 
 
@@ -166,7 +169,7 @@ def start_harness(harness: Harness, network: str, access: ProxyAccess):
     docker("network", "connect", model_network(harness.task), name)
     docker("cp", f"{harness.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
-        deliver_model_access(name, access, Path(work))
+        deliver_model_access(name, harness_model(harness.providers, access), Path(work))
     docker("start", name)
 
 
@@ -238,6 +241,7 @@ def run_task(
     salt: str,
     run_dir: Path,
     images: Images,
+    providers: tuple[Provider, ...],
     attempt: int = 1,
 ):
     started = time.monotonic()
@@ -249,6 +253,7 @@ def run_task(
         args=batch.args,
         runtime=batch.runtime or None,
         timeout=batch.timeout,
+        providers=providers,
     )
     ended = None
     grade = None

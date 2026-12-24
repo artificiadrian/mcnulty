@@ -5,11 +5,10 @@ from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
 from io import BytesIO
 
-from mcnulty.providers.base import Terms, Tokens, cost
-from mcnulty.providers.registry import PROVIDERS, ProviderName
+from mcnulty.providers.base import Model, Provider, Tokens, cost
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
-from bench.proxy.config import Route, Upstream
+from bench.proxy.config import Upstream
 from bench.proxy.records import RequestBody, ResponseBody, error_body
 
 UPSTREAM_SECONDS = 300
@@ -69,16 +68,16 @@ type Reply = Success | Rejection | NotSent | Lost | UnknownCharge
 OUTPUT_LIMITS = ("max_output_tokens", "max_completion_tokens", "max_tokens")
 
 
-def highest_charge(terms: Terms, request: RequestBody, size: int, earlier: int):
+def highest_charge(model: Model, request: RequestBody, size: int, earlier: int):
     """What a request can cost at most. A token is at least one byte, so the body's size bounds its tokens.
     `earlier` counts the tokens of the stored conversation it continues."""
     fields = request.model_extra or {}
     given = [value for name in OUTPUT_LIMITS if isinstance(value := fields.get(name), int)]
     choices = fields.get("n")
-    outputs = max(given, default=terms.max_output_tokens) * (choices if isinstance(choices, int) else 1)
+    outputs = max(given, default=model.max_output_tokens) * (choices if isinstance(choices, int) else 1)
     inputs = size + earlier
-    written = inputs if terms.pricing.written > terms.pricing.fresh else 0
-    return cost(terms.pricing, Tokens(inputs=inputs, cached=0, written=written, outputs=outputs))
+    written = inputs if model.pricing.written > model.pricing.fresh else 0
+    return cost(model.pricing, Tokens(inputs=inputs, cached=0, written=written, outputs=outputs))
 
 
 class ProviderError(BaseModel, frozen=True, strict=True):
@@ -124,15 +123,15 @@ def redact(value: JsonValue, secrets: tuple[str, ...]) -> JsonValue:
             return value
 
 
-def price_reply(data: bytes, provider: ProviderName, terms: Terms, secrets: tuple[str, ...]):
+def price_reply(data: bytes, provider: Provider, model: Model, secrets: tuple[str, ...]):
     try:
         # Redact decoded strings, including escaped characters and JSON keys. Send the exact logged body.
         reply = ResponseBody.model_validate(redact(JSON.validate_json(data), secrets))
-        usage = PROVIDERS[provider].count_tokens(reply.usage)
+        usage = provider.count_tokens(reply.usage)
     except ValueError, RecursionError:
-        message = f"the {PROVIDERS[provider].api} reply has no usage the proxy can count"
+        message = f"the {provider.api} reply has no usage the proxy can count"
         return UnknownCharge(error_body(message, "bench_proxy"))
-    return Success(reply, usage, cost(terms.pricing, usage))
+    return Success(reply, usage, cost(model.pricing, usage))
 
 
 def read_body(response: HTTPResponse):
@@ -151,9 +150,9 @@ def read_body(response: HTTPResponse):
 
 
 def exchange(
+    provider: Provider,
     upstream: Upstream,
-    route: Route,
-    terms: Terms,
+    model: Model,
     body: bytes,
     secrets: tuple[str, ...],
     highest: int | None,
@@ -169,7 +168,7 @@ def exchange(
             connection.connect()
             # Even a failed write may have sent the request.
             sent = True
-            connection.request("POST", base.path + route.path, body, headers)
+            connection.request("POST", base.path + provider.path, body, headers)
             with connection.getresponse() as response:
                 data = read_body(response)
                 if isinstance(data, UnknownCharge):
@@ -181,4 +180,4 @@ def exchange(
         if not sent:
             return NotSent(failure)
         return UnknownCharge(failure) if highest is None else Lost(failure, highest)
-    return price_reply(data, route.provider, terms, secrets)
+    return price_reply(data, provider, model, secrets)

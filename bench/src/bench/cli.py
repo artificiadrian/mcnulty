@@ -36,7 +36,7 @@ from bench.execution.resources import (
 )
 from bench.execution.runner import task_prompt
 from bench.locks import BusyError, exclusive
-from bench.proxy.config import MANUAL_PORT, upstreams
+from bench.proxy.config import MANUAL_PORT, routes
 from bench.results import (
     CANCELLED_EXIT,
     Batch,
@@ -51,7 +51,7 @@ from bench.revisions import pricing_revision, runner_revision
 from bench.suites.base import Task
 from bench.suites.registry import PINS, SUITES
 
-KEY_VARIABLES = tuple(provider.key_variable for provider in PROVIDERS.values())
+KEY_VARIABLES = tuple(provider.key_variable for provider in PROVIDERS)
 
 
 def all_tasks():
@@ -138,10 +138,10 @@ def pack_batches(batches: list[Path]):
 def check_upstreams(parser: argparse.ArgumentParser):
     """Stops before any container starts when no provider key is set or a base URL is wrong."""
     try:
-        found = upstreams(os.environ)
+        found = routes(PROVIDERS, os.environ)
     except ValueError as error:
         parser.error(str(error))
-    if not found:
+    if not any(route.upstream for route in found.values()):
         parser.error(f"set {' or '.join(KEY_VARIABLES)}")
 
 
@@ -163,10 +163,8 @@ def serve_proxy(network: str, cents: int):
                 raise RuntimeError(message)
             start_proxy(container, network, access.port)
             print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
-            print(
-                "  " + " ".join(f"-e {key}={value}" for key, value in proxy_settings(access).items()),
-                file=sys.stderr,
-            )
+            settings = proxy_settings(PROVIDERS, access)
+            print("  " + " ".join(f"-e {key}={value}" for key, value in settings.items()), file=sys.stderr)
             print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
             return subprocess.run(
                 ["docker", "logs", "-f", container], env=child_environment(), check=False
@@ -348,7 +346,7 @@ def main():
         check_upstreams(continue_parser)
         try:
             with cancellation_handler():
-                return continue_batch(args.batch, all_tasks(), args.again)
+                return continue_batch(args.batch, all_tasks(), PROVIDERS, args.again)
         except (BusyError, ContinueError, DockerError) as error:
             sys.exit(str(error))
         except KeyboardInterrupt:
@@ -401,7 +399,7 @@ def main():
         try:
             with cancellation_handler():
                 images = build_images(batch.image)
-                return run(tasks, batch, images)
+                return run(tasks, batch, images, PROVIDERS)
         except DockerError as error:
             sys.exit(str(error))
         except KeyboardInterrupt:

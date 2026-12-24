@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TextIO
 
 from mcnulty.model import TOOLS, Reply, Request, ToolName, latest
-from mcnulty.providers.selection import Model
+from mcnulty.providers.selection import Selection
 
 
 class Event(StrEnum):
@@ -45,13 +45,13 @@ def restore(stream: TextIO, path: Path):
         _ = temporary.replace(path)
 
 
-def start(stream: TextIO, model: Model, instructions: str, task: str, limits: dict[str, object]):
+def start(stream: TextIO, selection: Selection, instructions: str, task: str, limits: dict[str, object]):
     record(
         stream,
         0,
         Event.START,
-        model=model.id,
-        effort=model.effort,
+        model=selection.id,
+        effort=selection.effort,
         limits=limits,
         instructions=instructions,
         tools=[

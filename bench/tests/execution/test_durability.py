@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import WriteOutput
+from mcnulty.providers.registry import PROVIDERS
 
 from bench.execution import resources, runner
 from bench.results import Batch
@@ -54,6 +55,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
         tmp_path,
         TASK,
         batch=Batch("fixture", (), 1, 3, 1),
+        providers=PROVIDERS,
         images=runner.Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
         salt="",
         run_dir=tmp_path / "run",

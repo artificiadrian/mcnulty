@@ -19,10 +19,10 @@ from urllib.parse import urlsplit
 
 import pytest
 from bursts import resources
-from mcnulty.providers.registry import ProviderName
+from mcnulty.providers.openai.provider import PROVIDER as OPENAI
 from test_proxy import RESPONSE, RESPONSE_COST, post, serve
 
-from bench.proxy.config import Upstream
+from bench.proxy.config import Route, Upstream
 from bench.proxy.server import Budget, ProxyServer
 
 CLIENTS = 4
@@ -39,7 +39,9 @@ def measure_proxy(upstream: int, samples: Connection, refused: int):
         Path(os.devnull).open("w", encoding="utf-8") as sink,
         redirect_stdout(sink),
         redirect_stderr(StringIO()) as errors,
-        ProxyServer(("127.0.0.1", 0), {ProviderName.OPENAI: target}, "run-token", budget) as listener,
+        ProxyServer(
+            ("127.0.0.1", 0), {"/openai/v1/responses": Route(OPENAI, target)}, "run-token", budget
+        ) as listener,
     ):
         samples.send(listener.server_port)
         tracemalloc.start()

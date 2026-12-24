@@ -1,17 +1,16 @@
-"""Every provider's client by name. Apart from the registry, so reading a price loads no SDK."""
+"""Opens a provider's client. Each SDK is an optional extra, so a client is imported only when it is used."""
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from mcnulty.providers.access import Access
+from mcnulty.providers.base import Provider, ProviderName
 
-from mcnulty.model import Respond
-from mcnulty.providers.deepinfra import client as deepinfra
-from mcnulty.providers.openai import client as openai
-from mcnulty.providers.registry import ProviderName
 
-type Connect = Callable[[str, str], AbstractContextManager[Respond]]
-"""Opens an SDK client for the given API base URL and key."""
+def connect(provider: Provider, access: Access):
+    match provider.name:
+        case ProviderName.OPENAI:
+            from mcnulty.providers.openai import client
 
-CLIENTS: dict[ProviderName, Connect] = {
-    ProviderName.OPENAI: openai.connect,
-    ProviderName.DEEPINFRA: deepinfra.connect,
-}
+            return client.connect(access.base_url, access.key)
+        case ProviderName.DEEPINFRA:
+            from mcnulty.providers.deepinfra import client
+
+            return client.connect(access.base_url, access.key)
