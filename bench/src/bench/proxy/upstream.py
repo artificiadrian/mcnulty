@@ -4,6 +4,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
 from io import BytesIO
+from typing import final
 
 from mcnulty.providers.base import Model, Provider, Tokens, cost
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
@@ -16,6 +17,7 @@ UPSTREAM_SECONDS = 300
 MAX_REPLY_BYTES = 16 * 1024 * 1024
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Success:
     body: ResponseBody
@@ -37,6 +39,7 @@ class Rejection:
             raise ValueError(message)
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class NotSent:
     body: ResponseBody
@@ -44,6 +47,7 @@ class NotSent:
     retry = True
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class UnknownCharge:
     body: ResponseBody
@@ -51,6 +55,7 @@ class UnknownCharge:
     retry = False
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Lost:
     """A sent request whose reply never arrived in full. The provider may have charged for it."""
@@ -138,7 +143,7 @@ def read_body(response: HTTPResponse):
     # Without Content-Length, a single large read can allocate the entire reply limit.
     buffer = BytesIO()
     while chunk := response.read(min(65536, MAX_REPLY_BYTES + 1 - buffer.tell())):
-        buffer.write(chunk)
+        _ = buffer.write(chunk)
         if buffer.tell() > MAX_REPLY_BYTES:
             return UnknownCharge(error_body("oversized upstream reply", "bench_proxy"))
     data = buffer.getvalue()

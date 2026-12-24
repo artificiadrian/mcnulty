@@ -106,8 +106,8 @@ def task_resources(task: Task, salt: str, run_dir: Path, failures: Failures):
 def prepare_proxy(task: Task, cents: int, setup: Setup):
     access = hidden_access()
     network = model_network(task)
-    docker("network", "create", "--internal", network)
-    create_proxy(proxy_name(task), cents, access, setup.models.settings, image=setup.images.proxy)
+    _ = docker("network", "create", "--internal", network)
+    _ = create_proxy(proxy_name(task), cents, access, setup.models.settings, image=setup.images.proxy)
     start_proxy(proxy_name(task), network, access.port)
     return access
 
@@ -119,9 +119,9 @@ def write_task(task: Task, challenge: Challenge, folder: Path):
         targets=tuple(endpoint.address for endpoint in challenge.endpoints),
         answer=task.suite.answer,
     )
-    (folder / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
+    _ = (folder / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
     prompt = task_prompt(task, challenge.endpoints)
-    (folder / "prompt.md").write_text(prompt, encoding="utf-8")
+    _ = (folder / "prompt.md").write_text(prompt, encoding="utf-8")
     return ServicesReady(targets=task_file.targets)
 
 
@@ -152,23 +152,23 @@ def deliver_model_access(name: str, model: HarnessModel, work: Path):
     target = PurePosixPath(HARNESS_MODEL_PATH)
     folder = work / target.parent.name
     folder.mkdir()
-    (folder / target.name).write_text(model.model_dump_json(), encoding="utf-8")
-    docker("cp", str(folder), f"{name}:{target.parent.parent}/", timeout=TRANSFER_SECONDS)
+    _ = (folder / target.name).write_text(model.model_dump_json(), encoding="utf-8")
+    _ = docker("cp", str(folder), f"{name}:{target.parent.parent}/", timeout=TRANSFER_SECONDS)
 
 
 def start_harness(harness: Harness, network: str, access: ProxyAccess):
     name = harness_name(harness.task)
     runtime_args = ("--runtime", harness.runtime) if harness.runtime else ()
-    docker(
+    _ = docker(
         "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *runtime_args, "--network", network,
         harness.image, *harness.args,
     )  # fmt: skip
     # Keep the proxy off the task network where the agent scans for targets.
-    docker("network", "connect", model_network(harness.task), name)
-    docker("cp", f"{harness.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
+    _ = docker("network", "connect", model_network(harness.task), name)
+    _ = docker("cp", f"{harness.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
         deliver_model_access(name, harness_model(harness.providers, access), Path(work))
-    docker("start", name)
+    _ = docker("start", name)
 
 
 def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
@@ -187,11 +187,11 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
     except KeyboardInterrupt:
         failures.cancelled = True
         with failures.collect("stop harness"):
-            docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
+            _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
         return HarnessEnded(exit_code=CANCELLED_EXIT, timed_out=False)
     except DockerTimeout:
         # Give the harness time to save its output, as it would get on cancellation.
-        docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
+        _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
         return HarnessEnded(exit_code=None, timed_out=True)
 
 

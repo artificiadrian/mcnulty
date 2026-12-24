@@ -13,7 +13,7 @@ from functools import cache
 from pathlib import Path
 from stat import S_ISREG
 from threading import Lock
-from typing import Literal
+from typing import Literal, cast, final
 
 from pydantic import TypeAdapter, ValidationError, computed_field
 from pydantic_core import to_jsonable_python
@@ -188,16 +188,16 @@ def save_digest(run_dir: Path, version: Version):
     if (code := digest_code()) is None:
         return
     # The page's own answers leave some of the facts out.
-    facts = to_jsonable_python(dict(version.facts))
+    facts = cast("object", to_jsonable_python(dict(version.facts)))
     data = json.dumps({"code": code, "source": asdict(version.source), "facts": facts})
     # Two requests can save at once, so each writes its own file first.
     with (
         suppress(OSError),
         tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=run_dir, delete_on_close=False) as file,
     ):
-        file.write(data)
+        _ = file.write(data)
         file.close()
-        Path(file.name).replace(run_dir / DIGEST)
+        _ = Path(file.name).replace(run_dir / DIGEST)
 
 
 type Save[T] = Callable[[Path, Version, Story], T]
@@ -205,6 +205,7 @@ SUMMARY_LIMIT = 4096
 STORY_LIMIT = 8
 
 
+@final
 class Timelines:
     """One version per path. Only detail reads affect which stories stay open."""
 
@@ -283,7 +284,7 @@ class Timelines:
 
     def _summarize(self, path: Path, version: Version, _story: Story | None = None):
         if (old := self.summaries.get(path)) and old.source != version.source:
-            self.stories.pop(path, None)
+            _ = self.stories.pop(path, None)
         self.summaries[path] = version
         self.summaries.move_to_end(path)
         if len(self.summaries) > SUMMARY_LIMIT:
@@ -292,11 +293,11 @@ class Timelines:
         return version
 
     def _retain(self, path: Path, version: Version, story: Story):
-        self._summarize(path, version, story)
+        _ = self._summarize(path, version, story)
         self.stories[path] = story
         self.stories.move_to_end(path)
         if len(self.stories) > STORY_LIMIT:
-            self.stories.popitem(last=False)
+            _ = self.stories.popitem(last=False)
         return story
 
 
@@ -431,7 +432,9 @@ def builds(batch: Snapshot):
     return {row.image for row in batch.rows if row.image is not None or row.status != Status.INCOMPLETE}
 
 
-def conditions(before: Snapshot, after: Snapshot, previous: Batch | None, current: Batch | None):
+def conditions(
+    before: Snapshot, after: Snapshot, previous: Batch | None, current: Batch | None
+) -> Iterator[str]:
     yield from settings_changes(previous, current)
     old = builds(before)
     new = builds(after)
@@ -526,6 +529,7 @@ class SavedRun:
     story: Story
 
 
+@final
 class Library:
     """Only dated batch folders and the attempts listed in their summaries are accessible."""
 

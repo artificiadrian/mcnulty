@@ -53,7 +53,7 @@ def library(tmp_path: Path):
         run_dir = tmp_path / name / "xbow/a/1"
         run_dir.mkdir(parents=True)
         lines = [*(item.model_dump_json() for item in [*EVENTS, finished(status)]), ""]
-        (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
+        _ = (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
         save_summary(tmp_path / name, [result("xbow/a", status, usd=1), result("xbow/b", Status.INCOMPLETE)])
     return Library(tmp_path)
 
@@ -64,8 +64,8 @@ def client(
 ) -> Iterator[TestClient[Litestar]]:
     page = tmp_path / "page"
     (page / "_app").mkdir(parents=True)
-    (page / "_app" / "version.json").write_text("{}", encoding="utf-8")
-    (page / "200.html").write_text("<title>Bench</title>", encoding="utf-8")
+    _ = (page / "_app" / "version.json").write_text("{}", encoding="utf-8")
+    _ = (page / "200.html").write_text("<title>Bench</title>", encoding="utf-8")
     monkeypatch.setattr(dashboard, "PAGE", page)
     with TestClient(dashboard.make_app(library.root), base_url="http://bench.localhost") as client:
         yield client

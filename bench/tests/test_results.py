@@ -220,7 +220,7 @@ def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path)
 def test_verdict_booleans_are_strict(field: str, value: object):
     [passed] = results("s/a", Status.PASS)
     with pytest.raises(ValueError, match=field):
-        Result.model_validate(passed.model_dump() | {field: value})
+        _ = Result.model_validate(passed.model_dump() | {field: value})
 
 
 def test_valid_timeouts_and_failed_harnesses_keep_their_grades():
@@ -254,7 +254,7 @@ def test_recovery_requires_matching_grader_policy(tmp_path: Path):
     write_json(path, other.model_dump(mode="json"))
     assert load_summary(tmp_path) == (planned,)
     with pytest.raises(ValueError, match="has_grader"):
-        Result.model_validate(planned.model_dump() | {"has_grader": "false"})
+        _ = Result.model_validate(planned.model_dump() | {"has_grader": "false"})
 
 
 def test_compare_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
@@ -279,7 +279,7 @@ def test_duplicate_attempt_is_rejected(tmp_path: Path, status: Status):
     folder.mkdir()
     save_summary(folder, results("s/a", Status.PASS) + results("s/a", status))
     with pytest.raises(ValueError, match="duplicate attempt"):
-        load_summary(folder)
+        _ = load_summary(folder)
     assert Library(tmp_path).batch(folder.name, None) is None
 
 
@@ -333,7 +333,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
 
 def test_excluded_tasks_are_not_selected():
     with pytest.raises(SystemExit, match="no task matches"):
-        cli.selected([task("arithmetic", "product")], ["arithmetic"], ["arithmetic/product"])
+        _ = cli.selected([task("arithmetic", "product")], ["arithmetic"], ["arithmetic/product"])
 
 
 def test_proxy_accounting_requires_complete_matching_pairs():
@@ -360,7 +360,7 @@ def test_proxy_accounting_requires_complete_matching_pairs():
         ("spending disagrees", [request, json.dumps(dict(response, spent=1))]),
     ):
         with pytest.raises(ValueError, match=reason):
-            ledger(rows, projected=0)
+            _ = ledger(rows, projected=0)
 
 
 def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
@@ -371,7 +371,7 @@ def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
     reply = dict(fields, event="response", response={}, status=200, usage=usage, cost=7)
     requests = [json.dumps(dict(request, id=i)) for i in (1, 2)]
     with pytest.raises(ValueError, match="missing response for model request 1"):
-        ledger(requests, projected=0)
+        _ = ledger(requests, projected=0)
     replies = [json.dumps(dict(reply, id=2, spent=7)), json.dumps(dict(reply, id=1, spent=14))]
     lines = requests + replies
     for cut in range(len(lines) + 1):
@@ -435,7 +435,7 @@ def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, objec
     invalid = complete.model_copy(update=bad)
     save_summary(tmp_path, [invalid])
     with pytest.raises(ValueError, match=r"missing answer|ungraded suite|disagrees|submitted flag|exit code"):
-        load_summary(tmp_path)
+        _ = load_summary(tmp_path)
     waiting = results("s/a", Status.INCOMPLETE)
     save_summary(tmp_path, waiting)
     folder = tmp_path / "s/a/1"
@@ -449,7 +449,7 @@ def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, objec
 def test_invalid_saved_measurements(field: str, bad: float):
     [complete] = results("s/a", Status.PASS)
     with pytest.raises(ValueError, match=field):
-        Result.model_validate(complete.model_dump() | {field: bad})
+        _ = Result.model_validate(complete.model_dump() | {field: bad})
 
 
 def test_stopped_batch_recovery(tmp_path: Path):
@@ -483,7 +483,7 @@ def test_stopped_batch_recovery(tmp_path: Path):
 @pytest.mark.parametrize("task", ["../a", "s/../a", "/bad", "a//b", "s/a/b/c"])
 def test_invalid_saved_path(task: str):
     with pytest.raises(ValueError, match="task"):
-        results(task, Status.PASS)
+        _ = results(task, Status.PASS)
 
 
 @pytest.mark.parametrize("value", [0, -1, "1", None])
@@ -494,9 +494,9 @@ def test_a_batch_checks_its_limits_when_made_and_when_read(field: str, value: ob
     assert SETTINGS.validate_json(json.dumps(saved)) == batch
     limits: dict[str, Any] = {"cents": 1, "timeout": 1.5, "repeat": 1, field: value}
     with pytest.raises(ValidationError, match=field):
-        Batch("agent", (), **limits)
+        _ = Batch("agent", (), **limits)
     with pytest.raises(ValidationError, match=field):
-        SETTINGS.validate_json(json.dumps(saved | {field: value}))
+        _ = SETTINGS.validate_json(json.dumps(saved | {field: value}))
 
 
 def test_the_dashboard_lists_a_new_batchs_name():

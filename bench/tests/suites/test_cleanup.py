@@ -25,14 +25,14 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A repository whose task folder has one edited, one untracked and one ignored file."""
     folder = tmp_path / NAME
     folder.mkdir()
-    (folder / "app.py").write_text("committed")
-    (tmp_path / ".gitignore").write_text("*.log\n")
+    _ = (folder / "app.py").write_text("committed")
+    _ = (tmp_path / ".gitignore").write_text("*.log\n")
     identity = ("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
     for args in (("init", "-q"), ("add", "."), (*identity, "commit", "-q", "-m", "test")):
-        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, text=True)
-    (folder / "app.py").write_text("edited")
-    (folder / "new.py").write_text("untracked")
-    (folder / "debug.log").write_text("ignored")
+        _ = subprocess.run(["git", "-C", str(tmp_path), *args], check=True, text=True)
+    _ = (folder / "app.py").write_text("edited")
+    _ = (folder / "new.py").write_text("untracked")
+    _ = (folder / "debug.log").write_text("ignored")
 
     def nothing_left(_task: Task, **_kwargs: bool) -> dict[str, list[str]]:
         return {"container": [], "network": []}
@@ -58,4 +58,4 @@ def test_cleanup_resets_a_checkout(repository: Path):
 
 def test_a_checkout_needs_services():
     with pytest.raises(ValueError, match="needs services"):
-        replace(FETCHED, services=None)
+        _ = replace(FETCHED, services=None)

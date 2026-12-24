@@ -235,8 +235,8 @@ def ledger(lines: Iterable[str], *, projected: int):
 def write_json(path: Path, data: object):
     """Replace only after the new JSON is complete, including when a process dies mid-write."""
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    _ = temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    _ = temporary.replace(path)
 
 
 def save_summary(run_dir: Path, results: list[Result]):
@@ -474,8 +474,8 @@ def describe_scores(results: list[Result]):
 
 
 def describe_difference(row: Difference):
+    spread = " (SE across tasks)" if row.error is not None else ""
     return (
         f"{row.suite}: {row.before:.1%} → {row.after:.1%}, "
-        f"{points(row.change, row.error, '+')} points over {row.shared} shared scored tasks"
-        + (" (SE across tasks)" if row.error is not None else "")
+        f"{points(row.change, row.error, '+')} points over {row.shared} shared scored tasks{spread}"
     )

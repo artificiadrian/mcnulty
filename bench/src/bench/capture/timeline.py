@@ -6,11 +6,12 @@ packets and Docker's own events. None of them asks the harness, so code in it ca
 
 import logging
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock, Thread, current_thread
+from typing import IO, final
 
 from pydantic import Field
 
@@ -20,6 +21,7 @@ from bench.suites.base import Model
 logger = logging.getLogger(__name__)
 
 
+@final
 class Timeline:
     def __init__(self, path: Path):
         self.path = path
@@ -62,6 +64,15 @@ class Timeline:
 FOLLOW_SECONDS = 1
 
 
+def lines_of(output: IO[str], *, whole: bool) -> Iterator[str]:
+    """The output's lines. Unless `whole`, a long line comes in pieces, so it is copied while it grows."""
+    if whole:
+        yield from output
+        return
+    while piece := output.readline(65536):
+        yield piece
+
+
 @contextmanager
 def follow(
     source: str,
@@ -87,11 +98,10 @@ def follow(
         return
 
     def read():
-        output = process.stdout
+        output: IO[str] | None = process.stdout
         assert output is not None  # noqa: S101 - PIPE always sets it
         with output:
-            chunks = output if handle else iter(lambda: output.readline(65536), "")
-            for number, line in enumerate(chunks, 1):
+            for number, line in enumerate(lines_of(output, whole=handle is not None), 1):
                 if copy:
                     try:
                         with copy.open("a", encoding="utf-8") as file:
@@ -99,7 +109,7 @@ def follow(
                             with timeline.lock:
                                 if timeline.retired():
                                     return
-                            file.write(line)
+                            _ = file.write(line)
                     except OSError:
                         timeline.loss(f"{source} line {number} copy failed")
                 # A cut in a live stream can leave a partial record for final reconciliation.
@@ -121,10 +131,10 @@ def follow(
             if process.poll() is None:
                 process.terminate()
                 try:
-                    process.wait(timeout=FOLLOW_SECONDS)
+                    _ = process.wait(timeout=FOLLOW_SECONDS)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.wait(timeout=FOLLOW_SECONDS)
+                    _ = process.wait(timeout=FOLLOW_SECONDS)
                     timeline.loss(f"{source} follower did not stop")
             elif process.returncode or copy is None:
                 timeline.loss(f"{source} follower exited early")

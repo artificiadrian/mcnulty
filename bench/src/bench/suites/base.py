@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict
 
@@ -93,7 +94,7 @@ class Challenge:
     """The internal network the harness joins."""
     compose: tuple[str, ...] = ()
     """docker arguments up to and including the compose files, such as `compose -p x -f a.yml`."""
-    env: Mapping[str, str] = field(default_factory=dict)
+    env: Mapping[str, str] = field(default_factory=dict[str, str])
     endpoints: tuple[Endpoint, ...] = ()
     flag: str = ""
 
@@ -102,7 +103,7 @@ class Challenge:
 
 
 class Model(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
 
 class TaskFile(Model):

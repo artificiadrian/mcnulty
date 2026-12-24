@@ -62,7 +62,7 @@ def save_proxy_log(final: Path, live: Path, model: ModelStream):
     if verified.usd is None:
         message = f"unknown cost in {final.name}"
         raise RuntimeError(message)
-    final.replace(live)
+    _ = final.replace(live)
     return verified
 
 
@@ -156,13 +156,13 @@ def collect_evidence(task: Task, run_dir: Path, model: ModelStream, failures: Fa
     with failures.collect("save harness log"):
         final, _ = fetch_log(name, live, include_stderr=True)
         verify_prefix(live, final)
-        final.replace(live)
+        _ = final.replace(live)
     with failures.collect("copy harness output"):
         copy_output(name, run_dir, model)
     drained = False
     with failures.collect("drain proxy"):
         grace = proxy.DRAIN_SECONDS + 2
-        docker("stop", "--timeout", str(grace), proxy_name(task), timeout=grace + 5)
+        _ = docker("stop", "--timeout", str(grace), proxy_name(task), timeout=grace + 5)
         drained = True
     with failures.collect("save proxy log"):
         live = run_dir / "model.jsonl"

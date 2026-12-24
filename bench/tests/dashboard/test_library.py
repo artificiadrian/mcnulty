@@ -38,10 +38,10 @@ from bench.suites.base import MatchSource, Status
     ],
 )
 def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[str, object]):
-    settings = {"image": "test", "args": [], "cents": 1, "timeout": 1, "repeat": 1}
+    settings: dict[str, object] = {"image": "test", "args": [], "cents": 1, "timeout": 1, "repeat": 1}
     for folder in (BATCH, OLDER):
         data = settings | bad if folder == OLDER else settings
-        (library.root / folder / "batch.json").write_text(json.dumps(data), encoding="utf-8")
+        _ = (library.root / folder / "batch.json").write_text(json.dumps(data), encoding="utf-8")
     new, old = library.batches()
     assert new.batch.settings
     assert old.batch.settings is None
@@ -131,9 +131,15 @@ def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():
 
 
 def test_a_batch_names_what_it_tries(library: Library, tmp_path: Path):
-    settings = {"image": "mcnulty:local", "args": [], "cents": 300, "timeout": 1800, "repeat": 1}
-    (tmp_path / OLDER / "batch.json").write_text(json.dumps(settings))
-    (tmp_path / BATCH / "batch.json").write_text(json.dumps(settings | {"name": "shorter prompt"}))
+    settings: dict[str, object] = {
+        "image": "mcnulty:local",
+        "args": [],
+        "cents": 300,
+        "timeout": 1800,
+        "repeat": 1,
+    }
+    _ = (tmp_path / OLDER / "batch.json").write_text(json.dumps(settings))
+    _ = (tmp_path / BATCH / "batch.json").write_text(json.dumps(settings | {"name": "shorter prompt"}))
     batches = [library.batch(name, None) for name in (OLDER, BATCH)]
     names = [batch.batch.settings.name for batch in batches if batch and batch.batch.settings]
     assert names == ["", "shorter prompt"]
@@ -188,7 +194,7 @@ def test_model_order_and_parts(library: Library):
         event(3, "answer", turn=2, text="", choice=2),
         request(1, "/tied", 500),
     ]
-    path.write_text("".join(item.model_dump_json() + "\n" for item in rows), encoding="utf-8")
+    _ = path.write_text("".join(item.model_dump_json() + "\n" for item in rows), encoding="utf-8")
     run = library.run(BATCH, "xbow/a", 1)
     assert run
     assert run.run.facts.spent == 0.75
@@ -207,7 +213,7 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
     folder = library.root / BATCH
     path = folder / "xbow/b/1/events.jsonl"
     path.parent.mkdir(parents=True)
-    path.write_bytes(EVENTS[0].model_dump_json().encode() + b"\n" + line)
+    _ = path.write_bytes(EVENTS[0].model_dump_json().encode() + b"\n" + line)
     save_summary(folder, [result("xbow/b", Status.FAIL, usd=4), result("xbow/a", Status.PASS, usd=1)])
     batch = library.batch(BATCH, OLDER)
     assert batch
@@ -222,7 +228,7 @@ def test_empty_and_partial_first_line(tmp_path: Path):
     path.touch()
     assert report.read_story(tmp_path).coverage == ("Timeline empty",)
     assert report.read_story(tmp_path, live=True).coverage == ()
-    path.write_bytes(b'{"time":')
+    _ = path.write_bytes(b'{"time":')
     assert report.read_story(tmp_path).coverage == ("Invalid events.jsonl line 1",)
     assert report.read_story(tmp_path, live=True).coverage == ()
 
@@ -231,7 +237,7 @@ def test_empty_and_partial_first_line(tmp_path: Path):
 def test_read_failure_discards_the_partial_story(
     library: Library, monkeypatch: pytest.MonkeyPatch, detail: bool
 ):
-    def interrupted(_lines: object, *, live: bool):
+    def interrupted(_lines: object, **_options: bool):
         yield asked(1)
         raise OSError
 
@@ -264,7 +270,7 @@ def test_read_failure_discards_the_partial_story(
 def test_traffic_before_the_first_turn(library: Library):
     path = library.root / BATCH / "xbow/a/1/events.jsonl"
     rows = [request(i, "/", status, body=str(i)) for i, status in enumerate((200, 404, 503))]
-    path.write_text("".join(row.model_dump_json() + "\n" for row in rows), encoding="utf-8")
+    _ = path.write_text("".join(row.model_dump_json() + "\n" for row in rows), encoding="utf-8")
     before = library.run(BATCH, "xbow/a", 1)
     assert before
     assert not before.timeline
@@ -286,7 +292,7 @@ def test_live_fragment_only_while_writing(library: Library):
     save_summary(folder, [result("xbow/a", Status.INCOMPLETE)])
     path = folder / "xbow/a/1/events.jsonl"
     with path.open("ab") as file:
-        file.write(b'{"time":"2026')
+        _ = file.write(b'{"time":"2026')
     with exclusive(batch_lock(folder), wait=True):
         live = library.run(BATCH, "xbow/a", 1)
         assert live
@@ -295,7 +301,7 @@ def test_live_fragment_only_while_writing(library: Library):
     assert stopped
     assert stopped.run.facts.coverage == (f"Invalid events.jsonl line {len(EVENTS) + 2}",)
     with path.open("ab") as file:
-        file.write(b"\n")
+        _ = file.write(b"\n")
     with exclusive(batch_lock(folder), wait=True):
         damaged = library.run(BATCH, "xbow/a", 1)
         assert damaged
@@ -306,7 +312,7 @@ def test_live_fragment_only_while_writing(library: Library):
 @pytest.mark.parametrize("cut", [1, 4, len(EVENTS)])
 def test_truncated_timeline_preserves_cost_and_partial_detail(library: Library, cut: int):
     path = library.root / BATCH / "xbow/a/1/events.jsonl"
-    path.write_text("".join(item.model_dump_json() + "\n" for item in EVENTS[:cut]), encoding="utf-8")
+    _ = path.write_text("".join(item.model_dump_json() + "\n" for item in EVENTS[:cut]), encoding="utf-8")
     assert not report.read_story(path.parent, live=True).coverage
     batch = library.batch(BATCH, OLDER)
     assert batch
@@ -324,7 +330,7 @@ def test_truncated_timeline_preserves_cost_and_partial_detail(library: Library, 
 def test_complete_timeline_without_calls_has_zero_turns(library: Library):
     path = library.root / BATCH / "xbow/a/1/events.jsonl"
     rows = [EVENTS[0], harness_ended(1, 0), finished(Status.PASS)]
-    path.write_text("".join(item.model_dump_json() + "\n" for item in rows), encoding="utf-8")
+    _ = path.write_text("".join(item.model_dump_json() + "\n" for item in rows), encoding="utf-8")
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.turns["xbow"].value == 0

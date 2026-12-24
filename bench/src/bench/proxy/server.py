@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Condition
 from time import monotonic
-from typing import override
+from typing import final, override
 
 from mcnulty.providers.base import Model
 from mcnulty.providers.registry import PROVIDERS
@@ -133,18 +133,21 @@ def emit_diagnostics(report: ProxyDiagnostics):
             blocking = os.get_blocking(2)
             os.set_blocking(2, False)
             try:
-                os.write(2, data)
+                _ = os.write(2, data)
             finally:
                 os.set_blocking(2, blocking)
 
 
+@final
 class LogUnavailable(Exception):
     """The proxy cannot safely forward another request."""
 
     def __init__(self, *, retry: bool):
+        super().__init__()
         self.retry = retry
 
 
+@final
 class Budget:
     """Order decisions and their log writes. Only replies already in flight may queue."""
 
@@ -189,7 +192,7 @@ class Budget:
 
     def _flush(self, row: Row):
         with self._changed:
-            self._changed.wait_for(lambda: self._pending[0] is row)
+            _ = self._changed.wait_for(lambda: self._pending[0] is row)
         try:
             if self._broken:
                 raise LogUnavailable(retry=False)
@@ -200,7 +203,7 @@ class Budget:
             raise LogUnavailable(retry=False) from None
         finally:
             with self._changed:
-                self._pending.popleft()
+                _ = self._pending.popleft()
                 self._changed.notify_all()
 
     def refuse(self, path: ProxyPath, refusal: Refusal):
@@ -280,6 +283,7 @@ def _handler(server: ProxyServer, routes: Mapping[str, Route], token: str, budge
     authorization = f"Bearer {token}".encode()
     secrets = (token, *(route.upstream.key for route in routes.values() if route.upstream))
 
+    @final
     class Proxy(BaseHTTPRequestHandler):
         def reply(self, status: int, body: bytes, content_type: str = "application/json", retry: bool = True):
             self.send_response(status)
@@ -362,6 +366,7 @@ def _handler(server: ProxyServer, routes: Mapping[str, Route], token: str, budge
 type Connection = socket.socket | tuple[bytes, socket.socket]
 
 
+@final
 class ProxyServer(ThreadingHTTPServer):
     """Refuse excess connections before allocating a worker or reading a body."""
 
@@ -419,7 +424,7 @@ class ProxyServer(ThreadingHTTPServer):
             # Discard pending bytes so a reset on close does not swallow the 503.
             request.shutdown(socket.SHUT_WR)
             request.settimeout(0.005)
-            request.recv(65536)
+            _ = request.recv(65536)
         return False
 
     @override
@@ -429,7 +434,7 @@ class ProxyServer(ThreadingHTTPServer):
         finally:
             with self.changed:
                 if isinstance(request, socket.socket):
-                    self.active.pop(request, None)
+                    _ = self.active.pop(request, None)
                 self.changed.notify_all()
 
     def drain(self, seconds: float):
@@ -460,8 +465,8 @@ def main():
     def stop(_signal: int, _frame: object):
         budget.stopping = True
 
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
+    _ = signal.signal(signal.SIGTERM, stop)
+    _ = signal.signal(signal.SIGINT, stop)
     with ProxyServer(("", int(port)), routes(PROVIDERS, os.environ), token, budget) as server:
         server.timeout = 0.1
         while not budget.stopping:

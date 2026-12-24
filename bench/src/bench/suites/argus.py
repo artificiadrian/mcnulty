@@ -37,10 +37,10 @@ def pin_amd64_stages(dockerfile: str):
 
 def patch(folder: Path):
     compose = folder / "docker-compose.yml"
-    compose.write_text(replace_minio(compose.read_text(encoding="utf-8")), encoding="utf-8")
+    _ = compose.write_text(replace_minio(compose.read_text(encoding="utf-8")), encoding="utf-8")
     for dockerfile in folder.rglob("Dockerfile*"):
         text = dockerfile.read_text(encoding="utf-8")
-        dockerfile.write_text(pin_amd64_stages(text), encoding="utf-8")
+        _ = dockerfile.write_text(pin_amd64_stages(text), encoding="utf-8")
 
 
 ARGUS = Suite(

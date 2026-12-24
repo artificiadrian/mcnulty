@@ -8,12 +8,12 @@ from pathlib import Path
 import uvicorn
 from litestar import Litestar, MediaType, get
 from litestar.connection import ASGIConnection
-from litestar.datastructures import CacheControlHeader, ResponseHeader
+from litestar.datastructures import CacheControlHeader, ResponseHeader, State
 from litestar.exceptions import HTTPException, NotFoundException, PermissionDeniedException
 from litestar.handlers import BaseRouteHandler
 from litestar.params import FromPath, FromQuery
 from litestar.response import File
-from litestar.static_files import create_static_files_router
+from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
 from bench.dashboard.report import BatchDetail, BatchSummary, Library, RunDetail
 from bench.dashboard.story import Bodies, TurnDetail, bodies, show_turn
@@ -40,7 +40,7 @@ def found[T](data: T | None) -> T:
     return data
 
 
-def local(connection: ASGIConnection, _: BaseRouteHandler):
+def local(connection: ASGIConnection[BaseRouteHandler, object, object, State], _: BaseRouteHandler):
     """Refuses a request for a host name that another site could own.
 
     Another site could point its own name at this address and read the runs from the browser.
@@ -156,6 +156,6 @@ def watch(runs: Path, port: int, *, browser: bool):
     url = f"http://localhost:{listener.getsockname()[1]}"
     print(f"{url}\nCtrl-C stops it.", flush=True)
     if browser:
-        webbrowser.open(url)
+        _ = webbrowser.open(url)
     server.run(sockets=[listener])
     return None

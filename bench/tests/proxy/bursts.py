@@ -47,15 +47,15 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
 
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
+            _ = self.rfile.read(int(self.headers["Content-Length"]))
             start = monotonic()
             waiting.set()
             if case in {"delay", "shutdown"}:
-                release.wait(5)
+                _ = release.wait(5)
             waits.append(monotonic() - start)
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(body)
+            _ = self.wfile.write(body)
 
         @override
         def log_message(self, format: str, *args: object):
@@ -67,7 +67,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
         start = monotonic()
         if case == "blocked-log":
             waiting.set()
-            release.wait(5)
+            _ = release.wait(5)
         log(row)
         writes.append(monotonic() - start)
 
@@ -89,7 +89,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
                         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
                             client.sendall(b"POST / HTTP/1.1\r\n")
                             waiting.set()
-                            release.wait(5)
+                            _ = release.wait(5)
                             client.shutdown(socket.SHUT_WR)
                             return "rejected" if b"503" in client.recv(256) else "closed"
                     return str(post(port, retry=True)[0])
@@ -113,7 +113,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
                 finally:
                     release.set()
                     for call in calls:
-                        call.result()
+                        _ = call.result()
                     listener.shutdown()
                     thread.join()
                 outcomes = Counter(call.result() for call in calls)

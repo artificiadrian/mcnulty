@@ -42,7 +42,7 @@ def test_append_during_every_read_preserves_the_published_turn(
             )
         ],
     )
-    path.write_bytes(
+    _ = path.write_bytes(
         line(Asked(turn=1))
         + line(Call(turn=1, name="run", text="print('hi')", language=Language.PYTHON))
         + response("test") * 6
@@ -52,7 +52,7 @@ def test_append_during_every_read_preserves_the_published_turn(
     def append(path: Path):
         stamp = read(path)
         with path.open("ab") as file:
-            file.write(response(""))
+            _ = file.write(response(""))
         return stamp
 
     monkeypatch.setattr(report, "identity", append)
@@ -84,7 +84,7 @@ def test_append_during_every_read_preserves_the_published_turn(
         assert show_turn(latest).requests[0].received_preview == preview.received_preview
         assert not show_turn(latest).requests[-1].received_preview
 
-        path.write_bytes(line(Asked(turn=1)) + response("edit"))
+        _ = path.write_bytes(line(Asked(turn=1)) + response("edit"))
         replaced = library.find_turn(name, "drost/example", 1, 1, row.revision)
         assert replaced
         assert replaced.revision != row.revision
@@ -95,35 +95,35 @@ def test_only_complete_lines_are_reused(tmp_path: Path):
     path = tmp_path / "events.jsonl"
     first = line(Asked(turn=1))
     next_line = line(Asked(turn=2))
-    path.write_bytes(first + next_line[:-2])
+    _ = path.write_bytes(first + next_line[:-2])
     before = report.read_live(path, None, None)
     assert len(before.story.turns) == 1
     assert report.read_live(path, before, None) is before
     with path.open("ab") as file:
-        file.write(next_line[-2:] + b"broken\n")
+        _ = file.write(next_line[-2:] + b"broken\n")
     after = report.read_live(path, before, None)
     assert after.rows[0] is before.rows[0]
     assert len(after.story.turns) == 2
     assert after.story.coverage == ("Invalid events.jsonl line 3",)
-    path.write_bytes(first)
+    _ = path.write_bytes(first)
     short = report.read_live(path, after, None)
     assert len(short.story.turns) == 1
-    path.write_bytes(next_line * 2)
+    _ = path.write_bytes(next_line * 2)
     rewritten = report.read_live(path, short, None)
     assert rewritten.rows[0] == Asked.model_validate_json(next_line)
     other = tmp_path / "replacement"
-    other.write_bytes(first)
-    other.replace(path)
+    _ = other.write_bytes(first)
+    _ = other.replace(path)
     assert report.read_live(path, rewritten, None).rows == before.rows
 
 
 def test_live_read_failure_is_not_a_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     path = tmp_path / "events.jsonl"
-    path.write_bytes(line(Asked(turn=1)))
+    _ = path.write_bytes(line(Asked(turn=1)))
 
     def interrupted(*_args: object, **_kwargs: object):
         raise PermissionError
 
     monkeypatch.setattr(Path, "open", interrupted)
     with pytest.raises(PermissionError):
-        report.read_live(path, None, None)
+        _ = report.read_live(path, None, None)

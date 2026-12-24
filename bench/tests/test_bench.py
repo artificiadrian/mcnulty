@@ -64,7 +64,7 @@ def test_exclusions_preserve_discovery_order_and_duplicates():
 def test_empty_list_is_allowed(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
     monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
     monkeypatch.setattr(sys, "argv", ["bench", "list", "nothing"])
-    assert cli.main() is None
+    assert cli.main() == 0
     assert capsys.readouterr().out == ""
 
 
@@ -74,11 +74,11 @@ def test_preview_tracks_evaluation_and_price_sources(tmp_path: Path, monkeypatch
     providers = tmp_path / "providers"
     for folder in (package, providers):
         folder.mkdir(parents=True)
-        (folder / "__init__.py").write_bytes(b"")
+        _ = (folder / "__init__.py").write_bytes(b"")
     (package / "suites").mkdir()
     grader = package / "suites/grade.py"
-    grader.write_bytes(b"pass")
-    (root / "proxy.Dockerfile").write_bytes(b"FROM a")
+    _ = grader.write_bytes(b"pass")
+    _ = (root / "proxy.Dockerfile").write_bytes(b"FROM a")
     monkeypatch.setattr(paths, "PACKAGE", package)
     monkeypatch.setattr(paths, "PROXY_DOCKERFILE", root / "proxy.Dockerfile")
     monkeypatch.setattr(paths, "PROVIDERS", providers)
@@ -88,19 +88,19 @@ def test_preview_tracks_evaluation_and_price_sources(tmp_path: Path, monkeypatch
     monkeypatch.setattr(cli, "preview", lambda _, batch, __: batches.append(batch))
     assert cli.main() == 0
     (package / "dashboard").mkdir()
-    (package / "dashboard/api.py").write_bytes(b"pass")
-    (package / "delivery.py").write_bytes(b"pass")
+    _ = (package / "dashboard/api.py").write_bytes(b"pass")
+    _ = (package / "delivery.py").write_bytes(b"pass")
     assert cli.main() == 0
-    grader.write_bytes(b"return_value = 1")
+    _ = grader.write_bytes(b"return_value = 1")
     assert cli.main() == 0
     (providers / "openai").mkdir()
-    (providers / "openai/client.py").write_bytes(b"pass")
+    _ = (providers / "openai/client.py").write_bytes(b"pass")
     assert cli.main() == 0
-    (providers / "openai/provider.py").write_bytes(b"price = 2")
+    _ = (providers / "openai/provider.py").write_bytes(b"price = 2")
     assert cli.main() == 0
-    (package / "suites/compose.yml").write_bytes(b"services: {}")
+    _ = (package / "suites/compose.yml").write_bytes(b"services: {}")
     assert cli.main() == 0
-    (root / "proxy.Dockerfile").write_bytes(b"FROM b")
+    _ = (root / "proxy.Dockerfile").write_bytes(b"FROM b")
     assert cli.main() == 0
     initial, ui, graded, client, priced, composed, proxied = batches
     assert client == graded
@@ -126,7 +126,7 @@ def test_option_defaults_and_limits(monkeypatch: pytest.MonkeyPatch, capsys: pyt
     for name, value in (("--cents", "0"), ("--cents", "1.5"), ("--repeat", "-1"), ("--timeout", "nan")):
         monkeypatch.setattr(sys, "argv", [*command, name, value])
         with pytest.raises(SystemExit) as error:
-            cli.main()
+            _ = cli.main()
         assert error.value.code == 2
         assert f"argument {name}" in capsys.readouterr().err
 
@@ -206,9 +206,9 @@ def test_preview_rejects_bad_baseline(
     monkeypatch.setattr(
         sys, "argv", ["bench", "preview", "arithmetic", "--image", "agent", "--against", str(tmp_path)]
     )
-    (tmp_path / "summary.json").write_text('[{"raw":"confidential"}]', encoding="utf-8")
+    _ = (tmp_path / "summary.json").write_text('[{"raw":"confidential"}]', encoding="utf-8")
     with pytest.raises(SystemExit) as error:
-        cli.main()
+        _ = cli.main()
     out, err = capsys.readouterr()
     assert error.value.code == 2
     assert not out
@@ -245,7 +245,7 @@ def test_invalid_plan_fails_before_setup(
     monkeypatch.setattr(cli, "build_images", lambda *_: pytest.fail("unexpected build"))
     monkeypatch.setattr(sys, "argv", ["bench", command, "argus", "--image", "agent"])
     with pytest.raises(SystemExit) as error:
-        cli.main()
+        _ = cli.main()
     out, err = capsys.readouterr()
     assert error.value.code == 2
     assert "invalid or duplicate IDs" in err
@@ -312,7 +312,7 @@ def test_override_makes_every_network_internal():
 )
 def test_override_refuses_a_way_around_the_internal_networks(config: dict[str, object], named: str):
     with pytest.raises(RuntimeError, match=named):
-        isolated(ComposeConfig.model_validate(config))
+        _ = isolated(ComposeConfig.model_validate(config))
 
 
 @pytest.mark.parametrize(
@@ -413,13 +413,13 @@ def test_proxy_always_cleans_up(monkeypatch: pytest.MonkeyPatch, failure: str):
     monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope"])
     if failure == "timeout":
         with pytest.raises(SystemExit, match="did not start"):
-            cli.main()
+            _ = cli.main()
     else:
         assert cli.main() == (1 if failure == "logs" else 0)
     assert commands[-1] == "rm"
 
 
-def test_down_removes_only_the_images_the_task_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_down_removes_only_the_images_the_task_built(monkeypatch: pytest.MonkeyPatch):
     commands: list[tuple[str, ...]] = []
 
     def command(args: list[str], **_kwargs: object):
@@ -441,7 +441,7 @@ def test_ambiguous_up(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
     monkeypatch.setattr(sys, "argv", ["bench", "up", "cvebench"])
     with pytest.raises(SystemExit) as error:
-        cli.main()
+        _ = cli.main()
     assert error.value.code == 2
 
 
@@ -492,4 +492,4 @@ import sys
 import bench.capture.events
 assert not {'bench.capture.timeline', 'bench.capture.model_events', 'bench.proxy.server'} & sys.modules.keys()
 """
-    subprocess.run([sys.executable, "-c", script], check=True, text=True)
+    _ = subprocess.run([sys.executable, "-c", script], check=True, text=True)

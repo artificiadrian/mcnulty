@@ -1,7 +1,7 @@
 """Comparable samples for the command and dashboard. Only turn counts need a timeline."""
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from statistics import mean
 from typing import Literal
 
@@ -238,7 +238,7 @@ def describe_outcomes(label: str, item: Outcomes):
         yield f"    {item.timeouts} timeouts, budget unknown"
 
 
-def describe_comparison(comparison: Comparison):
+def describe_comparison(comparison: Comparison) -> Iterator[str]:
     if comparison.running:
         yield f"Provisional comparison · {comparison.running} running"
     if not comparison.suites:

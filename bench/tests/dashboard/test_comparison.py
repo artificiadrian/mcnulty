@@ -63,8 +63,8 @@ def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Lib
             for index, code in enumerate(outcomes, 1)
         ]
         save_summary(library.root / folder, rows)
-        settings = {"image": "test", "args": [], "cents": 10, "timeout": 1, "repeat": 3}
-        (library.root / folder / "batch.json").write_text(json.dumps(settings), encoding="utf-8")
+        settings: dict[str, object] = {"image": "test", "args": [], "cents": 10, "timeout": 1, "repeat": 3}
+        _ = (library.root / folder / "batch.json").write_text(json.dumps(settings), encoding="utf-8")
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
@@ -110,7 +110,7 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(
     for row in saved[1:]:
         run = attempt_folder(folder, row)
         run.mkdir(parents=True)
-        (run / "events.jsonl").write_text("invalid\ninvalid\n", encoding="utf-8")
+        _ = (run / "events.jsonl").write_text("invalid\ninvalid\n", encoding="utf-8")
         skipped.add(run)
     read = report.read_story
 
@@ -185,7 +185,7 @@ def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Librar
             asked(1),
             event(2, "replied", turn=1, usd=cost, total_usd=cost, input_tokens=1, output_tokens=1),
         ]
-        (run / "events.jsonl").write_text("\n".join(item.model_dump_json() for item in events))
+        _ = (run / "events.jsonl").write_text("\n".join(item.model_dump_json() for item in events))
     save_summary(library.root / BATCH, results)
     batch = library.batch(BATCH, None)
     assert batch is not None
@@ -218,7 +218,7 @@ def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
     path = library.root / OLDER / "xbow/a/1/events.jsonl"
     baseline = event(2, "asked", turn=1, provider="deepinfra", model="other")
     lines = (e.model_dump_json() for e in [EVENTS[0], baseline, replied(3), finished(Status.FAIL)])
-    path.write_text("\n".join(lines), encoding="utf-8")
+    _ = path.write_text("\n".join(lines), encoding="utf-8")
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
@@ -234,7 +234,7 @@ def test_mixed_models_survive_equal_aggregate_sets(library: Library):
             path.mkdir(parents=True)
             sent = event(2, "asked", turn=1, provider="openai", model=name) if name else asked(2)
             lines = (e.model_dump_json() for e in [EVENTS[0], sent, replied(3), finished(Status.PASS)])
-            (path / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
+            _ = (path / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
@@ -249,7 +249,7 @@ def test_partial_repeat_still_identifies_its_model(library: Library):
     path = attempt_folder(library.root / BATCH, partial)
     path.mkdir()
     other = event(2, "asked", turn=1, provider="openai", model="variant")
-    (path / "events.jsonl").write_text(other.model_dump_json(), encoding="utf-8")
+    _ = (path / "events.jsonl").write_text(other.model_dump_json(), encoding="utf-8")
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison
@@ -263,7 +263,7 @@ def test_missing_timeline_shrinks_one_usage_sample(library: Library):
         save_summary(library.root / folder, rows)
     second = library.root / OLDER / "xbow/a/2"
     second.mkdir()
-    (second / "events.jsonl").write_bytes((second.parent / "1/events.jsonl").read_bytes())
+    _ = (second / "events.jsonl").write_bytes((second.parent / "1/events.jsonl").read_bytes())
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison

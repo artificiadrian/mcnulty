@@ -52,7 +52,7 @@ def measure_proxy(upstream: int, samples: Connection, refused: int):
             assert not errors.getvalue()
             assert budget.spent == batch * BATCH_SIZE * RESPONSE_COST
             live, peak = tracemalloc.get_traced_memory()
-            gc.collect()
+            _ = gc.collect()
             retained, _ = tracemalloc.get_traced_memory()
             samples.send((live, peak, retained, resources()))
             tracemalloc.reset_peak()
@@ -64,10 +64,10 @@ def raw_request(port: int, body: bytes, length: int, status: int | None):
         client.request("POST", "/openai/v1/responses", body, headers)
         if status is not None:
             assert client.sock
-            client.sock.shutdown(socket.SHUT_WR)
+            _ = client.sock.shutdown(socket.SHUT_WR)
             with client.getresponse() as response:
                 assert response.status == status
-                response.read()
+                _ = response.read()
 
 
 @pytest.mark.parametrize(("large_requests", "send_length"), [(False, True), (False, False), (True, True)])
@@ -81,12 +81,12 @@ def test_large_bodies(large_requests: bool, send_length: bool):
             data = self.rfile.read(int(self.headers["Content-Length"]))
             if large_requests:
                 assert len(data) > PADDING
-                waiting.wait()
+                _ = waiting.wait()
             self.send_response(200)
             if send_length:
                 self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            _ = self.wfile.write(body)
 
         @override
         def log_message(self, format: str, *args: object):
@@ -126,9 +126,9 @@ def test_large_bodies(large_requests: bool, send_length: bool):
                         raw_request(port, data, length, status)
                     # The client closes before the provider replies. Its charge must still settle.
                     raw_request(port, valid, len(valid), None)
-                    list(clients.map(request, [port] * (CLIENTS - 1)))
+                    _ = list(clients.map(request, [port] * (CLIENTS - 1)))
                 count = BATCH_SIZE - CLIENTS if large_requests else BATCH_SIZE
-                list(clients.map(request, [port] * count))
+                _ = list(clients.map(request, [port] * count))
                 assert reader.poll(10)
                 live, peak, retained, counts = reader.recv()
                 print(batch, live, peak, retained, counts)

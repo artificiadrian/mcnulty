@@ -31,8 +31,8 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
     assert library.find_turn(BATCH, "xbow/a", 1, 1)
     assert paths == [source.parent]
     other = source.with_suffix(".tmp")
-    other.write_bytes(source.read_bytes().replace(b"oops", b"else"))
-    other.replace(source)
+    _ = other.write_bytes(source.read_bytes().replace(b"oops", b"else"))
+    _ = other.replace(source)
     first = library.find_turn(BATCH, "xbow/a", 1, 1)
     assert first
     assert first.requests[1].received == "else"
@@ -44,7 +44,7 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
     for row in rows:
         path = attempt_folder(folder, row)
         path.mkdir(parents=True)
-        (path / "events.jsonl").write_bytes(source.read_bytes())
+        _ = (path / "events.jsonl").write_bytes(source.read_bytes())
     save_summary(folder, rows)
     assert library.batch(BATCH, None)
     assert len(library.timelines.stories) == 1
@@ -62,7 +62,7 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
 def test_summary_refresh_invalidates_a_cached_story(library: Library):
     path = library.root / BATCH / "xbow/a/1/events.jsonl"
     assert library.find_turn(BATCH, "xbow/a", 1, 2)
-    path.write_text(asked(1).model_dump_json(), encoding="utf-8")
+    _ = path.write_text(asked(1).model_dump_json(), encoding="utf-8")
     batch = library.batch(BATCH, None)
     assert batch
     assert batch.runs[0].facts.turns == 1
@@ -81,7 +81,7 @@ def test_scan_eviction_preserves_open_stories(library: Library, monkeypatch: pyt
         other = result(f"xbow/a{i}", Status.PASS)
         folder = attempt_folder(snapshot.folder, other)
         folder.mkdir(parents=True)
-        (folder / "events.jsonl").write_text(asked(1).model_dump_json(), encoding="utf-8")
+        _ = (folder / "events.jsonl").write_text(asked(1).model_dump_json(), encoding="utf-8")
         assert cache.summary(snapshot, other).turns == 1
     assert len(cache.summaries) == 3
     assert len(cache.stories) == 1
@@ -114,7 +114,7 @@ def test_slow_scan_uses_the_concurrent_detail_digest(
             assert parsed.wait(5)
             if replace:
                 path = attempt_folder(snapshot.folder, row) / "events.jsonl"
-                path.write_text(asked(1).model_dump_json(), encoding="utf-8")
+                _ = path.write_text(asked(1).model_dump_json(), encoding="utf-8")
             current = cache.detail(snapshot, row)
         finally:
             resume.set()
@@ -146,7 +146,7 @@ def test_a_damaged_packed_timeline_is_reported(library: Library, damage: bytes |
     log = snapshot.folder / row.task / str(row.attempt) / "events.jsonl"
     pack(log)
     copy = packed(log)
-    copy.write_bytes(copy.read_bytes()[:-8] if damage is None else damage)
+    _ = copy.write_bytes(copy.read_bytes()[:-8] if damage is None else damage)
     assert library.timelines.detail(snapshot, row).coverage == ("Timeline unreadable",)
 
 
@@ -190,7 +190,7 @@ def test_an_outdated_digest_is_worked_out_again(
     elif change == "code":
         monkeypatch.setattr(report, "digest_code", lambda: "other")
     else:
-        (run_dir / report.DIGEST).write_bytes(saved[:50])
+        _ = (run_dir / report.DIGEST).write_bytes(saved[:50])
     batch = Library(library.root).batch(BATCH, None)
     assert batch
     assert batch.runs[0].facts.turns == turns

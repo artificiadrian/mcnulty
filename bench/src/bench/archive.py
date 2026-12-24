@@ -78,7 +78,7 @@ def pack(log: Path):
                 file.flush()
                 os.fsync(file.fileno())
             check_copy(log, temporary)
-            temporary.replace(target)
+            _ = temporary.replace(target)
         finally:
             temporary.unlink(missing_ok=True)
     log.unlink()

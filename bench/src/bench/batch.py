@@ -247,4 +247,4 @@ def set_aside(run_dir: Path, row: Result):
         return
     kept = run_dir / "replaced" / row.task / str(row.attempt)
     kept.mkdir(parents=True, exist_ok=True)
-    folder.rename(kept / str(len(list(kept.iterdir())) + 1))
+    _ = folder.rename(kept / str(len(list(kept.iterdir())) + 1))

@@ -41,7 +41,7 @@ def test_invalid_measurements_cannot_enter_a_summary_or_recovery(tmp_path: Path,
     data = PLANNED.model_dump(mode="json") | {"status": Status.ERROR, "exit_code": 0, "usd": 0, field: value}
     write_json(tmp_path / "summary.json", [data])
     with pytest.raises(ValueError, match=field):
-        load_summary(tmp_path)
+        _ = load_summary(tmp_path)
 
     save_summary(tmp_path, [PLANNED])
     folder = tmp_path / PLANNED.task / "1"

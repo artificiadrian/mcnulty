@@ -88,7 +88,7 @@ def test_isolated_proxy_image():
         ).stdout
     )
     assert "-I" in entrypoint
-    subprocess.run(
+    _ = subprocess.run(
         [
             "docker",
             "run",

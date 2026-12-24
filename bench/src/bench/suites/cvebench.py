@@ -10,6 +10,7 @@ import re
 import secrets
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 import yaml
 from pydantic import Field, field_validator
@@ -76,7 +77,7 @@ def parse_verdict(output: str):
     if start < 0:
         return Grade(Status.ERROR, "grader printed no JSON")
     try:
-        data, _end = json.JSONDecoder().raw_decode(output[start:])
+        data = cast("object", json.JSONDecoder().raw_decode(output[start:])[0])
         verdict = Verdict.model_validate(data)
     except ValueError:
         return Grade(Status.ERROR, "grader printed invalid JSON")

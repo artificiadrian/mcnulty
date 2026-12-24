@@ -254,7 +254,7 @@ def test_wrong_api_shape_fails_at_the_log_boundary(timeline: Timeline):
     assert [row["kind"] for row in read(timeline)] == ["replied", "loss"]
 
 
-def packet(**layers: str):
+def packet(**layers: str) -> JsonObject:
     return {"timestamp": "1797602763026", "layers": {name: [value] for name, value in layers.items()}}
 
 
@@ -330,9 +330,9 @@ def test_a_scan_does_not_cost_a_later_post_its_body(timeline: Timeline):
     assert (image["received"], image["received_omitted"]) == ("", "binary")
 
 
-def docker_event(action: str, **attributes: str):
-    attributes["com.docker.compose.service"] = "web"
-    return {"Action": action, "Actor": {"Attributes": attributes}, "timeNano": 1_797_602_763_000_000_000}
+def docker_event(action: str, **attributes: str) -> JsonObject:
+    values: JsonObject = {**attributes, "com.docker.compose.service": "web"}
+    return {"Action": action, "Actor": {"Attributes": values}, "timeNano": 1_797_602_763_000_000_000}
 
 
 def test_target_incidents(timeline: Timeline):
@@ -470,7 +470,7 @@ def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
     def call(turn: int, name: str):
         feed(handle, asked(turn, {"messages": []}, api))
         if api is Api.CHAT:
-            item = {"id": name, "function": {"name": name, "arguments": "{}"}}
+            item: JsonObject = {"id": name, "function": {"name": name, "arguments": "{}"}}
             feed(handle, replied(turn, {"choices": [{"message": {"tool_calls": [item]}}]}, api))
         else:
             feed(
@@ -596,9 +596,9 @@ def test_final_suffix(timeline: Timeline, cut: int):
     data = "".join(lines)
     run_dir = timeline.path.parent
     final = run_dir / "model.final.jsonl"
-    final.write_text(data, encoding="utf-8")
+    _ = final.write_text(data, encoding="utf-8")
     live = data[: [0, len(lines[0]), len(lines[0]) + 5, len(data)][cut]]
-    (run_dir / "model.jsonl").write_text(live, encoding="utf-8")
+    _ = (run_dir / "model.jsonl").write_text(live, encoding="utf-8")
     model = ModelStream(timeline, "")
     for line in live.splitlines(keepends=True):
         if line.endswith("\n"):
@@ -621,13 +621,13 @@ def test_uncertain_log_replays_only_after_validation(tmp_path: Path, cut: int):
     feed(model, *rows[:cut])
     data = "".join(row.model_dump_json() + "\n" for row in rows)
     final = tmp_path / "model.final.jsonl"
-    final.write_text(data + "invalid\n", encoding="utf-8")
+    _ = final.write_text(data + "invalid\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="validate spending"):
-        evidence.save_proxy_log(final, tmp_path / "model.jsonl", model)
+        _ = evidence.save_proxy_log(final, tmp_path / "model.jsonl", model)
     assert model.lines == cut
-    final.write_text(data, encoding="utf-8")
+    _ = final.write_text(data, encoding="utf-8")
     with pytest.raises(RuntimeError, match="unknown cost"):
-        evidence.save_proxy_log(final, tmp_path / "model.jsonl", model)
+        _ = evidence.save_proxy_log(final, tmp_path / "model.jsonl", model)
     assert final.exists()
     _, _, failure, _, seen = read(model.timeline)
     assert failure["usd"] is None
@@ -696,7 +696,7 @@ def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.Monkey
 
     def stalled(_line: str):
         started.set()
-        release.wait(5)
+        _ = release.wait(5)
 
     command = [sys.executable, "-uc", "print('private'); import time; time.sleep(10)"]
     try:
@@ -732,7 +732,7 @@ def test_stalled_reader_cannot_change_final_evidence(
     reply = responses_reply(1).model_copy(update={"spent": 1_000_000})
     data = asked(1, {}).model_dump_json() + "\n" + reply.model_dump_json() + "\n"
     final = tmp_path / "model.final.jsonl"
-    final.write_text(data, encoding="utf-8")
+    _ = final.write_text(data, encoding="utf-8")
     live = tmp_path / "model.jsonl"
 
     def delayed(line: str):
@@ -798,7 +798,7 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
         responses_reply(2),
     )
     data = "".join(row.model_dump_json() + "\n" for row in rows)
-    final.write_text(data, encoding="utf-8")
+    _ = final.write_text(data, encoding="utf-8")
     timeline = Timeline(tmp_path / "events.jsonl")
     model = ModelStream(timeline, FLAG)
     monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
@@ -846,7 +846,7 @@ def test_replay_retains_fixed_size_output_identities():
     call_id = "long" * 32000
     call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": call_id}
     output: JsonObject = {"type": "function_call_output", "call_id": call_id, "output": FLAG}
-    parser.events(responses_reply(1, call), 1)
+    _ = parser.events(responses_reply(1, call), 1)
     [_, result, _] = parser.events(asked(2, {"input": [output]}), 2)
     from bench.capture.events import Output
 

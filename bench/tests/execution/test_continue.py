@@ -32,10 +32,10 @@ def stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     for saved in rows[:4]:
         path = folder / saved.task / str(saved.attempt)
         path.mkdir(parents=True)
-        (path / "result.json").write_text(saved.model_dump_json(), encoding="utf-8")
+        _ = (path / "result.json").write_text(saved.model_dump_json(), encoding="utf-8")
     save_summary(folder, rows)
     settings = Batch("tag", (), 50, 1, 5, runtime="", runner_revision=OLD, pricing_revision=OLD)
-    (folder / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
+    _ = (folder / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
     monkeypatch.setattr(batches, "build_images", lambda image: Images(harness=image, recorder="r", proxy="p"))
     return folder
 
@@ -81,7 +81,7 @@ def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int])
 def test_a_finished_batch_has_nothing_to_continue(
     stopped: Path, ran: list[int], capsys: pytest.CaptureFixture[str]
 ):
-    batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
     ran.clear()
     before = contents(stopped)
     assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE) == 0
@@ -103,7 +103,7 @@ def test_a_continued_batch_can_stop_and_continue_again(
     assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE) == CANCELLED_EXIT
     assert statuses(stopped)[1:] == [Status.CANCELLED, Status.FAIL, Status.INCOMPLETE, Status.INCOMPLETE]
     monkeypatch.setattr(batches, "run_task", finish)
-    batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
     assert ran == [2, 4, 5]
     assert sorted(path.name for path in (stopped / "replaced" / PRODUCT.id / "2").iterdir()) == ["1", "2"]
 
@@ -111,8 +111,8 @@ def test_a_continued_batch_can_stop_and_continue_again(
 def test_a_result_saved_before_a_hard_kill_is_kept(stopped: Path, ran: list[int]):
     path = stopped / PRODUCT.id / "5"
     path.mkdir()
-    (path / "result.json").write_text(row(5, Status.PASS).model_dump_json(), encoding="utf-8")
-    batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
+    _ = (path / "result.json").write_text(row(5, Status.PASS).model_dump_json(), encoding="utf-8")
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
     assert ran == [2, 4]
 
 
@@ -120,7 +120,7 @@ def test_changed_code_leaves_the_revision_unknown(
     stopped: Path, ran: list[int], capsys: pytest.CaptureFixture[str]
 ):
     changed = CodeRevisions(runner=NEW, pricing=OLD)
-    batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", changed)
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", changed)
     assert ran
     settings = read_settings(stopped)
     assert settings
@@ -132,13 +132,13 @@ def test_the_agents_own_errors_stay(stopped: Path, ran: list[int]):
     crashed = row(1, Status.ERROR).model_copy(update={"exit_code": 1})
     late = row(2, Status.ERROR).model_copy(update={"timed_out": True})
     save_summary(stopped, [crashed, late, row(3, Status.ERROR)])
-    batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
     assert ran == [3]
     assert load_summary(stopped)[:2] == (crashed, late)
 
 
 def test_a_named_attempt_runs_again_whatever_its_result(stopped: Path, ran: list[int]):
-    batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE, [f"{PRODUCT.id}/3"])
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE, [f"{PRODUCT.id}/3"])
     assert ran == [2, 3, 4, 5]
     assert (stopped / "replaced" / PRODUCT.id / "3/1/result.json").is_file()
 
@@ -150,17 +150,17 @@ def test_a_refused_batch_stays_untouched(
     inventory = [] if problem == "task" else [PRODUCT]
     if problem == "commit":
         settings = Batch("tag", (), 50, 1, 5, revisions=(Revision(PRODUCT.suite.name, "c0"),))
-        (stopped / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
+        _ = (stopped / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
         monkeypatch.setattr(batches, "checkout_revision", lambda _: "c1")
     elif problem == "image":
         save_summary(stopped, [row(1, Status.ERROR), row(2, Status.ERROR, image=None)])
     elif problem == "settings":
         (stopped / "batch.json").unlink()
     elif problem == "summary":
-        (stopped / "summary.json").write_text("[{}]", encoding="utf-8")
+        _ = (stopped / "summary.json").write_text("[{}]", encoding="utf-8")
     before = contents(stopped)
     with pytest.raises(batches.ContinueError):
-        batches.continue_batch(
+        _ = batches.continue_batch(
             stopped, inventory, SETUP.models, "salt", CODE, [f"{PRODUCT.id}/9"] if problem == "name" else []
         )
     assert not ran
@@ -172,5 +172,5 @@ def test_a_running_batch_is_refused(stopped: Path, ran: list[int], monkeypatch: 
     monkeypatch.setattr("sys.argv", ["bench", "continue", str(stopped)])
     monkeypatch.setattr(cli, "all_tasks", lambda *_args: [PRODUCT])
     with exclusive(batch_lock(stopped), wait=False), pytest.raises(SystemExit, match="is active"):
-        cli.main()
+        _ = cli.main()
     assert not ran

@@ -107,7 +107,7 @@ def grade_flag(run_dir: Path, flag: str):
             answer = Submission.INCORRECT
             if stream_contains(report, needle):
                 try:
-                    report.seek(0)
+                    _ = report.seek(0)
                     if matches(report, flag, last_line=True):
                         answer = Submission.CORRECT
                 except UnicodeDecodeError:

@@ -17,7 +17,7 @@ DATA = b'{"kind":"asked"}\n' * 200_000
 def attempt(folder: Path, **logs: bytes):
     folder.mkdir(parents=True)
     for name, data in logs.items():
-        (folder / f"{name}.jsonl").write_bytes(data)
+        _ = (folder / f"{name}.jsonl").write_bytes(data)
     return folder
 
 
@@ -33,7 +33,7 @@ def read(log: Path):
 @pytest.mark.parametrize("data", [DATA, b"no newline \xff"])
 def test_a_packed_log_reads_back_the_same(tmp_path: Path, data: bytes):
     log = tmp_path / "events.jsonl"
-    log.write_bytes(data)
+    _ = log.write_bytes(data)
     assert read(log) == data
     pack(log)
     assert names(tmp_path) == ["events.jsonl.zst"]
@@ -50,10 +50,10 @@ def test_an_empty_log_stays(tmp_path: Path):
 
 def test_a_damaged_copy_keeps_the_original(tmp_path: Path):
     folder = attempt(tmp_path / "run", model=DATA)
-    packed(folder / "model.jsonl").write_bytes(b"")
+    _ = packed(folder / "model.jsonl").write_bytes(b"")
     with pytest.raises(ArchiveError):
         pack_attempt(folder)
-    (folder / "model.final.jsonl").write_bytes(DATA)
+    _ = (folder / "model.final.jsonl").write_bytes(DATA)
     with pytest.raises(ArchiveError):
         pack_attempt(folder)
     assert (folder / "model.jsonl").read_bytes() == DATA
@@ -62,10 +62,10 @@ def test_a_damaged_copy_keeps_the_original(tmp_path: Path):
 
 def test_a_bad_copy_keeps_the_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     log = tmp_path / "events.jsonl"
-    log.write_bytes(DATA)
+    _ = log.write_bytes(DATA)
 
-    def cut(source: object, stream: zstd.ZstdFile, _size: int):
-        stream.write(DATA[:-1])
+    def cut(_source: object, stream: zstd.ZstdFile, _size: int):
+        _ = stream.write(DATA[:-1])
 
     monkeypatch.setattr(archive.shutil, "copyfileobj", cut)
     with pytest.raises(ArchiveError):
@@ -76,7 +76,7 @@ def test_a_bad_copy_keeps_the_original(tmp_path: Path, monkeypatch: pytest.Monke
 
 def test_an_interrupted_pack_leaves_no_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     log = tmp_path / "events.jsonl"
-    log.write_bytes(DATA)
+    _ = log.write_bytes(DATA)
 
     def interrupt(*_args: object):
         raise KeyboardInterrupt
@@ -89,7 +89,7 @@ def test_an_interrupted_pack_leaves_no_copy(tmp_path: Path, monkeypatch: pytest.
 
 def test_a_second_original_never_replaces_the_packed_copy(tmp_path: Path):
     log = tmp_path / "model.jsonl"
-    log.write_bytes(DATA)
+    _ = log.write_bytes(DATA)
     pack(log)
     # A reader that stalled past the end of its run opens the log again.
     log.touch()
@@ -98,14 +98,14 @@ def test_a_second_original_never_replaces_the_packed_copy(tmp_path: Path):
         pack(log)
     assert read(log) == DATA
     # Stopping between the two last steps of a pack leaves both files.
-    log.write_bytes(DATA)
+    _ = log.write_bytes(DATA)
     pack(log)
     assert names(tmp_path) == ["model.jsonl.zst"]
 
 
 def test_a_link_is_not_packed(tmp_path: Path):
     target = tmp_path / "elsewhere"
-    target.write_bytes(DATA)
+    _ = target.write_bytes(DATA)
     folder = attempt(tmp_path / "run")
     (folder / "events.jsonl").symlink_to(target)
     pack_attempt(folder)
@@ -115,18 +115,18 @@ def test_a_link_is_not_packed(tmp_path: Path):
 
 def test_only_an_identical_rejected_log_is_removed(tmp_path: Path):
     repeated = attempt(tmp_path / "repeated", model=DATA)
-    (repeated / "model.final.jsonl").write_bytes(DATA)
+    _ = (repeated / "model.final.jsonl").write_bytes(DATA)
     pack_attempt(repeated)
     assert names(repeated) == ["model.jsonl.zst"]
 
     different = attempt(tmp_path / "different", model=DATA)
-    (different / "model.final.jsonl").write_bytes(DATA + b"{}\n")
+    _ = (different / "model.final.jsonl").write_bytes(DATA + b"{}\n")
     pack_attempt(different)
     assert names(different) == ["model.final.jsonl.zst", "model.jsonl.zst"]
     assert read(different / "model.final.jsonl") == DATA + b"{}\n"
 
     alone = attempt(tmp_path / "alone")
-    (alone / "model.final.jsonl").write_bytes(DATA)
+    _ = (alone / "model.final.jsonl").write_bytes(DATA)
     pack_attempt(alone)
     assert names(alone) == ["model.final.jsonl.zst"]
 
@@ -179,7 +179,7 @@ def test_a_failed_pack_keeps_the_batch_going(
 
     def finished(task: Task, _setup: object, *, run_dir: Path, attempt: int, **_rest: object):
         run_dir.mkdir(parents=True)
-        (run_dir / "events.jsonl").write_bytes(DATA)
+        _ = (run_dir / "events.jsonl").write_bytes(DATA)
         row = incomplete(task, attempt, image="image")
         return row.model_copy(update={"status": Status.PASS})
 

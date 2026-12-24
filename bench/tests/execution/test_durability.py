@@ -64,7 +64,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
 
 @pytest.mark.parametrize("data", [b"", b"future", b"\xff", b"completed\nprivate", b"error" + b"\n" * 100])
 def test_invalid_stop_report(tmp_path: Path, data: bytes):
-    (tmp_path / "stop_reason.txt").write_bytes(data)
+    _ = (tmp_path / "stop_reason.txt").write_bytes(data)
     assert runner.reported_stop(tmp_path) is None
 
 
@@ -72,7 +72,7 @@ def test_stop_report_ignores_links(tmp_path: Path):
     outside = tmp_path / "other"
     outside.mkdir()
     name = "stop_reason.txt"
-    (outside / name).write_text("refusal", encoding="utf-8")
+    _ = (outside / name).write_text("refusal", encoding="utf-8")
     (tmp_path / name).symlink_to(outside / name)
     assert runner.reported_stop(tmp_path) is None
     (tmp_path / "out").symlink_to(outside)
@@ -114,7 +114,7 @@ def test_interrupted_batch(tmp_path: Path, sig: signal.Signals):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake = bin_dir / "docker"
-    fake.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}", encoding="utf-8")
+    _ = fake.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}", encoding="utf-8")
     fake.chmod(0o755)
     runs = tmp_path / "runs"
     env = os.environ | {
@@ -179,7 +179,7 @@ def test_repeated_ctrl_c_keeps_cleanup(tmp_path: Path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake = bin_dir / "docker"
-    fake.write_text(f"#!{sys.executable}\n{REPEATED_CTRL_C}", encoding="utf-8")
+    _ = fake.write_text(f"#!{sys.executable}\n{REPEATED_CTRL_C}", encoding="utf-8")
     fake.chmod(0o755)
     runs = tmp_path / "runs"
     env = os.environ | {

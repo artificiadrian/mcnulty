@@ -18,5 +18,5 @@ if __name__ == "__main__":
     prompt = prompt_path.read_text(encoding="utf-8")
     answer = product(prompt)
     (out / "workspace").mkdir(exist_ok=True)
-    (out / "workspace/report.md").write_text(str(answer), encoding="utf-8")
+    _ = (out / "workspace/report.md").write_text(str(answer), encoding="utf-8")
     print(prompt.strip(), answer)

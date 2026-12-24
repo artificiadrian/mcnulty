@@ -95,7 +95,7 @@ def traffic_events(timeline: Timeline):
         if method := first("http_request_method"):
             host = first("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
             if len(requests) >= MAX_PENDING:
-                requests.pop(next(iter(requests)))
+                _ = requests.pop(next(iter(requests)))
                 if not dropped:
                     timeline.loss("traffic pending limit reached, request details dropped")
                     dropped = True
@@ -111,7 +111,7 @@ def traffic_events(timeline: Timeline):
             return
         code = first("http_response_code")
         if not code:
-            requests.pop(first("http_request_in"), None)
+            _ = requests.pop(first("http_request_in"), None)
             if not incomplete:
                 timeline.loss("traffic recorder left out responses without a status code")
                 incomplete = True

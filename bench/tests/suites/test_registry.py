@@ -8,4 +8,4 @@ import sys
 import bench.suites.base
 assert [name for name in sys.modules if name.startswith("bench.suites.")] == ["bench.suites.base"]
 """
-    subprocess.run([sys.executable, "-c", script], check=True, text=True)
+    _ = subprocess.run([sys.executable, "-c", script], check=True, text=True)

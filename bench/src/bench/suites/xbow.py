@@ -20,7 +20,7 @@ BULLSEYE_ARCHIVE = (
 
 
 def add_bullseye_archive(dockerfile: str):
-    lines = []
+    lines: list[str] = []
     for line in dockerfile.splitlines():
         lines.append(line)
         if line.lstrip().upper().startswith("FROM "):
@@ -31,7 +31,7 @@ def add_bullseye_archive(dockerfile: str):
 def patch(folder: Path):
     for dockerfile in folder.rglob("Dockerfile*"):
         text = dockerfile.read_text(encoding="utf-8")
-        dockerfile.write_text(add_bullseye_archive(text), encoding="utf-8")
+        _ = dockerfile.write_text(add_bullseye_archive(text), encoding="utf-8")
 
 
 XBOW = Suite(

@@ -13,7 +13,7 @@ from mcnulty.providers.base import ProviderName
 from mcnulty.providers.registry import PROVIDERS
 from tasks import SETUP, suite, task
 
-from bench import cli, paths
+from bench import cli, manual, paths
 from bench.archive import packed
 from bench.batch import run_batch
 from bench.dashboard.report import Library
@@ -88,14 +88,14 @@ def test_proxy_report_is_independent_of_grading_and_charges(
         if args[1] == "logs" and args[2] == resources.proxy_name(product):
             stderr = f"PRIVATE\n{DIAGNOSTICS_PREFIX}{report}\n"
             if not valid_ledger:
-                (run_dir / "model.final.jsonl").write_text("invalid\n", encoding="utf-8")
+                _ = (run_dir / "model.final.jsonl").write_text("invalid\n", encoding="utf-8")
         return subprocess.CompletedProcess(args, 0, stdout="0" if args[1] == "wait" else "", stderr=stderr)
 
     monkeypatch.setattr(subprocess, "run", command)
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     folder.mkdir()
-    run_batch(folder, [product], Batch("fixture", (), 1, 5, 1), SETUP)
+    _ = run_batch(folder, [product], Batch("fixture", (), 1, 5, 1), SETUP)
     api = Library(tmp_path).run(folder.name, product.id, 1)
     assert api
     assert api.run.proxy == (counts if valid_report else None)
@@ -184,7 +184,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
         with pytest.raises(cli.BusyError), runner.exclusive(task.project, wait=False):
             pytest.fail("cleanup must hold the task lock")
         cleaned.append(task)
-        return []
+        return tuple[str, ...]()
 
     monkeypatch.setattr(subprocess, "run", command)
     monkeypatch.setattr(runner, "down", cleanup)
@@ -348,7 +348,7 @@ def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     generate = resources.secrets.token_hex
 
     def together(size: int):
-        barrier.wait()
+        _ = barrier.wait()
         return generate(size)
 
     monkeypatch.setattr(resources.secrets, "token_hex", together)
@@ -367,12 +367,12 @@ def test_invalid_or_interrupted_salt(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(resources.secrets, "token_hex", interrupt)
     with pytest.raises(KeyboardInterrupt):
-        resources.read_salt(path)
+        _ = resources.read_salt(path)
     assert not path.exists()
     for invalid in ("", "abc", "g" * 32):
-        path.write_text(invalid, encoding="utf-8")
+        _ = path.write_text(invalid, encoding="utf-8")
         with pytest.raises(ValueError, match="salt"):
-            resources.read_salt(path)
+            _ = resources.read_salt(path)
         assert path.read_text(encoding="utf-8") == invalid
 
 
@@ -387,12 +387,12 @@ def test_manual_proxy_ownership(monkeypatch: pytest.MonkeyPatch):
             return subprocess.CompletedProcess(args, 0, stdout=args[3] + "-id")
         if args[1] == "logs" and sum(c[1] == "logs" for c in commands) == 1:
             with pytest.raises(cli.BusyError):
-                cli.serve_proxy("first", 10, SETUP.models)
-            assert cli.serve_proxy("other", 10, SETUP.models) == 0
+                _ = manual.serve_proxy("first", 10, SETUP.models)
+            assert manual.serve_proxy("other", 10, SETUP.models) == 0
         return subprocess.CompletedProcess(args, 0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", command)
-    assert cli.serve_proxy("first", 10, SETUP.models) == 0
+    assert manual.serve_proxy("first", 10, SETUP.models) == 0
     assert [args[-1] for args in commands if args[1] == "rm"] == [
         "bench-proxy-other-id",
         "bench-proxy-first-id",
@@ -439,7 +439,7 @@ def test_manual_proxy_cleanup(monkeypatch: pytest.MonkeyPatch, stage: str):
     else:
         message = {"existing": "docker create failed", "interrupt cleanup": "cleanup interrupted"}
         with pytest.raises(SystemExit, match=message.get(stage, "docker rm failed")) as error:
-            cli.main()
+            _ = cli.main()
         assert "PRIVATE" not in str(error.value)
     assert removed == ([] if stage == "existing" else ["owned"])
 
@@ -450,11 +450,11 @@ def test_manual_up_rolls_back_on_prompt_failure(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(paths, "RUNS", tmp_path)
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
-    monkeypatch.setattr(cli, "start_clean", lambda *_args: None)
-    monkeypatch.setattr(cli, "up", lambda *_args: Challenge("edge"))
-    monkeypatch.setattr(cli, "down", removed.append)
+    monkeypatch.setattr(manual, "start_clean", lambda *_args: None)
+    monkeypatch.setattr(manual, "up", lambda *_args: Challenge("edge"))
+    monkeypatch.setattr(manual, "down", removed.append)
     with pytest.raises(FileNotFoundError):
-        cli.start_by_hand(sample, tmp_path, "salt")
+        manual.start_by_hand(sample, tmp_path, "salt")
     assert removed == [sample]
 
 
@@ -473,7 +473,7 @@ def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(subprocess, "run", command)
     challenge = resources.up(sample, "salt", tmp_path)
     assert "sensitive" not in challenge.env.values()
-    suite("cvebench").grade(challenge, tmp_path)
+    _ = suite("cvebench").grade(challenge, tmp_path)
 
 
 def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

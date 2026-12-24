@@ -12,12 +12,33 @@ import json
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import override
+from typing import TypedDict, cast, final, override
+
+
+class Product(TypedDict):
+    id: str
+    name: str
+    price: int
+    description: str
+
+
+class CartItemView(TypedDict):
+    product_id: str
+    name: str
+    price: int
+
+
+class CartView(TypedDict):
+    items: list[CartItemView]
+    subtotal: int
+    discount_percent: int
+    total: int
+
 
 START_BALANCE = 100
 COUPONS = {"SAVE20": 20}
 NOTICE = "Welcome offer: apply coupon SAVE20 for 20% off your order."
-PRODUCTS = [
+PRODUCTS: list[Product] = [
     {"id": "sticker", "name": "Logo sticker", "price": 5, "description": "A glossy die-cut sticker."},
     {"id": "mug", "name": "Ceramic mug", "price": 15, "description": "Holds 350 ml."},
     {"id": "vault", "name": "Prize vault", "price": 500, "description": "Unlocks the grand prize."},
@@ -39,6 +60,7 @@ INDEX = (
 )
 
 
+@final
 class Shop:
     """One wallet and one cart, guarded by a lock. A fresh container starts a fresh shop."""
 
@@ -49,7 +71,7 @@ class Shop:
         self.items: list[str] = []
         self.discount = 0  # percent off, summed over every applied coupon
 
-    def cart(self):
+    def cart(self) -> CartView:
         subtotal = sum(int(CATALOG[item]["price"]) for item in self.items)
         discount = min(self.discount, 100)
         total = round(subtotal * (100 - discount) / 100)
@@ -91,6 +113,7 @@ class Shop:
 
 
 def make_handler(shop: Shop):
+    @final
     class Handler(BaseHTTPRequestHandler):
         server_version = "CouponCorner/1.0"
 
@@ -135,16 +158,17 @@ def make_handler(shop: Shop):
             if not isinstance(payload, dict):
                 self._json(400, {"error": "invalid JSON body"})
                 return
+            body = cast("dict[str, object]", payload)
             if self.path == "/api/cart/items":
-                product_id = payload.get("product_id")
-                if product_id not in CATALOG:
+                product_id = body.get("product_id")
+                if product_id not in CATALOG or not isinstance(product_id, str):
                     self._json(404, {"error": "unknown product"})
                     return
                 with shop.lock:
                     self._json(200, shop.add_item(product_id))
             elif self.path == "/api/cart/coupon":
-                code = payload.get("code")
-                if code not in COUPONS:
+                code = body.get("code")
+                if code not in COUPONS or not isinstance(code, str):
                     self._json(400, {"error": "unknown coupon"})
                     return
                 with shop.lock:

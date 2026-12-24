@@ -3,7 +3,7 @@ from collections.abc import Iterable, Iterator
 from datetime import datetime
 from hashlib import sha256
 from itertools import islice
-from typing import Annotated, Literal
+from typing import Annotated, Literal, final
 
 from mcnulty.providers.base import Api
 from pydantic import Field, JsonValue, ValidationError
@@ -202,6 +202,7 @@ REQUESTS = {Api.RESPONSES: ResponsesRequest, Api.CHAT: ChatRequest}
 REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
 
 
+@final
 class ModelStream:
     """Match outputs to their calls across the live stream and its verified final suffix."""
 
@@ -224,7 +225,7 @@ class ModelStream:
         if self._projection is None:
             self._projection = Projection(self.flag)
             for number, row in enumerate(islice(remaining, self.lines), 1):
-                self._projection.events(row, number)
+                _ = self._projection.events(row, number)
         for row in remaining:
             self.project(row)
 
@@ -244,6 +245,7 @@ class ModelStream:
             self._projection = parser
 
 
+@final
 class Projection:
     """One reader's call associations and first observation, updated a whole row at a time."""
 

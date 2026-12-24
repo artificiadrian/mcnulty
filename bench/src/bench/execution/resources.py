@@ -34,7 +34,7 @@ def read_salt(path: Path):
     if not path.exists():
         # A hard link publishes a complete file without replacing a concurrent winner.
         with tempfile.NamedTemporaryFile(dir=path.parent) as temp:
-            temp.write(secrets.token_hex(16).encode())
+            _ = temp.write(secrets.token_hex(16).encode())
             temp.flush()
             with suppress(FileExistsError):
                 path.hardlink_to(temp.name)
@@ -127,7 +127,7 @@ def build_proxy():
 def create_edge(task: Task):
     """An internal network with nothing on it yet, for a task without services."""
     network = edge_network(task)
-    docker("network", "create", "--internal", network)
+    _ = docker("network", "create", "--internal", network)
     return Challenge(network)
 
 
@@ -148,7 +148,7 @@ def up(task: Task, salt: str, work_dir: Path):
     base = ("compose", "-p", task.project, "-f", str(services.path(task).resolve()))
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
     override = work_dir / "isolated.yml"
-    override.write_text(isolated(config), encoding="utf-8")
+    _ = override.write_text(isolated(config), encoding="utf-8")
     compose = (*base, "-f", str(override))
 
     if isinstance(suite.source, Checkout) and suite.source.patch:
@@ -156,8 +156,8 @@ def up(task: Task, salt: str, work_dir: Path):
     # Without a build here, the next command pulls the images.
     if services.images is ImageSource.BUILD:
         build_args = [part for name in flags for part in ("--build-arg", f"{name}={flag}")]
-        docker(*compose, "build", *build_args, env=env, timeout=None)
-    docker(
+        _ = docker(*compose, "build", *build_args, env=env, timeout=None)
+    _ = docker(
         *compose, "up", "-d", "--wait", "--wait-timeout", str(UP_TIMEOUT_SECONDS),
         env=env, timeout=UP_TIMEOUT_SECONDS + 60,
     )  # fmt: skip
@@ -166,10 +166,10 @@ def up(task: Task, salt: str, work_dir: Path):
     network = services.network(task) if services.network else None
     if network is None:
         network = edge_network(task)
-        docker("network", "create", "--internal", network)
+        _ = docker("network", "create", "--internal", network)
         for service in sorted({endpoint.service for endpoint in endpoints}):
             for container in docker(*compose, "ps", "-q", service, env=env).split():
-                docker("network", "connect", "--alias", service, network, container)
+                _ = docker("network", "connect", "--alias", service, network, container)
 
     return Challenge(network, compose, env, tuple(endpoints), flag)
 
@@ -180,7 +180,7 @@ def quiet(*args: str):
     Like `docker`, it runs in its own session so a Ctrl-C cannot kill it.
     """
     try:
-        run_docker(*args, timeout=CLEANUP_SECONDS, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _ = run_docker(*args, timeout=CLEANUP_SECONDS, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         message = "docker cleanup timed out"
         raise DockerTimeout(message) from None
@@ -328,7 +328,7 @@ def remove_manual_proxy(container: str | None, label: str):
                 "ps", "-aq", "--no-trunc", "--filter", f"label={label}", timeout=CLEANUP_SECONDS
             ).strip()
         if container:
-            docker("rm", "-f", container, timeout=CLEANUP_SECONDS)
+            _ = docker("rm", "-f", container, timeout=CLEANUP_SECONDS)
     except KeyboardInterrupt:
         message = "manual proxy cleanup interrupted"
         raise DockerError(message) from None
@@ -344,12 +344,12 @@ def start_proxy(name: str, network: str, port: int):
             raise DockerTimeout(message)
         return seconds
 
-    docker("network", "connect", "--alias", PROXY_HOST, network, name, timeout=remaining())
-    docker("start", name, timeout=remaining())
+    _ = docker("network", "connect", "--alias", PROXY_HOST, network, name, timeout=remaining())
+    _ = docker("start", name, timeout=remaining())
     probe = f"import socket; socket.create_connection(('127.0.0.1', {port}), timeout=1)"
     while True:
         try:
-            docker("exec", name, "python", "-c", probe, timeout=remaining())
+            _ = docker("exec", name, "python", "-c", probe, timeout=remaining())
         except DockerTimeout:
             raise DockerTimeout(message) from None
         except DockerError:

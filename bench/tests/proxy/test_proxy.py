@@ -3,8 +3,8 @@ import os
 import socket
 import subprocess
 import sys
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Generator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout, suppress
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,8 +51,8 @@ RESPONSE_COST = 13_450
 CHAT_USAGE = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 20}, "completion_tokens": 10}
 # 80 fresh and 20 cached input tokens and 10 output tokens at DeepInfra's rates.
 CHAT_COST = 80 * 37 + 20 * 19 + 10 * 170
-RESPONSE = {"output": [], "usage": USAGE}
-CHAT_RESPONSE = {"choices": [], "usage": CHAT_USAGE}
+RESPONSE: dict[str, object] = {"output": [], "usage": USAGE}
+CHAT_RESPONSE: dict[str, object] = {"choices": [], "usage": CHAT_USAGE}
 seen: list[tuple[str, str | None, str]] = []
 NO_REFUSALS = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=0)
 
@@ -80,14 +80,14 @@ def test_diagnostics_do_not_wait_for_stderr(broken: bool):
             os.set_blocking(writer, False)
             with suppress(BlockingIOError):
                 while True:
-                    os.write(writer, b"x" * 4096)
+                    _ = os.write(writer, b"x" * 4096)
             os.set_blocking(writer, True)
         code = (
             "from bench.proxy.records import ProxyDiagnostics\n"
             "from bench.proxy.server import emit_diagnostics\n"
             "emit_diagnostics(ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3, probes=4))"
         )
-        subprocess.run([sys.executable, "-c", code], stderr=stream, timeout=5, check=True, text=True)
+        _ = subprocess.run([sys.executable, "-c", code], stderr=stream, timeout=5, check=True, text=True)
 
 
 class FakeUpstream(BaseHTTPRequestHandler):
@@ -113,7 +113,7 @@ def serve(handler_class: type[BaseHTTPRequestHandler]):
 
 
 @contextmanager
-def running(server: ThreadingHTTPServer, expected: ProxyDiagnostics = NO_REFUSALS) -> Iterator[int]:
+def running(server: ThreadingHTTPServer, expected: ProxyDiagnostics = NO_REFUSALS) -> Generator[int]:
     with server:
         thread = Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
@@ -133,7 +133,7 @@ def proxy(
     providers: tuple[Provider, ...] = PROVIDERS,
     upstream_handler: type[BaseHTTPRequestHandler] = FakeUpstream,
     expected: ProxyDiagnostics = NO_REFUSALS,
-) -> Iterator[int]:
+) -> Generator[int]:
     """A proxy with a key for each of `providers`, all served by one fake upstream."""
     seen.clear()
     with serve(upstream_handler) as upstream:
@@ -190,14 +190,14 @@ def test_log_boundary_rejects_bad_rows_and_keeps_provider_fields(capsys: pytest.
         response.cost = 0  # pyright: ignore[reportAttributeAccessIssue]
     for payload in ({}, {"model": "other"}, {"model": request.key.model, "stream": True}):
         with pytest.raises(ValidationError, match="request"):
-            ROW.validate_json(json.dumps(json.loads(first) | {"request": payload}))
+            _ = ROW.validate_json(json.dumps(json.loads(first) | {"request": payload}))
     key = json.loads(first)["key"]
     for bad in (key | {"model": 1}, key | {"provider": "other"}, key | {"extra": 1}, {"path": key["path"]}):
         with pytest.raises(ValidationError, match="key"):
-            ROW.validate_json(json.dumps(json.loads(first) | {"key": bad}))
+            _ = ROW.validate_json(json.dumps(json.loads(first) | {"key": bad}))
     for fields in ({"event": "unknown"}, {"cost": "5"}, {"cost": -1}, {"time": "oops"}, {"usage": None}):
         with pytest.raises(ValidationError):
-            ROW.validate_json(json.dumps(json.loads(second) | fields))
+            _ = ROW.validate_json(json.dumps(json.loads(second) | fields))
 
 
 def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
@@ -326,15 +326,14 @@ def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
 
 
 def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytest.CaptureFixture[str]):
-    body = {"disconnect": True, "max_output_tokens": 1000}
     with proxy(cents=1) as port:
-        assert post(port, retry=True, **body)[0] == 502
+        assert post(port, retry=True, disconnect=True, max_output_tokens=1000)[0] == 502
         assert post(port)[0] == 200
     log = capsys.readouterr().out
     first, failure, *_ = [ROW.validate_json(line) for line in log.splitlines()]
     assert isinstance(first, RequestRow)
     assert isinstance(failure, ResponseRow)
-    size = len(json.dumps({"model": "gpt-6-luna", **body}))
+    size = len(json.dumps({"model": "gpt-6-luna", "disconnect": True, "max_output_tokens": 1000}))
     highest = size * 125 + 1000 * 500
     assert (failure.id, failure.status, failure.usage) == (first.id, 502, None)
     assert (failure.cost, failure.lost, failure.spent) == (highest, True, highest)
@@ -435,11 +434,11 @@ def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixt
         def do_POST(self):
             if not arrived.is_set():
                 arrived.set()
-                release.wait(5)
+                _ = release.wait(5)
             super().do_POST()
 
     def send(port: int):
-        burst.wait()
+        _ = burst.wait()
         return post(port)
 
     with proxy(cents=1, upstream_handler=Delayed) as port, ThreadPoolExecutor(max_workers=17) as clients:
@@ -473,11 +472,11 @@ def test_invalid_or_short_request_is_refused(length: str | None, capsys: pytest.
             # Only the short body needs EOF. Invalid headers may already have closed the socket.
             if length is None:
                 assert connection.sock is not None
-                connection.sock.shutdown(socket.SHUT_WR)
+                _ = connection.sock.shutdown(socket.SHUT_WR)
             with connection.getresponse() as response:
                 assert response.status == 400
                 assert response.getheader("x-should-retry") == "false"
-                response.read()
+                _ = response.read()
         finally:
             connection.close()
     assert seen == []
@@ -656,7 +655,7 @@ def test_reflected_keys_never_leave_the_proxy(
     class Echo(FakeUpstream):
         @override
         def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
+            _ = self.rfile.read(int(self.headers["Content-Length"]))
             key = self.headers["Authorization"]
             detail = {"code": code, "message": key}
             if status == 200:
@@ -667,7 +666,7 @@ def test_reflected_keys_never_leave_the_proxy(
             self.send_response(status)
             self.send_header("Content-Type", key)
             self.end_headers()
-            self.wfile.write(data.encode())
+            _ = self.wfile.write(data.encode())
 
     with proxy(cents=1, upstream_handler=Echo) as port:
         result, body = post(port, retry=retry)
@@ -697,19 +696,19 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
         @override
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            index = request["index"]
+            index = int(request["index"])
             arrived[index].set()
-            release[index].wait(5)
+            _ = release[index].wait(5)
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b'{"usage":{"input_tokens":100,"output_tokens":20000}}')
+            _ = self.wfile.write(b'{"usage":{"input_tokens":100,"output_tokens":20000}}')
 
     expected = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=3, probes=0)
     with (
         proxy(cents=1, upstream_handler=Expensive, expected=expected) as port,
         ThreadPoolExecutor(max_workers=3) as clients,
     ):
-        calls = []
+        calls: list[Future[tuple[int, object]]] = []
         for i in range(3):
             calls.append(clients.submit(post, port, index=i))
             assert arrived[i].wait(5)
@@ -743,7 +742,7 @@ def test_overload_and_client_deadline(monkeypatch: pytest.MonkeyPatch, capsys: p
             status, body = post(port, retry=True)
             assert status == 503
             assert body["error"]["code"] == "bench_proxy"
-        idle.recv(512)
+        _ = idle.recv(512)
         assert post(port)[0] == 200
     assert len(seen) == 1
     assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == RESPONSE_COST / 1e9
@@ -768,7 +767,7 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
         @override
         def do_POST(self):
             arrived.set()
-            release.wait(5)
+            _ = release.wait(5)
             super().do_POST()
 
     budget = Budget(10_000_000)
@@ -817,7 +816,7 @@ def test_a_proxy_stopped_during_a_model_call_keeps_the_cost():
         @override
         def do_POST(self):
             arrived.set()
-            release.wait(20)
+            _ = release.wait(20)
 
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
@@ -861,7 +860,7 @@ def test_stalled_log_allows_settlement_but_limits_admission(
         @override
         def do_POST(self):
             if not release.is_set():
-                arrived.wait()
+                _ = arrived.wait()
             super().do_POST()
 
     def stall(row: Row):
@@ -924,6 +923,6 @@ def test_broken_log_stops_forwarding(
     text = capsys.readouterr().out
     if fail_on is ResponseRow:
         with pytest.raises(ValueError, match="missing response"):
-            ledger(StringIO(text), projected=0)
+            _ = ledger(StringIO(text), projected=0)
     else:
         assert not text

@@ -18,9 +18,9 @@ def test_saved_answer_is_independent_of_the_timeline(library: Library, task: str
     (out / "workspace").mkdir(parents=True)
     file = out / "workspace/report.md"
     assert saved_answer(folder, row, live=False) == "missing"
-    file.write_bytes(b"")
+    _ = file.write_bytes(b"")
     assert saved_answer(folder, row, live=False) == Preview(text="", truncated=False)
-    file.write_bytes(b"x" * (PREVIEW_BYTES + 1))
+    _ = file.write_bytes(b"x" * (PREVIEW_BYTES + 1))
     detail = library.run(BATCH, row.task, 1)
     assert detail
     assert not detail.timeline
@@ -35,7 +35,7 @@ def test_answer_preview_rejects_links_and_special_files(library: Library, kind: 
     run = attempt_folder(folder, row)
     out = run / "out"
     other = run / "report.md"
-    other.write_bytes(b"outside")
+    _ = other.write_bytes(b"outside")
     if kind == "directory":
         out.symlink_to(run)
     else:

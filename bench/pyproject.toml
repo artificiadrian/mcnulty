@@ -57,14 +57,28 @@ ban-relative-imports = "all"
 exclude = ["*.md"]
 
 [tool.basedpyright]
-# "recommended" asks for annotations on every class attribute and every partly inferred return,
-# which buries the suite files in ceremony; external data is validated with pydantic instead.
-typeCheckingMode = "standard"
-# A misspelled override would silently fall back to the base class.
+typeCheckingMode = "recommended"
 reportImplicitOverride = "error"
 reportMatchNotExhaustive = "error"
 # The suite checkouts hold thousands of unrelated files.
 exclude = ["checkouts", "runs", ".venv"]
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests"
+extraPaths = ["src"]
+# Tests assert on parsed JSON, where the assertion itself checks the value.
+reportAny = false
+reportExplicitAny = false
+# Tests replace a function with a lambda that ignores its arguments.
+reportUnknownLambdaType = false
+reportUnknownArgumentType = false
+# Pytest puts each test's folder on the import path, which is how tests share their helpers.
+reportImplicitRelativeImport = false
+# Tests patch a name in the module that uses it, which is not always the one that defines it.
+reportPrivateLocalImportUsage = false
+
+[[tool.basedpyright.executionEnvironments]]
+root = "src"
 
 [tool.pytest]
 # The suite checkouts contain their own tests.

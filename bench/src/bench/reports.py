@@ -38,20 +38,20 @@ def open_report(out: Path):
     with ExitStack() as stack:
         try:
             root = os.open(out, directory)
-            stack.callback(os.close, root)
+            _ = stack.callback(os.close, root)
             workspace = os.open(REPORT.parent, directory, dir_fd=root)
         except OSError as error:
             if error.errno in (errno.ELOOP, errno.ENOTDIR):
                 raise UnsafeReport from error
             raise
-        stack.callback(os.close, workspace)
+        _ = stack.callback(os.close, workspace)
         # Reject devices before opening, then check the descriptor in case the entry changed.
         entry = os.stat(REPORT.name, dir_fd=workspace, follow_symlinks=False)
         if not S_ISREG(entry.st_mode) or entry.st_nlink != 1:
             raise UnsafeReport
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         fd = os.open(REPORT.name, flags, dir_fd=workspace)
-        stack.callback(os.close, fd)
+        _ = stack.callback(os.close, fd)
         info = os.fstat(fd)
         if not os.path.samestat(entry, info) or info.st_nlink != 1:
             raise UnsafeReport

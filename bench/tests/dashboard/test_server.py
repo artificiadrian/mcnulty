@@ -29,7 +29,7 @@ def test_a_task_with_a_variant_has_its_own_address(client: TestClient[Litestar],
     path = newer / "cvebench/c/zero_day/1"
     path.mkdir(parents=True)
     source = tmp_path / BATCH / "xbow/a/1/events.jsonl"
-    (path / "events.jsonl").write_bytes(source.read_bytes())
+    _ = (path / "events.jsonl").write_bytes(source.read_bytes())
     url = f"{runs}/cvebench/c/zero_day/1"
     params = {"revision": client.get(url).json()["timeline"][0]["revision"]}
     assert client.get(f"{url}/turns/1", params=params).status_code == 200
@@ -45,7 +45,7 @@ assert "bench.proxy.server" not in sys.modules
 assert "bench.suites.registry" not in sys.modules
 assert "bench.suites.xbow" not in sys.modules
 """
-    subprocess.run([sys.executable, "-c", script], check=True, text=True)
+    _ = subprocess.run([sys.executable, "-c", script], check=True, text=True)
     assert Path(__file__).parents[2] / "src/bench/page" == dashboard.PAGE
 
 

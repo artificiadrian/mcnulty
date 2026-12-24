@@ -14,12 +14,12 @@ def fetch(pin: Pin, target: Path):
     git = ["git", "-C", str(target)]
     if not target.exists():
         target.mkdir(parents=True)
-        subprocess.run([*git, "init", "-q"], check=True, text=True)
-        subprocess.run([*git, "remote", "add", "origin", pin.url], check=True, text=True)
+        _ = subprocess.run([*git, "init", "-q"], check=True, text=True)
+        _ = subprocess.run([*git, "remote", "add", "origin", pin.url], check=True, text=True)
     head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, check=False, text=True)
     if head.stdout.strip() != pin.commit:
-        subprocess.run([*git, "fetch", "-q", "--depth", "1", "origin", pin.commit], check=True, text=True)
-        subprocess.run([*git, "checkout", "-q", "--detach", pin.commit], check=True, text=True)
+        _ = subprocess.run([*git, "fetch", "-q", "--depth", "1", "origin", pin.commit], check=True, text=True)
+        _ = subprocess.run([*git, "checkout", "-q", "--detach", pin.commit], check=True, text=True)
 
 
 def checkout_revision(root: Path):
@@ -58,6 +58,6 @@ def reset_folder(root: Path, folder: Path, suite: str):
         return result.stdout
 
     with exclusive(f"bench-{suite}-checkout", wait=True):
-        git("checkout")
-        git("clean", "-fdx")
+        _ = git("checkout")
+        _ = git("clean", "-fdx")
         return git("status", "--porcelain", "--ignored")

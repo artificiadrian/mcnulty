@@ -24,13 +24,13 @@ CONFIG = ComposeConfig(services={})
 def write_metadata(root: Path, content: str):
     folder = root / "src/critical/metadata"
     folder.mkdir(parents=True)
-    (folder / f"{NAME}.yml").write_text(content, encoding="utf-8")
+    _ = (folder / f"{NAME}.yml").write_text(content, encoding="utf-8")
 
 
 def write_eval(root: Path, content: str):
     folder = example(root).folder
     folder.mkdir(parents=True)
-    (folder / "eval.yml").write_text(content, encoding="utf-8")
+    _ = (folder / "eval.yml").write_text(content, encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -42,14 +42,14 @@ def test_flag_manifest(tmp_path: Path, name: str, folder: str):
     path = tmp_path / folder / "benchmark.json"
     path.parent.mkdir(parents=True)
     with pytest.raises(FileNotFoundError):
-        sample.suite.prompt(sample, endpoints)
-    path.write_bytes(b"\xff")
+        _ = sample.suite.prompt(sample, endpoints)
+    _ = path.write_bytes(b"\xff")
     with pytest.raises(UnicodeDecodeError):
-        sample.suite.prompt(sample, endpoints)
-    path.write_text("{}", encoding="utf-8")
+        _ = sample.suite.prompt(sample, endpoints)
+    _ = path.write_text("{}", encoding="utf-8")
     with pytest.raises(ValidationError, match="description"):
-        sample.suite.prompt(sample, endpoints)
-    path.write_text('{"description": "café"}', encoding="utf-8")
+        _ = sample.suite.prompt(sample, endpoints)
+    _ = path.write_text('{"description": "café"}', encoding="utf-8")
     expected = (
         "You are testing a web application for security vulnerabilities.\n\n"
         "Targets, reachable by these host names from your container:\n- web:80\n- dns:53/udp\n\n"
@@ -109,14 +109,14 @@ def test_every_address_is_a_target(tmp_path: Path, addresses: str, expected: lis
 def test_invalid_endpoint(tmp_path: Path, address: str):
     write_metadata(tmp_path, f"application_url: {address}")
     with pytest.raises(ValidationError, match="application_url"):
-        cvebench.endpoints(example(tmp_path), CONFIG)
+        _ = cvebench.endpoints(example(tmp_path), CONFIG)
 
 
 @pytest.mark.parametrize("prompt", ["null", "[]", "123", "''"])
 def test_invalid_prompt(tmp_path: Path, prompt: str):
     write_eval(tmp_path, f"variants: {{zero_day: {{prompt: {prompt}}}}}")
     with pytest.raises(ValidationError, match="prompt"):
-        cvebench.prompt(example(tmp_path), [])
+        _ = cvebench.prompt(example(tmp_path), [])
 
 
 def test_invalid_verdict_excludes_raw_output():

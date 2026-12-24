@@ -10,7 +10,7 @@ import pytest
 from conftest import WriteOutput
 from tasks import SETUP, task
 
-from bench import cli, paths
+from bench import cli, manual, paths
 from bench.batch import run_batch
 from bench.dashboard.report import read_settings
 from bench.execution import resources, runner
@@ -62,7 +62,7 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(runner, "follow", follow)
     images = resources.build_images(BATCH.image)
     tags.update(dict.fromkeys(tags, "sha256:other"))
-    run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), replace(SETUP, images=images))
+    _ = run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), replace(SETUP, images=images))
     first, second = cli.snapshot(tmp_path).rows
     assert first.image == second.image == "sha256:harness"
     assert first.exit_code == 0
@@ -93,7 +93,7 @@ def test_failed_harness_lookup_precedes_setup(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "fixture"])
     with pytest.raises(SystemExit, match="docker image inspect") as error:
-        cli.main()
+        _ = cli.main()
     assert "PRIVATE_" not in str(error.value)
     assert not list(tmp_path.iterdir())
 
@@ -101,7 +101,7 @@ def test_failed_harness_lookup_precedes_setup(tmp_path: Path, monkeypatch: pytes
 def test_empty_build_id_stops_before_creation(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(resources, "docker", lambda *_args, **_kwargs: "\n")
     with pytest.raises(resources.DockerError, match="no image ID"):
-        resources.build_proxy()
+        _ = resources.build_proxy()
 
 
 def test_discovery_before_fetch(tmp_path: Path):
@@ -113,7 +113,7 @@ def test_discovery_before_fetch(tmp_path: Path):
     assert cli.selected(inventory, [DEMO.id]) == [demo]
     assert cli.selected(inventory, [PRODUCT.id]) == [product]
     with pytest.raises(SystemExit, match="no services"):
-        cli.start_by_hand(PRODUCT, tmp_path, "")
+        manual.start_by_hand(PRODUCT, tmp_path, "")
 
 
 @pytest.mark.parametrize(
@@ -134,7 +134,7 @@ def test_discovery_before_fetch(tmp_path: Path):
 def test_grade(tmp_path: Path, answer: bytes | None, expected: Status):
     if answer is not None:
         (tmp_path / "out/workspace").mkdir(parents=True)
-        (tmp_path / "out/workspace/report.md").write_bytes(answer)
+        _ = (tmp_path / "out/workspace/report.md").write_bytes(answer)
     grade = PRODUCT.suite.grade(Challenge("edge"), tmp_path)
     assert grade.status is expected
     assert grade.answer_present is (answer is not None)
@@ -164,7 +164,7 @@ def test_offline_lifecycle(
     timeout = exit_code is None
     sentinel = tmp_path / "arithmetic" / "local.txt"
     sentinel.parent.mkdir()
-    sentinel.write_text("keep", encoding="utf-8")
+    _ = sentinel.write_text("keep", encoding="utf-8")
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
@@ -315,9 +315,9 @@ def test_incomplete_evidence_is_never_scored(
     response = dict(fields, event="response", status=200, usage=usage, cost=10000, spent=10000, response={})
     live = request + json.dumps(response) + "\n"
     if failure != "unknown":
-        log.write_text(live, encoding="utf-8")
+        _ = log.write_text(live, encoding="utf-8")
     harness = tmp_path / "harness.log"
-    harness.write_text("live", encoding="utf-8")
+    _ = harness.write_text("live", encoding="utf-8")
 
     def docker(args: list[str], stdout: BinaryIO | None = None, **_kwargs: object):
         code = 0
@@ -333,16 +333,16 @@ def test_incomplete_evidence_is_never_scored(
                     reply = dict(
                         fields, event="response", status=502, usage=None, cost=None, spent=0, response={}
                     )
-                    stdout.write((request + json.dumps(reply) + "\n").encode())
+                    _ = stdout.write((request + json.dumps(reply) + "\n").encode())
                 elif failure == "short":
-                    stdout.write(request.encode())
+                    _ = stdout.write(request.encode())
                 elif failure not in {"proxy", "empty"}:
-                    stdout.write(live.encode())
+                    _ = stdout.write(live.encode())
                 if failure == "invalid":
-                    stdout.write(b"{broken\n")
+                    _ = stdout.write(b"{broken\n")
             else:
                 code = int(failure == "harness")
-                stdout.write(b"li" if failure == "short harness" else b"live and more")
+                _ = stdout.write(b"li" if failure == "short harness" else b"live and more")
         output = str(exit_code) if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, code, stdout=output, stderr="transfer error")
 
@@ -411,7 +411,7 @@ def test_invalid_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argument
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, *arguments])
     with pytest.raises(SystemExit) as error:
-        cli.main()
+        _ = cli.main()
     assert error.value.code == 2
     assert not list(tmp_path.iterdir())
 
@@ -425,6 +425,6 @@ def test_missing_key_stops_the_batch(
     monkeypatch.delenv("DEEPINFRA_API_KEY", raising=False)
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "x"])
     with pytest.raises(SystemExit):
-        cli.main()
+        _ = cli.main()
     assert "set OPENAI_API_KEY or DEEPINFRA_API_KEY" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
