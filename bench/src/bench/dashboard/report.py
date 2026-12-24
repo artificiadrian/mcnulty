@@ -20,6 +20,7 @@ from pydantic_core import to_jsonable_python
 
 from bench import paths
 from bench.archive import is_file, locate, open_log
+from bench.attempts import Result, StopReason, Unfinished, charges_of, evidence_of, save_result
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
 from bench.comparison import (
@@ -39,15 +40,14 @@ from bench.comparison import (
 from bench.dashboard.answer import SavedAnswer, saved_answer
 from bench.dashboard.story import Digest, Story, TrafficSlice, TurnRow, describe_turn, tell
 from bench.delivery import Spending, delivery, over_budget, spending
+from bench.frozen import frozen
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
     BATCH_NAME,
     Batch,
-    Result,
     Score,
     Scores,
     Snapshot,
-    StopReason,
     TaskScore,
     attempt_folder,
     scored,
@@ -217,12 +217,12 @@ class Timelines:
         self.stories: OrderedDict[Path, Story] = OrderedDict()
 
     def summary(self, batch: Snapshot, row: Result) -> Digest:
-        version = None if batch.live and row.status == Status.INCOMPLETE else self._saved(batch, row)
+        version = None if batch.live and isinstance(row, Unfinished) else self._saved(batch, row)
         return (version or self._read(batch, row, self.summaries, self._summarize)).facts
 
     def _saved(self, batch: Snapshot, row: Result):
         try:
-            run_dir = attempt_folder(batch.folder, row)
+            run_dir = attempt_folder(batch.folder, row.planned)
             path = run_dir / "events.jsonl"
             stamp = identity(locate(path))
         except ValueError, OSError:
@@ -253,9 +253,9 @@ class Timelines:
         save: Save[T],
         revision: str | None = None,
     ) -> T | Story:
-        live = batch.live and row.status == Status.INCOMPLETE
+        live = batch.live and isinstance(row, Unfinished)
         try:
-            run_dir = attempt_folder(batch.folder, row)
+            run_dir = attempt_folder(batch.folder, row.planned)
             path = run_dir / "events.jsonl"
             # An attempt is packed when it ends, just before the page learns that it did.
             if live and locate(path) == path:
@@ -320,7 +320,8 @@ class RunRow(Model):
     proxy: ProxyDiagnostics | None
 
 
-def describe_run(saved: Result, facts: Digest, *, live: bool, settings: Batch | None = None):
+def describe_run(result: Result, facts: Digest, *, live: bool, settings: Batch | None = None):
+    saved = save_result(result)
     if saved.coverage:
         facts = facts.model_copy(update={"coverage": facts.coverage + saved.coverage})
     status: Shown = saved.status
@@ -345,7 +346,7 @@ def describe_run(saved: Result, facts: Digest, *, live: bool, settings: Batch | 
         has_flag=saved.answer is Answer.FLAG,
         timed_out=saved.timed_out,
         proxy=saved.proxy,
-        over_budget=over_budget(saved, settings),
+        over_budget=over_budget(charges_of(result), settings),
     )
 
 
@@ -354,7 +355,7 @@ def read_summary(folder: Path):
         return snapshot(folder)
     except OSError:
         return None
-    except ValidationError:
+    except ValueError:
         logger.warning("%s has a summary.json the dashboard cannot read", folder.name)
         return None
 
@@ -367,17 +368,15 @@ def read_settings(folder: Path):
         return None
 
 
-def graded_cost(run: Result | RunRow):
-    return run.usd if scored(run.status) else None
-
-
-def usage_cost(run: RunRow):
-    return graded_cost(run) if run.facts.started and not run.facts.coverage else None
+def comparable(run: RunRow):
+    """Whether a scored run's cost and turns are both known."""
+    known = run.usd is not None and run.facts.started and not run.facts.coverage
+    return scored(run.status) and known
 
 
 def turn_counts(runs: Iterable[RunRow]):
     return task_means(
-        (row.task, row.status == Status.PASS, row.facts.turns) for row in runs if usage_cost(row) is not None
+        (row.task, row.status == Status.PASS, row.facts.turns) for row in runs if comparable(row)
     )
 
 
@@ -429,7 +428,11 @@ def settings_changes(baseline: Batch | None, current: Batch | None):
 
 
 def builds(batch: Snapshot):
-    return {row.image for row in batch.rows if row.image is not None or row.status != Status.INCOMPLETE}
+    return {
+        row.planned.image
+        for row in batch.rows
+        if row.planned.image is not None or not isinstance(row, Unfinished)
+    }
 
 
 def conditions(
@@ -486,7 +489,7 @@ class BatchRow(Model):
 
 class BatchSummary(Model):
     batch: BatchRow
-    counts: dict[Status, int]
+    counts: frozendict[Status, int]
     spending: Spending
     seconds: float
 
@@ -500,10 +503,10 @@ class BatchSummary(Model):
 
 class BatchDetail(Model):
     batch: BatchRow
-    tasks: dict[str, TaskScore]
-    cost: dict[str, Average]
-    turns: dict[str, Average]
-    runs: list[RunRow]
+    tasks: frozendict[str, TaskScore]
+    cost: frozendict[str, Average]
+    turns: frozendict[str, Average]
+    runs: tuple[RunRow, ...]
     comparison: Comparison | None
 
 
@@ -517,9 +520,9 @@ class RunDetail(Model):
     harness_started: datetime | None
     harness_ended: datetime | None
     exit_code: int | None
-    timeline: list[TurnRow]
+    timeline: tuple[TurnRow, ...]
     traffic: tuple[TrafficSlice, ...]
-    attempts: list[Attempt]
+    attempts: tuple[Attempt, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -554,9 +557,9 @@ class Library:
                         settings=read_settings(batch.folder),
                         scores=scores(batch.rows).suites,
                     ),
-                    counts=Counter(row.status for row in batch.rows),
+                    counts=frozen(Counter(row.status for row in batch.rows)),
                     spending=spending(batch.rows),
-                    seconds=sum(row.seconds for row in batch.rows),
+                    seconds=sum(evidence.seconds for row in batch.rows if (evidence := evidence_of(row))),
                 )
 
     def batch(self, name: str, against: str | None):
@@ -566,7 +569,7 @@ class Library:
         return self.describe(batch, before)
 
     def describe(self, batch: Snapshot, before: Snapshot | None):
-        scored = scores(batch.rows, before.rows if before else None)
+        scoring = scores(batch.rows, before.rows if before else None)
         settings = read_settings(batch.folder)
         runs = [self.row(batch, row, settings) for row in batch.rows]
         cost = costs(batch.rows)
@@ -577,33 +580,33 @@ class Library:
             old = [
                 self.row(before, row, baseline)
                 for row in before.rows
-                if row.task in turns and graded_cost(row) is not None
+                if row.planned.task in turns and scored(row.status) and charges_of(row)
             ]
             previous = turn_counts(old)
             old_cost = costs(before.rows)
             notes = list(conditions(before, batch, baseline, settings))
             shared = previous.keys() & turns.keys()
             sample = paired(previous, turns)
-            notes.extend(model_notes(scored, sample, old, runs, shared))
+            notes.extend(model_notes(scoring, sample, old, runs, shared))
             comparison = Comparison(
                 running=running_side(before, batch),
-                baseline=baseline_attempts(before.rows, scored),
+                baseline=baseline_attempts(before.rows, scoring),
                 suites=suite_changes(
-                    scored, before.rows, batch.rows, cost=(old_cost, cost), turns=(previous, turns)
+                    scoring, before.rows, batch.rows, cost=(old_cost, cost), turns=(previous, turns)
                 ),
                 cost=paired(old_cost, cost),
                 turns=sample,
                 spending=spending_changes(before.rows, batch.rows),
                 delivery=delivery(before, batch, baseline, settings),
-                exclusions=scored.exclusions,
+                exclusions=scoring.exclusions,
                 conditions=tuple(notes),
             )
         return BatchDetail(
-            batch=BatchRow(name=batch.folder.name, live=batch.live, settings=settings, scores=scored.suites),
-            tasks=dict(scored.tasks),
-            cost=suite_means(cost),
-            turns=suite_means(turns),
-            runs=runs,
+            batch=BatchRow(name=batch.folder.name, live=batch.live, settings=settings, scores=scoring.suites),
+            tasks=scoring.tasks,
+            cost=frozen(suite_means(cost)),
+            turns=frozen(suite_means(turns)),
+            runs=tuple(runs),
             comparison=comparison,
         )
 
@@ -614,33 +617,34 @@ class Library:
         if not (batch := self.find(name)):
             return None
         for result in batch.rows:
-            if (result.task, result.attempt) == (task, attempt):
+            if (result.planned.task, result.planned.attempt) == (task, attempt):
                 return SavedRun(batch, result, self.timelines.detail(batch, result, revision))
         return None
 
     def run(self, name: str, task: str, attempt: int):
         if not (found := self.attempt(name, task, attempt)):
             return None
-        story = found.story
+        story, result = found.story, found.result
+        saved = save_result(result)
         return RunDetail(
             run=describe_run(
-                found.result, story.facts, live=found.batch.live, settings=read_settings(found.batch.folder)
+                result, story.facts, live=found.batch.live, settings=read_settings(found.batch.folder)
             ),
-            saved_answer=saved_answer(found.batch.folder, found.result, live=found.batch.live),
-            match_source=found.result.match_source,
-            stop_reason=found.result.stop_reason,
-            image=found.result.image,
+            saved_answer=saved_answer(found.batch.folder, result, live=found.batch.live),
+            match_source=saved.match_source,
+            stop_reason=saved.stop_reason,
+            image=saved.image,
             models=story.models,
             harness_started=story.harness_started,
             harness_ended=story.harness_ended,
-            exit_code=story.exit_code if found.result.status == Status.INCOMPLETE else found.result.exit_code,
-            timeline=[describe_turn(turn) for turn in story.turns],
+            exit_code=story.exit_code if isinstance(result, Unfinished) else saved.exit_code,
+            timeline=tuple(describe_turn(turn) for turn in story.turns),
             traffic=story.traffic,
-            attempts=[
-                Attempt(attempt=other.attempt, status=other.status)
+            attempts=tuple(
+                Attempt(attempt=other.planned.attempt, status=other.status)
                 for other in found.batch.rows
-                if other.task == task
-            ],
+                if other.planned.task == task
+            ),
         )
 
     def find_turn(self, name: str, task: str, attempt: int, number: int, revision: str | None = None):

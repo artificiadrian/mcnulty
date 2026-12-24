@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
+from saved import facts
 from timelines import BATCH, EVENTS, OLDER, asked, event, finished, replied, result
 
 from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
@@ -57,9 +58,7 @@ def test_changed_tasks_link_actual_baseline_attempts(library: Library):
 def test_gap_range_uses_planned_tasks_without_changing_paired_score(library: Library):
     for folder, outcomes in [(OLDER, "PPF"), (BATCH, "PEE")]:
         rows = [
-            result("xbow/a", {"P": Status.PASS, "E": Status.ERROR, "F": Status.FAIL}[code], index).model_copy(
-                update={"has_grader": True}
-            )
+            result("xbow/a", {"P": Status.PASS, "E": Status.ERROR, "F": Status.FAIL}[code], index)
             for index, code in enumerate(outcomes, 1)
         ]
         save_summary(library.root / folder, rows)
@@ -108,7 +107,7 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(
     save_summary(folder, saved)
     skipped: set[Path] = set()
     for row in saved[1:]:
-        run = attempt_folder(folder, row)
+        run = attempt_folder(folder, row.planned)
         run.mkdir(parents=True)
         _ = (run / "events.jsonl").write_text("invalid\ninvalid\n", encoding="utf-8")
         skipped.add(run)
@@ -177,8 +176,8 @@ def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Librar
         result("xbow/b", Status.PASS, usd=5), result("xbow/c", Status.ERROR, usd=100),
     ]  # fmt: skip
     for row in results:
-        cost = row.usd
-        run = library.root / BATCH / row.task / str(row.attempt)
+        cost = facts(row).usd
+        run = library.root / BATCH / row.planned.id
         run.mkdir(parents=True, exist_ok=True)
         events = [
             event(0, "preparing"),
@@ -230,7 +229,7 @@ def test_mixed_models_survive_equal_aggregate_sets(library: Library):
         rows = [result(f"xbow/{i}", Status.PASS, usd=1) for i in range(3)]
         save_summary(library.root / folder, rows)
         for row, name in zip(rows, labels, strict=True):
-            path = library.root / folder / row.task / "1"
+            path = library.root / folder / row.planned.task / "1"
             path.mkdir(parents=True)
             sent = event(2, "asked", turn=1, provider="openai", model=name) if name else asked(2)
             lines = (e.model_dump_json() for e in [EVENTS[0], sent, replied(3), finished(Status.PASS)])
@@ -244,9 +243,9 @@ def test_mixed_models_survive_equal_aggregate_sets(library: Library):
 
 def test_partial_repeat_still_identifies_its_model(library: Library):
     first = result("xbow/a", Status.PASS, usd=1)
-    partial = result("xbow/a", Status.FAIL, 2, usd=1).model_copy(update={"coverage": ("gap",)})
+    partial = result("xbow/a", Status.FAIL, 2, usd=1, coverage=("gap",))
     save_summary(library.root / BATCH, [first, partial])
-    path = attempt_folder(library.root / BATCH, partial)
+    path = attempt_folder(library.root / BATCH, partial.planned)
     path.mkdir()
     other = event(2, "asked", turn=1, provider="openai", model="variant")
     _ = (path / "events.jsonl").write_text(other.model_dump_json(), encoding="utf-8")
@@ -310,9 +309,7 @@ def test_priced_sample_keeps_its_own_score_and_excluded_spend(library: Library):
 
 def test_correct_answers_can_fall_while_pass_rate_rises(library: Library):
     def answer(status: Status, attempt: int, correct: bool, *, present: bool = True):
-        return result("xbow/a", status, attempt).model_copy(
-            update={"submitted": correct, "answer_present": present}
-        )
+        return result("xbow/a", status, attempt, submitted=correct, answer_present=present)
 
     other = result("other/a", Status.PASS)
     save_summary(
@@ -324,8 +321,8 @@ def test_correct_answers_can_fall_while_pass_rate_rises(library: Library):
         [
             answer(Status.PASS, 1, False, present=False),
             answer(Status.PASS, 2, False),
-            answer(Status.ERROR, 3, True).model_copy(update={"grade": Status.PASS}),
-            result("xbow/b", Status.PASS).model_copy(update={"submitted": True}),
+            result("xbow/a", Status.ERROR, 3, submitted=True, answer_present=True, grade=Status.PASS),
+            result("xbow/b", Status.PASS, submitted=True),
             result("xbow/c", Status.PASS),
             other,
         ],

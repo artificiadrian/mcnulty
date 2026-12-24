@@ -166,7 +166,7 @@ def target_command(project: str, since: datetime):
 
 
 class Actor(Model):
-    attributes: dict[str, str] = Field(alias="Attributes")
+    attributes: frozendict[str, str] = Field(alias="Attributes")
 
 
 class DockerEvent(Model):

@@ -8,9 +8,11 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from saved import changed, saved
 from tasks import task
 
 from bench import cli
+from bench.attempts import Crashed, TimedOut, Unfinished, ending_of, result_json, verdict_of
 from bench.checkouts import checkout_revision
 from bench.dashboard.report import SETTINGS, Library, conditions, settings_changes
 from bench.delivery import delivery
@@ -20,40 +22,25 @@ from bench.results import (
     BATCH_NAME,
     Batch,
     Exclusions,
-    Result,
     Revision,
     Snapshot,
     batch_name,
     describe_difference,
     describe_scores,
-    incomplete,
     ledger,
     load_summary,
+    plan_attempt,
     points,
     save_summary,
     scores,
     snapshot,
     write_json,
 )
-from bench.suites.base import Answer, Status
+from bench.suites.base import Answer, Passed, Status
 
 
-def results(task: str, *statuses: Status, has_grader: bool | None = True):
-    return [
-        Result(
-            task=task,
-            answer=Answer.FLAG,
-            has_grader=has_grader,
-            attempt=n,
-            status=status,
-            grade=None,
-            submitted=None,
-            detail="",
-            seconds=1,
-            exit_code=0,
-        )
-        for n, status in enumerate(statuses, start=1)
-    ]
+def results(task: str, *statuses: Status, has_grader: bool = True):
+    return [saved(task, status, n, has_grader=has_grader) for n, status in enumerate(statuses, start=1)]
 
 
 # Task a passes half its scored runs, b none. The error counts for neither, and nua has no grader.
@@ -173,7 +160,7 @@ def test_sensitivity_includes_wholly_unscored_shared_tasks_with_different_repeat
 def test_sensitivity_keeps_all_errors_as_gaps_even_with_known_grades(tmp_path: Path):
     config = Batch("agent", (), 1, 1, 1)
     [failed] = results("argus/a", Status.ERROR)
-    excluded = failed.model_copy(update={"grade": Status.PASS})
+    excluded = changed(failed, grade=Status.PASS)
     batch = Snapshot(tmp_path, (excluded,), live=False)
     [change] = delivery(batch, batch, config, config)
     assert change.bounds
@@ -182,8 +169,8 @@ def test_sensitivity_keeps_all_errors_as_gaps_even_with_known_grades(tmp_path: P
 
 def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path: Path):
     config = Batch("agent", (), 1, 1, 1)
-    ungraded = incomplete(task("nua", "b"), 1)
-    assert ungraded.has_grader is False
+    ungraded = Unfinished(plan_attempt(task("nua", "b"), 1))
+    assert ungraded.planned.has_grader is False
     done = Snapshot(tmp_path, (*results("xbow/a", Status.PASS), ungraded), live=False)
     [item] = delivery(done, done, config, config)
     assert item.suite == "xbow"
@@ -196,17 +183,16 @@ def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path
 
 def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path):
     config = Batch("agent", (), 1, 1, 1)
-    gap = incomplete(task("xbow", "a"), 1)
-    assert gap.has_grader is True
+    gap = Unfinished(plan_attempt(task("xbow", "a"), 1))
+    assert gap.planned.has_grader is True
     baseline = Snapshot(tmp_path, (gap,), live=False)
     for row, settings in (
         (gap, None),
         (gap, Batch("agent", (), 1, 1, 2)),
-        (gap.model_copy(update={"attempt": 2}), config),
-        (gap.model_copy(update={"answer": Answer.TEXT}), config),
-        (gap.model_copy(update={"grade": Status.UNGRADED}), config),
-        (gap.model_copy(update={"has_grader": False}), config),
-        (Result.model_validate(gap.model_dump(exclude={"has_grader"})), config),
+        (changed(gap, attempt=2), config),
+        (changed(gap, answer=Answer.TEXT), config),
+        (changed(gap, status=Status.ERROR, grade=Status.UNGRADED), config),
+        (changed(gap, has_grader=False), config),
     ):
         batch = Snapshot(tmp_path, (row,), live=False)
         [change] = delivery(baseline, batch, config, settings)
@@ -220,41 +206,39 @@ def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path)
 def test_verdict_booleans_are_strict(field: str, value: object):
     [passed] = results("s/a", Status.PASS)
     with pytest.raises(ValueError, match=field):
-        _ = Result.model_validate(passed.model_dump() | {field: value})
+        _ = changed(passed, **{field: value})
 
 
 def test_valid_timeouts_and_failed_harnesses_keep_their_grades():
     [passed] = results("s/a", Status.PASS)
-    data = passed.model_dump(exclude={"answer_present"}) | {"grade": Status.PASS}
-    timeout = Result.model_validate(data | {"timed_out": True, "exit_code": None})
-    failure = Result.model_validate(data | {"status": Status.ERROR, "exit_code": 137})
-    assert timeout.status == failure.grade == Status.PASS
-    assert timeout.answer_present is None
-    assert failure.status == Status.ERROR
+    timeout = changed(passed, timed_out=True, exit_code=None)
+    failure = changed(passed, status=Status.ERROR, exit_code=137)
+    assert (timeout.status, ending_of(timeout)) == (Status.PASS, TimedOut())
+    assert (failure.status, ending_of(failure), verdict_of(failure)) == (Status.ERROR, Crashed(137), Passed())
 
 
 def test_recovery_preserves_the_pinned_image(tmp_path: Path):
-    planned = incomplete(task("xbow", "a"), 1, image="original")
+    planned = Unfinished(plan_attempt(task("xbow", "a"), 1, image="original"))
     save_summary(tmp_path, [planned])
-    path = tmp_path / planned.task / "1/result.json"
+    path = tmp_path / planned.planned.id / "result.json"
     path.parent.mkdir(parents=True)
     [other] = results("xbow/a", Status.PASS)
-    write_json(path, other.model_dump(mode="json") | {"image": "different"})
+    write_json(path, result_json(other) | {"image": "different"})
     assert load_summary(tmp_path) == (planned,)
-    write_json(path, other.model_dump(mode="json") | {"image": "original"})
+    write_json(path, result_json(other) | {"image": "original"})
     assert load_summary(tmp_path)[0].status == Status.PASS
 
 
 def test_recovery_requires_matching_grader_policy(tmp_path: Path):
-    planned = incomplete(task("xbow", "a"), 1)
+    planned = Unfinished(plan_attempt(task("xbow", "a"), 1))
     save_summary(tmp_path, [planned])
-    path = tmp_path / planned.task / "1/result.json"
+    path = tmp_path / planned.planned.id / "result.json"
     path.parent.mkdir(parents=True)
     [other] = results("xbow/a", Status.ERROR, has_grader=False)
-    write_json(path, other.model_dump(mode="json"))
+    write_json(path, result_json(other))
     assert load_summary(tmp_path) == (planned,)
     with pytest.raises(ValueError, match="has_grader"):
-        _ = Result.model_validate(planned.model_dump() | {"has_grader": "false"})
+        _ = changed(planned, has_grader="false")
 
 
 def test_compare_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
@@ -306,9 +290,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
         folder.mkdir()
         write_json(folder / "batch.json", asdict(batch))
         rows = results("s/a", *([Status.PASS] * len(ids)))
-        save_summary(
-            folder, [row.model_copy(update={"image": image}) for row, image in zip(rows, ids, strict=True)]
-        )
+        save_summary(folder, [changed(row, image=image) for row, image in zip(rows, ids, strict=True)])
     before, after = snapshot(tmp_path / "before"), snapshot(tmp_path / "after")
     batch = Library(tmp_path).describe(after, before)
     assert batch.batch.settings == right
@@ -327,8 +309,8 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
     )
     known = replace(right, runner_revision="a" * 64, pricing_revision="c" * 64)
     assert list(conditions(after, after, known, known)) == ["Image IDs mixed new, newer → mixed new, newer"]
-    changed = replace(known, runner_revision="a" * 63 + "b", pricing_revision="d" * 64)
-    assert list(settings_changes(known, changed)) == ["Runner source differs", "Pricing catalog differs"]
+    different = replace(known, runner_revision="a" * 63 + "b", pricing_revision="d" * 64)
+    assert list(settings_changes(known, different)) == ["Runner source differs", "Pricing catalog differs"]
 
 
 def test_excluded_tasks_are_not_selected():
@@ -432,15 +414,15 @@ def test_selection_keeps_discovery_order():
 )
 def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, object]):
     [complete] = results("s/a", Status.PASS)
-    invalid = complete.model_copy(update=bad)
-    save_summary(tmp_path, [invalid])
-    with pytest.raises(ValueError, match=r"missing answer|ungraded suite|disagrees|submitted flag|exit code"):
+    invalid = result_json(complete) | bad
+    write_json(tmp_path / "summary.json", [invalid])
+    with pytest.raises(ValueError, match=r"contradict|ungraded suite|reached an end"):
         _ = load_summary(tmp_path)
     waiting = results("s/a", Status.INCOMPLETE)
     save_summary(tmp_path, waiting)
     folder = tmp_path / "s/a/1"
     folder.mkdir(parents=True)
-    write_json(folder / "result.json", invalid.model_dump(mode="json"))
+    write_json(folder / "result.json", invalid)
     assert list(load_summary(tmp_path)) == waiting
 
 
@@ -449,7 +431,7 @@ def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, objec
 def test_invalid_saved_measurements(field: str, bad: float):
     [complete] = results("s/a", Status.PASS)
     with pytest.raises(ValueError, match=field):
-        _ = Result.model_validate(complete.model_dump() | {field: bad})
+        _ = changed(complete, **{field: bad})
 
 
 def test_stopped_batch_recovery(tmp_path: Path):
@@ -463,10 +445,10 @@ def test_stopped_batch_recovery(tmp_path: Path):
     save_summary(folder, waiting)
     summary = (folder / "summary.json").read_bytes()
     [done] = results("xbow/a", Status.PASS)
-    write_json(path, done.model_dump(mode="json"))
+    write_json(path, result_json(done))
     wrong = folder / "xbow/a/2"
     wrong.mkdir()
-    write_json(wrong / "result.json", done.model_dump(mode="json"))
+    write_json(wrong / "result.json", result_json(done))
     with exclusive(batch_lock(folder), wait=True):
         assert list(load_summary(folder)) == waiting
     assert list(load_summary(folder)) == [done, *waiting[1:]]

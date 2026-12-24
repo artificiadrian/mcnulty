@@ -1,132 +1,38 @@
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from enum import StrEnum
 from itertools import islice
 from pathlib import Path
 from statistics import mean, stdev
-from sys import float_info
-from types import MappingProxyType
-from typing import Annotated, Self
+from typing import Annotated
 
-from pydantic import (
-    AfterValidator,
-    Field,
-    StrictBool,
-    TypeAdapter,
-    computed_field,
-    model_validator,
-)
+from pydantic import Field, computed_field
 from pydantic.dataclasses import dataclass as checked_dataclass
 
+from bench.attempts import (
+    Planned,
+    PositiveCount,
+    Result,
+    Unfinished,
+    read_result,
+    read_summary,
+    result_json,
+    solved,
+)
+from bench.frozen import frozen
 from bench.locks import BusyError, batch_lock, exclusive
-from bench.proxy.records import ROW, ModelKey, ProxyDiagnostics, RequestRow, ResponseRow
-from bench.suites.base import Answer, MatchSource, Model, Status, suite_of
+from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow
+from bench.suites.base import Model, Status, suite_of
 from bench.suites.suite import Task
 
 CANCELLED_EXIT = 130
 """The exit code of a process stopped by Ctrl-C: 128 plus SIGINT."""
 
 
-class StopReason(StrEnum):
-    """Optional categories a harness can report independently of Bench's observations."""
-
-    COMPLETED = "completed"
-    TURN_LIMIT = "turn_limit"
-    TIME_LIMIT = "time_limit"
-    COST_LIMIT = "cost_limit"
-    CONTEXT_LIMIT = "context_limit"
-    INTERPRETER_LOST = "interpreter_lost"
-    REFUSAL = "refusal"
-    INCOMPLETE = "incomplete"
-    MALFORMED = "malformed"
-    CANCELLED = "cancelled"
-    ERROR = "error"
-
-
-# The dashboard must be able to represent every saved count exactly.
-type PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
 type Seconds = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
-
-
-class Result(Model):
-    """A run's outcome, saved as `result.json` and as a row of `summary.json`."""
-
-    task: str = Field(pattern=r"^[\w-][\w.-]*/[\w-][\w.-]*(/[\w-][\w.-]*)?$")
-    answer: Answer
-    has_grader: StrictBool | None = None
-    """Whether the suite supplied a pass/fail grader when planned. Absent in older summaries."""
-    attempt: PositiveCount
-    status: Status
-    grade: Status | None
-    """What the output earned, also when the harness failed. None when grading never ran."""
-    match_source: MatchSource | None = None
-    """First matching source in grading order, independent of discovery time."""
-    stop_reason: StopReason | None = None
-    """Harness self-report. Never used for grading or billing."""
-    submitted: StrictBool | None
-    """Whether the last nonblank report line is the flag. None when unavailable or inapplicable."""
-    answer_present: StrictBool | None = None
-    """Whether an answer file was found. None when it could not be checked."""
-    reason: str = ""
-    """What decided the status, used to group runs. Empty in older results."""
-    detail: str
-    """Whatever else happened."""
-    seconds: float = Field(strict=True, ge=0, allow_inf_nan=False)
-    exit_code: int | None = Field(strict=True, ge=0, le=255)
-    # Spending totals convert each charge to nanodollars before summing.
-    usd: float | None = Field(default=None, strict=True, ge=0, lt=float_info.max / 1e9)
-    """Model spending through the proxy at standard prices. None when the total is unknown."""
-    lost_usd: float = Field(default=0, strict=True, ge=0, allow_inf_nan=False)
-    """The part of `usd` that counts lost replies at their highest possible price, so `usd` is at most."""
-    proxy: ProxyDiagnostics | None = None
-    image: str | None = None
-    """The harness image's ID, which names the exact build. None when the build is unknown."""
-    coverage: tuple[str, ...] = ()
-    timed_out: StrictBool = False
-    """Bench's timeout stopped the harness. `exit_code` is then None."""
-
-    @property
-    def summary(self):
-        return "; ".join(filter(None, (self.reason, self.detail)))
-
-    @model_validator(mode="after")
-    def consistent_verdict(self) -> Self:
-        if self.lost_usd > (self.usd or 0):
-            message = "lost replies cannot cost more than the total"
-            raise ValueError(message)
-        if self.timed_out and self.exit_code is not None:
-            message = "a timeout cannot have an exit code"
-            raise ValueError(message)
-        if scored(self.status) and self.exit_code not in (0, None):
-            message = "a nonzero exit code cannot be scored"
-            raise ValueError(message)
-        if self.has_grader is False and (scored(self.status) or self.grade in (Status.PASS, Status.FAIL)):
-            message = "an ungraded suite cannot have a pass or fail verdict"
-            raise ValueError(message)
-        if self.match_source is not None:
-            if self.answer != Answer.FLAG or self.grade != Status.PASS:
-                message = "a match source requires a passing flag grade"
-                raise ValueError(message)
-            if self.match_source == MatchSource.ANSWER and self.answer_present is not True:
-                message = "a report match requires a saved report"
-                raise ValueError(message)
-            if self.submitted and self.match_source != MatchSource.ANSWER:
-                message = "a submission must match in the report"
-                raise ValueError(message)
-        if self.submitted and self.answer_present is False:
-            message = "a missing answer cannot contain the flag"
-            raise ValueError(message)
-        if self.status in (Status.PASS, Status.FAIL) and self.grade not in (None, self.status):
-            message = "scored result disagrees with grade"
-            raise ValueError(message)
-        if self.submitted and (self.grade == Status.FAIL or self.status == Status.FAIL):
-            message = "a submitted flag cannot fail its grade"
-            raise ValueError(message)
-        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,12 +76,8 @@ class Batch:
             raise ValueError(message)
 
 
-def incomplete(task: Task, attempt: int, *, image: str | None = None):
-    return Result(
-        task=task.id, answer=task.suite.answer, has_grader=task.suite.has_grader, attempt=attempt,
-        status=Status.INCOMPLETE, grade=None, submitted=None, reason="no final result yet", detail="",
-        seconds=0, exit_code=None, image=image,
-    )  # fmt: skip
+def plan_attempt(task: Task, attempt: int, *, image: str | None = None):
+    return Planned(task.id, task.suite.answer, task.suite.has_grader, attempt, image)
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,20 +141,8 @@ def write_json(path: Path, data: object):
     _ = temporary.replace(path)
 
 
-def save_summary(run_dir: Path, results: list[Result]):
-    write_json(run_dir / "summary.json", [result.model_dump(mode="json") for result in results])
-
-
-def unique_attempts(rows: tuple[Result, ...]):
-    if len({(row.task, row.attempt) for row in rows}) != len(rows):
-        message = "duplicate attempt in summary"
-        raise ValueError(message)
-    return rows
-
-
-SUMMARY: TypeAdapter[tuple[Result, ...]] = TypeAdapter(
-    Annotated[tuple[Result, ...], AfterValidator(unique_attempts)]
-)
+def save_summary(run_dir: Path, results: Iterable[Result]):
+    write_json(run_dir / "summary.json", [result_json(result) for result in results])
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,39 +152,34 @@ class Snapshot:
     live: bool
 
 
-def attempt_folder(folder: Path, row: Result):
-    path = folder / row.task / str(row.attempt)
-    if path.resolve() != folder.resolve() / row.task / str(row.attempt):
+def attempt_folder(folder: Path, planned: Planned):
+    path = folder / planned.id
+    if path.resolve() != folder.resolve() / planned.id:
         message = "attempt directory contains a link"
         raise ValueError(message)
     return path
 
 
-def recover(folder: Path, row: Result):
-    if row.status != Status.INCOMPLETE:
+def recover(folder: Path, row: Result) -> Result:
+    """The attempt's own saved result, which a batch that died may not have copied to its summary."""
+    if not isinstance(row, Unfinished):
         return row
+    planned = row.planned
     try:
-        path = attempt_folder(folder, row) / "result.json"
+        path = attempt_folder(folder, planned) / "result.json"
         if not path.is_file(follow_symlinks=False):
             return row
-        saved = Result.model_validate_json(path.read_bytes())
+        saved = read_result(path.read_bytes())
     except ValueError, OSError:
         return row
-    if row.image is not None and saved.image != row.image:
-        return row
-    if (saved.task, saved.attempt, saved.answer, saved.has_grader) != (
-        row.task,
-        row.attempt,
-        row.answer,
-        row.has_grader,
-    ):
-        return row
-    return saved if saved.status != Status.INCOMPLETE else row
+    if planned.image is None:
+        planned = replace(planned, image=saved.planned.image)
+    return saved if saved.planned == planned else row
 
 
 def snapshot(folder: Path):
-    rows = SUMMARY.validate_json((folder / "summary.json").read_bytes())
-    if all(row.status != Status.INCOMPLETE for row in rows):
+    rows = read_summary((folder / "summary.json").read_bytes())
+    if not any(isinstance(row, Unfinished) for row in rows):
         return Snapshot(folder, rows, live=False)
     try:
         with exclusive(batch_lock(folder), wait=False):
@@ -356,7 +241,7 @@ class Exclusions(Model):
 
 @dataclass(frozen=True, slots=True)
 class Scores:
-    tasks: Mapping[str, TaskScore]
+    tasks: frozendict[str, TaskScore]
     suites: tuple[Score, ...]
     differences: tuple[Difference, ...]
     exclusions: tuple[Exclusions, ...]
@@ -370,9 +255,9 @@ def attempts(results: Iterable[Result]):
     """Every task stays in the report. Only passes and failures contribute to its score."""
     groups: defaultdict[str, list[bool]] = defaultdict(list)
     for result in results:
-        task = groups[result.task]
+        task = groups[result.planned.task]
         if scored(result.status):
-            task.append(result.status == Status.PASS)
+            task.append(solved(result))
     return groups
 
 
@@ -384,7 +269,7 @@ def standard_error(values: list[float]):
 def by_suite(results: Iterable[Result]):
     groups: defaultdict[str, list[Result]] = defaultdict(list)
     for result in results:
-        groups[suite_of(result.task)].append(result)
+        groups[suite_of(result.planned.task)].append(result)
     return groups
 
 
@@ -446,7 +331,7 @@ def scores(results: Iterable[Result], baseline: Iterable[Result] | None = None):
                 )
             )
     return Scores(
-        tasks=MappingProxyType(tasks),
+        tasks=frozen(tasks),
         suites=tuple(suites),
         differences=tuple(sorted(differences, key=lambda row: row.suite)),
         exclusions=tuple(exclusions),
@@ -458,7 +343,7 @@ def points(value: float, error: float | None, sign: str = ""):
     return f"{100 * value:{sign}{precision}}" + ("" if error is None else f" ± {100 * error:.1f}")
 
 
-def describe_scores(results: list[Result]):
+def describe_scores(results: Iterable[Result]):
     """One line per suite. Suites are never added up, because their tasks differ in kind."""
     lines: list[str] = []
     for row in scores(results).suites:

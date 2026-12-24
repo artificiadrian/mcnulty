@@ -13,6 +13,22 @@ from pathlib import Path, PurePosixPath
 from mcnulty.providers.access import HARNESS_MODEL_PATH, HarnessModel
 from mcnulty.providers.base import Provider
 
+from bench.attempts import (
+    Cancelled,
+    Charges,
+    Completed,
+    Crashed,
+    Ending,
+    Errored,
+    Evidence,
+    Graded,
+    Planned,
+    StopReason,
+    TimedOut,
+    Unfinished,
+    read_ending,
+    result_json,
+)
 from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
@@ -35,13 +51,13 @@ from bench.execution.resources import (
     up,
 )
 from bench.locks import BusyError, exclusive
-from bench.results import CANCELLED_EXIT, Batch, Result, StopReason, incomplete, write_json
+from bench.proxy.records import ProxyDiagnostics
+from bench.results import CANCELLED_EXIT, Batch, plan_attempt, write_json
 from bench.settings import HARNESS_LIMITS
 from bench.suites.base import (
     Challenge,
     Endpoint,
     Grade,
-    Status,
     TaskFile,
 )
 from bench.suites.prompts import with_closing
@@ -50,29 +66,6 @@ from bench.suites.suite import Task
 logger = logging.getLogger(__name__)
 
 STOP_SECONDS = 30
-
-
-@dataclass(frozen=True, slots=True)
-class Outcome:
-    status: Status
-    reason: str
-    """What decided the status."""
-    notes: tuple[str, ...] = ()
-    """Anything else that happened, such as the grade of a harness that crashed."""
-
-    @property
-    def detail(self):
-        return "; ".join(filter(None, self.notes))
-
-
-def outcome(grade: Grade, exit_code: int | None):
-    """A harness exits 0 when the agent reached an outcome, and Bench's timeout is the agent's outcome
-    too. Any other exit is the harness's own failure, so the run is an error and does not count."""
-    if exit_code == 0:
-        return Outcome(grade.status, grade.detail)
-    if exit_code is None:
-        return Outcome(grade.status, "timed out", (grade.detail,))
-    return Outcome(Status.ERROR, f"harness exited with code {exit_code}", (grade.detail,))
 
 
 def record_traffic(task: Task, timeline: Timeline, recorder: str):
@@ -198,24 +191,16 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
 def run_harness(harness: Harness, network: str, access: ProxyAccess, model: ModelStream, failures: Failures):
     timeline = model.timeline
     command = ["docker", "logs", "-f", proxy_name(harness.task)]
-    ended = None
+    ending = None
     log = harness.run_dir / "model.jsonl"
     with failures.collect("run harness"), follow(log.name, command, model, timeline, log):
         start_harness(harness, network, access)
         timeline.add(HarnessStarted())
         ended = wait_for_harness(harness, timeline, failures)
+        ending = read_ending(ended.exit_code, timed_out=ended.timed_out)
         failures.cancelled |= ended.exit_code == CANCELLED_EXIT
         timeline.add(ended)
-    return ended
-
-
-def finish(timeline: Timeline, decided: Outcome, failures: tuple[str, ...]):
-    # An attack can stop the service it targets, so an incident never changes the status.
-    incident = (f"service incident: {timeline.first_incident}",) if timeline.first_incident else ()
-    finished = replace(decided, notes=(*decided.notes, *failures, *incident))
-    text = "; ".join(filter(None, (finished.reason, finished.detail)))
-    timeline.add(Finished(status=finished.status, text=text))
-    return finished
+    return ending
 
 
 def reported_stop(out: Path):
@@ -230,8 +215,73 @@ def reported_stop(out: Path):
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class Observed:
+    """What Bench learned about an attempt before it ended or failed."""
+
+    ending: Ending | None = None
+    charges: Charges | None = None
+    proxy: ProxyDiagnostics | None = None
+    grade: Grade | None = None
+
+
+def observe(harness: Harness, cents: int, setup: Setup, timeline: Timeline, failures: Failures):
+    """Run the harness against its started task and grade it. A failure keeps what was learned before it."""
+    task, run_dir = harness.task, harness.run_dir
+    seen = Observed()
+    try:
+        with task_resources(task, setup.salt, run_dir, failures) as challenge:
+            access = prepare_proxy(task, cents, setup)
+            timeline.add(write_task(task, challenge, run_dir / "task"))
+            with watch_services(task, challenge, timeline):
+                model = ModelStream(timeline, challenge.flag)
+                seen = Observed(run_harness(harness, challenge.network, access, model, failures))
+                charges, diagnostics = collect_evidence(task, run_dir, model, failures)
+                seen = replace(seen, charges=charges, proxy=diagnostics)
+                if seen.ending and not failures.cancelled and not failures.details:
+                    seen = replace(seen, grade=task.suite.grade(challenge, run_dir))
+    except KeyboardInterrupt:
+        failures.cancelled = True
+    except Exception as error:
+        # Never publish validation inputs or chained exceptions from a suite.
+        detail = str(error) if isinstance(error, (BusyError, RuntimeError)) else type(error).__name__
+        failures.details.insert(0, detail)
+    return seen
+
+
+def explain(seen: Observed, failures: Failures):
+    """What decided the status, then anything else that happened."""
+    others = failures.details
+    if failures.cancelled:
+        return ("cancelled", *others)
+    if seen.grade is None:
+        # The first failure is what stopped the run.
+        return tuple(others) or ("",)
+    match seen.ending:
+        case TimedOut():
+            return ("timed out", seen.grade.detail, *others)
+        case Crashed(exit_code):
+            return (f"harness exited with code {exit_code}", seen.grade.detail, *others)
+        case _:
+            return (seen.grade.detail, *others)
+
+
+def conclude(planned: Planned, seen: Observed, evidence: Evidence, *, cancelled: bool):
+    if cancelled:
+        return Cancelled(planned, evidence, seen.ending)
+    verdict = seen.grade.verdict if seen.grade else None
+    if verdict and isinstance(seen.ending, Completed | TimedOut):
+        return Graded(planned, evidence, seen.ending, verdict)
+    return Errored(planned, evidence, seen.ending, verdict)
+
+
 def run_task(task: Task, setup: Setup, *, batch: Batch, run_dir: Path, attempt: int = 1):
     started = time.monotonic()
+    timeline = Timeline(run_dir / "events.jsonl")
+    (run_dir / "task").mkdir(parents=True)
+    planned = plan_attempt(task, attempt, image=setup.images.harness)
+    write_json(run_dir / "result.json", result_json(Unfinished(planned)))
+    timeline.add(Preparing())
     harness = Harness(
         task=task,
         run_dir=run_dir,
@@ -242,68 +292,24 @@ def run_task(task: Task, setup: Setup, *, batch: Batch, run_dir: Path, attempt: 
         timeout=batch.timeout,
         providers=setup.models.providers,
     )
-    ended = None
-    grade = None
-    charges = None
-    diagnostics = None
-    timeline = Timeline(run_dir / "events.jsonl")
-    task_files = run_dir / "task"
-    task_files.mkdir(parents=True)
-    planned = incomplete(task, attempt, image=harness.image)
-    write_json(run_dir / "result.json", planned.model_dump(mode="json"))
-    timeline.add(Preparing())
     failures = Failures()
-    try:
-        with task_resources(task, setup.salt, run_dir, failures) as challenge:
-            access = prepare_proxy(task, batch.cents, setup)
-            timeline.add(write_task(task, challenge, task_files))
-            with watch_services(task, challenge, timeline):
-                model = ModelStream(timeline, challenge.flag)
-                ended = run_harness(harness, challenge.network, access, model, failures)
-                charges, diagnostics = collect_evidence(task, run_dir, model, failures)
-                if ended and not failures.cancelled and not failures.details:
-                    grade = task.suite.grade(challenge, run_dir)
-    except KeyboardInterrupt:
-        failures.cancelled = True
-    except Exception as error:
-        # Never publish validation inputs or chained exceptions from a suite.
-        detail = str(error) if isinstance(error, (BusyError, RuntimeError)) else type(error).__name__
-        failures.details.insert(0, detail)
+    seen = observe(harness, batch.cents, setup, timeline, failures)
     if failures.details:
         logger.error("%s: %s", task.id, "; ".join(failures.details))
-    exit_code = ended.exit_code if ended else None
-    if failures.cancelled:
-        decided, others = Outcome(Status.CANCELLED, "cancelled"), failures.details
-        grade = None
-    elif grade:
-        decided, others = outcome(grade, exit_code), failures.details
-    else:
-        # Without a grade, the first failure is what stopped the run.
-        first, *others = failures.details or ("",)
-        decided = Outcome(Status.ERROR, first)
-    finished = finish(timeline, decided, tuple(others))
-    seconds = round(time.monotonic() - started, 1)
-    result = Result(
-        task=task.id,
-        answer=task.suite.answer,
-        has_grader=task.suite.has_grader,
-        attempt=attempt,
-        status=finished.status,
-        grade=grade.status if grade else None,
-        match_source=grade.match_source if grade else None,
-        stop_reason=reported_stop(run_dir / "out") if ended else None,
-        submitted=grade.submitted if grade else None,
-        answer_present=grade.answer_present if grade else None,
-        reason=finished.reason,
-        detail=finished.detail,
-        seconds=seconds,
-        exit_code=exit_code,
-        usd=charges.usd if charges else None,
-        lost_usd=charges.lost_usd if charges else 0,
-        proxy=diagnostics,
-        image=harness.image,
-        timed_out=ended.timed_out if ended else False,
-        coverage=timeline.coverage,
+    # An attack can stop the service it targets, so an incident never changes the status.
+    incident = (f"service incident: {timeline.first_incident}",) if timeline.first_incident else ()
+    reason, *notes = *explain(seen, failures), *incident
+    evidence = Evidence(
+        reason=reason,
+        detail="; ".join(filter(None, notes)),
+        seconds=round(time.monotonic() - started, 1),
+        charges=seen.charges,
+        proxy=seen.proxy,
+        stop_reason=reported_stop(run_dir / "out") if seen.ending else None,
     )
-    write_json(run_dir / "result.json", result.model_dump(mode="json"))
+    result = conclude(planned, seen, evidence, cancelled=failures.cancelled)
+    timeline.add(Finished(status=result.status, text=evidence.summary))
+    # Read the gaps last, because saving the final event can fail too.
+    result = replace(result, evidence=replace(evidence, coverage=timeline.coverage))
+    write_json(run_dir / "result.json", result_json(result))
     return result

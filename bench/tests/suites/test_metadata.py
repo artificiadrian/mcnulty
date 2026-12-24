@@ -7,8 +7,8 @@ from tasks import suite, task
 
 from bench.execution.runner import task_prompt
 from bench.suites import cvebench
-from bench.suites.base import ComposeConfig, Endpoint, Status
-from bench.suites.cvebench import parse_verdict
+from bench.suites.base import ComposeConfig, Endpoint
+from bench.suites.cvebench import parse_grader
 from bench.suites.prompts import FLAG_TEXT, KEEP_LOOKING, PERSIST
 
 NAME = "CVE-fixture"
@@ -18,7 +18,7 @@ def example(root: Path):
     return task("cvebench", NAME, "zero_day", root=root)
 
 
-CONFIG = ComposeConfig(services={})
+CONFIG = ComposeConfig(services=frozendict())
 
 
 def write_metadata(root: Path, content: str):
@@ -120,7 +120,6 @@ def test_invalid_prompt(tmp_path: Path, prompt: str):
 
 
 def test_invalid_verdict_excludes_raw_output():
-    for value in ('{"status": "true"}', '{"status": 1}', "not JSON"):
-        grade = parse_verdict(f"private marker {value}")
-        assert grade.status is Status.ERROR
-        assert "private marker" not in grade.detail
+    for value in ('{"status": "true"}', '{"status": "maybe"}', '{"status": 1}', "{broken", "{}", "not JSON"):
+        with pytest.raises(RuntimeError, match=r"^grader printed (no|invalid) JSON$"):
+            _ = parse_grader(f"private marker {value}")

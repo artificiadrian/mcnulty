@@ -9,13 +9,14 @@ from litestar import Litestar
 from litestar.testing import TestClient
 from timelines import BATCH, OLDER, asked, event, request, result
 
+from bench.attempts import Result, StopReason
 from bench.capture.events import FlagSource, Language
 from bench.comparison import RunningSide
 from bench.dashboard import api as dashboard
 from bench.dashboard import report
 from bench.dashboard.report import Library, Shown, describe_run
 from bench.dashboard.story import STRIP_COLUMNS, Digest, Ending, digest, show_turn, tell
-from bench.results import Batch, Result, StopReason, save_summary
+from bench.results import Batch, save_summary
 from bench.suites.base import MatchSource, Status
 
 
@@ -97,7 +98,7 @@ def test_lazy_details_skip_the_run_row(client: TestClient[Litestar], monkeypatch
     projected: list[str] = []
 
     def counted(saved: Result, facts: Digest, *, live: bool, settings: Batch | None):
-        projected.append(saved.task)
+        projected.append(saved.planned.task)
         return describe_run(saved, facts, live=live, settings=settings)
 
     monkeypatch.setattr(report, "describe_run", counted)

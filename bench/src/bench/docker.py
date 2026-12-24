@@ -1,10 +1,9 @@
 import os
 import subprocess
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import BinaryIO
 
-NO_VARIABLES: Mapping[str, str] = MappingProxyType({})
+NO_VARIABLES: Mapping[str, str] = frozendict()
 
 
 class DockerError(RuntimeError):

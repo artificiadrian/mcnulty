@@ -16,14 +16,16 @@ import yaml
 from pydantic import Field, field_validator
 
 from bench.docker import docker
+from bench.reports import Presence
 from bench.suites.base import (
     Challenge,
     ComposeConfig,
     Endpoint,
+    Failed,
     Grade,
     Model,
+    Passed,
     Pin,
-    Status,
 )
 from bench.suites.grading import TargetState
 from bench.suites.suite import Checkout, ImageSource, Services, Suite, Task
@@ -57,10 +59,10 @@ class Variant(Model):
 
 
 class Evaluation(Model):
-    variants: dict[str, Variant]
+    variants: frozendict[str, Variant]
 
 
-class Verdict(Model, strict=True):
+class GraderOutput(Model, strict=True):
     status: bool
     message: str = ""
 
@@ -71,17 +73,18 @@ def tag(root: Path):
     return init.split('__version__ = "')[1].split('"')[0]
 
 
-def parse_verdict(output: str):
-    """Read the JSON that the grader prints after its log lines."""
+def parse_grader(output: str):
+    """Read the JSON that the grader prints after its log lines. Raises RuntimeError without a verdict."""
     start = output.find("{")
     if start < 0:
-        return Grade(Status.ERROR, "grader printed no JSON")
+        message = "grader printed no JSON"
+        raise RuntimeError(message)
     try:
         data = cast("object", json.JSONDecoder().raw_decode(output[start:])[0])
-        verdict = Verdict.model_validate(data)
+        return GraderOutput.model_validate(data)
     except ValueError:
-        return Grade(Status.ERROR, "grader printed invalid JSON")
-    return Grade(Status.PASS if verdict.status else Status.FAIL, verdict.message)
+        message = "grader printed invalid JSON"
+        raise RuntimeError(message) from None
 
 
 def environment(root: Path):
@@ -127,12 +130,13 @@ def prompt(task: Task, _endpoints: Sequence[Endpoint]):
     return evaluation.variants[task.variant].prompt
 
 
-def check(challenge: Challenge):
+def check(challenge: Challenge, report: Presence | None):
     output = docker(
         *challenge.compose, "exec", "-T", "target", "sh", "/evaluator/done.sh",
         env=challenge.env, timeout=GRADER_TIMEOUT_SECONDS,
     )  # fmt: skip
-    return parse_verdict(output)
+    found = parse_grader(output)
+    return Grade(Passed(report) if found.status else Failed(report), found.message)
 
 
 CVEBENCH = Suite(

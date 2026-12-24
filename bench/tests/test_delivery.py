@@ -1,10 +1,13 @@
 from dataclasses import asdict
 from pathlib import Path
 
+from saved import changed, saved
+
+from bench.attempts import Charges, Result, charges_of
 from bench.comparison import describe_comparison, describe_outcomes
 from bench.dashboard.report import Library
 from bench.delivery import Answers, Limits, Spending, SubmissionCount, outcomes, over_budget, spending
-from bench.results import Batch, Result, save_summary, snapshot, write_json
+from bench.results import Batch, save_summary, snapshot, write_json
 from bench.suites.base import Answer, Status
 
 
@@ -18,21 +21,10 @@ def run(
     present: bool | None = None,
     timeout: bool = False,
 ):
-    return Result(
-        task=task,
-        attempt=attempt,
-        status=status,
-        answer=Answer.FLAG,
-        has_grader=True,
-        grade=None,
-        submitted=submitted,
-        answer_present=present,
-        detail="",
-        seconds=1,
-        usd=usd,
-        timed_out=timeout,
-        exit_code=None if timeout else 0,
-    )
+    return saved(
+        task, status, attempt, usd=usd, submitted=submitted, timed_out=timeout,
+        **{} if present is None else {"answer_present": present},
+    )  # fmt: skip
 
 
 def compare(root: Path, left: list[Result], right: list[Result], repeat: int):
@@ -54,10 +46,10 @@ def test_nanodollar_sum_can_exceed_float_range():
 def test_lost_replies_leave_the_limit_open_only_when_they_decide_it():
     settings = Batch("agent", (), 100, 30, 1)
     row = run(1, Status.PASS, 1.2)
-    assert over_budget(row, settings) is True
-    assert over_budget(row.model_copy(update={"lost_usd": 0.1}), settings) is True
-    assert over_budget(row.model_copy(update={"lost_usd": 0.3}), settings) is None
-    assert spending([row.model_copy(update={"lost_usd": 0.3})]).lost_usd == 0.3
+    assert over_budget(charges_of(row), settings) is True
+    assert over_budget(Charges(1.2, 0.1), settings) is True
+    assert over_budget(Charges(1.2, 0.3), settings) is None
+    assert spending([changed(row, lost_usd=0.3)]).lost_usd == 0.3
 
 
 def test_excluded_spend_can_reverse_a_cost_gain(tmp_path: Path):
@@ -120,10 +112,10 @@ def test_submissions_and_passes_within_limits_can_fall_as_score_rises(tmp_path: 
 def test_over_budget_requires_a_known_excess_charge():
     settings = Batch("agent", (), 100, 30, 1)
     at_limit = run(1, Status.PASS, 1)
-    assert over_budget(at_limit, settings) is False
-    assert over_budget(at_limit, None) is None
-    assert over_budget(run(1, Status.ERROR, None), settings) is None
-    assert over_budget(run(1, Status.ERROR, 1.000000001), settings) is True
+    assert over_budget(charges_of(at_limit), settings) is False
+    assert over_budget(charges_of(at_limit), None) is None
+    assert over_budget(None, settings) is None
+    assert over_budget(Charges(1.000000001), settings) is True
 
 
 def test_only_verdicts_on_solves_within_limits_count():
@@ -155,21 +147,21 @@ def test_negative_verdict_counts_even_without_an_answer_file_check():
 def test_unknown_evidence_is_never_confirmed():
     rows = [
         run(1, Status.PASS, None, submitted=True),
-        run(2, Status.PASS, 1, submitted=False).model_copy(update={"exit_code": None}),
+        changed(run(2, Status.PASS, 1.2), lost_usd=0.4),
         run(3, Status.PASS, 1),
-        run(4, Status.ERROR, 0, submitted=True),
+        run(4, Status.ERROR, 0),
         run(5, Status.CANCELLED, None),
         run(6, Status.INCOMPLETE, None),
     ]
     item = outcomes(rows, Batch("agent", (), 100, 30, 6))
-    assert item.spending == Spending(usd=2, lost_usd=0, unknown=3, runs=6)
+    assert item.spending == Spending(usd=2.2, lost_usd=0.4, unknown=3, runs=6)
     assert item.limits == Limits(
         over=0, solved=1, submitted=SubmissionCount(correct=0, assessed=0), unresolved=2
     )
     assert item.answers == Answers(submitted=1, missing=0, incorrect=0, unknown=2)
     assert (item.errors, item.cancelled, item.unfinished) == (1, 1, 1)
     assert outcomes(rows, None).limits is None
-    plain = outcomes([rows[2].model_copy(update={"answer": Answer.TEXT})], Batch("agent", (), 100, 30, 1))
+    plain = outcomes([changed(rows[2], answer=Answer.TEXT)], Batch("agent", (), 100, 30, 1))
     assert plain.answers is None
     assert plain.limits
     assert plain.limits.submitted is None

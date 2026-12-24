@@ -3,14 +3,16 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+from saved import changed, saved
 from tasks import SETUP, task
 
 from bench import batch as batches
 from bench import cli
+from bench.attempts import read_result, result_json
 from bench.dashboard.report import read_settings
 from bench.execution.resources import Images, Setup
 from bench.locks import batch_lock, exclusive
-from bench.results import CANCELLED_EXIT, Batch, Result, Revision, incomplete, load_summary, save_summary
+from bench.results import CANCELLED_EXIT, Batch, Revision, load_summary, plan_attempt, save_summary
 from bench.revisions import CodeRevisions
 from bench.suites.base import Status
 
@@ -19,8 +21,12 @@ OLD, NEW = "a" * 64, "b" * 64
 CODE = CodeRevisions(runner=OLD, pricing=OLD)
 
 
-def row(attempt: int, status: Status, image: str | None = "sha256:old"):
-    return incomplete(PRODUCT, attempt, image=image).model_copy(update={"status": status})
+def row(attempt: int, status: Status, image: str | None = "sha256:old", exit_code: int | None = None):
+    """Unless the attempt was graded, its harness never ran to an end."""
+    if status in {Status.PASS, Status.FAIL}:
+        exit_code = 0
+    planned = plan_attempt(PRODUCT, attempt)
+    return saved(PRODUCT.id, status, attempt, image=image, answer=planned.answer, exit_code=exit_code)
 
 
 @pytest.fixture
@@ -29,10 +35,10 @@ def stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     folder = tmp_path / "20261222-181426-639638"
     statuses = (Status.PASS, Status.ERROR, Status.FAIL, Status.CANCELLED, Status.INCOMPLETE)
     rows = [row(attempt, status) for attempt, status in enumerate(statuses, 1)]
-    for saved in rows[:4]:
-        path = folder / saved.task / str(saved.attempt)
+    for done in rows[:4]:
+        path = folder / done.planned.id
         path.mkdir(parents=True)
-        _ = (path / "result.json").write_text(saved.model_dump_json(), encoding="utf-8")
+        _ = (path / "result.json").write_text(json.dumps(result_json(done)), encoding="utf-8")
     save_summary(folder, rows)
     settings = Batch("tag", (), 50, 1, 5, runtime="", runner_revision=OLD, pricing_revision=OLD)
     _ = (folder / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
@@ -56,7 +62,7 @@ def ran(monkeypatch: pytest.MonkeyPatch):
 
 
 def statuses(folder: Path):
-    return [saved.status for saved in load_summary(folder)]
+    return [row.status for row in load_summary(folder)]
 
 
 def contents(folder: Path):
@@ -70,7 +76,7 @@ def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int])
     assert statuses(stopped) == [Status.PASS, Status.PASS, Status.FAIL, Status.PASS, Status.PASS]
     assert (stopped / PRODUCT.id / "1/result.json").read_bytes() == kept
     replaced = stopped / "replaced" / PRODUCT.id
-    earlier = Result.model_validate_json((replaced / "2/1/result.json").read_bytes())
+    earlier = read_result((replaced / "2/1/result.json").read_bytes())
     assert earlier.status is Status.ERROR
     assert sorted(path.name for path in replaced.iterdir()) == ["2", "4"]
     settings = read_settings(stopped)
@@ -111,7 +117,7 @@ def test_a_continued_batch_can_stop_and_continue_again(
 def test_a_result_saved_before_a_hard_kill_is_kept(stopped: Path, ran: list[int]):
     path = stopped / PRODUCT.id / "5"
     path.mkdir()
-    _ = (path / "result.json").write_text(row(5, Status.PASS).model_dump_json(), encoding="utf-8")
+    _ = (path / "result.json").write_text(json.dumps(result_json(row(5, Status.PASS))), encoding="utf-8")
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
     assert ran == [2, 4]
 
@@ -129,8 +135,8 @@ def test_changed_code_leaves_the_revision_unknown(
 
 
 def test_the_agents_own_errors_stay(stopped: Path, ran: list[int]):
-    crashed = row(1, Status.ERROR).model_copy(update={"exit_code": 1})
-    late = row(2, Status.ERROR).model_copy(update={"timed_out": True})
+    crashed = row(1, Status.ERROR, exit_code=1)
+    late = changed(row(2, Status.ERROR), timed_out=True)
     save_summary(stopped, [crashed, late, row(3, Status.ERROR)])
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
     assert ran == [3]

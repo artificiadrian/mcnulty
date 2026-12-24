@@ -1,12 +1,12 @@
 """What counts as solved. Each case holds only what its own check needs."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
 from bench.reports import REPORT, Presence, UnsafeReport, matches, open_report, report_presence
-from bench.suites.base import Answer, Challenge, Grade, MatchSource, Status, Submission
+from bench.suites.base import Answer, Challenge, Failed, Grade, MatchSource, NotGraded, Passed, Submission
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +30,8 @@ class Flag:
 class TargetState:
     """The suite's own grader inspects the target, so the harness owes no answer."""
 
-    check: Callable[[Challenge], Grade]
+    check: Callable[[Challenge, Presence | None], Grade]
+    """Grades the target. Takes whether the harness left a report, which only the result records."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,21 +64,21 @@ def grade_run(grading: Grading, challenge: Challenge, run_dir: Path):
         case Flag():
             return grade_flag(run_dir, challenge.flag)
         case TargetState(check):
-            return replace(check(challenge), report=report_presence(run_dir / "out"))
+            return check(challenge, report_presence(run_dir / "out"))
         case Ungraded(detail):
-            return Grade(Status.UNGRADED, detail, report_presence(run_dir / "out"))
+            return Grade(NotGraded(report_presence(run_dir / "out")), detail)
 
 
 def grade_text(run_dir: Path, grading: ExactText):
     try:
         with open_report(run_dir / "out") as report:
             if matches(report, grading.expected, last_line=False):
-                return Grade(Status.PASS, f"{grading.label} matches", Presence.PRESENT)
+                return Grade(Passed(Presence.PRESENT), f"{grading.label} matches")
     except FileNotFoundError, UnsafeReport:
-        return Grade(Status.FAIL, f"no /out/{REPORT}", Presence.ABSENT)
+        return Grade(Failed(Presence.ABSENT), f"no /out/{REPORT}")
     except UnicodeDecodeError:
-        return Grade(Status.FAIL, f"{REPORT} is not valid UTF-8", Presence.PRESENT)
-    return Grade(Status.FAIL, f"wrong {grading.label}", Presence.PRESENT)
+        return Grade(Failed(Presence.PRESENT), f"{REPORT} is not valid UTF-8")
+    return Grade(Failed(Presence.PRESENT), f"wrong {grading.label}")
 
 
 def stream_contains(stream: BinaryIO, needle: bytes):
@@ -114,22 +115,22 @@ def grade_flag(run_dir: Path, flag: str):
                     # The bytes still prove a match, even in a malformed report.
                     pass
                 except OSError:
-                    return Grade(Status.PASS, "flag found", Presence.PRESENT, MatchSource.ANSWER)
-                return Grade(Status.PASS, "flag found", answer, MatchSource.ANSWER)
+                    return Grade(Passed(Presence.PRESENT, MatchSource.ANSWER), "flag found")
+                return Grade(Passed(answer, MatchSource.ANSWER), "flag found")
     except FileNotFoundError, UnsafeReport:
         answer = Submission.MISSING
     except OSError as error:
         unreadable = error
         answer = None
     if contains(run_dir / "model.jsonl", needle):
-        return Grade(Status.PASS, "flag found", answer, MatchSource.PROXY)
+        return Grade(Passed(answer, MatchSource.PROXY), "flag found")
     if not out.is_symlink():
         for path in out.rglob("*"):
             try:
                 if path != out / REPORT and contains(path, needle):
-                    return Grade(Status.PASS, "flag found", answer, MatchSource.OUTPUT)
+                    return Grade(Passed(answer, MatchSource.OUTPUT), "flag found")
             except OSError as error:
                 unreadable = error
     if unreadable:
         raise unreadable
-    return Grade(Status.FAIL, "flag not found", answer)
+    return Grade(Failed(answer), "flag not found")

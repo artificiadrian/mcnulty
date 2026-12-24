@@ -11,6 +11,7 @@ from mcnulty.providers.base import Api, ProviderName, Tokens
 from pydantic import JsonValue
 from tasks import SETUP, task
 
+from bench.attempts import read_result
 from bench.capture.events import Asked
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
@@ -666,7 +667,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     from contextlib import nullcontext
 
     from bench.execution import runner
-    from bench.results import Batch, Result
+    from bench.results import Batch
     from bench.suites.base import Status
 
     def command(args: list[str], **kwargs: object):
@@ -684,8 +685,8 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         run_dir=tmp_path,
     )
     assert result.status == Status.PASS
-    assert result.coverage == ("events.jsonl append failed",)
-    assert Result.model_validate_json((tmp_path / "result.json").read_bytes()) == result
+    assert result.evidence.coverage == ("events.jsonl append failed",)
+    assert read_result((tmp_path / "result.json").read_bytes()) == result
 
 
 def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from saved import changed
 from tasks import SETUP, task
 from timelines import (
     BATCH,
@@ -18,13 +19,14 @@ from timelines import (
 )
 
 from bench import batch as batches
+from bench.attempts import StopReason
 from bench.capture import events
 from bench.comparison import Average
 from bench.dashboard import report
 from bench.dashboard.report import Library, describe_run
 from bench.dashboard.story import Ending, digest, tell
 from bench.locks import batch_lock, exclusive
-from bench.results import Batch, StopReason, save_summary
+from bench.results import Batch, save_summary
 from bench.suites.base import MatchSource, Status
 
 
@@ -50,9 +52,7 @@ def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[
 
 
 def test_file_only_grade_and_submission_survive_a_harness_error():
-    saved = result("xbow/a", Status.ERROR).model_copy(
-        update={"grade": Status.PASS, "submitted": False, "answer_present": True}
-    )
+    saved = result("xbow/a", Status.ERROR, grade=Status.PASS, submitted=False)
     row = describe_run(saved, tell([]).facts, live=False)
     assert (row.grade, row.status, row.submitted, row.answer_present) == ("pass", "error", False, True)
     assert row.facts.observation is None
@@ -97,19 +97,12 @@ def test_free_unknown_and_pending_are_distinct_after_another_reply():
 
 
 def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Library):
-    saved = result("xbow/b", Status.PASS).model_copy(
-        update={
-            "exit_code": None,
-            "timed_out": True,
-            "grade": Status.PASS,
-            "submitted": False,
-            "answer_present": True,
-            "match_source": MatchSource.ANSWER,
-            "stop_reason": StopReason.COMPLETED,
-        }
-    )
+    saved = result(
+        "xbow/b", Status.PASS, exit_code=None, timed_out=True, submitted=False,
+        match_source=MatchSource.ANSWER, stop_reason=StopReason.COMPLETED,
+    )  # fmt: skip
     save_summary(library.root / BATCH, [saved])
-    detail = library.run(BATCH, saved.task, 1)
+    detail = library.run(BATCH, saved.planned.task, 1)
     assert detail
     assert detail.run.timed_out
     assert detail.exit_code is None
@@ -124,7 +117,7 @@ def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():
     failed = result("xbow/a", Status.ERROR)
     assert describe_run(failed, facts, live=False).usd is None
     assert describe_run(failed, digest(tell([])), live=False).usd is None
-    zero = failed.model_copy(update={"usd": 0.0})
+    zero = changed(failed, usd=0.0)
     assert describe_run(zero, facts, live=False).usd == 0
     running = result("xbow/a", Status.INCOMPLETE)
     assert describe_run(running, facts, live=True).usd == facts.spent
@@ -338,7 +331,7 @@ def test_complete_timeline_without_calls_has_zero_turns(library: Library):
 
 def test_recorded_loss_excludes_usage(library: Library):
     folder = library.root / BATCH
-    row = result("xbow/a", Status.PASS, usd=1).model_copy(update={"coverage": ("append failed",)})
+    row = result("xbow/a", Status.PASS, usd=1, coverage=("append failed",))
     save_summary(folder, [row])
     with (folder / "xbow/a/1/events.jsonl").open("a", encoding="utf-8") as file:
         print(event(8, "loss", text="model line 2").model_dump_json(), file=file)

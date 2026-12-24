@@ -55,7 +55,7 @@ class Packet(Model):
     """A line of tshark's `-T ek` output. Index lines have no layers."""
 
     timestamp: int = 0
-    layers: dict[str, list[str]] | None = None
+    layers: frozendict[str, tuple[str, ...]] | None = None
 
 
 def traffic_events(timeline: Timeline):
@@ -85,7 +85,7 @@ def traffic_events(timeline: Timeline):
             return
 
         def first(name: str):
-            return layers.get(name, [""])[0]
+            return layers.get(name, ("",))[0]
 
         time = datetime.fromtimestamp(packet.timestamp / 1000, UTC)
         # tshark sometimes separates the hex bytes with colons. Keep the full size even without the text.

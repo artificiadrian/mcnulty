@@ -2,9 +2,10 @@
 
 from datetime import UTC, datetime, timedelta
 
+from saved import saved
+
 from bench.capture.events import EVENT, TimelineEvent
 from bench.dashboard.story import digest, tell
-from bench.results import Result
 from bench.suites.base import Answer, Status
 
 BATCH = "20261218-070000-000000"
@@ -68,19 +69,9 @@ EVENTS = [
 ]
 
 
-def result(task: str, status: Status, attempt: int = 1, *, usd: float | None = None):
-    return Result(
-        task=task,
-        answer=Answer.FLAG if task.startswith("xbow/") else Answer.NONE,
-        attempt=attempt,
-        status=status,
-        grade=None,
-        submitted=None,
-        detail="",
-        seconds=7,
-        usd=usd,
-        exit_code=0,
-    )
+def result(task: str, status: Status, attempt: int = 1, *, usd: float | None = None, **given: object):
+    answer = Answer.FLAG if task.startswith("xbow/") else Answer.NONE
+    return saved(task, status, attempt, answer=answer, usd=usd, **{"seconds": 7} | given)
 
 
 def ended(exit_code: int | None, *events: TimelineEvent, timed_out: bool = False):

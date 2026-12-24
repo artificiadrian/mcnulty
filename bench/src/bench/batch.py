@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import Path
 
 from bench.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
+from bench.attempts import Cancelled, Errored, Graded, Planned, Result, Unfinished, read_summary
 from bench.checkouts import checkout_revision
 from bench.dashboard.report import read_settings, settings_changes
 from bench.execution.resources import ModelSource, Setup, build_images
@@ -16,13 +17,11 @@ from bench.execution.runner import run_task
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.results import (
     CANCELLED_EXIT,
-    SUMMARY,
     Batch,
-    Result,
     attempt_folder,
     batch_name,
     describe_scores,
-    incomplete,
+    plan_attempt,
     recover,
     save_summary,
     write_json,
@@ -55,12 +54,12 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
     if against is not None:
         # The saved summary already contains the entire plan. Recovery would create a lock file.
         try:
-            rows = SUMMARY.validate_json((against / "summary.json").read_bytes())
+            rows = read_summary((against / "summary.json").read_bytes())
         except OSError, ValueError:
             message = f"unreadable or invalid summary.json in {against}"
             raise ValueError(message) from None
         changes.append(f"Baseline attempts  {len(rows)}")
-        old = {row.task for row in rows}
+        old = {row.planned.task for row in rows}
         new = {task.id for task in plan.tasks}
         changes.extend(f"Added {task}" for task in sorted(new - old))
         changes.extend(f"Removed {task}" for task in sorted(old - new))
@@ -91,8 +90,10 @@ def run(tasks: list[Task], batch: Batch, setup: Setup, runs: Path):
 
 
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
-    plan = Plan(tuple(tasks), batch.repeat)
-    results = [incomplete(task, attempt, image=setup.images.harness) for attempt, task in plan]
+    attempts = Plan(tuple(tasks), batch.repeat)
+    results: list[Result] = [
+        Unfinished(plan_attempt(task, attempt, image=setup.images.harness)) for attempt, task in attempts
+    ]
     return run_unfinished(run_dir, results, tasks, batch, setup)
 
 
@@ -100,20 +101,21 @@ def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], 
     """Run every attempt that has no result yet, in plan order."""
     save_summary(run_dir, results)
     by_id = {task.id: task for task in tasks}
-    for index, planned in enumerate(results):
-        if planned.status is not Status.INCOMPLETE:
+    for index, row in enumerate(results):
+        if not isinstance(row, Unfinished):
             continue
-        task, attempt = by_id[planned.task], planned.attempt
-        folder = run_dir / task.id / str(attempt)
-        result = run_task(task, setup, batch=batch, run_dir=folder, attempt=attempt)
+        planned = row.planned
+        folder = run_dir / planned.id
+        result = run_task(by_id[planned.task], setup, batch=batch, run_dir=folder, attempt=planned.attempt)
+        evidence = result.evidence
         results[index] = result
         save_summary(run_dir, results)
-        print(f"{result.status:9} {result.seconds:7.0f}s  {result.task}  {result.summary[:120]}")
+        print(f"{result.status:9} {evidence.seconds:7.0f}s  {planned.task}  {evidence.summary[:120]}")
         try:
             pack_attempt(folder)
         except (ArchiveError, OSError) as error:
-            logger.warning("%s: logs stay uncompressed: %s", attempt_id(result), error)
-        if result.status is Status.CANCELLED:
+            logger.warning("%s: logs stay uncompressed: %s", planned.id, error)
+        if isinstance(result, Cancelled):
             return CANCELLED_EXIT
     print(*describe_scores(results), sep="\n")
     return int(any(result.status not in (Status.PASS, Status.UNGRADED) for result in results))
@@ -126,13 +128,13 @@ class ContinueError(Exception):
 def unfinished(row: Result):
     """Whether an attempt has no outcome of the agent: it was cancelled, never ran, or its harness never ran
     to an end. An error with an exit code or a timeout belongs to the agent and counts as finished."""
-    if row.status is Status.ERROR:
-        return row.exit_code is None and not row.timed_out
-    return row.status in (Status.CANCELLED, Status.INCOMPLETE)
-
-
-def attempt_id(row: Result):
-    return f"{row.task}/{row.attempt}"
+    match row:
+        case Unfinished() | Cancelled():
+            return True
+        case Errored(ending=ending):
+            return ending is None
+        case Graded():
+            return False
 
 
 def continue_batch(
@@ -158,15 +160,15 @@ def continue_batch(
             message = f"unreadable or missing batch.json in {run_dir}"
             raise ContinueError(message)
         try:
-            rows = SUMMARY.validate_json((run_dir / "summary.json").read_bytes())
+            rows = read_summary((run_dir / "summary.json").read_bytes())
         except OSError, ValueError:
             message = f"unreadable or invalid summary.json in {run_dir}"
             raise ContinueError(message) from None
         rows = [recover(run_dir, row) for row in rows]
-        if unknown := sorted(named - {attempt_id(row) for row in rows}):
+        if unknown := sorted(named - {row.planned.id for row in rows}):
             message = f"no such attempt in the batch: {', '.join(unknown)}"
             raise ContinueError(message)
-        again = [row for row in rows if unfinished(row) or attempt_id(row) in named]
+        again = [row for row in rows if unfinished(row) or row.planned.id in named]
         if not again:
             print("Nothing to continue.")
             return 0
@@ -177,22 +179,24 @@ def continue_batch(
         print(f"Kept attempts  {len(rows) - len(again)}   Attempts to run  {len(again)}")
         print(f"Combined soft limit ${len(again) * batch.cents / 100:.2f}", flush=True)
         for row in again:
-            print(f"  {attempt_id(row)}  was {row.status}")
+            print(f"  {row.planned.id}  was {row.status}")
         write_json(run_dir / "batch.json", asdict(with_code(batch, code)))
         for row in again:
-            set_aside(run_dir, row)
+            set_aside(run_dir, row.planned)
         results = [
-            incomplete(tasks[row.task], row.attempt, image=setup.images.harness) if row in again else row
+            Unfinished(plan_attempt(tasks[row.planned.task], row.planned.attempt, image=setup.images.harness))
+            if row in again
+            else row
             for row in rows
         ]
         return run_unfinished(run_dir, results, tasks.values(), batch, setup)
 
 
 def check_unchanged(batch: Batch, again: list[Result], tasks: dict[str, Task]):
-    if missing := sorted({row.task for row in again} - tasks.keys()):
+    if missing := sorted({row.planned.task for row in again} - tasks.keys()):
         message = f"tasks no longer available: {', '.join(missing)}"
         raise ContinueError(message)
-    checkouts = {task.suite.name: task.root for task in (tasks[row.task] for row in again)}
+    checkouts = {task.suite.name: task.root for task in (tasks[row.planned.task] for row in again)}
     for revision in batch.revisions:
         root = checkouts.get(revision.suite)
         if root and checkout_revision(root) != revision.commit:
@@ -202,7 +206,7 @@ def check_unchanged(batch: Batch, again: list[Result], tasks: dict[str, Task]):
 
 def harness_image(rows: list[Result]):
     """The exact build the batch started with. Its tag may have moved since."""
-    images = {row.image for row in rows}
+    images = {row.planned.image for row in rows}
     image = images.pop()
     if images or image is None:
         message = "the batch does not record one harness image"
@@ -240,11 +244,11 @@ def pack_batch(run_dir: Path):
     return before, after, problems
 
 
-def set_aside(run_dir: Path, row: Result):
+def set_aside(run_dir: Path, planned: Planned):
     """Keep what a repeated attempt left, out of the way of its next run."""
-    folder = attempt_folder(run_dir, row)
+    folder = attempt_folder(run_dir, planned)
     if not folder.exists():
         return
-    kept = run_dir / "replaced" / row.task / str(row.attempt)
+    kept = run_dir / "replaced" / planned.id
     kept.mkdir(parents=True, exist_ok=True)
     _ = folder.rename(kept / str(len(list(kept.iterdir())) + 1))

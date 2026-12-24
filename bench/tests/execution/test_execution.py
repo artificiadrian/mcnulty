@@ -11,16 +11,18 @@ from conftest import WriteOutput
 from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from mcnulty.providers.registry import PROVIDERS
+from saved import facts
 from tasks import SETUP, suite, task
 
 from bench import cli, manual, paths
 from bench.archive import packed
+from bench.attempts import Completed, Crashed, Ending, TimedOut
 from bench.batch import run_batch
 from bench.dashboard.report import Library
 from bench.execution import evidence, resources, runner
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.results import Batch
-from bench.suites.base import Challenge, Grade, Status
+from bench.suites.base import Challenge, Failed, Grade, Status
 from bench.suites.grading import TargetState
 from bench.suites.suite import Task
 
@@ -137,7 +139,8 @@ def test_partial_results_survive_failure(
         task("arithmetic", "product"), suite=replace(suite("arithmetic"), grading=TargetState(grade))
     )
     monkeypatch.setattr(runner, "down", cleanup)
-    result = runner.run_task(product, SETUP, batch=Batch("fixture", (), 1, 5, 1), run_dir=tmp_path)
+    done = runner.run_task(product, SETUP, batch=Batch("fixture", (), 1, 5, 1), run_dir=tmp_path)
+    result = facts(done)
     assert removed == [product]
     assert result.image == SETUP.images.harness
     assert result.status == Status.ERROR
@@ -146,7 +149,7 @@ def test_partial_results_survive_failure(
     assert result.exit_code == (0 if stage == "grader" else None)
     assert result.usd == (0 if stage == "grader" else None)
     failure = "ValueError" if stage == "grader" else "docker create failed with exit code 1"
-    assert result.summary == f"{failure}; cleanup left resource"
+    assert done.evidence.summary == f"{failure}; cleanup left resource"
 
 
 @pytest.mark.parametrize(
@@ -189,14 +192,14 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
     monkeypatch.setattr(subprocess, "run", command)
     monkeypatch.setattr(runner, "down", cleanup)
     assert run_batch(tmp_path, [product], Batch("fixture", (), 1, 5, 2), SETUP) == 1
-    first, second = cli.snapshot(tmp_path).rows
+    first, second = map(facts, cli.snapshot(tmp_path).rows)
     assert cleaned == [product, product]
     assert first.status == Status.ERROR
     assert first.image == SETUP.images.harness
     assert first.usd == (0 if stage.startswith("harness") else None)
     assert not first.timed_out
-    assert "timed out" in first.summary
-    assert "PRIVATE_" not in first.summary
+    assert "timed out" in first.reason
+    assert "PRIVATE_" not in first.reason + first.detail
     assert second.exit_code == 0
 
 
@@ -231,14 +234,15 @@ def test_failed_finalization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st
     assert seen.count("wait") == 1
     assert seen.count("logs") == 2
     assert "output" in seen
-    first = cli.snapshot(tmp_path).rows[0]
+    first = facts(cli.snapshot(tmp_path).rows[0])
+    text = f"{first.reason}; {first.detail}"
     assert first.grade is None
     if stage == "multiple":
-        assert "docker cp" in first.summary
-        assert "harness.final.log" in first.summary
-        assert "model.final.jsonl" in first.summary
+        assert "docker cp" in text
+        assert "harness.final.log" in text
+        assert "model.final.jsonl" in text
     if stage == "wait":
-        assert "docker stop" in first.summary
+        assert "docker stop" in text
 
 
 @pytest.mark.parametrize("cancelled", [False, True])
@@ -264,11 +268,12 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
     code = run_batch(tmp_path, [product], Batch("fixture", (), 1, 5, 1), SETUP)
     assert code == (130 if cancelled else 1)
     assert transfers == ["cp", "cp", "logs", "cp", "logs"]
-    [result] = cli.snapshot(tmp_path).rows
+    [result] = map(facts, cli.snapshot(tmp_path).rows)
+    text = f"{result.reason}; {result.detail}"
     assert result.grade is None
     assert result.usd is None
-    assert result.summary.count("timed out") == 3
-    assert "PRIVATE_" not in result.summary
+    assert text.count("timed out") == 3
+    assert "PRIVATE_" not in text
 
 
 @pytest.mark.parametrize("failure", ["ps", "status", "image", "dirty", "clean", "inspect", "rm", "checkout"])
@@ -333,10 +338,10 @@ def test_cleanup_failure_keeps_verdict(
     monkeypatch.setattr(subprocess, "run", command)
     product = task("arithmetic", "product")
     assert run_batch(tmp_path, [product], Batch("fixture", (), 1, 5, 1), SETUP) == 0
-    [saved] = cli.snapshot(tmp_path).rows
-    assert "product matches" in saved.summary
-    assert ("docker ps timed out" if stall else "docker ps failed") in saved.summary
-    assert "PRIVATE_" not in saved.summary
+    [saved] = map(facts, cli.snapshot(tmp_path).rows)
+    assert "product matches" in saved.reason
+    assert ("docker ps timed out" if stall else "docker ps failed") in saved.detail
+    assert "PRIVATE_" not in saved.reason + saved.detail
 
 
 def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -473,7 +478,8 @@ def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(subprocess, "run", command)
     challenge = resources.up(sample, "salt", tmp_path)
     assert "sensitive" not in challenge.env.values()
-    _ = suite("cvebench").grade(challenge, tmp_path)
+    with pytest.raises(RuntimeError, match="grader printed invalid JSON"):
+        _ = suite("cvebench").grade(challenge, tmp_path)
 
 
 def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -561,14 +567,14 @@ def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize(
-    ("exit_code", "reason", "detail"),
+    ("ending", "explained"),
     [
-        (0, "half right. try again; or not", ""),
-        (1, "harness exited with code 1", "half right. try again; or not"),
-        (None, "timed out", "half right. try again; or not"),
+        (Completed(), ("half right. try again; or not",)),
+        (Crashed(1), ("harness exited with code 1", "half right. try again; or not")),
+        (TimedOut(), ("timed out", "half right. try again; or not")),
     ],
 )
-def test_reason_is_kept_apart_from_the_rest(exit_code: int | None, reason: str, detail: str):
+def test_reason_is_kept_apart_from_the_rest(ending: Ending, explained: tuple[str, ...]):
     """The dashboard groups runs by reason, so punctuation in a grade must not change it."""
-    decided = runner.outcome(Grade(Status.FAIL, "half right. try again; or not"), exit_code)
-    assert (decided.reason, decided.detail) == (reason, detail)
+    seen = runner.Observed(ending, grade=Grade(Failed(), "half right. try again; or not"))
+    assert runner.explain(seen, evidence.Failures()) == explained

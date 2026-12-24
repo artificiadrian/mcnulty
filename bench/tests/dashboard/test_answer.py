@@ -14,14 +14,14 @@ def test_saved_answer_is_independent_of_the_timeline(library: Library, task: str
     folder = library.root / BATCH
     row = result(task, Status.FAIL)
     save_summary(folder, [row])
-    out = attempt_folder(folder, row) / "out"
+    out = attempt_folder(folder, row.planned) / "out"
     (out / "workspace").mkdir(parents=True)
     file = out / "workspace/report.md"
     assert saved_answer(folder, row, live=False) == "missing"
     _ = file.write_bytes(b"")
     assert saved_answer(folder, row, live=False) == Preview(text="", truncated=False)
     _ = file.write_bytes(b"x" * (PREVIEW_BYTES + 1))
-    detail = library.run(BATCH, row.task, 1)
+    detail = library.run(BATCH, row.planned.task, 1)
     assert detail
     assert not detail.timeline
     assert detail.saved_answer == Preview(text="x" * PREVIEW_BYTES, truncated=True)
@@ -32,7 +32,7 @@ def test_saved_answer_is_independent_of_the_timeline(library: Library, task: str
 def test_answer_preview_rejects_links_and_special_files(library: Library, kind: str):
     folder = library.root / BATCH
     row = result("xbow/a", Status.FAIL)
-    run = attempt_folder(folder, row)
+    run = attempt_folder(folder, row.planned)
     out = run / "out"
     other = run / "report.md"
     _ = other.write_bytes(b"outside")

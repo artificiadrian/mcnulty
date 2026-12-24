@@ -14,6 +14,7 @@ from pydantic import Field
 
 from bench.capture import events
 from bench.capture.events import EventTime, FlagSource, State, TimelineEvent
+from bench.frozen import frozen
 from bench.results import CANCELLED_EXIT
 from bench.suites.base import Model
 
@@ -74,7 +75,7 @@ class Turn(Model):
         return "\n\n".join(self.answers)
 
     @cached_property
-    def statuses(self) -> Mapping[str, int]:
+    def statuses(self) -> frozendict[str, int]:
         """Requests by the first digit of their status, such as `4xx`."""
         return count_statuses(request.status for request in self.requests)
 
@@ -85,7 +86,7 @@ class Turn(Model):
 
 
 def count_statuses(codes: Iterable[int]):
-    return dict(sorted(Counter(f"{code // 100}xx" for code in codes).items()))
+    return frozen(dict(sorted(Counter(f"{code // 100}xx" for code in codes).items())))
 
 
 def errors(statuses: Mapping[str, int], lowest: int):
@@ -475,7 +476,7 @@ class TurnRow(Model):
     first_line: str
     answered: bool
     output_count: int
-    statuses: Mapping[str, int]
+    statuses: frozendict[str, int]
 
 
 def describe_turn(turn: Turn):
@@ -568,7 +569,7 @@ class Bars(Model):
 
     size: int
     """How many requests a bar stands for. The last one can hold fewer."""
-    bars: list[Bar]
+    bars: tuple[Bar, ...]
 
 
 def draw_bars(requests: tuple[events.Request, ...]):
@@ -576,21 +577,21 @@ def draw_bars(requests: tuple[events.Request, ...]):
     groups = [requests[start : start + size] for start in range(0, len(requests), size)]
     return Bars(
         size=size,
-        bars=[
+        bars=tuple(
             Bar(
                 ms=max((request.ms for request in group if request.ms is not None), default=None),
                 status=max(request.status for request in group),
             )
             for group in groups
-        ],
+        ),
     )
 
 
 class TurnDetail(Model):
     answer: str
-    steps: list[ClippedStep]
+    steps: tuple[ClippedStep, ...]
     chart: Bars
-    requests: list[RequestPreview]
+    requests: tuple[RequestPreview, ...]
 
 
 def bodies(turn: Turn, index: int):
@@ -609,7 +610,7 @@ def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_erro
     )
     return TurnDetail(
         answer=turn.answer,
-        steps=[
+        steps=tuple(
             ClippedStep(
                 call=ClippedCall(
                     name=labelled(step.call.name, step.call.choice),
@@ -621,7 +622,7 @@ def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_erro
                 output=clip(step.output) if step.output is not None else None,
             )
             for step in turn.steps
-        ],
+        ),
         chart=draw_bars(turn.requests),
-        requests=[RequestPreview.of(index, request) for index, request in islice(chosen, limit)],
+        requests=tuple(RequestPreview.of(index, request) for index, request in islice(chosen, limit)),
     )

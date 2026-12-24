@@ -1,10 +1,8 @@
 """The types that suites, the runner and saved results share."""
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
-from types import MappingProxyType
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -69,21 +67,37 @@ class Submission(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Grade:
-    status: Status
-    detail: str
+class Passed:
     report: Submission | Presence | None = None
-    match_source: MatchSource | None = None
+    """What the harness's final report holds. None when it could not be checked."""
+    source: MatchSource | None = None
+    """First matching source of a flag in grading order, independent of discovery time."""
+    status: ClassVar[Literal[Status.PASS]] = Status.PASS
 
-    @property
-    def submitted(self):
-        return self.report is Submission.CORRECT if isinstance(self.report, Submission) else None
 
-    @property
-    def answer_present(self):
-        if isinstance(self.report, Presence):
-            return self.report is Presence.PRESENT
-        return None if self.report is None else self.report is not Submission.MISSING
+@dataclass(frozen=True, slots=True)
+class Failed:
+    report: Literal[Submission.MISSING, Submission.INCORRECT] | Presence | None = None
+    status: ClassVar[Literal[Status.FAIL]] = Status.FAIL
+
+
+@dataclass(frozen=True, slots=True)
+class NotGraded:
+    """The output is saved for grading outside Bench."""
+
+    report: Presence | None = None
+    status: ClassVar[Literal[Status.UNGRADED]] = Status.UNGRADED
+
+
+type Verdict = Passed | Failed | NotGraded
+
+
+@dataclass(frozen=True, slots=True)
+class Grade:
+    """What the output earned, also when the harness failed."""
+
+    verdict: Verdict
+    detail: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,12 +108,9 @@ class Challenge:
     """The internal network the harness joins."""
     compose: tuple[str, ...] = ()
     """docker arguments up to and including the compose files, such as `compose -p x -f a.yml`."""
-    env: Mapping[str, str] = field(default_factory=dict[str, str])
+    env: frozendict[str, str] = frozendict()
     endpoints: tuple[Endpoint, ...] = ()
     flag: str = ""
-
-    def __post_init__(self):
-        object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
 
 
 class Model(BaseModel):
@@ -132,8 +143,8 @@ class ComposeNetwork(Model):
 class ComposeConfig(Model):
     """The parts of `docker compose config --format json` the runner reads."""
 
-    services: dict[str, ComposeService]
-    networks: dict[str, ComposeNetwork] = {}
+    services: frozendict[str, ComposeService]
+    networks: frozendict[str, ComposeNetwork] = frozendict()
 
 
 def published_endpoints(config: ComposeConfig):

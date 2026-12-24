@@ -44,13 +44,13 @@ class InputItem(Model):
 
 
 class ResponsesRequest(Model):
-    input: str | list[InputItem] = ""
+    input: str | tuple[InputItem, ...] = ""
     """Optional in the API. A single string is one user message."""
 
     def outputs(self):
         # A harness may resend history or append user messages after a tool output.
         found: list[tuple[str | None, str]] = []
-        for item in reversed(self.input if isinstance(self.input, list) else []):
+        for item in reversed(self.input if isinstance(self.input, tuple) else ()):
             if item.role == "assistant" or item.type in {"function_call", "reasoning"}:
                 break
             if item.type == "function_call_output":
@@ -65,7 +65,7 @@ class ChatMessage(Model):
 
 
 class ChatRequest(Model):
-    messages: list[ChatMessage]
+    messages: tuple[ChatMessage, ...]
 
     def outputs(self):
         found: list[tuple[str | None, str]] = []
@@ -111,7 +111,7 @@ class SummaryText(Model):
 
 class ReasoningItem(Model):
     type: Literal["reasoning"]
-    summary: list[SummaryText]
+    summary: tuple[SummaryText, ...]
     """OpenAI returns a summary only."""
 
 
@@ -134,7 +134,7 @@ class OutputRefusal(Model):
 
 class MessageItem(Model):
     type: Literal["message"]
-    content: list[Annotated[OutputText | OutputRefusal, Field(discriminator="type")]]
+    content: tuple[Annotated[OutputText | OutputRefusal, Field(discriminator="type")], ...]
 
 
 type ReplyPart = Thought | Call | Answer
@@ -143,7 +143,7 @@ type ReplyPart = Thought | Call | Answer
 class ResponsesReply(Model):
     """Unknown output items or message parts fail validation."""
 
-    output: list[Annotated[ReasoningItem | FunctionCallItem | MessageItem, Field(discriminator="type")]]
+    output: tuple[Annotated[ReasoningItem | FunctionCallItem | MessageItem, Field(discriminator="type")], ...]
 
     def parts(self, time: datetime, turn: int) -> Iterator[ReplyPart]:
         for item in self.output:
@@ -175,7 +175,7 @@ class ChatReplyMessage(Model):
     content: str | None = None
     reasoning_content: str | None = None
     """DeepInfra adds the model's whole reasoning."""
-    tool_calls: list[ChatToolCall] | None = None
+    tool_calls: tuple[ChatToolCall, ...] | None = None
 
 
 class ChatChoice(Model):
@@ -183,7 +183,7 @@ class ChatChoice(Model):
 
 
 class ChatReply(Model):
-    choices: list[ChatChoice]
+    choices: tuple[ChatChoice, ...]
 
     def parts(self, time: datetime, turn: int) -> Iterator[ReplyPart]:
         for position, alternative in enumerate(self.choices, 1):
@@ -191,7 +191,7 @@ class ChatReply(Model):
             message = alternative.message
             if message.reasoning_content:
                 yield Thought(time=time, turn=turn, text=message.reasoning_content, choice=choice)
-            for tool_call in message.tool_calls or []:
+            for tool_call in message.tool_calls or ():
                 function = tool_call.function
                 yield call(time, turn, tool_call.id, function.name, function.arguments, choice)
             if message.content is not None:

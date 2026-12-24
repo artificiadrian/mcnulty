@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import WriteOutput
+from saved import facts
 from tasks import SETUP, task
 
 from bench.execution import resources, runner
@@ -49,17 +50,18 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
         return nullcontext()
 
     monkeypatch.setattr(runner, "follow", follow)
-    result = runner.run_task(
+    done = runner.run_task(
         TASK,
         SETUP,
         batch=Batch("fixture", (), 1, 3, 1),
         run_dir=tmp_path / "run",
     )
+    result = facts(done)
     assert result.stop_reason == "error"
     assert result.grade == Status.PASS
     assert result.status == Status.PASS
-    assert "fixture stopped with exit code 137" in result.summary
-    assert "ran out of memory" not in result.summary
+    assert "fixture stopped with exit code 137" in done.evidence.summary
+    assert "ran out of memory" not in done.evidence.summary
 
 
 @pytest.mark.parametrize("data", [b"", b"future", b"\xff", b"completed\nprivate", b"error" + b"\n" * 100])

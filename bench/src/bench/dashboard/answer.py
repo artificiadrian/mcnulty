@@ -3,9 +3,10 @@
 from pathlib import Path
 from typing import Literal
 
+from bench.attempts import Result, Unfinished
 from bench.reports import open_report
-from bench.results import Result, attempt_folder
-from bench.suites.base import Model, Status
+from bench.results import attempt_folder
+from bench.suites.base import Model
 
 PREVIEW_BYTES = 16_384
 
@@ -19,10 +20,10 @@ type SavedAnswer = Preview | Literal["missing", "unavailable"] | None
 
 
 def saved_answer(folder: Path, row: Result, *, live: bool) -> SavedAnswer:
-    if live and row.status == Status.INCOMPLETE:
+    if live and isinstance(row, Unfinished):
         return None
     try:
-        with open_report(attempt_folder(folder, row) / "out") as report:
+        with open_report(attempt_folder(folder, row.planned) / "out") as report:
             data = report.read(PREVIEW_BYTES + 1)
     except FileNotFoundError:
         return "missing"

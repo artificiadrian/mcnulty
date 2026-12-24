@@ -2,19 +2,23 @@
 
 from collections import Counter
 from collections.abc import Iterable
-from typing import Protocol
 
 from pydantic import computed_field
 
-from bench.results import Batch, Result, Snapshot, by_suite
-from bench.suites.base import Answer, Model, Status
-
-
-class Charged(Protocol):
-    @property
-    def usd(self) -> float | None: ...
-    @property
-    def lost_usd(self) -> float: ...
+from bench.attempts import (
+    Charges,
+    Completed,
+    Graded,
+    Result,
+    TimedOut,
+    charges_of,
+    ending_of,
+    solved,
+    verdict_of,
+)
+from bench.reports import Presence
+from bench.results import Batch, Snapshot, by_suite
+from bench.suites.base import Answer, Model, NotGraded, Status, Submission
 
 
 class Spending(Model):
@@ -25,15 +29,15 @@ class Spending(Model):
     runs: int
 
 
-def spending(rows: Iterable[Charged]):
-    charged = list(rows)
-    amounts = [row.usd for row in charged]
+def spending(rows: Iterable[Result]):
+    charges = [charges_of(row) for row in rows]
+    known = [item for item in charges if item is not None]
     nanos = 1_000_000_000
     return Spending(
-        usd=sum(round(x * nanos) for x in amounts if x is not None) / nanos,
-        lost_usd=sum(round(row.lost_usd * nanos) for row in charged) / nanos,
-        unknown=amounts.count(None),
-        runs=len(amounts),
+        usd=sum(round(item.usd * nanos) for item in known) / nanos,
+        lost_usd=sum(round(item.lost_usd * nanos) for item in known) / nanos,
+        unknown=len(charges) - len(known),
+        runs=len(charges),
     )
 
 
@@ -101,54 +105,61 @@ class Delivery(Model):
         )
 
 
-def answers(solved: list[Result]):
-    submitted = sum(row.submitted is True for row in solved)
-    missing = sum(row.submitted is False and row.answer_present is False for row in solved)
-    incorrect = sum(row.submitted is False and row.answer_present is True for row in solved)
+def answers(reports: Iterable[Submission | Presence | None]):
+    counts = Counter(reports)
+    submitted, missing, incorrect = (
+        counts[kind] for kind in (Submission.CORRECT, Submission.MISSING, Submission.INCORRECT)
+    )
     return Answers(
         submitted=submitted,
         missing=missing,
         incorrect=incorrect,
-        unknown=len(solved) - submitted - missing - incorrect,
+        unknown=counts.total() - submitted - missing - incorrect,
     )
 
 
-def over_budget(row: Result, settings: Batch | None):
+def over_budget(charges: Charges | None, settings: Batch | None):
     """None when unknown, also when only the highest price of lost replies puts the run over."""
-    if settings is None or row.usd is None:
+    if settings is None or charges is None:
         return None
     limit = settings.cents / 100
-    if row.usd <= limit:
+    if charges.usd <= limit:
         return False
-    return True if row.usd - row.lost_usd > limit else None
+    return True if charges.usd - charges.lost_usd > limit else None
 
 
-def limits(rows: list[Result], solved: list[Result], settings: Batch, *, flags: bool):
-    eligible = [row for row in solved if not row.timed_out and over_budget(row, settings) is not True]
-    confirmed = [row for row in eligible if row.exit_code == 0 and over_budget(row, settings) is False]
-    verdicts = [row.submitted for row in confirmed if row.submitted is not None]
+def limits(rows: Iterable[Result], passed: Iterable[Graded], settings: Batch, *, flags: bool):
+    in_time = [
+        (row, over_budget(row.evidence.charges, settings))
+        for row in passed
+        if isinstance(row.ending, Completed)
+    ]
+    confirmed = [row.verdict.report for row, over in in_time if over is False]
+    verdicts = [report for report in confirmed if isinstance(report, Submission)]
     return Limits(
-        over=sum(over_budget(row, settings) is True for row in rows),
+        over=sum(over_budget(charges_of(row), settings) is True for row in rows),
         solved=len(confirmed),
-        unresolved=len(eligible) - len(confirmed),
-        submitted=SubmissionCount(correct=sum(verdicts), assessed=len(verdicts)) if flags else None,
+        unresolved=sum(over is None for _, over in in_time),
+        submitted=SubmissionCount(correct=verdicts.count(Submission.CORRECT), assessed=len(verdicts))
+        if flags
+        else None,
     )
 
 
 def outcomes(rows: list[Result], settings: Batch | None):
     counts = Counter(row.status for row in rows)
-    solved = [row for row in rows if row.status == Status.PASS]
-    flags = all(row.answer == Answer.FLAG for row in rows)
+    passed = [row for row in rows if isinstance(row, Graded) and solved(row)]
+    flags = all(row.planned.answer is Answer.FLAG for row in rows)
     return Outcomes(
         spending=spending(rows),
-        solved=len(solved),
-        scored=len(solved) + counts[Status.FAIL],
+        solved=len(passed),
+        scored=len(passed) + counts[Status.FAIL],
         errors=counts[Status.ERROR],
         cancelled=counts[Status.CANCELLED],
         unfinished=counts[Status.INCOMPLETE],
-        timeouts=sum(row.timed_out for row in rows),
-        answers=answers(solved) if flags else None,
-        limits=limits(rows, solved, settings, flags=flags) if settings else None,
+        timeouts=sum(isinstance(ending_of(row), TimedOut) for row in rows),
+        answers=answers(row.verdict.report for row in passed) if flags else None,
+        limits=limits(rows, passed, settings, flags=flags) if settings else None,
     )
 
 
@@ -158,10 +169,10 @@ def complete_plan(rows: list[Result], tasks: int, settings: Batch | None, answer
         settings is not None
         and len(rows) == tasks * settings.repeat
         and all(
-            row.attempt <= settings.repeat
-            and row.has_grader is True
-            and row.answer == answer
-            and Status.UNGRADED not in (row.status, row.grade)
+            row.planned.attempt <= settings.repeat
+            and row.planned.has_grader
+            and row.planned.answer is answer
+            and not isinstance(verdict_of(row), NotGraded)
             for row in rows
         )
     )
@@ -175,12 +186,12 @@ def delivery(
     old, new = by_suite(before.rows), by_suite(after.rows)
     changes: list[Delivery] = []
     for name in sorted(old.keys() & new.keys()):
-        shared = {row.task for row in old[name]} & {row.task for row in new[name]}
-        left = [row for row in old[name] if row.task in shared]
-        right = [row for row in new[name] if row.task in shared]
-        if not shared or all(row.has_grader is False for row in left + right):
+        shared = {row.planned.task for row in old[name]} & {row.planned.task for row in new[name]}
+        left = [row for row in old[name] if row.planned.task in shared]
+        right = [row for row in new[name] if row.planned.task in shared]
+        if not shared or not any(row.planned.has_grader for row in left + right):
             continue
-        answer = left[0].answer
+        answer = left[0].planned.answer
         changes.append(
             Delivery(
                 suite=name,

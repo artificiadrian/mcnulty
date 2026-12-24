@@ -3,6 +3,7 @@ from compression import zstd
 from pathlib import Path
 
 import pytest
+from saved import saved
 from tasks import SETUP, task
 
 from bench import archive, paths
@@ -173,15 +174,14 @@ def test_a_failed_pack_keeps_the_batch_going(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
     from bench import batch as batches
-    from bench.results import Batch, incomplete
+    from bench.results import Batch
     from bench.suites.base import Status
     from bench.suites.suite import Task
 
     def finished(task: Task, _setup: object, *, run_dir: Path, attempt: int, **_rest: object):
         run_dir.mkdir(parents=True)
         _ = (run_dir / "events.jsonl").write_bytes(DATA)
-        row = incomplete(task, attempt, image="image")
-        return row.model_copy(update={"status": Status.PASS})
+        return saved(task.id, Status.PASS, attempt)
 
     def full(_log: Path):
         message = "No space left on device"

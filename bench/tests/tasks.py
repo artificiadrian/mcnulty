@@ -12,7 +12,7 @@ from bench.suites.suite import Suite, Task
 NOWHERE = Path("no-checkout")
 SETUP = Setup(
     images=Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
-    models=ModelSource(PROVIDERS, {}),
+    models=ModelSource(PROVIDERS, frozendict()),
     salt="salt",
 )
 

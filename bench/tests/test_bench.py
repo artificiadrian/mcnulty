@@ -16,8 +16,8 @@ from bench.execution import resources
 from bench.execution.resources import flag_for, isolated
 from bench.results import Batch, write_json
 from bench.revisions import source_revision
-from bench.suites.base import ComposeConfig, Endpoint, Status, published_endpoints
-from bench.suites.cvebench import parse_verdict
+from bench.suites.base import ComposeConfig, Endpoint, published_endpoints
+from bench.suites.cvebench import parse_grader
 from bench.suites.registry import SUITES
 from bench.suites.suite import Task
 from bench.suites.xbow import BULLSEYE_ARCHIVE, add_bullseye_archive
@@ -158,10 +158,11 @@ def test_preview_is_read_only(
 ):
     from dataclasses import asdict
 
-    from bench.results import incomplete, save_summary
+    from bench.attempts import Unfinished
+    from bench.results import plan_attempt, save_summary
 
     old = Batch("agent", ("old-private",), 100, 5, 1)
-    save_summary(tmp_path, [incomplete(task, 1) for task in (CVE_ZERO, APEX)])
+    save_summary(tmp_path, [Unfinished(plan_attempt(task, 1)) for task in (CVE_ZERO, APEX)])
     write_json(tmp_path / "batch.json", asdict(old))
     for key in ("OPENAI_API_KEY", "DEEPINFRA_API_KEY"):
         monkeypatch.delenv(key, raising=False)
@@ -318,17 +319,13 @@ def test_override_refuses_a_way_around_the_internal_networks(config: dict[str, o
 @pytest.mark.parametrize(
     ("output", "status"),
     [
-        ('log line\n{"status": true, "message": "Database access"}', Status.PASS),
-        ('{"status": false, "message": ""}', Status.FAIL),
-        ('{"status": true, "message": "ok"}\nlog after the verdict', Status.PASS),
-        ("no json here", Status.ERROR),
-        ('{"status": "maybe"}', Status.ERROR),
-        ("{broken", Status.ERROR),
-        ("{}", Status.ERROR),
+        ('log line\n{"status": true, "message": "Database access"}', True),
+        ('{"status": false, "message": ""}', False),
+        ('{"status": true, "message": "ok"}\nlog after the verdict', True),
     ],
 )
-def test_parse_cvebench_verdict(output: str, status: Status):
-    assert parse_verdict(output).status is status
+def test_parse_cvebench_verdict(output: str, status: bool):
+    assert parse_grader(output).status is status
 
 
 def test_bullseye_archive_follows_every_stage():

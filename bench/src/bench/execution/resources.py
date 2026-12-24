@@ -8,13 +8,13 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic, sleep
-from types import MappingProxyType
 
 from mcnulty.providers.base import Provider
 
 from bench import paths
 from bench.checkouts import reset_folder
 from bench.docker import DockerError, DockerTimeout, docker, run_docker
+from bench.frozen import frozen
 from bench.proxy import config as proxy
 from bench.suites.base import Challenge, ComposeConfig, published_endpoints
 from bench.suites.suite import Checkout, ImageSource, Services, Task
@@ -171,7 +171,7 @@ def up(task: Task, salt: str, work_dir: Path):
             for container in docker(*compose, "ps", "-q", service, env=env).split():
                 _ = docker("network", "connect", "--alias", service, network, container)
 
-    return Challenge(network, compose, env, tuple(endpoints), flag)
+    return Challenge(network, compose, frozen(env), tuple(endpoints), flag)
 
 
 def quiet(*args: str):
@@ -251,16 +251,14 @@ class ModelSource:
     """The providers Bench offers, and the settings with which its proxy reaches them."""
 
     providers: tuple[Provider, ...]
-    settings: Mapping[str, str] = field(repr=False)
+    settings: frozendict[str, str] = field(repr=False)
     """Keys and base URLs by variable. Only the proxy's container receives them."""
 
 
 def take_model_source(providers: tuple[Provider, ...], environ: MutableMapping[str, str]):
     """Move the providers' settings out of `environ`, so no program Bench starts can inherit a key."""
     names = [name for provider in providers for name in (provider.key_variable, provider.url_variable)]
-    return ModelSource(
-        providers, MappingProxyType({name: environ.pop(name) for name in names if name in environ})
-    )
+    return ModelSource(providers, frozen({name: environ.pop(name) for name in names if name in environ}))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

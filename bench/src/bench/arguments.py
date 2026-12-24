@@ -9,8 +9,9 @@ from mcnulty.providers.base import Provider
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from bench import settings
+from bench.attempts import PositiveCount
 from bench.dashboard import api as dashboard
-from bench.results import PositiveCount, Seconds
+from bench.results import Seconds
 from bench.suites.suite import Checkout, Suite
 
 

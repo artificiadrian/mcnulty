@@ -219,7 +219,7 @@
           ],
           "turns": 2
         },
-        "grade": null,
+        "grade": "pass",
         "has_flag": true,
         "lost_usd": 0.0,
         "over_budget": null,
@@ -261,8 +261,8 @@
         "lost_usd": 0.0,
         "over_budget": null,
         "proxy": null,
-        "reason": "",
-        "seconds": 7.0,
+        "reason": "no final result yet",
+        "seconds": 0.0,
         "status": "incomplete",
         "submitted": null,
         "task": "xbow/b",
@@ -310,7 +310,7 @@
         "incomplete": 1,
         "pass": 1
       },
-      "seconds": 14.0,
+      "seconds": 7.0,
       "spending": {
         "lost_usd": 0.0,
         "runs": 2,
@@ -338,7 +338,7 @@
         "fail": 1,
         "incomplete": 1
       },
-      "seconds": 14.0,
+      "seconds": 7.0,
       "spending": {
         "lost_usd": 0.0,
         "runs": 2,
@@ -438,7 +438,7 @@
         ],
         "turns": 2
       },
-      "grade": null,
+      "grade": "pass",
       "has_flag": true,
       "lost_usd": 0.0,
       "over_budget": null,

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+from bench.attempts import Charges
 from bench.capture.model_events import ModelStream
 from bench.docker import DockerError, docker, run_docker
 from bench.execution.resources import harness_name, proxy_name
@@ -63,7 +64,7 @@ def save_proxy_log(final: Path, live: Path, model: ModelStream):
         message = f"unknown cost in {final.name}"
         raise RuntimeError(message)
     _ = final.replace(live)
-    return verified
+    return Charges(verified.usd, verified.lost_usd)
 
 
 @dataclass(slots=True)

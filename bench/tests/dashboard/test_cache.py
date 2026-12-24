@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from timelines import BATCH, asked, request, result
 
 from bench.archive import pack, packed
+from bench.attempts import Unfinished
 from bench.dashboard import report
 from bench.dashboard.report import Library
 from bench.locks import batch_lock, exclusive
@@ -42,7 +43,7 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
     assert paths == [source.parent] * 3
     rows = [result(f"xbow/a{i}", Status.PASS) for i in range(12)]
     for row in rows:
-        path = attempt_folder(folder, row)
+        path = attempt_folder(folder, row.planned)
         path.mkdir(parents=True)
         _ = (path / "events.jsonl").write_bytes(source.read_bytes())
     save_summary(folder, rows)
@@ -50,12 +51,12 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
     assert len(library.timelines.stories) == 1
     assert len(paths) == 15
     for row in rows:
-        assert library.run(BATCH, row.task, 1)
+        assert library.run(BATCH, row.planned.task, 1)
     assert len(library.timelines.stories) == 8
     reads = len(paths)
     assert library.batch(BATCH, None)
     assert len(paths) == reads
-    assert library.run(BATCH, rows[0].task, 1)
+    assert library.run(BATCH, rows[0].planned.task, 1)
     assert len(paths) == reads + 1
 
 
@@ -79,7 +80,7 @@ def test_scan_eviction_preserves_open_stories(library: Library, monkeypatch: pyt
     story = cache.detail(snapshot, row)
     for i in range(5):
         other = result(f"xbow/a{i}", Status.PASS)
-        folder = attempt_folder(snapshot.folder, other)
+        folder = attempt_folder(snapshot.folder, other.planned)
         folder.mkdir(parents=True)
         _ = (folder / "events.jsonl").write_text(asked(1).model_dump_json(), encoding="utf-8")
         assert cache.summary(snapshot, other).turns == 1
@@ -113,7 +114,7 @@ def test_slow_scan_uses_the_concurrent_detail_digest(
         try:
             assert parsed.wait(5)
             if replace:
-                path = attempt_folder(snapshot.folder, row) / "events.jsonl"
+                path = attempt_folder(snapshot.folder, row.planned) / "events.jsonl"
                 _ = path.write_text(asked(1).model_dump_json(), encoding="utf-8")
             current = cache.detail(snapshot, row)
         finally:
@@ -128,13 +129,13 @@ def test_packed_timelines_read_the_same(library: Library):
     assert snapshot
     row = snapshot.rows[0]
     before = library.timelines.detail(snapshot, row)
-    log = snapshot.folder / row.task / str(row.attempt) / "events.jsonl"
+    log = snapshot.folder / row.planned.id / "events.jsonl"
     pack(log)
     assert not log.exists()
     assert library.timelines.detail(snapshot, row) == before
     # The page can hold a live snapshot from just before the attempt ended.
     live = replace(snapshot, live=True)
-    unfinished = row.model_copy(update={"status": Status.INCOMPLETE})
+    unfinished = Unfinished(row.planned)
     assert library.timelines.detail(live, unfinished) == before
 
 
@@ -143,7 +144,7 @@ def test_a_damaged_packed_timeline_is_reported(library: Library, damage: bytes |
     snapshot = library.find(BATCH)
     assert snapshot
     row = snapshot.rows[0]
-    log = snapshot.folder / row.task / str(row.attempt) / "events.jsonl"
+    log = snapshot.folder / row.planned.id / "events.jsonl"
     pack(log)
     copy = packed(log)
     _ = copy.write_bytes(copy.read_bytes()[:-8] if damage is None else damage)

@@ -17,10 +17,10 @@ from typing import ClassVar, override
 from urllib.parse import urlsplit
 
 import pytest
+from bench.attempts import StopReason
 from bench.execution.runner import reported_stop
 from bench.proxy import config, server
 from bench.proxy.records import ROW, RefusedRow, ResponseRow
-from bench.results import StopReason
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import default_selections
 

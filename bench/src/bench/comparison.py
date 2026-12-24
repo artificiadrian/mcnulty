@@ -5,18 +5,19 @@ from collections.abc import Callable, Iterable, Iterator
 from statistics import mean
 from typing import Literal
 
+from bench.attempts import Result, charges_of, solved, verdict_of
 from bench.delivery import Delivery, Limits, Outcomes, Spending, spending
+from bench.frozen import frozen
 from bench.results import (
     Difference,
     Exclusions,
-    Result,
     Scores,
     by_suite,
     describe_difference,
     points,
     scored,
 )
-from bench.suites.base import Answer, Model, Status, suite_of
+from bench.suites.base import Answer, Model, Status, Submission, suite_of
 
 
 class Average(Model):
@@ -61,7 +62,7 @@ type RunningSide = Literal["Baseline", "Batch", "Both batches"]
 
 class Comparison(Model):
     running: RunningSide | None
-    baseline: dict[str, tuple[Attempt, ...]]
+    baseline: frozendict[str, tuple[Attempt, ...]]
     suites: tuple[SuiteChange, ...]
     cost: Pair | None
     turns: Pair | None
@@ -75,9 +76,10 @@ def baseline_attempts(rows: Iterable[Result], scores: Scores):
     changed = {task for task, score in scores.tasks.items() if score.change}
     grouped: defaultdict[str, list[Attempt]] = defaultdict(list)
     for row in rows:
-        if row.task in changed:
-            grouped[row.task].append(Attempt(attempt=row.attempt, status=row.status))
-    return {task: tuple(attempts) for task, attempts in grouped.items()}
+        planned = row.planned
+        if planned.task in changed:
+            grouped[planned.task].append(Attempt(attempt=planned.attempt, status=row.status))
+    return frozen({task: tuple(attempts) for task, attempts in grouped.items()})
 
 
 def average(values: list[Average]):
@@ -98,9 +100,9 @@ def task_means(observations: Iterable[tuple[str, bool, float]]):
 
 def costs(rows: Iterable[Result]):
     return task_means(
-        (row.task, row.status == Status.PASS, row.usd)
+        (row.planned.task, solved(row), charges.usd)
         for row in rows
-        if scored(row.status) and row.usd is not None
+        if scored(row.status) and (charges := charges_of(row))
     )
 
 
@@ -126,7 +128,7 @@ def excluded_spend(rows: Iterable[Result]):
     grouped: defaultdict[tuple[str, Status], list[Result]] = defaultdict(list)
     for row in rows:
         if row.status in (Status.ERROR, Status.CANCELLED):
-            grouped[suite_of(row.task), row.status].append(row)
+            grouped[suite_of(row.planned.task), row.status].append(row)
     return {key: spending(group) for key, group in grouped.items()}
 
 
@@ -139,19 +141,27 @@ def spending_changes(before: Iterable[Result], after: Iterable[Result]):
     )
 
 
+def submission(row: Result):
+    """What the report of a flag task holds. None when that was not checked."""
+    report = verdict.report if (verdict := verdict_of(row)) else None
+    return report if isinstance(report, Submission) else None
+
+
 def submission_rates(rows: list[Result]):
     return task_means(
-        (row.task, row.status == Status.PASS, row.submitted) for row in rows if row.submitted is not None
+        (row.planned.task, solved(row), report is Submission.CORRECT)
+        for row in rows
+        if (report := submission(row))
     )
 
 
 def compare_submissions(before: list[Result], after: list[Result]):
-    if any(row.answer != Answer.FLAG for row in before + after):
+    if any(row.planned.answer is not Answer.FLAG for row in before + after):
         return None
     return Submissions(
         sample=paired(submission_rates(before), submission_rates(after)),
-        before_unknown=sum(row.submitted is None for row in before),
-        after_unknown=sum(row.submitted is None for row in after),
+        before_unknown=sum(submission(row) is None for row in before),
+        after_unknown=sum(submission(row) is None for row in after),
     )
 
 
@@ -159,7 +169,7 @@ def shared_runs(rows: Iterable[Result], scores: Scores):
     return by_suite(
         row
         for row in rows
-        if scored(row.status) and row.task in scores.tasks and scores.tasks[row.task].change is not None
+        if scored(row.status) and (score := scores.tasks.get(row.planned.task)) and score.change is not None
     )
 
 

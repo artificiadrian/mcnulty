@@ -8,6 +8,7 @@ from typing import BinaryIO
 
 import pytest
 from conftest import WriteOutput
+from saved import facts
 from tasks import SETUP, task
 
 from bench import cli, manual, paths
@@ -17,6 +18,7 @@ from bench.execution import resources, runner
 from bench.execution.resources import edge_network, harness_name, model_network
 from bench.execution.runner import run_task
 from bench.locks import exclusive
+from bench.reports import Presence
 from bench.results import CANCELLED_EXIT, Batch, scores
 from bench.suites.base import Challenge, Status
 from bench.suites.prompts import PERSIST
@@ -63,12 +65,12 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
     images = resources.build_images(BATCH.image)
     tags.update(dict.fromkeys(tags, "sha256:other"))
     _ = run_batch(tmp_path, [PRODUCT], Batch(BATCH.image, (), 1, 5, 2), replace(SETUP, images=images))
-    first, second = cli.snapshot(tmp_path).rows
+    first, second = map(facts, cli.snapshot(tmp_path).rows)
     assert first.image == second.image == "sha256:harness"
     assert first.exit_code == 0
     if removed:
         assert second.status == Status.ERROR
-        assert "docker create failed" in second.summary
+        assert "docker create failed" in second.reason
     else:
         assert second.exit_code == 0
     expected = ["sha256:proxy", "sha256:harness", "sha256:recorder"] * 2
@@ -135,10 +137,9 @@ def test_grade(tmp_path: Path, answer: bytes | None, expected: Status):
     if answer is not None:
         (tmp_path / "out/workspace").mkdir(parents=True)
         _ = (tmp_path / "out/workspace/report.md").write_bytes(answer)
-    grade = PRODUCT.suite.grade(Challenge("edge"), tmp_path)
-    assert grade.status is expected
-    assert grade.answer_present is (answer is not None)
-    assert grade.submitted is None
+    verdict = PRODUCT.suite.grade(Challenge("edge"), tmp_path).verdict
+    assert verdict.status is expected
+    assert verdict.report is (Presence.ABSENT if answer is None else Presence.PRESENT)
 
 
 @pytest.mark.parametrize(
@@ -348,16 +349,17 @@ def test_incomplete_evidence_is_never_scored(
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    result = run_task(PRODUCT, SETUP, batch=BATCH, run_dir=tmp_path)
+    done = run_task(PRODUCT, SETUP, batch=BATCH, run_dir=tmp_path)
+    result = facts(done)
     assert result.status == (Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR)
     assert result.grade is None
-    assert scores([result]).suites[0].scored == 0
+    assert scores([done]).suites[0].scored == 0
     assert result.exit_code == exit_code
     assert result.timed_out == (exit_code is None)
     assert result.usd == (0.00001 if failure in {"copy", "harness", "short harness"} else None)
     if failure == "unknown":
         assert not log.exists()
-        assert "model.final.jsonl" in result.summary
+        assert "model.final.jsonl" in done.evidence.summary
         assert '"cost": null' in (tmp_path / "model.final.jsonl").read_text(encoding="utf-8")
     else:
         assert log.read_text(encoding="utf-8") == live
@@ -366,7 +368,7 @@ def test_incomplete_evidence_is_never_scored(
     else:
         assert harness.read_text(encoding="utf-8") == "live and more"
     if failure == "invalid":
-        assert "model.final.jsonl" in result.summary
+        assert "model.final.jsonl" in done.evidence.summary
         assert (tmp_path / "model.final.jsonl").read_text(encoding="utf-8") == live + "{broken\n"
     assert (tmp_path / "out/workspace/report.md").read_text(encoding="utf-8") == "42"
 
@@ -387,12 +389,12 @@ def test_refuse_leftovers_and_busy_tasks(tmp_path: Path, monkeypatch: pytest.Mon
 
     result = run("a")
     assert result.status is Status.ERROR
-    assert "could not remove an earlier run's container c0ffee" in result.summary
+    assert "could not remove an earlier run's container c0ffee" in result.evidence.summary
     assert "create" not in commands
     with exclusive(PRODUCT.project, wait=False):
         result = run("b")
     assert result.status is Status.ERROR
-    assert "another run" in result.summary
+    assert "another run" in result.evidence.summary
 
 
 @pytest.mark.parametrize(

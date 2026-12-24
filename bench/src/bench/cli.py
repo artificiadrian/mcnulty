@@ -32,6 +32,7 @@ from bench.arguments import (
     Watch,
     read_command,
 )
+from bench.attempts import Unfinished, parse_result, save_result, unique_attempts
 from bench.batch import ContinueError, continue_batch, pack_batch, preview, run
 from bench.checkouts import checkout_revision, fetch
 from bench.comparison import describe_comparison
@@ -42,7 +43,7 @@ from bench.execution.resources import ModelSource, Setup, build_images, read_sal
 from bench.locks import BusyError
 from bench.manual import remove, serve_proxy, start_by_hand
 from bench.proxy.config import routes
-from bench.results import CANCELLED_EXIT, Batch, Revision, incomplete, snapshot, unique_attempts
+from bench.results import CANCELLED_EXIT, Batch, Revision, plan_attempt, snapshot
 from bench.revisions import CodeRevisions, code_revisions
 from bench.suites.registry import SUITES
 from bench.suites.suite import Checkout, Suite, Task
@@ -182,7 +183,7 @@ def plan(command: Planned, inventory: list[Task], here: Installation):
     """The tasks and settings of the batch a command describes."""
     tasks = selected(inventory, command.patterns, command.exclude)
     try:
-        _ = unique_attempts(tuple(incomplete(task, 1) for task in tasks))
+        _ = unique_attempts(parse_result(save_result(Unfinished(plan_attempt(task, 1)))) for task in tasks)
     except ValueError:
         message = "selected tasks have invalid or duplicate IDs"
         raise UsageError(message) from None
