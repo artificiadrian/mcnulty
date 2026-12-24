@@ -22,9 +22,11 @@ from bench import batch as batches
 from bench.attempts import StopReason
 from bench.capture import events
 from bench.comparison import Average
-from bench.dashboard import report
-from bench.dashboard.report import Library, describe_run
-from bench.dashboard.story import Ending, digest, tell
+from bench.dashboard import timelines
+from bench.dashboard.digest import Ending, digest
+from bench.dashboard.library import Library
+from bench.dashboard.runs import describe_run
+from bench.dashboard.story import tell
 from bench.locks import batch_lock, exclusive
 from bench.results import Batch, save_summary
 from bench.suites.base import MatchSource, Status
@@ -53,7 +55,7 @@ def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[
 
 def test_file_only_grade_and_submission_survive_a_harness_error():
     saved = result("xbow/a", Status.ERROR, grade=Status.PASS, submitted=False)
-    row = describe_run(saved, tell([]).facts, live=False)
+    row = describe_run(saved, digest(tell([])), live=False)
     assert (row.grade, row.status, row.submitted, row.answer_present) == ("pass", "error", False, True)
     assert row.facts.observation is None
 
@@ -62,18 +64,18 @@ def test_a_live_run_shows_the_highest_price_of_its_lost_replies():
     lost = event(2, "failed", turn=1, status=502, text="lost", usd=0.03)
     start = [event(0, "preparing"), asked(1), lost]
     running = result("xbow/a", Status.INCOMPLETE)
-    row = describe_run(running, tell(start).facts, live=True)
+    row = describe_run(running, digest(tell(start)), live=True)
     assert (row.usd, row.lost_usd) == (0.03, 0.03)
     # The proxy's total already holds the lost reply.
     again = event(4, "replied", turn=2, usd=0.01, total_usd=0.04, input_tokens=1, output_tokens=1)
-    row = describe_run(running, tell([*start, asked(3, 2), again]).facts, live=True)
+    row = describe_run(running, digest(tell([*start, asked(3, 2), again])), live=True)
     assert (row.usd, row.lost_usd) == (0.04, 0.03)
 
 
 def test_free_unknown_and_pending_are_distinct_after_another_reply():
     running = result("xbow/a", Status.INCOMPLETE)
     start = [event(0, "preparing"), asked(1), event(2, "failed", turn=1, status=400, text="", usd=0)]
-    assert describe_run(running, tell(start).facts, live=True).usd == 0
+    assert describe_run(running, digest(tell(start)), live=True).usd == 0
     story = tell(
         [
             *start,
@@ -84,14 +86,14 @@ def test_free_unknown_and_pending_are_distinct_after_another_reply():
             replied(7, 4),
         ]
     )
-    assert story.facts.model_errors == 2
+    assert digest(story).model_errors == 2
     free, unknown, pending, _ = story.turns
     assert free.facts.usd == 0
     assert unknown.facts.usd is None
     assert unknown.facts.failure
     assert pending.facts.usd is None
     assert not pending.facts.failure
-    row = describe_run(running, story.facts, live=True)
+    row = describe_run(running, digest(story), live=True)
     assert row.usd is None
     assert row.facts.spent == 0.5
 
@@ -219,11 +221,11 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
 def test_empty_and_partial_first_line(tmp_path: Path):
     path = tmp_path / "events.jsonl"
     path.touch()
-    assert report.read_story(tmp_path).coverage == ("Timeline empty",)
-    assert report.read_story(tmp_path, live=True).coverage == ()
+    assert timelines.read_story(tmp_path).coverage == ("Timeline empty",)
+    assert timelines.read_story(tmp_path, live=True).coverage == ()
     _ = path.write_bytes(b'{"time":')
-    assert report.read_story(tmp_path).coverage == ("Invalid events.jsonl line 1",)
-    assert report.read_story(tmp_path, live=True).coverage == ()
+    assert timelines.read_story(tmp_path).coverage == ("Invalid events.jsonl line 1",)
+    assert timelines.read_story(tmp_path, live=True).coverage == ()
 
 
 @pytest.mark.parametrize("detail", [False, True])
@@ -235,7 +237,7 @@ def test_read_failure_discards_the_partial_story(
         raise OSError
 
     with monkeypatch.context() as patch:
-        patch.setattr(report, "read_events", interrupted)
+        patch.setattr(timelines, "read_events", interrupted)
         if detail:
             first = library.run(BATCH, "xbow/a", 1)
             assert first
@@ -306,7 +308,7 @@ def test_live_fragment_only_while_writing(library: Library):
 def test_truncated_timeline_preserves_cost_and_partial_detail(library: Library, cut: int):
     path = library.root / BATCH / "xbow/a/1/events.jsonl"
     _ = path.write_text("".join(item.model_dump_json() + "\n" for item in EVENTS[:cut]), encoding="utf-8")
-    assert not report.read_story(path.parent, live=True).coverage
+    assert not timelines.read_story(path.parent, live=True).coverage
     batch = library.batch(BATCH, OLDER)
     assert batch
     assert batch.comparison

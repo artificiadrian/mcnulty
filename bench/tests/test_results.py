@@ -14,12 +14,14 @@ from tasks import task
 from bench import cli
 from bench.attempts import Crashed, TimedOut, Unfinished, ending_of, result_json, verdict_of
 from bench.checkouts import checkout_revision
-from bench.dashboard.report import SETTINGS, Library, conditions, settings_changes
+from bench.conditions import conditions, settings_changes
+from bench.dashboard.library import Library
 from bench.delivery import delivery
 from bench.locks import batch_lock, exclusive
 from bench.proxy.records import ROW
 from bench.results import (
     BATCH_NAME,
+    SETTINGS,
     Batch,
     Exclusions,
     Revision,
@@ -300,7 +302,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
         "Timeout in seconds 20.0 → 30.0",
         "Repeats 1 → 2",
         "Runner source unknown → unknown",
-        "Pricing catalog unknown → unknown",
+        "Provider prices unknown → unknown",
         "Runtime Docker default → runsc",
         "Harness arguments differ",
         f"s commit {'a' * 40} → {'b' * 40}",
@@ -310,7 +312,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
     known = replace(right, runner_revision="a" * 64, pricing_revision="c" * 64)
     assert list(conditions(after, after, known, known)) == ["Image IDs mixed new, newer → mixed new, newer"]
     different = replace(known, runner_revision="a" * 63 + "b", pricing_revision="d" * 64)
-    assert list(settings_changes(known, different)) == ["Runner source differs", "Pricing catalog differs"]
+    assert list(settings_changes(known, different)) == ["Runner source differs", "Provider prices differs"]
 
 
 def test_excluded_tasks_are_not_selected():
@@ -435,7 +437,7 @@ def test_invalid_saved_measurements(field: str, bad: float):
 
 
 def test_stopped_batch_recovery(tmp_path: Path):
-    from bench.dashboard.report import Library
+    from bench.dashboard.library import Library
     from bench.results import write_json
 
     folder = tmp_path / "20261218-121212-000000"

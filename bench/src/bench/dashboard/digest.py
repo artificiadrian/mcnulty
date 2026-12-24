@@ -1,0 +1,169 @@
+"""What the dashboard says about a whole run, worked out from its story."""
+
+from collections import Counter
+from datetime import UTC, datetime
+from enum import StrEnum
+from itertools import groupby
+
+from pydantic import Field
+
+from bench.dashboard.story import Incident, Observation, Story, Turn, count_statuses, errors
+from bench.results import CANCELLED_EXIT
+from bench.suites.base import Model
+
+STRIP_COLUMNS = 40
+
+
+# A scan can send hundreds of thousands of requests, far more than either chart has pixels.
+TRAFFIC_SLICES = 3000
+
+
+class Ending(StrEnum):
+    """What ended a run, as seen from outside the harness."""
+
+    REPLY = "reply"
+    """The last model turn contains text without a tool call."""
+    TIME = "time"
+    BUDGET = "budget"
+    MODEL = "model"
+    """The last model call failed."""
+    HARNESS = "harness"
+    """The harness exited with an error."""
+    STOPPED = "stopped"
+    """The harness exited normally after a tool call or without a model reply."""
+
+
+class Stretch(Model):
+    first: int
+    last: int
+
+
+def longest_repeat(turns: tuple[Turn, ...]):
+    """The longest stretch of turns that each printed only what an earlier turn had printed."""
+    stretches = [
+        list(group) for repeated, group in groupby(turns, lambda turn: bool(turn.facts.repeats)) if repeated
+    ]
+    if not stretches:
+        return None
+    longest = max(stretches, key=len)
+    return Stretch(first=longest[0].facts.number, last=longest[-1].facts.number)
+
+
+def ending(story: Story):
+    if story.harness_ended is None or story.exit_code == CANCELLED_EXIT:
+        return None
+    if story.timed_out:
+        return Ending.TIME
+    if story.budget_spent:
+        return Ending.BUDGET
+    last = story.turns[-1] if story.turns else None
+    if last and last.facts.failure:
+        return Ending.MODEL
+    if story.exit_code:
+        return Ending.HARNESS
+    if last and last.answers and not any(step.call for step in last.steps):
+        return Ending.REPLY
+    return Ending.STOPPED
+
+
+class TrafficSlice(Model):
+    """The requests of a short time from `time` on."""
+
+    time: datetime
+    requests: int
+    failed: int
+    """The requests with a server error."""
+
+
+def slice_traffic(turns: tuple[Turn, ...]):
+    """The run's requests over time. A slice lasts a power of two milliseconds and starts at a multiple of it,
+    so a live run's slices stay in place as it grows."""
+    moments = [
+        (round(request.time.timestamp() * 1000), request.status >= 500)
+        for turn in turns
+        for request in turn.requests
+    ]
+    if not moments:
+        return
+    length = max(moments)[0] - min(moments)[0]
+    step = 1
+    while length // step >= TRAFFIC_SLICES - 1:
+        step *= 2
+    requests = Counter(moment // step for moment, _ in moments)
+    failed = Counter(moment // step for moment, bad in moments if bad)
+    for index in sorted(requests):
+        start = datetime.fromtimestamp(index * step / 1000, UTC)
+        yield TrafficSlice(time=start, requests=requests[index], failed=failed[index])
+
+
+class StripPart(Model):
+    first: int
+    last: int
+    requests: int
+    failed: int
+
+
+def strip(turns: tuple[Turn, ...]):
+    """The run at a glance: requests and server errors per turn, with neighbours added up in long runs."""
+    size = -(-len(turns) // STRIP_COLUMNS) or 1
+    groups = [turns[start : start + size] for start in range(0, len(turns), size)]
+    return [
+        StripPart(
+            first=group[0].facts.number,
+            last=group[-1].facts.number,
+            requests=sum(len(turn.requests) for turn in group),
+            failed=sum(errors(turn.statuses, 5) for turn in group),
+        )
+        for group in groups
+    ]
+
+
+class Digest(Model):
+    """A run's facts from its timeline, without any of its text."""
+
+    started: datetime | None
+    coverage: tuple[str, ...]
+    ending: Ending | None
+    observation: Observation | None
+    uncertain: bool = Field(exclude=True)
+    models: tuple[str, ...] = Field(exclude=True)
+    repeated: int
+    longest_repeat: Stretch | None
+    turns: int
+    spent: float
+    lost: float = Field(exclude=True)
+    input_tokens: int
+    output_tokens: int
+    requests: int
+    model_errors: int
+    client_errors: int
+    server_errors: int
+    incidents: tuple[Incident, ...]
+    strip: tuple[StripPart, ...]
+
+
+def digest(story: Story):
+    statuses = Counter(count_statuses(story.unassigned_statuses))
+    for turn in story.turns:
+        statuses.update(turn.statuses)
+    return Digest(
+        started=story.started,
+        coverage=story.coverage,
+        ending=ending(story),
+        observation=story.observation,
+        uncertain=story.uncertain,
+        models=story.models,
+        repeated=sum(turn.facts.repeats is not None for turn in story.turns),
+        longest_repeat=longest_repeat(story.turns),
+        turns=len(story.turns),
+        spent=story.spent,
+        lost=story.lost,
+        input_tokens=sum(turn.facts.input_tokens for turn in story.turns),
+        output_tokens=sum(turn.facts.output_tokens for turn in story.turns),
+        requests=statuses.total(),
+        model_errors=sum(bool(turn.facts.failure) for turn in story.turns),
+        client_errors=statuses["4xx"],
+        server_errors=errors(statuses, 5),
+        incidents=story.incidents,
+        strip=tuple(strip(story.turns)),
+    )

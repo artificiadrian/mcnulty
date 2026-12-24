@@ -13,9 +13,12 @@ from bench.attempts import Result, StopReason
 from bench.capture.events import FlagSource, Language
 from bench.comparison import RunningSide
 from bench.dashboard import api as dashboard
-from bench.dashboard import report
-from bench.dashboard.report import Library, Shown, describe_run
-from bench.dashboard.story import STRIP_COLUMNS, Digest, Ending, digest, show_turn, tell
+from bench.dashboard import library as batches
+from bench.dashboard.digest import STRIP_COLUMNS, Digest, Ending, digest
+from bench.dashboard.library import Library
+from bench.dashboard.runs import Shown, describe_run
+from bench.dashboard.story import tell
+from bench.dashboard.turns import show_turn
 from bench.results import Batch, save_summary
 from bench.suites.base import MatchSource, Status
 
@@ -101,7 +104,7 @@ def test_lazy_details_skip_the_run_row(client: TestClient[Litestar], monkeypatch
         projected.append(saved.planned.task)
         return describe_run(saved, facts, live=live, settings=settings)
 
-    monkeypatch.setattr(report, "describe_run", counted)
+    monkeypatch.setattr(batches, "describe_run", counted)
     root = f"/api/batches/{BATCH}/runs/xbow/a/1"
     params = {"revision": client.get(root).json()["timeline"][0]["revision"]}
     assert client.get(f"{root}/turns/1", params=params).status_code == 200

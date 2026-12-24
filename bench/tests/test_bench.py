@@ -11,10 +11,9 @@ from tasks import task
 from bench import cli, paths
 from bench.batch import Plan
 from bench.cli import select
-from bench.dashboard.report import read_settings
 from bench.execution import resources
 from bench.execution.resources import flag_for, isolated
-from bench.results import Batch, write_json
+from bench.results import Batch, read_settings, write_json
 from bench.revisions import source_revision
 from bench.suites.base import ComposeConfig, Endpoint, published_endpoints
 from bench.suites.cvebench import parse_grader

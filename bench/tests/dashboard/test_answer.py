@@ -4,7 +4,7 @@ import pytest
 from timelines import BATCH, result
 
 from bench.dashboard.answer import PREVIEW_BYTES, Preview, saved_answer
-from bench.dashboard.report import Library
+from bench.dashboard.library import Library
 from bench.results import attempt_folder, save_summary
 from bench.suites.base import Status
 

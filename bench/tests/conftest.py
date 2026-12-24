@@ -11,7 +11,7 @@ from litestar.testing import TestClient
 from timelines import BATCH, EVENTS, OLDER, finished, result
 
 from bench.dashboard import api as dashboard
-from bench.dashboard.report import Library
+from bench.dashboard.library import Library
 from bench.results import save_summary
 from bench.suites.base import Status
 

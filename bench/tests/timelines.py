@@ -5,7 +5,8 @@ from datetime import UTC, datetime, timedelta
 from saved import saved
 
 from bench.capture.events import EVENT, TimelineEvent
-from bench.dashboard.story import digest, tell
+from bench.dashboard.digest import digest
+from bench.dashboard.story import tell
 from bench.suites.base import Answer, Status
 
 BATCH = "20261218-070000-000000"

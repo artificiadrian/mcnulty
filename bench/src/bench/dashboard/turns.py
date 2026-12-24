@@ -1,0 +1,185 @@
+"""A turn as the page shows it: its row in the list, and its code, output and requests once opened."""
+
+import hashlib
+from datetime import datetime
+from itertools import islice
+
+from bench.capture import events
+from bench.dashboard.story import Turn, TurnFacts, labelled
+from bench.suites.base import Model
+
+TURN_BARS = 300
+
+
+# Harness output can run to megabytes; the page gets only this much of each call and output.
+SHOWN_CHARS = 100_000
+
+
+class RequestMark(Model):
+    time: datetime
+    status: int
+    ms: float | None
+
+    @classmethod
+    def of(cls, request: events.Request):
+        return cls(time=request.time, status=request.status, ms=request.ms)
+
+
+class TurnRow(Model):
+    """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
+
+    facts: TurnFacts
+    revision: str
+    first_line: str
+    answered: bool
+    output_count: int
+    statuses: frozendict[str, int]
+
+
+def describe_turn(turn: Turn):
+    return TurnRow(
+        facts=turn.facts,
+        revision=turn.revision,
+        first_line=next((step.call.text.strip().split("\n")[0] for step in turn.steps if step.call), ""),
+        answered=bool(turn.answers),
+        output_count=sum(step.output is not None for step in turn.steps),
+        statuses=turn.statuses,
+    )
+
+
+class Bodies(Model):
+    """The start of each body, empty when it was not saved."""
+
+    sent: str
+    received: str
+
+
+class Clipped(Model):
+    """The start of a text that may be too long for the page, with the size of all of it."""
+
+    text: str
+    lines: int
+    chars: int
+
+
+def clip(text: str):
+    return Clipped(text=text[:SHOWN_CHARS], lines=text.count("\n") + 1, chars=len(text))
+
+
+class ClippedCall(Model):
+    name: str
+    code: Clipped
+    language: events.Language | None
+
+
+class ClippedStep(Model):
+    call: ClippedCall | None
+    output: Clipped | None
+
+
+class SentPreview(Model):
+    method: str
+    host: str
+    url: str
+    omitted: events.Omission | None
+    bytes: int
+
+
+def preview_revision(text: str):
+    return hashlib.sha256(text.encode()).hexdigest() if text else None
+
+
+class RequestPreview(Model):
+    index: int
+    """The request's position in its turn, which stays the same in a filtered list."""
+    mark: RequestMark
+    sent: SentPreview | None
+    type: str
+    received_omitted: events.Omission | None
+    received_bytes: int
+    sent_preview: str | None
+    received_preview: str | None
+
+    @classmethod
+    def of(cls, index: int, request: events.Request):
+        return cls(
+            index=index,
+            mark=RequestMark.of(request),
+            sent=SentPreview.model_validate(request.sent, from_attributes=True) if request.sent else None,
+            type=request.type,
+            received_omitted=request.received_omitted,
+            received_bytes=request.received_bytes,
+            sent_preview=preview_revision(request.sent.body) if request.sent else None,
+            received_preview=preview_revision(request.received),
+        )
+
+
+class Bar(Model):
+    """The slowest time and the worst status of neighbouring requests."""
+
+    ms: float | None
+    status: int
+
+
+class Bars(Model):
+    """Every request of a turn in order, with neighbours joined in long turns."""
+
+    size: int
+    """How many requests a bar stands for. The last one can hold fewer."""
+    bars: tuple[Bar, ...]
+
+
+def draw_bars(requests: tuple[events.Request, ...]):
+    size = -(-len(requests) // TURN_BARS) or 1
+    groups = [requests[start : start + size] for start in range(0, len(requests), size)]
+    return Bars(
+        size=size,
+        bars=tuple(
+            Bar(
+                ms=max((request.ms for request in group if request.ms is not None), default=None),
+                status=max(request.status for request in group),
+            )
+            for group in groups
+        ),
+    )
+
+
+class TurnDetail(Model):
+    answer: str
+    steps: tuple[ClippedStep, ...]
+    chart: Bars
+    requests: tuple[RequestPreview, ...]
+
+
+def bodies(turn: Turn, index: int):
+    if not 0 <= index < len(turn.requests):
+        return None
+    request = turn.requests[index]
+    return Bodies(sent=request.sent.body if request.sent else "", received=request.received)
+
+
+def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_errors: bool = False):
+    """A turn with `limit` of its requests, from position `first` on."""
+    chosen = (
+        (index, request)
+        for index, request in enumerate(turn.requests[first:], first)
+        if not only_errors or request.status >= 400
+    )
+    return TurnDetail(
+        answer=turn.answer,
+        steps=tuple(
+            ClippedStep(
+                call=ClippedCall(
+                    name=labelled(step.call.name, step.call.choice),
+                    code=clip(step.call.text),
+                    language=step.call.language,
+                )
+                if step.call
+                else None,
+                output=clip(step.output) if step.output is not None else None,
+            )
+            for step in turn.steps
+        ),
+        chart=draw_bars(turn.requests),
+        requests=tuple(RequestPreview.of(index, request) for index, request in islice(chosen, limit)),
+    )

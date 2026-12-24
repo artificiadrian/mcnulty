@@ -7,8 +7,8 @@ from saved import facts
 from timelines import BATCH, EVENTS, OLDER, asked, event, finished, replied, result
 
 from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
-from bench.dashboard import report
-from bench.dashboard.report import Library
+from bench.dashboard import timelines
+from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
 from bench.results import Difference, attempt_folder, describe_difference, describe_scores, save_summary
 from bench.suites.base import Status
@@ -111,13 +111,13 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(
         run.mkdir(parents=True)
         _ = (run / "events.jsonl").write_text("invalid\ninvalid\n", encoding="utf-8")
         skipped.add(run)
-    read = report.read_story
+    read = timelines.read_story
 
     def checked(folder: Path, *, live: bool):
         assert folder not in skipped
         return read(folder, live=live)
 
-    monkeypatch.setattr(report, "read_story", checked)
+    monkeypatch.setattr(timelines, "read_story", checked)
     batch = library.batch(BATCH, OLDER)
     assert batch is not None
     assert batch.comparison is not None

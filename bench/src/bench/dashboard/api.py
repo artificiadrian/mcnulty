@@ -15,8 +15,8 @@ from litestar.params import FromPath, FromQuery
 from litestar.response import File
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
-from bench.dashboard.report import BatchDetail, BatchSummary, Library, RunDetail
-from bench.dashboard.story import Bodies, TurnDetail, bodies, show_turn
+from bench.dashboard.library import BatchDetail, BatchSummary, Library, RunDetail
+from bench.dashboard.turns import Bodies, TurnDetail, bodies, show_turn
 from bench.suites.base import task_id
 
 GC_THRESHOLD = 100_000

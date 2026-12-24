@@ -13,13 +13,12 @@ from tasks import SETUP, task
 
 from bench import cli, manual, paths
 from bench.batch import run_batch
-from bench.dashboard.report import read_settings
 from bench.execution import resources, runner
 from bench.execution.resources import edge_network, harness_name, model_network
 from bench.execution.runner import run_task
 from bench.locks import exclusive
 from bench.reports import Presence
-from bench.results import CANCELLED_EXIT, Batch, scores
+from bench.results import CANCELLED_EXIT, Batch, read_settings, scores
 from bench.suites.base import Challenge, Status
 from bench.suites.prompts import PERSIST
 from bench.suites.registry import SUITES

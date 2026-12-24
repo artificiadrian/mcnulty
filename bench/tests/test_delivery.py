@@ -5,7 +5,7 @@ from saved import changed, saved
 
 from bench.attempts import Charges, Result, charges_of
 from bench.comparison import describe_comparison, describe_outcomes
-from bench.dashboard.report import Library
+from bench.dashboard.library import Library
 from bench.delivery import Answers, Limits, Spending, SubmissionCount, outcomes, over_budget, spending
 from bench.results import Batch, save_summary, snapshot, write_json
 from bench.suites.base import Answer, Status

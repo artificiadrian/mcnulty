@@ -4,8 +4,7 @@ from pathlib import Path
 import pytest
 
 from bench.attempts import Planned, Unfinished, result_json, save_result
-from bench.dashboard.report import read_settings
-from bench.results import Batch, load_summary, save_summary, write_json
+from bench.results import Batch, load_summary, read_settings, save_summary, write_json
 from bench.suites.base import Answer, Status
 
 PLANNED = Unfinished(Planned("s/a", Answer.TEXT, has_grader=True, attempt=1))

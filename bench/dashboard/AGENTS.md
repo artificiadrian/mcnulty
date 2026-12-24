@@ -1,6 +1,6 @@
 # Bench dashboard
 
-A SvelteKit static page that `pnpm build` writes to `../src/bench/page/`. `bench watch` serves it with data from `report.py`. Test it only with made-up runs, never real ones (see the root `AGENTS.md`).
+A SvelteKit static page that `pnpm build` writes to `../src/bench/page/`. `bench watch` serves it with data from `src/bench/dashboard/`. Test it only with made-up runs, never real ones (see the root `AGENTS.md`).
 
 Check every change with `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build`, then screenshot the changed states.
 

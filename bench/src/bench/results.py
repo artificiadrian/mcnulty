@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean, stdev
 from typing import Annotated
 
-from pydantic import Field, computed_field
+from pydantic import Field, TypeAdapter, computed_field
 from pydantic.dataclasses import dataclass as checked_dataclass
 
 from bench.attempts import (
@@ -78,6 +78,18 @@ class Batch:
 
 def plan_attempt(task: Task, attempt: int, *, image: str | None = None):
     return Planned(task.id, task.suite.answer, task.suite.has_grader, attempt, image)
+
+
+SETTINGS = TypeAdapter(Batch)
+
+
+def read_settings(folder: Path):
+    """The settings in a batch's `batch.json`. None when it is missing or unusable."""
+    try:
+        path = folder / "batch.json"
+        return None if path.is_symlink() else SETTINGS.validate_json(path.read_bytes())
+    except OSError, ValueError:
+        return None
 
 
 @dataclass(frozen=True, slots=True)

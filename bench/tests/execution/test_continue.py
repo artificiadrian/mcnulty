@@ -9,10 +9,17 @@ from tasks import SETUP, task
 from bench import batch as batches
 from bench import cli
 from bench.attempts import read_result, result_json
-from bench.dashboard.report import read_settings
 from bench.execution.resources import Images, Setup
 from bench.locks import batch_lock, exclusive
-from bench.results import CANCELLED_EXIT, Batch, Revision, load_summary, plan_attempt, save_summary
+from bench.results import (
+    CANCELLED_EXIT,
+    Batch,
+    Revision,
+    load_summary,
+    plan_attempt,
+    read_settings,
+    save_summary,
+)
 from bench.revisions import CodeRevisions
 from bench.suites.base import Status
 

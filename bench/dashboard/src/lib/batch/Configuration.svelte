@@ -40,7 +40,7 @@
     <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">Source revisions</h2>
     <dl class="grid grid-cols-[--spacing(40)_minmax(0,1fr)] gap-x-4 gap-y-3">
       {@render row("Runner", settings.runner_revision)}
-      {@render row("Pricing catalog", settings.pricing_revision)}
+      {@render row("Provider prices", settings.pricing_revision)}
       {#each settings.revisions as revision, i (i)}
         {@render row(revision.suite, revision.commit)}
       {/each}

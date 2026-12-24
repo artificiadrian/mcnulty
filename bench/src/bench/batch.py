@@ -11,7 +11,7 @@ from pathlib import Path
 from bench.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
 from bench.attempts import Cancelled, Errored, Graded, Planned, Result, Unfinished, read_summary
 from bench.checkouts import checkout_revision
-from bench.dashboard.report import read_settings, settings_changes
+from bench.conditions import settings_changes
 from bench.execution.resources import ModelSource, Setup, build_images
 from bench.execution.runner import run_task
 from bench.locks import BusyError, batch_lock, exclusive
@@ -22,6 +22,7 @@ from bench.results import (
     batch_name,
     describe_scores,
     plan_attempt,
+    read_settings,
     recover,
     save_summary,
     write_json,

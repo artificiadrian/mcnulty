@@ -1,0 +1,81 @@
+"""A run as a row of its batch."""
+
+from collections.abc import Iterable
+from typing import Literal
+
+from bench.attempts import Result, charges_of, save_result
+from bench.comparison import (
+    task_means,
+)
+from bench.dashboard.digest import Digest
+from bench.delivery import over_budget
+from bench.proxy.records import ProxyDiagnostics
+from bench.results import (
+    Batch,
+    scored,
+)
+from bench.suites.base import Answer, Model, Status
+
+# The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
+type Shown = Status | Literal["running", "waiting"]
+
+
+class RunRow(Model):
+    facts: Digest
+    task: str
+    attempt: int
+    status: Shown
+    reason: str
+    detail: str
+    seconds: float
+    usd: float | None
+    lost_usd: float
+    grade: Status | None
+    submitted: bool | None
+    answer_present: bool | None
+    has_flag: bool
+    timed_out: bool
+    over_budget: bool | None
+    proxy: ProxyDiagnostics | None
+
+
+def describe_run(result: Result, facts: Digest, *, live: bool, settings: Batch | None = None):
+    saved = save_result(result)
+    if saved.coverage:
+        facts = facts.model_copy(update={"coverage": facts.coverage + saved.coverage})
+    status: Shown = saved.status
+    if status == Status.INCOMPLETE and live:
+        # One run at a time has started without a saved result.
+        status = "running" if facts.started else "waiting"
+    counted = status == "running" and not facts.coverage and not facts.uncertain
+    unfinished = status in ("running", "waiting")
+    return RunRow(
+        facts=facts,
+        task=saved.task,
+        attempt=saved.attempt,
+        status=status,
+        reason="" if unfinished else saved.reason,
+        detail="" if unfinished else saved.detail,
+        seconds=saved.seconds,
+        usd=facts.spent if counted else saved.usd,
+        lost_usd=facts.lost if counted or saved.usd is None else saved.lost_usd,
+        grade=saved.grade,
+        submitted=saved.submitted,
+        answer_present=saved.answer_present,
+        has_flag=saved.answer is Answer.FLAG,
+        timed_out=saved.timed_out,
+        proxy=saved.proxy,
+        over_budget=over_budget(charges_of(result), settings),
+    )
+
+
+def comparable(run: RunRow):
+    """Whether a scored run's cost and turns are both known."""
+    known = run.usd is not None and run.facts.started and not run.facts.coverage
+    return scored(run.status) and known
+
+
+def turn_counts(runs: Iterable[RunRow]):
+    return task_means(
+        (row.task, row.status == Status.PASS, row.facts.turns) for row in runs if comparable(row)
+    )

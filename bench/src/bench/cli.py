@@ -37,7 +37,7 @@ from bench.batch import ContinueError, continue_batch, pack_batch, preview, run
 from bench.checkouts import checkout_revision, fetch
 from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
-from bench.dashboard.report import Library
+from bench.dashboard.library import Library
 from bench.docker import DockerError
 from bench.execution.resources import ModelSource, Setup, build_images, read_salt, take_model_source
 from bench.locks import BusyError

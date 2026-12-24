@@ -18,7 +18,7 @@ from bench import cli, manual, paths
 from bench.archive import packed
 from bench.attempts import Completed, Crashed, Ending, TimedOut
 from bench.batch import run_batch
-from bench.dashboard.report import Library
+from bench.dashboard.library import Library
 from bench.execution import evidence, resources, runner
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.results import Batch

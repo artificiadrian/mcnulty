@@ -7,19 +7,11 @@ from timelines import EVENTS, START, asked, ended, event, finished, harness_ende
 
 from bench.capture import events
 from bench.capture.events import Kind, TimelineEvent
-from bench.dashboard import report
-from bench.dashboard.story import (
-    SHOWN_CHARS,
-    TRAFFIC_SLICES,
-    TURN_BARS,
-    Ending,
-    Stretch,
-    clip,
-    describe_turn,
-    digest,
-    show_turn,
-    tell,
-)
+from bench.dashboard import timelines
+from bench.dashboard.digest import TRAFFIC_SLICES, Ending, Stretch, digest
+from bench.dashboard.story import tell
+from bench.dashboard.timelines import Reading
+from bench.dashboard.turns import SHOWN_CHARS, TURN_BARS, clip, describe_turn, show_turn
 from bench.suites.base import Status
 
 
@@ -34,11 +26,11 @@ def test_missing_time_and_invalid_tokens_are_coverage_losses():
         seen.model_dump_json().encode(),
         finished(Status.PASS).model_dump_json().encode(),
     ]
-    story = tell(report.read_events(rows, live=False))
+    story = tell(timelines.read_events(rows, live=False))
     assert story.harness_started is None
     assert story.observation
     assert story.observation.time == seen.time
-    assert story.facts.input_tokens == 10
+    assert digest(story).input_tokens == 10
     assert len(story.coverage) == 3
 
 
@@ -54,7 +46,7 @@ def test_invalid_traffic_keeps_other_turn_detail(field: str):
         replied(3).model_dump_json(),
         finished(Status.FAIL).model_dump_json(),
     ]
-    story = tell(report.read_events((line.encode() for line in lines), live=False))
+    story = tell(timelines.read_events((line.encode() for line in lines), live=False))
     assert story.coverage == ("Invalid events.jsonl line 2",)
     assert len(story.turns[0].requests) == 1
     assert story.turns[0].facts.usd == 0.5
@@ -140,7 +132,7 @@ def test_the_page_gets_the_start_of_a_long_output_and_its_size():
 def test_a_flag_in_a_question_came_from_the_turn_before():
     story = tell(EVENTS)
     assert story.models == ("openai/sample",)
-    seen = story.facts.observation
+    seen = digest(story).observation
     assert seen
     assert (seen.turn, seen.source, seen.spent, seen.uncertain) == (1, "output", 0.5, True)
     assert seen.time == START + timedelta(seconds=5)
@@ -164,7 +156,7 @@ def test_late_observation_preserves_settled_cost_without_guessing_an_origin():
             event(7, "flag_seen", turn=1, source="response", spent=0.8),
         ]
     )
-    seen = story.facts.observation
+    seen = digest(story).observation
     assert seen
     assert seen.source == "refusal"
     assert seen.turn is None
@@ -241,11 +233,11 @@ def test_a_scan_is_summed_up_without_losing_a_request():
         request(1 + index / 100, f"/{index}", 503 if index == count - 1 else 404) for index in range(count)
     ]
     story = tell([asked(1), *scan])
-    assert sum(part.requests for part in story.traffic) == count
-    assert [part.failed for part in story.traffic if part.failed] == [1]
-    assert len(story.traffic) <= TRAFFIC_SLICES
-    assert (scan[-1].time - story.traffic[-1].time) < timedelta(seconds=1)
-    assert (story.facts.requests, story.facts.client_errors, story.facts.server_errors) == (
+    assert sum(part.requests for part in Reading(story).traffic) == count
+    assert [part.failed for part in Reading(story).traffic if part.failed] == [1]
+    assert len(Reading(story).traffic) <= TRAFFIC_SLICES
+    assert (scan[-1].time - Reading(story).traffic[-1].time) < timedelta(seconds=1)
+    assert (digest(story).requests, digest(story).client_errors, digest(story).server_errors) == (
         count,
         count - 1,
         1,
@@ -260,6 +252,6 @@ def test_a_scan_is_summed_up_without_losing_a_request():
 
 def test_traffic_slices_stay_in_place_as_a_run_grows():
     rows = [asked(1), *(request(1 + index, "/", 200) for index in range(100))]
-    before, after = tell(rows).traffic, tell([*rows, request(101, "/", 200)]).traffic
+    before, after = Reading(tell(rows)).traffic, Reading(tell([*rows, request(101, "/", 200)])).traffic
     assert before == after[: len(before)]
-    assert tell([asked(1)]).traffic == ()
+    assert Reading(tell([asked(1)])).traffic == ()

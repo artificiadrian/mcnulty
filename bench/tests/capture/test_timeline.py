@@ -16,8 +16,9 @@ from bench.capture.events import Asked
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, body_text, traffic_events
-from bench.dashboard.report import read_story
-from bench.dashboard.story import digest, show_turn
+from bench.dashboard.digest import digest
+from bench.dashboard.timelines import read_story
+from bench.dashboard.turns import show_turn
 from bench.proxy.records import (
     LogEvent,
     ModelKey,

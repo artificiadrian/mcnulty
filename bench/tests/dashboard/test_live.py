@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 
 from bench.capture.events import Asked, Call, Language, Request
-from bench.dashboard import report
-from bench.dashboard.story import bodies, show_turn
+from bench.dashboard import timelines
+from bench.dashboard.library import Library
+from bench.dashboard.turns import bodies, show_turn
 from bench.locks import batch_lock, exclusive
 from bench.results import write_json
 
@@ -48,7 +49,7 @@ def test_append_during_every_read_preserves_the_published_turn(
         + line(Call(turn=1, name="run", text="print('hi')", language=Language.PYTHON))
         + response("test") * 6
     )
-    read = report.identity
+    read = timelines.identity
 
     def append(path: Path):
         stamp = read(path)
@@ -56,8 +57,8 @@ def test_append_during_every_read_preserves_the_published_turn(
             _ = file.write(response(""))
         return stamp
 
-    monkeypatch.setattr(report, "identity", append)
-    library = report.Library(tmp_path)
+    monkeypatch.setattr(timelines, "identity", append)
+    library = Library(tmp_path)
     with exclusive(batch_lock(batch), wait=True):
         first = library.run(name, "drost/example", 1)
         assert first
@@ -97,25 +98,25 @@ def test_only_complete_lines_are_reused(tmp_path: Path):
     first = line(Asked(turn=1))
     next_line = line(Asked(turn=2))
     _ = path.write_bytes(first + next_line[:-2])
-    before = report.read_live(path, None, None)
-    assert len(before.story.turns) == 1
-    assert report.read_live(path, before, None) is before
+    before = timelines.read_live(path, None, None)
+    assert len(before.reading.story.turns) == 1
+    assert timelines.read_live(path, before, None) is before
     with path.open("ab") as file:
         _ = file.write(next_line[-2:] + b"broken\n")
-    after = report.read_live(path, before, None)
+    after = timelines.read_live(path, before, None)
     assert after.rows[0] is before.rows[0]
-    assert len(after.story.turns) == 2
-    assert after.story.coverage == ("Invalid events.jsonl line 3",)
+    assert len(after.reading.story.turns) == 2
+    assert after.reading.story.coverage == ("Invalid events.jsonl line 3",)
     _ = path.write_bytes(first)
-    short = report.read_live(path, after, None)
-    assert len(short.story.turns) == 1
+    short = timelines.read_live(path, after, None)
+    assert len(short.reading.story.turns) == 1
     _ = path.write_bytes(next_line * 2)
-    rewritten = report.read_live(path, short, None)
+    rewritten = timelines.read_live(path, short, None)
     assert rewritten.rows[0] == Asked.model_validate_json(next_line)
     other = tmp_path / "replacement"
     _ = other.write_bytes(first)
     _ = other.replace(path)
-    assert report.read_live(path, rewritten, None).rows == before.rows
+    assert timelines.read_live(path, rewritten, None).rows == before.rows
 
 
 def test_live_read_failure_is_not_a_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -127,4 +128,4 @@ def test_live_read_failure_is_not_a_success(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(Path, "open", interrupted)
     with pytest.raises(PermissionError):
-        _ = report.read_live(path, None, None)
+        _ = timelines.read_live(path, None, None)
