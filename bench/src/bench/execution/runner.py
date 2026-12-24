@@ -155,11 +155,8 @@ def deliver_model_access(name: str, access: ProxyAccess, work: Path):
     docker("cp", str(folder), f"{name}:{target.parent.parent}/", timeout=TRANSFER_SECONDS)
 
 
-def start_harness(harness: Harness, network: str | None, access: ProxyAccess):
+def start_harness(harness: Harness, network: str, access: ProxyAccess):
     name = harness_name(harness.task)
-    if network is None:
-        message = "a harness needs the task's network"
-        raise ValueError(message)
     runtime_args = ("--runtime", harness.runtime) if harness.runtime else ()
     docker(
         "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *runtime_args, "--network", network,
@@ -197,9 +194,7 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
         return HarnessEnded(exit_code=None, timed_out=True)
 
 
-def run_harness(
-    harness: Harness, network: str | None, access: ProxyAccess, model: ModelStream, failures: Failures
-):
+def run_harness(harness: Harness, network: str, access: ProxyAccess, model: ModelStream, failures: Failures):
     timeline = model.timeline
     command = ["docker", "logs", "-f", proxy_name(harness.task)]
     ended = None

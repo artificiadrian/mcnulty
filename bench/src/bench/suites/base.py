@@ -102,12 +102,12 @@ class Challenge:
     """A started task."""
 
     task: Task
+    network: str
+    """The internal network the harness joins."""
     compose: tuple[str, ...] = ()
     """docker arguments up to and including the compose files, such as `compose -p x -f a.yml`."""
     env: Mapping[str, str] = field(default_factory=dict)
     endpoints: tuple[Endpoint, ...] = ()
-    network: str | None = None
-    """The internal network the harness and the model proxy join."""
     flag: str = ""
 
     def __post_init__(self):

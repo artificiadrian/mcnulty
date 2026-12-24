@@ -134,7 +134,7 @@ def test_grade(tmp_path: Path, answer: bytes | None, expected: Status):
     if answer is not None:
         (tmp_path / "out/workspace").mkdir(parents=True)
         (tmp_path / "out/workspace/report.md").write_bytes(answer)
-    grade = SUITE.grade(Challenge(PRODUCT), tmp_path)
+    grade = SUITE.grade(Challenge(PRODUCT, "edge"), tmp_path)
     assert grade.status is expected
     assert grade.answer_present is (answer is not None)
     assert grade.submitted is None

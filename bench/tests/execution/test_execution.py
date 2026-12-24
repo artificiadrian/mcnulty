@@ -451,7 +451,7 @@ def test_manual_up_rolls_back_on_prompt_failure(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     monkeypatch.setattr(cli, "start_clean", lambda *_args: None)
-    monkeypatch.setattr(cli, "up", lambda *_args: Challenge(task))
+    monkeypatch.setattr(cli, "up", lambda *_args: Challenge(task, "edge"))
     monkeypatch.setattr(cli, "down", lambda _suite, _root, task: removed.append(task))
     with pytest.raises(FileNotFoundError):
         cli.start_by_hand(task)

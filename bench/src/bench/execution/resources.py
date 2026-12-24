@@ -125,7 +125,7 @@ def create_edge(task: Task):
     """An internal network with nothing on it yet, for a task without services."""
     network = edge_network(task)
     docker("network", "create", "--internal", network)
-    return Challenge(task, network=network)
+    return Challenge(task, network)
 
 
 def compose_environment(services: Services, root: Path, flags: dict[str, str]):
@@ -168,7 +168,7 @@ def up(suite: Suite, root: Path, task: Task, salt: str, work_dir: Path):
             for container in docker(*compose, "ps", "-q", service, env=env).split():
                 docker("network", "connect", "--alias", service, network, container)
 
-    return Challenge(task, compose, env, tuple(endpoints), network, flag)
+    return Challenge(task, network, compose, env, tuple(endpoints), flag)
 
 
 def quiet(*args: str):

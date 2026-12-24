@@ -16,7 +16,7 @@ from bench.suites.base import Challenge, Endpoint, Status, Task
 from bench.suites.registry import SUITES
 
 TASK = Task("arithmetic", "product")
-CHALLENGE = Challenge(TASK, ("compose",), endpoints=(Endpoint("fixture", 80),), network="edge")
+CHALLENGE = Challenge(TASK, "edge", ("compose",), endpoints=(Endpoint("fixture", 80),))
 STOPPED = json.dumps(
     {
         "Action": "die",
