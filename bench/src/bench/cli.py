@@ -45,6 +45,7 @@ from bench.manual import remove, serve_proxy, start_by_hand
 from bench.proxy.config import routes
 from bench.results import CANCELLED_EXIT, Batch, Revision, plan_attempt, snapshot
 from bench.revisions import CodeRevisions, code_revisions
+from bench.suites.private import private_suites
 from bench.suites.registry import SUITES
 from bench.suites.suite import Checkout, Suite, Task
 
@@ -302,8 +303,12 @@ def execute(command: Command, here: Installation) -> int:
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    try:
+        private = private_suites(paths.PRIVATE)
+    except (OSError, ValueError) as error:
+        sys.exit(f"{paths.PRIVATE} is unusable: {error}")
     here = Installation(
-        suites=SUITES,
+        suites=(*SUITES, *private),
         models=take_model_source(PROVIDERS, os.environ),
         checkouts=paths.CHECKOUTS,
         runs=paths.RUNS,

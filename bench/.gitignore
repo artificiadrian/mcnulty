@@ -8,6 +8,8 @@ __pycache__/
 /runs/
 # Secret salt the flags are derived from.
 /.salt
+# Where this machine keeps the private tasks.
+/private.json
 .pytest_cache/
 .ruff_cache/
 

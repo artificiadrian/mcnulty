@@ -305,6 +305,16 @@ A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `
 
 The defaults of the run options and the limits of the harness container are in `src/bench/settings.py`.
 
+### Private tasks
+
+Tasks that must stay out of public repositories can live in a Git repository of their own, on this machine or a private server. Name it in `bench/private.json`, which Git ignores:
+
+```json
+{"url": "/path/to/tasks", "commit": "<full commit hash>"}
+```
+
+Each task is a folder `tasks/<name>/` with a `docker-compose.yml` and a `benchmark.json`, in XBOW's layout. After `bench fetch private`, the tasks run as `private/<name>`. Commit changes there, update the hash and fetch again.
+
 ## Development
 
 ```sh
