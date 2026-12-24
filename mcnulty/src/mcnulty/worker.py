@@ -7,14 +7,14 @@ import subprocess
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
-from importlib.resources import as_file, files
 from itertools import count
 from pathlib import Path
 from time import monotonic
 
 from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, ValidationError
 
-from mcnulty.kernel import OUTPUT_BYTES, call_file, descendants, kill_all
+from mcnulty.kernel.capture import OUTPUT_BYTES, call_file
+from mcnulty.kernel.processes import descendants, kill_all
 
 CALL_SECONDS = 300
 # Longer than any run, so a model's timeout cannot overflow the kernel's alarm.
@@ -27,7 +27,7 @@ REPLY_BYTES = 64 * OUTPUT_BYTES
 # The kernel runs on the first python3 on PATH, which in the image is the machine's own Python and not the
 # controller's environment, so it imports what the model installs. It runs from its file, so `ps` shows a
 # path instead of its source.
-KERNEL = files("mcnulty").joinpath("kernel.py")
+KERNEL = Path(__file__).with_name("kernel") / "__main__.py"
 
 
 def timeout_help(work: str):
@@ -153,14 +153,13 @@ def session(workspace: Path):
         message = "No python3 on PATH to run model code"
         raise SessionError(message)
     # -P keeps the kernel's folder off sys.path, so McNulty's modules cannot shadow ones such as `trace`.
-    with as_file(KERNEL) as kernel:
-        process = subprocess.Popen(  # noqa: S603 - the machine's python3 and the kernel's own file.
-            [python, "-u", "-P", str(kernel)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            cwd=workspace,
-            start_new_session=True,
-        )
+    process = subprocess.Popen(  # noqa: S603 - the machine's python3 and the kernel's own file.
+        [python, "-u", "-P", str(KERNEL)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        cwd=workspace,
+        start_new_session=True,
+    )
     requests, output = process.stdin, process.stdout
     if requests is None or output is None:
         process.kill()

@@ -7,14 +7,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 
-from mcnulty.agent import Limits, StopReason, check_report_path, run
-from mcnulty.kernel import PR_SET_DUMPABLE, prctl
+from mcnulty.agent import Limits, StopReason, run
+from mcnulty.kernel.linux import PR_SET_DUMPABLE, prctl
 from mcnulty.model import RequestFailed
 from mcnulty.providers.access import HARNESS_MODEL_PATH, Access, HarnessModel
 from mcnulty.providers.base import Effort, Provider
 from mcnulty.providers.clients import connect
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import Selection, default_selections, select
+from mcnulty.report import check_report_path
 from mcnulty.worker import session
 
 DEFAULT_ID = "openai/gpt-6-luna"

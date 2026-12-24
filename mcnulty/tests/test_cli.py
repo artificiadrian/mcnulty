@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import parse_args, read_access, read_task
-from mcnulty.kernel import Runtime
+from mcnulty.kernel.runtime import Runtime
 from mcnulty.model import RUN_HELP, TOOLS, Tool
 from mcnulty.providers.access import Access, HarnessModel
 from mcnulty.providers.base import Effort, Provider, ProviderName

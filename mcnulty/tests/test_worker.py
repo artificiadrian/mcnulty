@@ -10,7 +10,9 @@ from pathlib import Path
 import pytest
 
 from mcnulty import worker as worker_module
-from mcnulty.kernel import CAPTURE_BYTES, HEAD_BYTES, OUTPUT_BYTES, STATE_CHARACTERS, call_file
+from mcnulty.kernel.capture import HEAD_BYTES, OUTPUT_BYTES, call_file
+from mcnulty.kernel.labels import STATE_CHARACTERS
+from mcnulty.kernel.shell import CAPTURE_BYTES
 from mcnulty.worker import Execution, Script, SessionError, session
 
 
@@ -208,6 +210,31 @@ def test_machine_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert result.output == f"inherited {shutil.which('python3')}\n"
 
 
+def test_the_kernel_keeps_its_modules_apart(tmp_path: Path):
+    """Model code finds its own `shell` and `names`, never the kernel's, and a process it spawns starts no
+    second kernel."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    _ = (workspace / "shell.py").write_text("OWNER = 'model'", encoding="utf-8")
+    spawn = """
+import multiprocessing, sys
+print([path for path in sys.path if path.endswith('kernel')])
+sys.path.insert(0, '')
+import shell
+print(shell.OWNER)
+try:
+    import names
+except ImportError:
+    print('no names')
+with multiprocessing.get_context('spawn').Pool(1) as pool:
+    print(pool.apply(abs, (-3,)))"""
+    with session(workspace) as worker:
+        result = worker(Script(timeout=30, code=spawn))
+        assert result.output == "[]\nmodel\nno names\n3\n", result.output
+        pickled = "import pickle; pickle.loads(pickle.dumps(sh('echo kept'))).stdout"
+        assert worker(Script(timeout=None, code=pickled)).output == "'kept\\n'\n"
+
+
 def test_traceback_shows_only_model_code(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
         result = worker(Script(timeout=None, code="def divide():\n    return 1 / 0\ndivide()"))
@@ -402,7 +429,7 @@ s = bg(asyncio.sleep(60))"""
         awaited = call(worker, "await boom()").output
         assert awaited.endswith("ValueError: bad\n")
         assert "asyncio" not in awaited
-        assert "kernel.py" not in awaited
+        assert "mcnulty/kernel" not in awaited
         assert "Traceback" in call(worker, "b.read().stderr").output
         assert call(worker, "s.cancel()\nwait(s, timeout=5)\ns.done").output == "True\n"
         assert "cancelled" in call(worker, "s").output

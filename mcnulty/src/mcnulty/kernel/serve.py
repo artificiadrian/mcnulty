@@ -1,0 +1,126 @@
+"""Run as the controller's child process on the machine's own Python, so it uses only the standard library.
+
+Each request arrives on stdin as one line: the call's time limit in seconds, a space and the base64 code.
+Each reply leaves on stdout as one JSON line: the call's number and exit status, the start and end of its
+output with the number of bytes cut between them, the names the namespace holds when they changed, a
+reminder when the call rebuilt something that exists and the state of background jobs. Every call's full
+output is kept in a file under the starting directory.
+
+Two asyncio event loops run on their own threads for the whole task. The model loop runs top-level `await`
+and `bg` tasks, which keep running between calls. The helper loop runs every command, from `sh`, `ash` and
+`bg`; model code never runs on it, so a task that blocks the model loop cannot stall them. The helpers are
+builtins, so a model's own name only shadows one and `del` brings it back.
+
+Model code can replace almost anything in this process, so the kernel binds what it needs before any model
+code runs and writes its own messages straight to the descriptors.
+"""
+
+import base64
+import builtins
+import json
+import os
+import signal
+import sys
+from contextlib import contextmanager, suppress
+from functools import partial
+from pathlib import Path
+from types import FrameType
+
+from mcnulty.kernel.capture import call_file, capture
+from mcnulty.kernel.execution import execute
+from mcnulty.kernel.linux import prepare_linux
+from mcnulty.kernel.names import describe
+from mcnulty.kernel.reminders import Reminders
+from mcnulty.kernel.runtime import Runtime
+from mcnulty.kernel.streams import Router
+
+PROTOCOL_DESCRIPTORS = 200
+"""The kernel's own descriptors start here, above the range that `closerange` recipes sweep."""
+ENCODE = json.JSONEncoder(ensure_ascii=False).encode
+
+
+@contextmanager
+def out_of_reach():
+    """Hold every free descriptor below PROTOCOL_DESCRIPTORS, so what the kernel opens meanwhile, such as
+    its pipes and the event loops' selectors, lands above the range that model code closes with recipes
+    such as `os.closerange(3, 200)`. A low descriptor limit leaves the rest below."""
+    held: list[int] = []
+    with suppress(OSError):
+        while (descriptor := os.open(os.devnull, os.O_RDONLY)) < PROTOCOL_DESCRIPTORS:
+            held.append(descriptor)
+        os.close(descriptor)
+    try:
+        yield
+    finally:
+        for descriptor in held:
+            os.close(descriptor)
+
+
+def text(data: bytes):
+    # NUL reaches providers as is, and some reject it.
+    return data.decode(errors="replace").replace("\x00", "\ufffd")
+
+
+def ignore(_signum: int, _frame: FrameType | None):
+    """A handler that does nothing. Unlike SIG_IGN, exec resets it, so commands still get the signal."""
+
+
+def main():
+    with out_of_reach():
+        requests = os.fdopen(os.dup(0), "rb")
+        replies = os.fdopen(os.dup(1), "wb")
+        null = os.open(os.devnull, os.O_RDWR)
+        origin = Path.cwd()
+        runtime = Runtime(origin, reap_orphans=prepare_linux())
+    for descriptor in (0, 1, 2):
+        _ = os.dup2(null, descriptor)
+    # The controller stops the kernel with SIGKILL; a model's `pkill` or `kill` of its own listener must not.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        _ = signal.signal(number, ignore)
+    streams = (Router(1, lambda: runtime.call), Router(2, lambda: runtime.call))
+    # Python's exit() closes stdin before raising, which breaks a later input().
+    installed = {**runtime.helpers(), "exit": sys.exit, "quit": sys.exit}
+    namespace: dict[str, object] = {"__name__": "__main__"}
+    reminders = Reminders(runtime.helpers())
+    names = ""
+    # A fork of the kernel can return from model code. Only the kernel answers.
+    owner = os.getpid()
+    try:
+        with requests, replies:
+            for number, request in enumerate(requests, start=1):
+                seconds, encoded = request.split(b" ", 1)
+                code = base64.b64decode(encoded).decode()
+                runtime.begin(number)
+                # Each call starts with the kernel's streams and helpers, whatever earlier calls replaced.
+                sys.stdout, sys.stderr = streams
+                for name, value in installed.items():
+                    setattr(builtins, name, value)
+                reminders.begin(namespace)
+                captured = capture(
+                    partial(execute, code, namespace, runtime),
+                    int(seconds),
+                    call_file(origin, number),
+                    runtime.watchdog,
+                    null,
+                )
+                tree = runtime.tree
+                runtime.begin(0)
+                if os.getpid() != owner:
+                    os._exit(0)
+                current = describe(namespace)
+                reply = {
+                    "call": number,
+                    "status": captured.status,
+                    "head": text(captured.head),
+                    "tail": text(captured.tail),
+                    "cut": captured.cut,
+                    "saved": captured.saved,
+                    "names": "" if current == names else current,
+                    "reminders": reminders.end(namespace, tree),
+                    "jobs": runtime.notes(),
+                }
+                names = current
+                _ = replies.write(ENCODE(reply).encode("utf-8", "replace") + b"\n")
+                replies.flush()
+    finally:
+        runtime.close()

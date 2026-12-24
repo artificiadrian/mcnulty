@@ -19,7 +19,7 @@ from mcnulty.agent import (
     next_action,
     run,
 )
-from mcnulty.kernel import OUTPUT_BYTES
+from mcnulty.kernel.capture import OUTPUT_BYTES
 from mcnulty.model import (
     RUN_HELP,
     TOOLS,

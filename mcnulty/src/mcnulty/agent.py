@@ -1,16 +1,16 @@
-import os
-import secrets
 import sys
 from collections.abc import Callable
-from contextlib import contextmanager, suppress
+from contextlib import suppress
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from time import monotonic
+from typing import TextIO
 
 from pydantic import BaseModel, PositiveFloat, PositiveInt
 
 from mcnulty import trace
-from mcnulty.kernel import OUTPUT_BYTES
+from mcnulty.kernel.capture import OUTPUT_BYTES
 from mcnulty.machine import catalog
 from mcnulty.model import (
     Answer,
@@ -19,17 +19,22 @@ from mcnulty.model import (
     Conversation,
     Failure,
     FunctionCallOutput,
+    Input,
     Malformed,
     Message,
     QuotaExhausted,
+    Reply,
     Request,
     Respond,
 )
-from mcnulty.providers.base import Model
+from mcnulty.providers.base import Model, Pricing
 from mcnulty.providers.selection import Selection
+from mcnulty.report import check_report_path, move_model_report, report_stop, save_report
 from mcnulty.worker import Execution, Script, SessionError
 
 type Worker = Callable[[Script], Execution]
+type Added = tuple[Input | Reply, ...]
+"""What a turn adds to the conversation."""
 
 MISTAKES = 3
 """Malformed replies in a row that end the run."""
@@ -113,174 +118,182 @@ def budget_used(limits: Limits, turn: int, seconds: float, usd: float):
     return "Used " + (", ".join(used[:-1]) + " and " + used[-1] if len(used) > 1 else used[0]) + "."
 
 
-def progress(turn: int, what: str, tokens: int, usd: float):
-    print(f"turn {turn}: {what}, {tokens:,} tokens, ${usd:.2f}", file=sys.stderr, flush=True)
+@dataclass(frozen=True, slots=True)
+class Context:
+    """What stays the same during a run."""
+
+    respond: Respond
+    worker: Worker
+    selection: Selection
+    limits: Limits
+    system: str
+    out: Path
+    trace: TextIO
+    start: float
+    """On the monotonic clock."""
+
+    @property
+    def deadline(self):
+        return self.start + self.limits.minutes * 60 if self.limits.minutes else None
+
+    def budget_used(self, state: State):
+        return budget_used(self.limits, state.turn, monotonic() - self.start, state.usd)
 
 
-def report_stop(out: Path, reason: StopReason):
-    # This optional report must never overwrite a file or change the exit status.
-    if out.is_symlink():
-        return
-    with suppress(OSError), (out / "stop_reason.txt").open("x", encoding="utf-8") as report:
-        print(reason, file=report)
+@dataclass(frozen=True, slots=True)
+class State:
+    """Where a run stands. Each step returns a new one."""
+
+    conversation: Conversation
+    turn: int = 0
+    tokens: int = 0
+    usd: float = 0.0
+    mistakes: int = 0
+    """Malformed replies in a row."""
+
+    def after(self, reply: Reply, pricing: Pricing):
+        """The counts with `reply` in them. The conversation grows only once the reply was acted on."""
+        return replace(
+            self,
+            tokens=self.tokens + (reply.usage.total if reply.usage else 0),
+            usd=self.usd + (reply.usage.usd(pricing) if reply.usage else 0),
+            mistakes=self.mistakes + 1 if isinstance(reply.result, Malformed) else 0,
+        )
 
 
-@contextmanager
-def workspace_directory(out: Path):
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    root = os.open(out, flags)
+def progress(state: State, what: str):
+    line = f"turn {state.turn}: {what}, {state.tokens:,} tokens, ${state.usd:.2f}"
+    print(line, file=sys.stderr, flush=True)
+
+
+def limit_reached(context: Context, state: State):
+    if context.limits.usd and state.usd >= context.limits.usd:
+        return StopReason.COST_LIMIT
+    if context.deadline and monotonic() >= context.deadline:
+        return StopReason.TIME_LIMIT
+    return None
+
+
+def ask(context: Context, state: State) -> Reply | StopReason:
+    model = context.selection.model
+    request = Request(
+        model.name, context.selection.effort, model.max_output_tokens, context.system, state.conversation
+    )
+    trace.request(context.trace, state.turn, request)
     try:
-        with suppress(FileExistsError):
-            os.mkdir("workspace", dir_fd=root)
-        directory = os.open("workspace", flags, dir_fd=root)
-    finally:
-        os.close(root)
+        return context.respond(request)
+    except QuotaExhausted:
+        return StopReason.COST_LIMIT
+    except ContextFull:
+        return StopReason.CONTEXT_LIMIT
+
+
+def reject(context: Context, state: State, malformed: Malformed):
+    """Tell the model what was wrong. The reply itself stays out: a provider can refuse a call without a
+    result or with broken JSON."""
+    message = correction(malformed)
+    trace.rejected(context.trace, state.turn, message)
+    progress(state, "reply rejected")
+    return (Message(content=f"{message} {context.budget_used(state)}"),)
+
+
+def deliver(context: Context, state: State, answer: Answer):
+    text = answer.text.encode("utf-8")
     try:
-        yield directory
-    finally:
-        os.close(directory)
+        move_model_report(context.out)
+        save_report(context.out, text)
+    except OSError as error:
+        # The report still reaches stdout and the trace.
+        print(f"could not save the report: {error}", file=sys.stderr)
+    _ = sys.stdout.buffer.write(text)
+    _ = sys.stdout.buffer.flush()
+    progress(state, "answered")
+    return StopReason.COMPLETED
 
 
-def check_report_path(out: Path):
-    with workspace_directory(out) as directory:
-        try:
-            _ = os.stat("report.md", dir_fd=directory, follow_symlinks=False)
-        except FileNotFoundError:
-            return
-        raise FileExistsError(out / "workspace/report.md")
+def execute(context: Context, state: State, reply: Reply, call: Call) -> Added | StopReason:
+    request = call.request
+    if context.deadline:
+        left = max(1, int(context.deadline - monotonic()))
+        request = request.model_copy(update={"timeout": min(request.seconds, left)})
+    before = monotonic()
+
+    def record(output: str, exit_code: int, truncated: bool = False):
+        seconds = monotonic() - before
+        trace.result(
+            context.trace, state.turn, call.call_id, call.tool, seconds, output, exit_code, truncated
+        )
+        return seconds
+
+    try:
+        result = context.worker(request)
+    except KeyboardInterrupt:
+        _ = record("interrupted", 1)
+        raise
+    except SessionError as error:
+        # Model code ended the interpreter or ignored its timeout, so this is the model's outcome.
+        _ = record(str(error), 1)
+        return StopReason.INTERPRETER_LOST
+    seconds = record(result.output, result.exit_code, result.truncated)
+    progress(state, f"exit {result.exit_code} in {seconds:.1f} s")
+    output = FunctionCallOutput(call_id=call.call_id, output=result.message)
+    return (reply, output, Message(content=context.budget_used(state)))
 
 
-def move_model_report(out: Path):
-    """Move a file or link the model left at the report path to report.md.model, so the path holds only
-    the controller's report."""
-    with workspace_directory(out) as directory, suppress(FileNotFoundError):
-        os.rename("report.md", "report.md.model", src_dir_fd=directory, dst_dir_fd=directory)
-
-
-def save_report(out: Path, data: bytes):
-    # Publish only a complete file. Linking fails if anything already owns the report name.
-    with workspace_directory(out) as directory:
-        name = f".report-{secrets.token_hex(16)}"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        fd = os.open(name, flags, 0o600, dir_fd=directory)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                _ = stream.write(data)
-            os.link(name, "report.md", src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
-        finally:
-            os.unlink(name, dir_fd=directory)
+def act(context: Context, state: State, reply: Reply) -> Added | StopReason:
+    """Do what the reply asks. Returns what to add to the conversation, or why the run ends."""
+    match next_action(reply.result, state.turn, context.limits, state.mistakes):
+        case StopReason() as reason:
+            progress(state, reason)
+            return reason
+        case Malformed() as malformed:
+            return reject(context, state, malformed)
+        case Answer() as answer:
+            return deliver(context, state, answer)
+        case Call() as call:
+            return execute(context, state, reply, call)
 
 
 def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Limits, worker: Worker):
     out.mkdir(parents=True, exist_ok=True)
     if out.is_symlink():
         raise NotADirectoryError(out)
-    tokens = 0
-    usd = 0.0
-    turn = 0
-    mistakes = 0
     start = monotonic()
-    deadline = start + limits.minutes * 60 if limits.minutes else None
+    system = instructions(selection.model, limits)
+    state = State((Message(content=task),))
     reason = StopReason.ERROR
-    model = selection.model
-    system = instructions(model, limits)
-    conversation: Conversation = (Message(content=task),)
     path = out / "trace.jsonl"
     began = False
     with path.open("x+", encoding="utf-8") as stream:
+        context = Context(respond, worker, selection, limits, system, out, stream, start)
         trace.start(stream, selection, system, task, limits.model_dump())
         try:
             check_report_path(out)
             # From here on, a file at the report path is the model's.
             began = True
             while True:
-                if limits.usd and usd >= limits.usd:
-                    reason = StopReason.COST_LIMIT
+                if limit := limit_reached(context, state):
+                    reason = limit
                     break
-                if deadline and monotonic() >= deadline:
-                    reason = StopReason.TIME_LIMIT
+                state = replace(state, turn=state.turn + 1)
+                reply = ask(context, state)
+                if isinstance(reply, StopReason):
+                    reason = reply
                     break
-                turn += 1
-                request = Request(model.name, selection.effort, model.max_output_tokens, system, conversation)
-                trace.request(stream, turn, request)
-                try:
-                    reply = respond(request)
-                except QuotaExhausted:
-                    reason = StopReason.COST_LIMIT
+                state = state.after(reply, selection.model.pricing)
+                trace.response(stream, state.turn, reply, state.tokens, state.usd)
+                added = act(context, state, reply)
+                if isinstance(added, StopReason):
+                    reason = added
                     break
-                except ContextFull:
-                    reason = StopReason.CONTEXT_LIMIT
-                    break
-                if reply.usage:
-                    tokens += reply.usage.total
-                    usd += reply.usage.usd(model.pricing)
-                trace.response(stream, turn, reply, tokens, usd)
-                mistakes = mistakes + 1 if isinstance(reply.result, Malformed) else 0
-                action = next_action(reply.result, turn, limits, mistakes)
-                if isinstance(action, StopReason):
-                    reason = action
-                    progress(turn, action, tokens, usd)
-                    break
-                if isinstance(action, Malformed):
-                    message = correction(action)
-                    trace.rejected(stream, turn, message)
-                    progress(turn, "reply rejected", tokens, usd)
-                    used = budget_used(limits, turn, monotonic() - start, usd)
-                    # The reply stays out: a provider can refuse a call without a result or with broken JSON.
-                    conversation = (*conversation, Message(content=f"{message} {used}"))
-                    continue
-                if isinstance(action, Answer):
-                    report = action.text.encode("utf-8")
-                    try:
-                        move_model_report(out)
-                        save_report(out, report)
-                    except OSError as error:
-                        # The report still reaches stdout and the trace.
-                        print(f"could not save the report: {error}", file=sys.stderr)
-                    _ = sys.stdout.buffer.write(report)
-                    _ = sys.stdout.buffer.flush()
-                    reason = StopReason.COMPLETED
-                    progress(turn, "answered", tokens, usd)
-                    break
-                request = action.request
-                if deadline:
-                    left = max(1, int(deadline - monotonic()))
-                    request = request.model_copy(update={"timeout": min(request.seconds, left)})
-                before = monotonic()
-                try:
-                    result = worker(request)
-                except KeyboardInterrupt:
-                    seconds = monotonic() - before
-                    trace.result(stream, turn, action.call_id, action.tool, seconds, "interrupted", 1)
-                    raise
-                except SessionError as error:
-                    seconds = monotonic() - before
-                    trace.result(stream, turn, action.call_id, action.tool, seconds, str(error), 1)
-                    # Model code ended the interpreter or ignored its timeout, so this is the model's outcome.
-                    reason = StopReason.INTERPRETER_LOST
-                    break
-                seconds = monotonic() - before
-                trace.result(
-                    stream,
-                    turn,
-                    action.call_id,
-                    action.tool,
-                    seconds,
-                    result.output,
-                    result.exit_code,
-                    result.truncated,
-                )
-                progress(turn, f"exit {result.exit_code} in {seconds:.1f} s", tokens, usd)
-                output = FunctionCallOutput(call_id=action.call_id, output=result.message)
-                used = Message(content=budget_used(limits, turn, monotonic() - start, usd))
-                conversation = (*conversation, reply, output, used)
+                state = replace(state, conversation=(*state.conversation, *added))
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:
             if began and reason is not StopReason.COMPLETED:
                 with suppress(OSError):
                     move_model_report(out)
-            trace.finish(stream, turn, reason, tokens, usd, monotonic() - start)
+            trace.finish(stream, state.turn, reason, state.tokens, state.usd, monotonic() - start)
             trace.restore(stream, path)
             report_stop(out, reason)
     return reason
