@@ -539,7 +539,7 @@
     "error",
     "incomplete",
     "interpreter_lost",
-    "invalid_arguments",
+    "malformed",
     "refusal",
     "time_limit",
     "turn_limit"

@@ -82,7 +82,7 @@ class StopReason(StrEnum):
     INTERPRETER_LOST = "interpreter_lost"
     REFUSAL = "refusal"
     INCOMPLETE = "incomplete"
-    INVALID_ARGUMENTS = "invalid_arguments"
+    MALFORMED = "malformed"
     CANCELLED = "cancelled"
     ERROR = "error"
 
@@ -92,7 +92,7 @@ def next_action(result: Call | Answer | Malformed | Failure, turn: int, limits: 
     if isinstance(result, Failure):
         return StopReason(result.value)
     if isinstance(result, Malformed) and mistakes >= MISTAKES:
-        return StopReason(result.reason.value)
+        return StopReason.MALFORMED
     if not isinstance(result, Answer) and turn >= limits.turns:
         return StopReason.TURN_LIMIT
     return result

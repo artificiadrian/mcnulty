@@ -24,6 +24,7 @@ from pydantic import BaseModel, NonNegativeInt
 
 from mcnulty.model import (
     TOOLS,
+    UNANSWERED,
     ContextFull,
     Failure,
     FunctionCall,
@@ -45,7 +46,6 @@ from mcnulty.model import (
     cut_off,
     decide,
     latest,
-    unanswered,
 )
 
 
@@ -140,7 +140,7 @@ def completed_result(output: tuple[Output, ...]):
         return cut_off(output)
     selected = tuple(item for item, _ in kept)
     if not selected and output:
-        return unanswered(Failure.INCOMPLETE)
+        return UNANSWERED
     return decide(selected)
 
 

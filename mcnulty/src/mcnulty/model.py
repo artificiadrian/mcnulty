@@ -117,7 +117,8 @@ class Answer:
 
 
 class Failure(StrEnum):
-    INVALID_ARGUMENTS = "invalid_arguments"
+    """A reply that ends the run at once."""
+
     REFUSAL = "refusal"
     INCOMPLETE = "incomplete"
     ERROR = "error"
@@ -129,8 +130,6 @@ class Malformed:
     `problem`."""
 
     problem: str
-    reason: Failure
-    """How the run ends when the model keeps making mistakes."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +200,9 @@ def describe(error: ValidationError):
     )
 
 
+UNANSWERED = Malformed("Your reply held neither a tool call nor a final answer.")
+
+
 def refused(output: tuple[Output, ...]):
     return any(isinstance(item, Refusal) for item in output)
 
@@ -212,32 +214,26 @@ def decide(output: tuple[Output, ...]) -> Call | Answer | Malformed | Failure:
     calls = [item for item in output if isinstance(item, FunctionCall)]
     if not calls:
         text = "".join(item.text for item in output if isinstance(item, OutputText))
-        return Answer(text) if text.strip() else unanswered(Failure.ERROR)
+        return Answer(text) if text.strip() else UNANSWERED
     call = calls[0]
     if len(calls) != 1:
-        return Malformed(f"Your reply held {len(calls)} tool calls, and only one is allowed.", Failure.ERROR)
+        return Malformed(f"Your reply held {len(calls)} tool calls, and only one is allowed.")
     if call.name != ToolName.RUN:
-        return Malformed(f"There is no tool named {call.name[:NAME_CHARACTERS]!r}.", Failure.ERROR)
+        return Malformed(f"There is no tool named {call.name[:NAME_CHARACTERS]!r}.")
     if not call.call_id:
-        return Malformed("Your tool call had no ID.", Failure.ERROR)
+        return Malformed("Your tool call had no ID.")
     try:
         request = Script.model_validate_json(call.arguments)
     except ValidationError as error:
-        return Malformed(
-            f"The arguments of your tool call were invalid. {describe(error)}.", Failure.INVALID_ARGUMENTS
-        )
+        return Malformed(f"The arguments of your tool call were invalid. {describe(error)}.")
     return Call(call.call_id, ToolName.RUN, request)
-
-
-def unanswered(reason: Failure):
-    return Malformed("Your reply held neither a tool call nor a final answer.", reason)
 
 
 def cut_off(output: tuple[Output, ...]) -> Malformed | Failure:
     """Result of a reply that reached the output limit."""
     if refused(output):
         return Failure.REFUSAL
-    return Malformed("Your reply was cut off at the output limit. Write a shorter one.", Failure.INCOMPLETE)
+    return Malformed("Your reply was cut off at the output limit. Write a shorter one.")
 
 
 class QuotaExhausted(Exception):

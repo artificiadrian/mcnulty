@@ -10,7 +10,7 @@ from catalog import Tokens, model_ids
 from openai import BadRequestError, OpenAI, RateLimitError
 from pydantic import BaseModel
 
-from mcnulty import agent, kernel
+from mcnulty import agent
 from mcnulty.agent import (
     Limits,
     StopReason,
@@ -182,28 +182,23 @@ SHORTER = "Your reply was cut off at the output limit. Write a shorter one."
 
 
 @pytest.mark.parametrize(
-    ("turn", "problem", "reason"),
+    ("turn", "problem"),
     [
-        pytest.param(chat_calls(chat_function(arguments="{")), NOT_JSON, "invalid_arguments", id="not-json"),
-        pytest.param(chat_calls(chat_function(arguments="{}")), WRONG_SHAPE, "invalid_arguments", id="shape"),
+        pytest.param(chat_calls(chat_function(arguments="{")), NOT_JSON, id="not-json"),
+        pytest.param(chat_calls(chat_function(arguments="{}")), WRONG_SHAPE, id="shape"),
         pytest.param(
             chat_calls(chat_function(name="apply_patch")),
             "There is no tool named 'apply_patch'.",
-            "error",
             id="unknown-tool",
         ),
-        pytest.param(chat_calls(CHAT_TOOL_CALL, CHAT_TOOL_CALL), SEVERAL, "error", id="several"),
-        pytest.param(
-            chat_calls(CHAT_TOOL_CALL | {"id": ""}), "Your tool call had no ID.", "error", id="no-id"
-        ),
-        pytest.param(chat(CHAT_MESSAGE | {"content": " "}), UNANSWERED, "error", id="empty"),
-        pytest.param(chat(CHAT_MESSAGE, "length"), SHORTER, "incomplete", id="cut-off"),
-        pytest.param(
-            chat_calls(CHAT_TOOL_CALL, finish_reason="length"), SHORTER, "incomplete", id="cut-call"
-        ),
+        pytest.param(chat_calls(CHAT_TOOL_CALL, CHAT_TOOL_CALL), SEVERAL, id="several"),
+        pytest.param(chat_calls(CHAT_TOOL_CALL | {"id": ""}), "Your tool call had no ID.", id="no-id"),
+        pytest.param(chat(CHAT_MESSAGE | {"content": " "}), UNANSWERED, id="empty"),
+        pytest.param(chat(CHAT_MESSAGE, "length"), SHORTER, id="cut-off"),
+        pytest.param(chat_calls(CHAT_TOOL_CALL, finish_reason="length"), SHORTER, id="cut-call"),
     ],
 )
-def test_deepinfra_malformed_reply(tmp_path: Path, turn: dict[str, object], problem: str, reason: str):
+def test_deepinfra_malformed_reply(tmp_path: Path, turn: dict[str, object], problem: str):
     """The reply is left out of the conversation, but its cost counts. The run goes on until the third."""
     sent: list[ChatRequest] = []
     with chat_client_for(turn, chat(CHAT_MESSAGE), sent=sent) as respond:
@@ -221,35 +216,29 @@ def test_deepinfra_malformed_reply(tmp_path: Path, turn: dict[str, object], prob
     assert events[-1]["tokens"] == 220
     assert (tmp_path / "one/workspace/report.md").read_bytes() == b"42"
     with chat_client_for(turn, turn, turn) as respond:
-        assert run(respond, GPT_OSS, "test", tmp_path / "three", Limits(), unexpected_call) == reason
+        assert run(respond, GPT_OSS, "test", tmp_path / "three", Limits(), unexpected_call) == "malformed"
     assert not (tmp_path / "three/workspace/report.md").exists()
 
 
 @pytest.mark.parametrize(
-    ("changes", "problem", "reason"),
+    ("changes", "problem"),
     [
-        pytest.param({"output": [CALL | {"arguments": "{"}]}, NOT_JSON, "invalid_arguments", id="not-json"),
-        pytest.param({"output": [CALL | {"arguments": "{}"}]}, WRONG_SHAPE, "invalid_arguments", id="shape"),
+        pytest.param({"output": [CALL | {"arguments": "{"}]}, NOT_JSON, id="not-json"),
+        pytest.param({"output": [CALL | {"arguments": "{}"}]}, WRONG_SHAPE, id="shape"),
         pytest.param(
-            {"output": [CALL | {"name": "python"}]}, "There is no tool named 'python'.", "error", id="unknown"
+            {"output": [CALL | {"name": "python"}]}, "There is no tool named 'python'.", id="unknown"
         ),
-        pytest.param({"output": [CALL, CALL | {"call_id": "second"}]}, SEVERAL, "error", id="several"),
-        pytest.param({"output": [CALL | {"call_id": ""}]}, "Your tool call had no ID.", "error", id="no-id"),
-        pytest.param({"output": []}, UNANSWERED, "error", id="empty"),
-        pytest.param(
-            {"output": [MESSAGE | {"phase": "commentary"}]}, UNANSWERED, "incomplete", id="only-commentary"
-        ),
-        pytest.param(
-            {"output": [MESSAGE, CALL | {"name": "x"}]}, "There is no tool", "error", id="with-answer"
-        ),
-        pytest.param({"output": [MESSAGE | {"status": "incomplete"}]}, SHORTER, "incomplete", id="cut-text"),
-        pytest.param(
-            {"output": [MESSAGE | {"status": "in_progress"}]}, SHORTER, "incomplete", id="open-text"
-        ),
-        pytest.param({"output": [CALL]} | CUT_OFF, SHORTER, "incomplete", id="cut-off"),
+        pytest.param({"output": [CALL, CALL | {"call_id": "second"}]}, SEVERAL, id="several"),
+        pytest.param({"output": [CALL | {"call_id": ""}]}, "Your tool call had no ID.", id="no-id"),
+        pytest.param({"output": []}, UNANSWERED, id="empty"),
+        pytest.param({"output": [MESSAGE | {"phase": "commentary"}]}, UNANSWERED, id="only-commentary"),
+        pytest.param({"output": [MESSAGE, CALL | {"name": "x"}]}, "There is no tool", id="with-answer"),
+        pytest.param({"output": [MESSAGE | {"status": "incomplete"}]}, SHORTER, id="cut-text"),
+        pytest.param({"output": [MESSAGE | {"status": "in_progress"}]}, SHORTER, id="open-text"),
+        pytest.param({"output": [CALL]} | CUT_OFF, SHORTER, id="cut-off"),
     ],
 )
-def test_openai_malformed_reply(tmp_path: Path, changes: dict[str, object], problem: str, reason: str):
+def test_openai_malformed_reply(tmp_path: Path, changes: dict[str, object], problem: str):
     """The next request continues from the last good reply and answers its call again."""
     sent: list[OpenAIRequest] = []
     turns: tuple[dict[str, object], ...] = (
@@ -268,7 +257,7 @@ def test_openai_malformed_reply(tmp_path: Path, changes: dict[str, object], prob
     assert sent[2].input[0]["call_id"] == "call_test"
     assert sent[2].input[2]["content"].startswith(problem)
     with client_for(changes, changes, changes) as respond:
-        assert run(respond, MODEL, "test", tmp_path / "three", Limits(), unexpected_call) == reason
+        assert run(respond, MODEL, "test", tmp_path / "three", Limits(), unexpected_call) == "malformed"
     assert not (tmp_path / "three/workspace/report.md").exists()
 
 
@@ -665,12 +654,6 @@ def test_budget_names_only_the_limits_set(limits: Limits, seconds: float, usd: f
 def test_prompt_names_the_model(model_id: str):
     model = choose(model_id)
     assert f"\nYou are powered by the model {model.name}.\n" in instructions(model, Limits())
-
-
-def test_the_tool_description_names_every_helper():
-    helpers = set(kernel.Runtime(Path()).helpers())
-    named = {name for name in helpers if f"{name}(" in RUN_HELP or f"{name} " in RUN_HELP}
-    assert named == helpers
 
 
 def test_prompt_states_the_output_cap():

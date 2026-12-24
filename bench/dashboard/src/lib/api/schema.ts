@@ -296,7 +296,7 @@ export const stopReason = z.enum([
   "interpreter_lost",
   "refusal",
   "incomplete",
-  "invalid_arguments",
+  "malformed",
   "cancelled",
   "error",
 ]);

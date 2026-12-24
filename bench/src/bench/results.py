@@ -42,7 +42,7 @@ class StopReason(StrEnum):
     INTERPRETER_LOST = "interpreter_lost"
     REFUSAL = "refusal"
     INCOMPLETE = "incomplete"
-    INVALID_ARGUMENTS = "invalid_arguments"
+    MALFORMED = "malformed"
     CANCELLED = "cancelled"
     ERROR = "error"
 
