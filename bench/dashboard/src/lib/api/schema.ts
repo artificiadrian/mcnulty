@@ -358,6 +358,7 @@ export type Request = z.infer<typeof request>;
 
 /** The start of each body, empty when it was not saved. */
 export const requestBodies = z.strictObject({ sent: z.string(), received: z.string() });
+export type Bodies = z.infer<typeof requestBodies>;
 
 /** The start of a long text, with the size of all of it. */
 const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { isHttpError } from "@sveltejs/kit";
   import { untrack } from "svelte";
-  import { askTurn, paths, type RequestPage } from "../../api/client";
+  import { askTurn, paths, type RequestPage, previewRows } from "../../api/client";
   import { clock, compact, duration } from "../../ui/format";
   import type { Turn, TurnDetail } from "../../api/schema";
-  import { missingReply, previewRows, seconds, turnCost, turnSpans } from "../timeline";
+  import { missingReply, seconds, turnCost, turnSpans } from "../timeline";
   import AnswerMark from "../../ui/AnswerMark.svelte";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";

@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { askRequest, paths, type RequestPage } from "../../api/client";
+  import { previewRows, type RequestPage } from "../../api/client";
   import { bytes, count, milliseconds, offset } from "../../ui/format";
-  import type { Omission, Request, RequestBars, StatusCounts } from "../../api/schema";
-  import { countRequests, loudness, previewRows, requestKind } from "../timeline";
+  import type { Request, RequestBars, StatusCounts } from "../../api/schema";
+  import { countRequests, loudness, requestColors, requestKind } from "../timeline";
   import Value from "../../ui/Value.svelte";
-  import LongText from "./LongText.svelte";
+  import RequestBodies from "./RequestBodies.svelte";
 
   /** One page of a turn's web requests. `address` is the turn's, below which each request's bodies load when opened. */
   let {
@@ -51,51 +51,6 @@
 
   let width = $state(0);
 
-  const preview = $derived.by(() => {
-    if (!opened?.sent_preview && !opened?.received_preview) return null;
-    const { index } = opened;
-    return { key: [address, index, opened.sent_preview, opened.received_preview].join("/"), index };
-  });
-  let result = $state.raw<{ key: string; data: { sent: string; received: string } }>();
-  let missing = $state<string>();
-  const url = $derived(preview && paths.detail(address, revision, preview.index));
-  const bodies = $derived(result?.key === preview?.key ? result?.data : undefined);
-
-  $effect(() => {
-    if (!preview || bodies || !url) return;
-    const { key } = preview;
-    const requested = url;
-    let gone = false;
-    askRequest(fetch, requested).then(
-      (data) => {
-        if (!gone) result = { key, data };
-      },
-      () => {
-        if (!gone) missing = requested;
-      },
-    );
-    return () => {
-      gone = true;
-    };
-  });
-
-  const encoder = new TextEncoder();
-
-  /** JSON bodies read better indented. A cut one no longer parses and stays as it came. */
-  function layOut(text: string, type: string | null) {
-    if (!type?.includes("json")) return text;
-    try {
-      return JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-      return text;
-    }
-  }
-
-  const omissions: Record<Omission, string> = {
-    binary: "Binary, not saved",
-    limit: "Not saved, run's body limit reached",
-  };
-
   function previewLabel(request: Request) {
     if (request.sent_preview) return request.received_preview ? "Both" : "Request";
     if (request.received_preview) return "Response";
@@ -125,8 +80,6 @@
     return paths;
   });
 
-  const colors = { calm: "text-dim", refused: "text-ink", failed: "text-trouble" };
-
   function show(event: MouseEvent & { currentTarget: SVGSVGElement }) {
     const bar = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left) / pitch);
     if (!chart.bars[bar]) return;
@@ -144,31 +97,13 @@
   }
 </script>
 
-{#snippet body(text: string | null, total: number, type: string | null, omitted: Omission | null)}
-  {#if !total}
-    <!-- The header already says "no body". -->
-  {:else if text === null}
-    <p class="text-dim">{missing === url ? "Preview unavailable" : "Loading"}</p>
-  {:else if !text}
-    <p class="text-dim">{omitted ? omissions[omitted] : "Not saved"}</p>
-  {:else}
-    {@const kept = encoder.encode(text).length}
-    <div class="overflow-clip rounded-md border border-line bg-page">
-      <LongText
-        text={layOut(text, type)}
-        cut={kept < total ? `${bytes(kept)} of ${bytes(total)}` : undefined}
-      />
-    </div>
-  {/if}
-{/snippet}
-
 <section aria-label="Requests">
   <header class="flex h-7 items-center gap-2 text-xs">
     <h3 class="font-medium text-ink">Requests</h3>
     <span class="text-dim">{count(total)}</span>
-    <span class="text-faint" title="Assigned to turns by time">Approximate turn</span>
+    <span class="text-dim" title="Assigned to turns by time">Approximate turn</span>
     {#each Object.entries(statuses) as [name, times] (name)}
-      <span class="ml-2 text-faint">{name}</span>
+      <span class="ml-2 text-dim">{name}</span>
       <span class={name === "5xx" ? "text-trouble" : "text-text"}>{count(times)}</span>
     {/each}
     {#if !cut && errors && errors < total}
@@ -235,7 +170,7 @@
     {#each requests as request (request.index)}
       {@const index = request.index}
       {@const expanded = open === index}
-      {@const color = colors[requestKind(request.status)]}
+      {@const color = requestColors[requestKind(request.status)]}
       {@const sent = request.sent}
       <li class="border-line not-first:border-t">
         <button
@@ -255,7 +190,7 @@
             {@const { path, query } = splitUrl(sent.url)}
             <span class="w-12 shrink-0 font-mono text-dim">{sent.method}</span>
             <span class="min-w-0 flex-1 truncate font-mono text-text">
-              {#if hosts > 1}<span class="text-dim">{sent.host}</span>{/if}{path}<span class="text-faint">
+              {#if hosts > 1}<span class="text-dim">{sent.host}</span>{/if}{path}<span class="text-dim">
                 {query}
               </span>
             </span>
@@ -282,38 +217,9 @@
             {:else}
               <p class="text-dim">Request method and URL unavailable</p>
             {/if}
-            <div class={["grid gap-3", sent?.bytes && "grid-cols-2"]}>
-              {#if sent?.bytes}
-                <section aria-label="Request body" class="min-w-0">
-                  <header class="flex h-6 items-center gap-2">
-                    <h4 class="font-medium text-ink">Request</h4>
-                    <span class="text-dim">{bytes(sent.bytes)}</span>
-                  </header>
-                  {@render body(
-                    request.sent_preview ? (bodies?.sent ?? null) : "",
-                    sent.bytes,
-                    null,
-                    sent.omitted,
-                  )}
-                </section>
-              {/if}
-              <section aria-label="Response body" class="min-w-0">
-                <header class="flex h-6 items-center gap-2">
-                  <h4 class="font-medium text-ink">Response</h4>
-                  <span class={color}>{request.status}</span>
-                  {#if request.type}<span class="truncate font-mono text-dim">{request.type}</span>{/if}
-                  <span class="text-dim">
-                    {request.received_bytes ? bytes(request.received_bytes) : "no body"}
-                  </span>
-                </header>
-                {@render body(
-                  request.received_preview ? (bodies?.received ?? null) : "",
-                  request.received_bytes,
-                  request.type,
-                  request.received_omitted,
-                )}
-              </section>
-            </div>
+            {#key [request.sent_preview, request.received_preview].join()}
+              <RequestBodies {request} {address} {revision} />
+            {/key}
           </div>
         {/if}
       </li>

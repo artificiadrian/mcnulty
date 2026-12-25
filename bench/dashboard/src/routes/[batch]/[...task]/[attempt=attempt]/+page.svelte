@@ -1,7 +1,7 @@
 <script lang="ts">
   import { askRun } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
-  import { compact, count, duration, plural, runCost, splitTask } from "#lib/ui/format.ts";
+  import { compact, duration, plural, runCost, splitTask } from "#lib/ui/format.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import AnswerMark from "#lib/ui/AnswerMark.svelte";
   import Fact from "#lib/ui/Fact.svelte";
@@ -18,6 +18,7 @@
     startupError,
     endings,
     gradeNote,
+    measured,
     refusals,
     startupFailure,
     resultText,
@@ -44,10 +45,6 @@
 
   const turns = $derived(run.timeline);
   const groups = $derived(foldRepeats(turns));
-  function measured(value: number, format = count) {
-    if (run.started === null && !value) return "Unknown";
-    return format(value);
-  }
   const start = $derived(run.started ?? turns[0]?.asked ?? 0);
   /** A run that runs or waits to run follows its newest turn until the reader scrolls away. */
   const following = $derived(live || run.status === "waiting" ? here.view.turn === null : null);
@@ -162,14 +159,14 @@
     <dl class="flex max-w-1/2 flex-wrap items-center gap-x-4 gap-y-2 py-3 xl:gap-x-6">
       <Fact label="Total time"><Value text={duration(total)} /></Fact>
       <Fact label="Cost"><Value text={runCost(run)} /></Fact>
-      <Fact label="Turns">{measured(run.turns)}</Fact>
-      <Fact label="Tokens in" title={measured(run.input_tokens)}>
-        <Value text={measured(run.input_tokens, compact)} />
+      <Fact label="Turns">{measured(run, run.turns)}</Fact>
+      <Fact label="Tokens in" title={measured(run, run.input_tokens)}>
+        <Value text={measured(run, run.input_tokens, compact)} />
       </Fact>
-      <Fact label="Tokens out" title={measured(run.output_tokens)}>
-        <Value text={measured(run.output_tokens, compact)} />
+      <Fact label="Tokens out" title={measured(run, run.output_tokens)}>
+        <Value text={measured(run, run.output_tokens, compact)} />
       </Fact>
-      <Fact label="Requests">{measured(run.requests)}</Fact>
+      <Fact label="Requests">{measured(run, run.requests)}</Fact>
     </dl>
   </section>
 
@@ -224,7 +221,7 @@
   {#if section === "output"}
     <RunEvidence {run} />
   {:else if section === "details"}
-    <RunDetails {run} {measured} />
+    <RunDetails {run} />
   {:else if turns.length}
     <section aria-label="Timeline" class="shrink-0 border-b border-line bg-panel px-6 py-2">
       <RunTimeline {run} now={clock.now} selected={current} onselect={jump} />

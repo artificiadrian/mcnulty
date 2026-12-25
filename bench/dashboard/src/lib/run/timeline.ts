@@ -100,6 +100,8 @@ export function outages(run: Run) {
   return findOutages(run.incidents, run.incidents.at(-1)?.time ?? 0).length;
 }
 
+export const requestColors = { calm: "text-dim", refused: "text-ink", failed: "text-trouble" };
+
 export function requestKind(status: number) {
   if (status >= 500) return "failed";
   return status >= 400 ? "refused" : "calm";
@@ -234,5 +236,3 @@ export function summarize(
 export function loudness(value: number, full: number) {
   return value <= 0 ? 0 : Math.min(1, Math.sqrt(value / full));
 }
-
-export const previewRows = 5;

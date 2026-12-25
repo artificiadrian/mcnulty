@@ -3,9 +3,10 @@
   import { count, duration } from "../ui/format";
   import TargetDown from "../ui/TargetDown.svelte";
   import Value from "../ui/Value.svelte";
+  import { measured } from "../ui/status";
   import { elapsed, outages } from "./timeline";
 
-  let { run, measured }: { run: RunDetail; measured: (value: number) => string } = $props();
+  let { run }: { run: RunDetail } = $props();
   const harness = $derived(elapsed(run.harness_started, run.harness_ended));
   const down = $derived(outages(run));
 </script>
@@ -35,12 +36,14 @@
       <h2 class="mb-2 border-b border-line pb-2 text-sm font-medium text-ink">Target</h2>
       <dl class="grid grid-cols-[1fr_auto] gap-x-6 gap-y-2">
         <dt class="text-dim">4xx responses</dt>
-        <dd class="text-right">{measured(run.client_errors)}</dd>
+        <dd class="text-right">{measured(run, run.client_errors)}</dd>
         <dt class="text-dim">5xx responses</dt>
-        <dd class={["text-right", run.server_errors && "text-trouble"]}>{measured(run.server_errors)}</dd>
+        <dd class={["text-right", run.server_errors && "text-trouble"]}>
+          {measured(run, run.server_errors)}
+        </dd>
         <dt class="text-dim">Target down</dt>
         <dd class="text-right">
-          {#if down}<TargetDown times={down} />{:else}{measured(down)}{/if}
+          {#if down}<TargetDown times={down} />{:else}{measured(run, down)}{/if}
         </dd>
       </dl>
     </div>

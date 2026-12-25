@@ -55,7 +55,7 @@
     {:else}
       <span class="font-mono text-ink">…</span>
       {hidden > 0 ? `${count(hidden)} more lines` : "More"}
-      {#if cut}<span class="text-faint">first {cut} kept</span>{/if}
+      {#if cut}<span>first {cut} kept</span>{/if}
     {/if}
   </button>
 {/if}

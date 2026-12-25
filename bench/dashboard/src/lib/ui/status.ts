@@ -1,4 +1,5 @@
 import type { BatchState, Ending, Run, Status } from "../api/schema";
+import { count } from "./format";
 
 export const statuses = {
   pass: { word: "Solved", color: "text-solved", tint: "bg-solved/15" },
@@ -29,6 +30,11 @@ export function errored(run: Pick<Run, "status">) {
 
 export function lost(run: Pick<Run, "status">) {
   return failed(run) || errored(run);
+}
+
+/** A count from a run's timeline. Without a timeline, zero only means that nobody knows. */
+export function measured(run: Pick<Run, "started">, value: number, format = count) {
+  return run.started === null && !value ? "Unknown" : format(value);
 }
 
 /** One term for a run that exited before the first model call; see the README glossary. */
