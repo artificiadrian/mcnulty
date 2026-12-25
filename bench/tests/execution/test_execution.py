@@ -15,6 +15,7 @@ from saved import facts
 from tasks import SETUP, installation, planned, suite, task
 from timelines import found
 
+from bench import paths
 from bench.analysis.scores import scores
 from bench.analysis.timelines import read_story
 from bench.batch import run_batch
@@ -299,6 +300,7 @@ def test_offline_lifecycle(
     assert sentinel.read_text(encoding="utf-8") == "keep"
     assert not here.salt.exists()
 
+    assert not [*paths.LOCKS.glob("*-run-*")]
     [run_dir] = here.runs.iterdir()
     assert json.loads((run_dir / "batch.json").read_text(encoding="utf-8")) == {
         "image": "fixture",

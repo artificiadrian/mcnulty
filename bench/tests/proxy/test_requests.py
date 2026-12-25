@@ -60,7 +60,12 @@ def parse(body: dict[str, Any], path: str = RESPONSES, model: str = "gpt-6-luna"
         (
             {
                 "input": [
-                    {"role": "user", "content": [{"text": "a", "prompt_cache_breakpoint": {"ttl": "12h"}}]}
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": "a", "prompt_cache_breakpoint": {"ttl": "12h"}}
+                        ],
+                    }
                 ]
             },
             "cache",
@@ -76,7 +81,15 @@ def test_requests_that_escape_the_isolation_or_the_budget_are_refused(body: dict
 
 
 @pytest.mark.parametrize(
-    "part", [{"video_url": "https://example.com"}, {"audio_url": {"url": "//example.com"}}]
+    "part",
+    [
+        {"type": "video_url", "video_url": "https://example.com"},
+        {"type": "audio_url", "audio_url": "https://example.com"},
+        {"type": "video", "video": "https://example.com"},
+        {"type": "image_url", "image_url": ["https://example.com"]},
+        {"type": "image_url", "image_url": {"url": "//example.com"}},
+        {"image": "https://example.com"},
+    ],
 )
 def test_chat_messages_hold_their_media_themselves(part: dict[str, Any]):
     """A provider can take an address as plain text too, and fetch it."""
@@ -91,3 +104,21 @@ def test_a_harness_may_use_its_own_tools_and_send_images():
     tools = [{"type": "function", "name": "run"}, {"type": "custom", "name": "shell"}]
     message = [{"role": "user", "content": [image, text]}]
     assert parse({"tools": tools, "service_tier": "default", "input": message}).model.name == "gpt-6-luna"
+    chat = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": image["image_url"]}}]}]
+    assert parse({"messages": chat}, CHAT, "Qwen/Qwen4-35B-A3B").model.name == "Qwen/Qwen4-35B-A3B"
+
+
+def test_a_harness_may_send_a_reply_back():
+    parts = [{"type": "output_text", "text": "see https://example.com"}, {"type": "refusal", "refusal": "no"}]
+    items = [
+        {"type": "reasoning", "id": "r", "summary": [{"type": "summary_text", "text": "a"}], "content": None},
+        {"type": "message", "role": "assistant", "content": parts},
+        {
+            "type": "function_call",
+            "call_id": "c",
+            "name": "run",
+            "arguments": '{"url": "https://example.com"}',
+        },
+        {"type": "function_call_output", "call_id": "c", "output": [{"type": "input_text", "text": "a"}]},
+    ]
+    assert parse({"input": items}).model.name == "gpt-6-luna"

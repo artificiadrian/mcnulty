@@ -78,6 +78,12 @@ INPUT_ITEMS = {
     "custom_tool_call_output",
 }  # fmt: skip
 """Types of the Responses API's input items. Others can add tools that the provider runs."""
+PARTS = {
+    "text", "input_text", "output_text", "summary_text", "reasoning_text", "refusal", "image_url",
+    "input_image", "file", "input_file",
+}  # fmt: skip
+"""Types of what a message, a tool's output or a reasoning item holds, in either API. A provider's own types
+can name a file by its web address in a field that nobody checks."""
 
 
 def known_item(item: JsonValue):
@@ -92,13 +98,21 @@ def type_of(value: JsonValue):
     return kind if kind is None or isinstance(kind, str) else ""
 
 
+def embedded(address: JsonValue):
+    """Whether a field for a web address holds the data itself, or an object with such a field."""
+    return address.startswith("data:") if isinstance(address, str) else isinstance(address, dict | None)
+
+
 def self_contained(value: JsonValue) -> bool:
     """Whether a message holds its files and images itself, and asks for no longer, dearer cache."""
     match value:
         case dict():
-            named = [item for key, item in value.items() if key.endswith("url")]
+            lists = [value.get(key) for key in ("content", "output", "summary")]
+            parts = [part for items in lists if isinstance(items, list) for part in items]
+            urls = [item for key, item in value.items() if key.endswith("url")]
             return (
-                all(url.startswith("data:") for url in named if isinstance(url, str))
+                all(type_of(part) in PARTS for part in parts)
+                and all(map(embedded, urls))
                 and value.get("prompt_cache_breakpoint") is None
                 and all(map(self_contained, value.values()))
             )

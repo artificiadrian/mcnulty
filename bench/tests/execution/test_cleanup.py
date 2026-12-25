@@ -12,7 +12,7 @@ from bench.docker import CLEANUP_SECONDS
 from bench.execution import cleanup, images, runner
 from bench.execution.evidence import Failures
 from bench.execution.names import Names
-from bench.locks import batch_lock, exclusive
+from bench.locks import batch_lock, exclusive, lock_path
 
 RUN = "bench-arithmetic-product-run-0123abcd"
 SAMPLE = task("arithmetic", "product")
@@ -103,7 +103,9 @@ def test_the_next_batch_removes_only_what_dead_ones_left(
         assert manual.remove([SAMPLE])
         assert left(docker, "bench-arithmetic") == [f"{RUN}-edge"]
         assert "a killed run left network" in caplog.text
+        assert lock_path(RUN).exists()
         assert manual.remove([SAMPLE])
+        assert not lock_path(RUN).exists()
     assert left(docker, "") == [part for part in before if part not in dead and not part.startswith(RUN)]
 
 

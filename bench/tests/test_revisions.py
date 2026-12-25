@@ -18,7 +18,7 @@ def test_the_recorded_code_can_be_rebuilt(tmp_path: Path):
         return read_code(tmp_path, package, dockerfile, pricing, ())
 
     def after(path: Path, text: str):
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         _ = path.write_text(text, encoding="utf-8")
         return read()
 
@@ -34,6 +34,7 @@ def test_the_recorded_code_can_be_rebuilt(tmp_path: Path):
     for setting in ("diff.noprefix=true", "color.ui=always", "diff.external=false", "diff.context=0"):
         _ = git(tmp_path, "config", *setting.split("="))
     _ = after(package / ".grade.py.swp", "unsaved")
+    _ = after(package / ".idea/inspections/profile.xml", "settings")
     first = after(tmp_path / "README.md", "words")
     assert first.version == replace(unversioned.version, commit=git(tmp_path, "rev-parse", "HEAD").strip())
 

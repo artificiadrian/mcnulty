@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Literal
 
 from bench.analysis.delivery import over_budget
-from bench.analysis.digest import Digest, RunFacts
+from bench.analysis.digest import Digest, RunFacts, StopCause
 from bench.contract import Answer
 from bench.proxy.records import ProxyDiagnostics
 from bench.records import Record
@@ -67,7 +67,8 @@ def describe_run(result: Result, seen: RunFacts, *, live: bool, settings: Batch 
         grade=saved.grade,
         submission=submission_of(result),
         has_flag=saved.answer is Answer.FLAG,
-        timed_out=saved.timed_out,
+        # A run killed before its result was saved has its end only in the timeline.
+        timed_out=saved.timed_out or facts.ending is StopCause.TIME,
         proxy=saved.proxy,
         over_budget=over_budget(charges_of(result), settings),
     )

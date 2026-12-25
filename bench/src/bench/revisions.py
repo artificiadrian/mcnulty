@@ -51,8 +51,10 @@ class Code:
 def uncommitted(repository: Path, commit: str, folders: Iterable[Path]):
     """Changes and new files since the commit. Git compares through an index of its own, so the real one,
     which may hold a commit in progress, stays as it is."""
-    # Hidden files, such as an open editor's, are not part of the code. `source_revision` skips them too.
-    names = [*(str(folder.relative_to(repository)) for folder in folders), ":(exclude,glob)**/.*"]
+    # Hidden files and folders, such as an editor's, are not part of the code. `source_revision` skips them
+    # too.
+    hidden = (":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**")
+    names = [*(str(folder.relative_to(repository)) for folder in folders), *hidden]
     with TemporaryDirectory() as scratch:
         index = {"GIT_INDEX_FILE": f"{scratch}/index"}
         _ = git(repository, "read-tree", commit, env=index)

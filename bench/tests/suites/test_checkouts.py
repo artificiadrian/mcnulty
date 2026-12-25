@@ -140,6 +140,16 @@ def test_a_run_needs_the_fetched_files(checkout: Path, name: str, text: str | No
         pass
 
 
+def test_windows_line_ends_of_a_fixed_file_are_no_edit(checkout: Path, origin: Path):
+    """The fix rewrites them, which must not look like an edit."""
+    _ = (origin / "task/web/Dockerfile").write_bytes(b"FROM busybox\r\nRUN a\r\n")
+    _ = git(origin, "commit", "-qam", "second")
+    fetch(Pin(str(origin), git(origin, "rev-parse", "HEAD")), checkout)
+    restore(checkout, [checkout / NAME], FIXES)
+    with ready_checkouts([sample(checkout)]):
+        pass
+
+
 def test_a_fetch_and_a_batch_exclude_each_other(checkout: Path):
     task, lock = sample(checkout), checkout_lock("sample", checkout)
     with (

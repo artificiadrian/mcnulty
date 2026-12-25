@@ -123,7 +123,9 @@ def test_a_run_without_a_result_shows_the_timeout_its_timeline_saw(library: Libr
     text = "".join(f"{line.model_dump_json()}\n" for line in lines)
     _ = (folder / "events.jsonl").write_text(text, encoding="utf-8")
     save_summary(library.root / BATCH, [unfinished])
-    assert found(library.run(BATCH, "xbow/a", 1)).exit == "timeout"
+    detail = found(library.run(BATCH, "xbow/a", 1))
+    assert detail.exit == "timeout"
+    assert detail.run.timed_out
 
 
 def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():
