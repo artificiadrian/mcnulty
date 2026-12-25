@@ -159,7 +159,7 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
     up = commands.add_parser("up", help="start one challenge to work on it by hand")
     _ = up.add_argument("task")
 
-    down = commands.add_parser("down", help="remove everything that tasks' runs left")
+    down = commands.add_parser("down", help="remove tasks started by hand and what killed runs left")
     _ = down.add_argument("patterns", nargs="+")
 
     options = plan_options()

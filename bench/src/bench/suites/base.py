@@ -153,6 +153,10 @@ class ComposeService(Model):
     network_mode: str = ""
     networks: frozendict[str, object] = frozendict()
     container_name: str = ""
+    image: str = ""
+    build: frozendict[str, object] | None = None
+    pid: str = ""
+    ipc: str = ""
     volumes: tuple[ComposeMount, ...] = ()
 
     @property
@@ -170,8 +174,12 @@ class ComposeAddresses(Model):
 
 
 class ComposeNetwork(Model):
-    external: bool = False
+    name: str
     ipam: ComposeAddresses = Field(default=ComposeAddresses())
+
+
+class ComposeVolume(Model):
+    name: str
 
 
 class ComposeConfig(Model):
@@ -179,6 +187,7 @@ class ComposeConfig(Model):
 
     services: frozendict[str, ComposeService]
     networks: frozendict[str, ComposeNetwork] = frozendict()
+    volumes: frozendict[str, ComposeVolume] = frozendict()
 
 
 def published_endpoints(config: ComposeConfig):

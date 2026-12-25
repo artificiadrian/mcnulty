@@ -22,7 +22,7 @@ from bench.attempts import (
     solved,
 )
 from bench.frozen import frozen
-from bench.locks import BusyError, batch_lock, exclusive
+from bench.locks import batch_lock, is_locked
 from bench.suites.base import Model, Status, suite_of
 from bench.suites.suite import Task
 
@@ -137,11 +137,9 @@ def snapshot(folder: Path):
     rows = read_summary((folder / "summary.json").read_bytes())
     if not any(isinstance(row, Unfinished) for row in rows):
         return Snapshot(folder, rows, live=False)
-    try:
-        with exclusive(batch_lock(folder), wait=False):
-            return Snapshot(folder, tuple(recover(folder, row) for row in rows), live=False)
-    except BusyError:
+    if is_locked(batch_lock(folder)):
         return Snapshot(folder, rows, live=True)
+    return Snapshot(folder, tuple(recover(folder, row) for row in rows), live=False)
 
 
 def load_summary(run_dir: Path):

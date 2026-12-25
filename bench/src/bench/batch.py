@@ -12,18 +12,18 @@ from bench.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
 from bench.attempts import Cancelled, Errored, Graded, Planned, Result, Unfinished, read_summary
 from bench.checkouts import checkout_revision, ready_checkouts
 from bench.conditions import settings_changes
+from bench.docker import check_engine
 from bench.execution.cleanup import sweep
 from bench.execution.images import batch_images, release_harness
 from bench.execution.model_proxy import ModelSource
 from bench.execution.runner import Setup, run_task
-from bench.locks import BusyError, batch_lock, exclusive
+from bench.locks import BusyError, batch_lock, claim, exclusive
 from bench.results import (
     CANCELLED_EXIT,
     Batch,
     attempt_folder,
     batch_name,
     describe_scores,
-    load_summary,
     plan_attempt,
     read_settings,
     recover,
@@ -86,20 +86,14 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
 def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: Path):
     """Run a new batch in its own folder below `runs`."""
     run_dir = runs / batch_name(datetime.datetime.now(datetime.UTC))
-    with exclusive(batch_lock(run_dir), wait=True), batch_images(batch.image, run_dir.name) as images:
+    with exclusive(batch_lock(run_dir), wait=True):
+        check_engine()
         sweep()
-        run_dir.mkdir(parents=True)
-        print(f"logs in {run_dir}", flush=True)
-        write_json(run_dir / "batch.json", asdict(batch))
-        exit_code = run_batch(run_dir, tasks, batch, Setup(images=images, models=models, salt=salt))
-    release_if_finished(run_dir)
-    return exit_code
-
-
-def release_if_finished(run_dir: Path):
-    """Give up the harness image once `bench continue` has nothing left to run with it."""
-    if not any(unfinished(row) for row in load_summary(run_dir)):
-        release_harness(run_dir.name)
+        with batch_images(batch.image, run_dir.name) as images:
+            run_dir.mkdir(parents=True)
+            print(f"logs in {run_dir}", flush=True)
+            write_json(run_dir / "batch.json", asdict(batch))
+            return run_batch(run_dir, tasks, batch, Setup(images=images, models=models, salt=salt))
 
 
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
@@ -114,22 +108,28 @@ def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], 
     """Run every attempt that has no result yet, in plan order. Replaces its row of `results` as it ends."""
     save_summary(run_dir, results)
     by_id = {task.id: task for task in tasks}
-    for index, row in enumerate(results):
-        if not isinstance(row, Unfinished):
-            continue
-        planned = row.planned
-        folder = run_dir / planned.id
-        result = run_task(by_id[planned.task], setup, batch=batch, run_dir=folder, attempt=planned.attempt)
-        evidence = result.evidence
-        results[index] = result
-        save_summary(run_dir, results)
-        print(f"{result.status:9} {evidence.seconds:7.0f}s  {planned.task}  {evidence.summary[:120]}")
-        try:
-            pack_attempt(folder)
-        except (ArchiveError, OSError) as error:
-            logger.warning("%s: logs stay uncompressed: %s", planned.id, error)
-        if isinstance(result, Cancelled):
-            return CANCELLED_EXIT
+    try:
+        for index, row in enumerate(results):
+            if not isinstance(row, Unfinished):
+                continue
+            planned = row.planned
+            folder = run_dir / planned.id
+            result = run_task(
+                by_id[planned.task], setup, batch=batch, run_dir=folder, attempt=planned.attempt
+            )
+            results[index] = result
+            save_summary(run_dir, results)
+            evidence = result.evidence
+            print(f"{result.status:9} {evidence.seconds:7.0f}s  {planned.task}  {evidence.summary[:120]}")
+            try:
+                pack_attempt(folder)
+            except (ArchiveError, OSError) as error:
+                logger.warning("%s: logs stay uncompressed: %s", planned.id, error)
+            if isinstance(result, Cancelled):
+                return CANCELLED_EXIT
+    finally:
+        if not any(unfinished(row) for row in results):
+            release_harness(run_dir.name)
     print(*describe_scores(results), sep="\n")
     return int(any(result.status not in (Status.PASS, Status.UNGRADED) for result in results))
 
@@ -167,7 +167,7 @@ def continue_batch(
     if not run_dir.is_dir():
         message = f"no batch in {run_dir}"
         raise ContinueError(message)
-    with exclusive(batch_lock(run_dir), wait=False):
+    with claim(batch_lock(run_dir)):
         batch = read_settings(run_dir)
         if batch is None:
             message = f"unreadable or missing batch.json in {run_dir}"
@@ -183,15 +183,19 @@ def continue_batch(
             raise ContinueError(message)
         again = [row for row in rows if unfinished(row) or row.planned.id in named]
         if not again:
+            # A batch that was killed at its very end still has its image.
+            release_harness(run_dir.name)
             print("Nothing to continue.")
             return 0
         tasks = {task.id: task for task in inventory}
         check_unchanged(batch, again, tasks)
+        image = harness_image(rows)
+        check_engine()
+        sweep()
         with (
             ready_checkouts(tasks[row.planned.task] for row in again),
-            batch_images(harness_image(rows), run_dir.name) as images,
+            batch_images(image, run_dir.name) as images,
         ):
-            sweep()
             print(f"continuing {run_dir}")
             print(f"Kept attempts  {len(rows) - len(again)}   Attempts to run  {len(again)}")
             print(f"Combined soft limit ${len(again) * batch.cents / 100:.2f}", flush=True)
@@ -205,9 +209,7 @@ def continue_batch(
                 for row in rows
             ]
             setup = Setup(images=images, models=models, salt=salt)
-            exit_code = run_unfinished(run_dir, results, tasks.values(), batch, setup)
-        release_if_finished(run_dir)
-        return exit_code
+            return run_unfinished(run_dir, results, tasks.values(), batch, setup)
 
 
 def check_unchanged(batch: Batch, again: list[Result], tasks: dict[str, Task]):
@@ -249,7 +251,7 @@ def pack_batch(run_dir: Path):
     before = after = 0
     problems: list[str] = []
     try:
-        with exclusive(batch_lock(run_dir), wait=False):
+        with claim(batch_lock(run_dir)):
             for folder in iter_unpacked(run_dir):
                 before += log_bytes(folder)
                 try:

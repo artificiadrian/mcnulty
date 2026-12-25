@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bench.docker import CLEANUP_SECONDS, DockerError, docker
+from bench.docker import CLEANUP_SECONDS, DockerError, check_engine, docker
 from bench.execution.cleanup import down, start_clean, sweep
 from bench.execution.compose import read_blueprint, up
 from bench.execution.images import build_proxy
@@ -24,6 +24,7 @@ def start_by_hand(task: Task, runs: Path, salt: str):
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
         with exclusive(task.project, wait=False):
+            check_engine()
             names = Names(task.project)
             start_clean(names)
             try:

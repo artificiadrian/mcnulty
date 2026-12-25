@@ -165,7 +165,11 @@ def cancellation_handler():
             cancelled = True
             raise KeyboardInterrupt
 
-    previous = {sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM)}
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
+        # The terminal closed. Under `nohup` the signal is ignored and the batch goes on.
+        signals.append(signal.SIGHUP)
+    previous = {sig: signal.signal(sig, cancel) for sig in signals}
     try:
         yield
     finally:

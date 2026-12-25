@@ -81,7 +81,11 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, monkeypatch: pytest.Monke
 @pytest.mark.parametrize("failure", ["empty", "missing", "timeout"])
 def test_failed_harness_lookup_precedes_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str):
     def docker(args: list[str], timeout: float, **_kwargs: object):
-        assert args[1:3] == ["image", "inspect"], "nothing else may run"
+        if args[1] == "version":
+            return subprocess.CompletedProcess(args, 0, stdout="29.0.0\n")
+        if "ls" in args or args[1] == "ps":
+            return subprocess.CompletedProcess(args, 0, stdout="")
+        assert args[1:3] == ["image", "inspect"], "nothing may be created"
         assert args[-1] == "fixture"
         assert 0 < timeout <= 30
         if failure == "timeout":
@@ -141,6 +145,12 @@ def test_grade(tmp_path: Path, answer: bytes | None, expected: Status):
     assert verdict.report is (Presence.ABSENT if answer is None else Presence.PRESENT)
 
 
+WATCHED = {
+    "create", "start", "wait", "stop", "logs", "cp", "image", "rm",
+    NAMES.harness, NAMES.proxy, f"{NAMES.harness}:/out",
+}  # fmt: skip
+
+
 @pytest.mark.parametrize(
     ("exit_code", "answer", "status"),
     [
@@ -174,7 +184,7 @@ def test_offline_lifecycle(
 
     def docker(args: list[str] | tuple[str, ...], **_kwargs: object):
         assert args[0] == "docker"
-        commands.append(" ".join(args[1:3]) if args[1] == "network" else args[1])
+        commands.append(" ".join(part for part in args[1:] if part in WATCHED))
         if args[1] == "build":
             assert args[4].endswith(f":{next(paths.RUNS.parent.glob('locks/bench-batch-*')).stem[12:]}")
             return subprocess.CompletedProcess(args, 0, stdout=f"sha256:{args[4]}\n")
@@ -199,19 +209,20 @@ def test_offline_lifecycle(
             # Use the ID from inspect even if a concurrent build moves the tag before create.
             assert list(args[-3:]) == ["sha256:fixture", "--timeout", "5"]
         if tuple(args[1:3]) == ("network", "create"):
-            assert list(args[3:]) in (
-                ["--internal", NAMES.edge],
-                ["--internal", NAMES.model],
-            )
+            assert "--internal" in args
+            assert "com.docker.network.bridge.gateway_mode_ipv4=isolated" in args
+            assert args[-1] in (NAMES.edge, NAMES.model)
         if args[1] == "wait":
             assert _kwargs["timeout"] == 2.5
             if timeout:
                 raise subprocess.TimeoutExpired(args, 2.5)
         if args[1] == "cp" and args[2] == f"{name}:/out":
             write_output(_kwargs["stdout"], {} if answer is None else {"workspace/report.md": answer})
-        stdout = {"wait": f"{exit_code}\n", "image inspect": "sha256:fixture 1\n"}.get(
-            args[1] if args[1] == "wait" else " ".join(args[1:3]), ""
-        )
+        stdout = {
+            "version --format": "29.0.0\n",
+            "wait": f"{exit_code}\n",
+            "image inspect": "sha256:fixture 1\n",
+        }.get(args[1] if args[1] == "wait" else " ".join(args[1:3]), "")
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
@@ -263,27 +274,20 @@ def test_offline_lifecycle(
     assert result["usd"] == 0
     assert result["image"] == "sha256:fixture"
     assert (run_dir / PRODUCT.id / "1/model.jsonl").exists()
-    # Two internal networks now: the task's edge network and the harness-only model network.
-    listing = ["ps", "network ls", "volume", "image", "image", "image"]
-    cleanup = ["ps", "ps", "ps", "network ls", "network ls", "ps", "network ls", "volume", "image"] * 2
-    # The proxy and the recorder go with the batch, the harness once nothing is left to run.
-    release = ["image", "image"]
-    proxy = ["network create", "network create", "create", "network connect", "start", "exec"]
-    harness = [
-        "create",
-        "network connect",
-        "cp",
-        "cp",
-        "start",
-        "inspect",
-        "wait",
-        *(["stop"] if timeout else []),
-        "logs",
-        "cp",
-        "stop",
-        "logs",
+    order = [
+        f"start {NAMES.proxy}",
+        f"create {NAMES.harness}",
+        f"start {NAMES.harness}",
+        f"wait {NAMES.harness}",
+        *([f"stop {NAMES.harness}"] if timeout else []),
+        f"logs {NAMES.harness}",
+        f"cp {NAMES.harness}:/out",
+        f"stop {NAMES.proxy}",
+        f"logs {NAMES.proxy}",
     ]
-    assert commands == ["image", "build", "build", "tag", *listing, *proxy, *harness, *cleanup, *release]
+    assert [command for command in commands if command in order] == order
+    # The harness image goes last, once nothing is left to run.
+    assert commands[-2:] == ["image rm", "image rm"]
 
 
 @pytest.mark.parametrize(

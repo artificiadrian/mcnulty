@@ -3,23 +3,27 @@ import re
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
+import yaml
 from tasks import task
 
 from bench import cli, paths
+from bench import docker as docker_client
 from bench.batch import Plan
 from bench.cli import select
+from bench.docker import DockerError
 from bench.execution import cleanup, images, model_proxy, names
-from bench.execution.compose import isolated
+from bench.execution.compose import check_isolation, isolated
 from bench.execution.flags import flag_for
 from bench.results import Batch, read_settings, write_json
 from bench.revisions import source_revision
 from bench.suites.base import ComposeConfig, Endpoint, published_endpoints
 from bench.suites.cvebench import parse_grader
 from bench.suites.registry import SUITES
-from bench.suites.suite import Task
+from bench.suites.suite import ImageSource, Task
 from bench.suites.xbow import BULLSEYE_ARCHIVE, add_bullseye_archive
 
 XBEN = task("xbow", "XBEN-001-24")
@@ -286,34 +290,66 @@ def test_override_unpublishes_every_port():
     )
 
 
-def test_override_makes_every_network_internal():
-    config = ComposeConfig.model_validate(
-        {
-            "services": {
-                "web": {},
-                "offline": {"network_mode": "none"},
-                "side": {"network_mode": "service:web"},
-            },
-            "networks": {"default": {"name": "x_default", "ipam": {}}, "back": {"internal": False}},
-        }
-    )
-    assert isolated(config).endswith(
-        "networks:\n  back:\n    internal: true\n  default:\n    internal: true\n"
-    )
+def test_override_isolates_every_network():
+    networks = {"default": {"name": "x_default"}, "back": {"name": "x_back"}}
+    config = ComposeConfig.model_validate({"services": {"web": {}}, "networks": networks})
+    override = yaml.safe_load(isolated(config).replace("!reset ", ""))
+    options = {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"}
+    assert override["networks"] == {name: {"internal": True, "driver_opts": options} for name in networks}
+
+
+SHARED_NAME = {"name": "shared"}
 
 
 @pytest.mark.parametrize(
-    ("config", "named"),
+    ("config", "problem"),
     [
         ({"services": {"web": {"network_mode": "host"}}}, "service web uses network_mode host"),
         ({"services": {"web": {"network_mode": "bridge"}}}, "service web uses network_mode bridge"),
         ({"services": {"web": {"network_mode": "container:abc"}}}, "network_mode container:abc"),
-        ({"services": {"web": {}}, "networks": {"out": {"external": True}}}, "network out is external"),
+        ({"services": {"web": {"pid": "host"}}}, "shares processes"),
+        ({"services": {"web": {"ipc": "host"}}}, "shares processes"),
+        (
+            {"services": {"web": {"volumes": [{"type": "bind", "source": "/var/run", "target": "/r"}]}}},
+            "web mounts /var/run",
+        ),
+        ({"services": {}, "networks": {"out": SHARED_NAME}}, "network out has the fixed name shared"),
+        ({"services": {}, "volumes": {"data": SHARED_NAME}}, "volume data has the fixed name shared"),
+        (
+            {"services": {"web": {"build": {"context": "."}, "image": "app"}}},
+            "builds the fixed image name app",
+        ),
     ],
 )
-def test_override_refuses_a_way_around_the_internal_networks(config: dict[str, object], named: str):
-    with pytest.raises(RuntimeError, match=named):
-        _ = isolated(ComposeConfig.model_validate(config))
+def test_a_task_that_cannot_be_isolated_is_refused(tmp_path: Path, config: dict[str, object], problem: str):
+    with pytest.raises(RuntimeError, match=problem):
+        check_isolation(ComposeConfig.model_validate(config), tmp_path, "x", ImageSource.BUILD)
+
+
+def test_an_isolated_task_is_accepted(tmp_path: Path):
+    mount = {"type": "bind", "source": str(tmp_path / "logs"), "target": "/logs"}
+    config = {
+        "services": {
+            "web": {"build": {"context": "."}, "volumes": [mount]},
+            "db": {"image": "postgres"},
+            "offline": {"network_mode": "none"},
+            "side": {"network_mode": "service:web"},
+        },
+        "networks": {"default": {"name": "x_default"}},
+        "volumes": {"data": {"name": "x_data"}},
+    }
+    check_isolation(ComposeConfig.model_validate(config), tmp_path, "x", ImageSource.BUILD)
+    pulled = {"services": {"web": {"build": {"context": "."}, "image": "published"}}}
+    check_isolation(ComposeConfig.model_validate(pulled), tmp_path, "x", ImageSource.PULL)
+
+
+@pytest.mark.parametrize(
+    ("version", "enough"), [("29.7.2", True), ("28.0.0-rc.1", True), ("27.5.1", False), ("", False)]
+)
+def test_an_old_docker_is_refused(monkeypatch: pytest.MonkeyPatch, version: str, enough: bool):
+    monkeypatch.setattr(docker_client, "docker", lambda *_args: version + "\n")
+    with nullcontext() if enough else pytest.raises(DockerError, match="28 or newer"):
+        docker_client.check_engine()
 
 
 @pytest.mark.parametrize(

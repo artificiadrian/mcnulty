@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import BinaryIO
 
 CLEANUP_SECONDS = 30
+OLDEST_ENGINE = 28
 NO_VARIABLES: Mapping[str, str] = frozendict()
 
 
@@ -63,6 +64,15 @@ def docker(
         message = f"docker {operation} failed with exit code {result.returncode}"
         raise DockerError(message)
     return result.stdout
+
+
+def check_engine():
+    """Older engines ignore the option that keeps task networks away from this machine."""
+    version = docker("version", "--format", "{{.Server.Version}}").strip()
+    major = version.partition(".")[0]
+    if not major.isdecimal() or int(major) < OLDEST_ENGINE:
+        message = f"Bench needs Docker Engine {OLDEST_ENGINE} or newer. This is {version}."
+        raise DockerError(message)
 
 
 def quiet(*args: str):

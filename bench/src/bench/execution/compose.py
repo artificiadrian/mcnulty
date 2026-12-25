@@ -16,6 +16,46 @@ from bench.suites.suite import ImageSource, Services, Task
 
 UP_TIMEOUT_SECONDS = 600
 FILL_SECONDS = 60
+NETWORK_OPTIONS: Mapping[str, str] = frozen({"com.docker.network.bridge.gateway_mode_ipv4": "isolated"})
+"""An internal network alone still has this machine at its gateway address."""
+
+
+def create_network(name: str):
+    """A network that reaches neither the internet nor this machine."""
+    options = [part for key, value in NETWORK_OPTIONS.items() for part in ("--opt", f"{key}={value}")]
+    _ = docker("network", "create", "--internal", *options, name)
+
+
+def iter_way_out(config: ComposeConfig, root: Path):
+    """What would let a service reach this machine past its isolated networks."""
+    for name, service in config.services.items():
+        mode = service.network_mode
+        # A service without a network, or on another service's, adds no way out.
+        if mode and mode != "none" and not mode.startswith("service:"):
+            yield f"service {name} uses network_mode {mode}"
+        if "host" in (service.pid, service.ipc):
+            yield f"service {name} shares processes or memory with this machine"
+        for mount in service.volumes:
+            if mount.type == "bind" and not Path(mount.source).resolve().is_relative_to(root.resolve()):
+                yield f"service {name} mounts {mount.source}, which is outside the task's repository"
+
+
+def iter_shared(config: ComposeConfig, project: str, images: ImageSource):
+    """What two copies of the task would share. Compose starts every name it makes up with the project."""
+    for kind, resources in (("network", config.networks), ("volume", config.volumes)):
+        for name, resource in resources.items():
+            if not resource.name.startswith(project):
+                yield f"{kind} {name} has the fixed name {resource.name}"
+    if images is ImageSource.BUILD:
+        for name, service in config.services.items():
+            if service.build is not None and service.image:
+                yield f"service {name} builds the fixed image name {service.image}"
+
+
+def check_isolation(config: ComposeConfig, root: Path, project: str, images: ImageSource):
+    if problems := [*iter_way_out(config, root), *iter_shared(config, project, images)]:
+        message = f"the task cannot be isolated: {'; '.join(problems)}"
+        raise RuntimeError(message)
 
 
 def fixed_subnet(config: ComposeConfig):
@@ -57,22 +97,13 @@ def isolated(config: ComposeConfig):
     """A compose override that publishes no port on the host, makes every network internal and keeps a copy
     of the task from touching other copies or the checkout. A harness can send requests through a target, so
     the target must not reach the internet or the host either."""
-    for name, service in sorted(config.services.items()):
-        # A service without a network, or on another service's, adds no way out.
-        mode = service.network_mode
-        if mode and mode != "none" and not mode.startswith("service:"):
-            message = f"service {name} uses network_mode {mode}, which bypasses the internal networks"
-            raise RuntimeError(message)
-    for name, network in sorted(config.networks.items()):
-        if network.external:
-            message = f"network {name} is external, so it cannot be made internal"
-            raise RuntimeError(message)
     folders = writable_folders(config)
     services = "".join(
         f"  {name}:\n{service_override(service, folders)}"
         for name, service in sorted(config.services.items())
     )
-    networks = "".join(f"  {name}:\n    internal: true\n" for name in sorted(config.networks))
+    isolation = json.dumps({"internal": True, "driver_opts": dict(NETWORK_OPTIONS)})
+    networks = "".join(f"  {name}: {isolation}\n" for name in sorted(config.networks))
     volumes = "".join(f"  {name}: {{}}\n" for name in folders.values())
     return (
         f"services:\n{services}"
@@ -83,7 +114,7 @@ def isolated(config: ComposeConfig):
 
 def create_edge(names: Names):
     """An internal network with nothing on it yet, for a task without services."""
-    _ = docker("network", "create", "--internal", names.edge)
+    create_network(names.edge)
     return Challenge(names.edge)
 
 
@@ -112,6 +143,7 @@ def read_blueprint(task: Task, names: Names, salt: str):
     env = compose_environment(task, services, dict.fromkeys(task.suite.flag_variables, flag))
     base = compose_command(task, services, names)
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
+    check_isolation(config, task.root, names.project, services.images)
     return Blueprint(services, config, frozen(env), flag)
 
 
@@ -141,7 +173,14 @@ def fill_volumes(compose: tuple[str, ...], config: ComposeConfig, env: Mapping[s
         with tempfile.TemporaryFile() as archive:
             with tarfile.open(fileobj=archive, mode="w") as tar:
                 for source, target in targets.items():
-                    tar.add(source, arcname=target.lstrip("/"), filter=open_to_all)
+                    inside = target.lstrip("/")
+                    if Path(source).exists():
+                        tar.add(source, arcname=inside, filter=open_to_all)
+                    else:
+                        # Docker creates a missing folder. Git cannot store an empty one.
+                        empty = tarfile.TarInfo(inside)
+                        empty.type = tarfile.DIRTYPE
+                        tar.addfile(open_to_all(empty))
             _ = archive.seek(0)
             _ = docker("cp", "-", f"{container}:/", stdin=archive, timeout=FILL_SECONDS)
 
@@ -171,7 +210,7 @@ def up(task: Task, names: Names, blueprint: Blueprint | None, work_dir: Path):
         network = f"{names.project}_{services.network}"
     else:
         network = names.edge
-        _ = docker("network", "create", "--internal", network)
+        create_network(network)
         for service in sorted({endpoint.service for endpoint in endpoints}):
             # A target may send the harness to a service by its container name.
             hosts = dict.fromkeys(name for name in (service, config.services[service].container_name) if name)

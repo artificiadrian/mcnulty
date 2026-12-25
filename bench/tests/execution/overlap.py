@@ -47,7 +47,7 @@ services:
     image: busybox
     command: sleep 600
     init: true
-    volumes: ["./logs:/seen"]
+    volumes: ["./logs:/seen", "./uploads:/uploads"]
 """,
 }
 AGENT = """\
@@ -108,6 +108,10 @@ def wait_until(check: Callable[[], bool]):
 
 def named(*args: str):
     return {name for name in docker(*args).split() if name.startswith(PROJECT)}
+
+
+def networks():
+    return named("network", "ls", "--format", "{{.Name}}")
 
 
 def containers():
@@ -172,6 +176,9 @@ def test_runs_of_one_task_overlap(tmp_path: Path, commit: str):
     first, second, cancelled = (Runner(tmp_path, name, commit) for name in ("first", "second", "third"))
     for runner in (first, second):
         reader = f"{runner.project}-reader-1"
+        assert docker("exec", reader, "ls", "/uploads") == "", "Git cannot store the empty folder"
+        for network in (name for name in networks() if name.startswith(runner.project)):
+            assert "isolated" in docker("network", "inspect", "-f", "{{.Options}}", network), network
         assert docker("exec", reader, "ls", "/seen").split() == ["new", "visits.txt"]
         visits = docker("exec", reader, "cat", "/seen/visits.txt").split()
         assert len(visits) == 2, "services share the folder, runs do not"
@@ -195,7 +202,7 @@ def test_runs_of_one_task_overlap(tmp_path: Path, commit: str):
         assert (code, result["status"]) == (0, "pass"), result
 
     assert not containers()
-    assert not named("network", "ls", "--format", "{{.Name}}")
+    assert not networks()
     assert not named("volume", "ls", "--format", "{{.Name}}")
     assert not named("image", "ls", "--format", "{{.Repository}}")
     # The cancelled and the killed batch can still continue, so they keep their harness.

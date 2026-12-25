@@ -40,6 +40,7 @@ def no_docker(monkeypatch: pytest.MonkeyPatch):
     def images(harness: str, _batch: str):
         return nullcontext(Images(harness=harness, recorder="r", proxy="p"))
 
+    monkeypatch.setattr(batches, "check_engine", lambda: None)
     monkeypatch.setattr(batches, "sweep", lambda: None)
     monkeypatch.setattr(batches, "batch_images", images)
     monkeypatch.setattr(batches, "release_harness", lambda _batch: None)

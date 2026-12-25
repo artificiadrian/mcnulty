@@ -20,7 +20,7 @@ The `demo` suite is one small web app we wrote, used to show a single run in the
 
 ## Requirements
 
-- `uv`, Docker and a POSIX host such as Linux or macOS.
+- `uv`, Docker Engine 28 or newer and a POSIX host such as Linux or macOS.
 - The web suites also need `git` and Docker Compose 2.24 or newer.
 - An amd64 Linux machine is best. XBOW and CVE-Bench images are amd64 only, so on Apple Silicon they run under emulation and are slow.
 
@@ -83,9 +83,9 @@ Cost uses scored attempts with a known final charge, including zero. Turns use t
 
 For flag suites, correct answers and the pass rate beside them use the same scored attempts with a known submission verdict. A missing file or wrong answer counts against submission. Unknown verdicts are counted on shared scored tasks before pairing the assessed attempts. The dashboard also shows how many solved runs submitted correctly. Neither measure judges the explanation.
 
-Bench resolves the requested harness image once before setup. The batch keeps the requested tag and each planned attempt records the resolved ID. Moving the tag affects later batches. Removing the build can fail subsequent attempts in this batch.
+Bench resolves the requested harness image once before setup. The batch keeps the requested tag and each planned attempt records the resolved ID. Moving the tag affects later batches. The batch gives the build a tag of its own, so rebuilding or untagging it does not disturb this batch.
 
-The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Local edits and later changes to the checkout can still affect a run.
+The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Edits to tracked files of the selected tasks stop the batch before it starts. Untracked files, files outside the tasks' folders and edits during the batch can still affect a run.
 
 At planning time Bench fingerprints the runner and the provider prices separately in `batch.json`. The runner covers Bench Python sources outside the dashboard and comparison modules. The prices are McNulty's provider records: provider and model declarations as well as pricing logic. Even a comment edit can change a fingerprint. Preview and comparison report differences or unknown revisions. Matching fingerprints cannot verify dependencies or edits after planning. The model comparison reports coverage of the turn sample by paired task and scored attempt. On those tasks a partial timeline can still identify a different model.
 
@@ -217,7 +217,7 @@ The server only reads, and it listens on this machine only.
 
 Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After the batch stops, both `compare` and the dashboard recover completed attempts from matching `result.json` files in plan order. They leave the summary unchanged. Each row records the suite's answer kind and whether it has a pass/fail grader (`has_grader`) when planned, so the dashboard can read it even if the suite is later removed.
 
-Ctrl+C or SIGTERM gives a running harness up to 30 seconds to save its output. Bench records `cancelled`, stops the batch and exits with code 130. A second Ctrl+C neither cuts this short nor skips cleanup, because Bench runs its Docker commands in their own session, out of the terminal's reach. Harness exit code 130 also requests cancellation. Bench's `--timeout` gives the harness the same 30 seconds. A hard kill cannot run cleanup. Existing files are retained, but the task's containers keep running until its next run or `bench down` removes them.
+Ctrl+C, SIGTERM or closing the terminal gives a running harness up to 30 seconds to save its output. Bench records `cancelled`, stops the batch and exits with code 130. A second Ctrl+C neither cuts this short nor skips cleanup, because Bench runs its Docker commands in their own session, out of the terminal's reach. Harness exit code 130 also requests cancellation. Bench's `--timeout` gives the harness the same 30 seconds. A hard kill cannot run cleanup. Existing files are retained, but the task's containers keep running until the next batch or `bench down` removes them. Under `nohup`, a batch goes on after the terminal closes.
 
 Continue a stopped batch in its own folder:
 
@@ -278,6 +278,8 @@ One manual proxy may own a network at a time. It prints each provider's URL and 
 ## Cleanup and parallel runs
 
 Several batches can run the same task at once, for example to compare two models. Each run has a random ID in the names of its containers, networks, volumes and built images.
+
+A task's networks reach neither the internet nor the machine that runs Docker. Bench refuses a task that would get around this: one that shares the host's network, processes or memory, or mounts something from outside its repository. It also refuses fixed network and volume names and fixed names for images the task builds, because two runs would share them. A task may still ask for `privileged` containers, as `argus/ARGUS-061-26` does. Such a container can take over the machine that runs Docker, so run those tasks on a machine you can spare.
 
 Runs share the task files in `checkouts/` and never write to them. `bench fetch` applies Bench's fixes to a suite's Dockerfiles and Compose files. `bench run` stops before it starts anything when those files are not as `bench fetch` leaves them, and names the command to run. A generated Compose override mounts single files read-only and replaces each writable folder with a Docker volume that starts with the folder's content. `bench fetch` stops when a batch is using the checkout.
 

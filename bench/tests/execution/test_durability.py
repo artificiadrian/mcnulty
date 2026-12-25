@@ -87,6 +87,8 @@ import io, os, sys, tarfile, time
 from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
 command, args = sys.argv[1], sys.argv[2:]
+if command == "version":
+    print("29.0.0")
 if command == "build":
     print("sha256:build")
 if command == "image" and args[-1] == "fixture":
@@ -111,7 +113,7 @@ if command == "cp" and args[0].endswith(":/out"):
 """
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGKILL])
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGKILL])
 def test_interrupted_batch(tmp_path: Path, sig: signal.Signals):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -160,6 +162,8 @@ from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
 if sys.argv[1:3] == ["image", "inspect"]:
     print("sha256:fixture 1")
+if sys.argv[1] == "version":
+    print("29.0.0")
 if sys.argv[1] == "build":
     print("sha256:build")
 if (state / "cancelled").exists():

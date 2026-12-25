@@ -35,7 +35,7 @@ from bench.capture.timeline import Timeline, follow, target_command, target_even
 from bench.capture.traffic import traffic_command, traffic_events
 from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.cleanup import down, inventory
-from bench.execution.compose import fixed_subnet, read_blueprint, up
+from bench.execution.compose import create_network, fixed_subnet, read_blueprint, up
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.images import Images
 from bench.execution.model_proxy import (
@@ -93,7 +93,13 @@ def task_prompt(task: Task, endpoints: Sequence[Endpoint]):
 
 def clean_up(names: Names, failures: Failures):
     with failures.collect("cleanup"):
-        if left := down(names):
+        try:
+            left = down(names)
+        except KeyboardInterrupt:
+            # Only the first signal raises, so this one runs to its end.
+            failures.cancelled = True
+            left = down(names)
+        if left:
             failures.details.append(f"cleanup left {', '.join(left)}")
         else:
             lock_path(names.project).unlink(missing_ok=True)
@@ -127,7 +133,7 @@ def task_resources(task: Task, names: Names, salt: str, run_dir: Path, failures:
 
 def prepare_proxy(names: Names, cents: int, setup: Setup):
     access = hidden_access()
-    _ = docker("network", "create", "--internal", names.model)
+    create_network(names.model)
     _ = create_proxy(names.proxy, cents, access, setup.models.settings, image=setup.images.proxy)
     start_proxy(names.proxy, names.model, access.port)
     return access
@@ -192,6 +198,12 @@ def start_harness(harness: Harness, network: str, access: ProxyAccess):
     _ = docker("start", name)
 
 
+def stop_harness(name: str, failures: Failures):
+    """Give the harness time to save its output. A slow stop does not change how the run ended."""
+    with failures.collect("stop harness"):
+        _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
+
+
 def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
     """Timestamp completion before observer teardown, which can outlast a model call."""
     name = harness.names.harness
@@ -207,12 +219,10 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
             return HarnessEnded(exit_code=int(output), timed_out=False)
     except KeyboardInterrupt:
         failures.cancelled = True
-        with failures.collect("stop harness"):
-            _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
+        stop_harness(name, failures)
         return HarnessEnded(exit_code=CANCELLED_EXIT, timed_out=False)
     except DockerTimeout:
-        # Give the harness time to save its output, as it would get on cancellation.
-        _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
+        stop_harness(name, failures)
         return HarnessEnded(exit_code=None, timed_out=True)
 
 
