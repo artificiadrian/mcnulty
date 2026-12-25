@@ -1,24 +1,22 @@
-import io
-import os
-import tarfile
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
+from fake_docker import FakeDocker, WriteOutput, write_output
 from litestar import Litestar
 from litestar.testing import TestClient
 from timelines import BATCH, EVENTS, OLDER, finished, result
 
 from bench import batch as batches
-from bench import paths
+from bench import docker as docker_client
+from bench import manual, paths
 from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
+from bench.execution import evidence, runner
 from bench.execution.images import Images
 from bench.results import save_summary
 from bench.suites.base import Status
-
-type WriteOutput = Callable[[object, Mapping[str, str]], None]
 
 
 @pytest.fixture(autouse=True)
@@ -27,6 +25,18 @@ def isolated_locks(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: 
     Docker needs the real locks, or it would take the containers of a running batch for leftovers."""
     if request.node.get_closest_marker("docker") is None:
         monkeypatch.setattr(paths, "LOCKS", tmp_path / "locks")
+
+
+@pytest.fixture
+def docker(monkeypatch: pytest.MonkeyPatch):
+    """Answers every Docker command of Bench. A failure that a test asked for must have come."""
+    fake = FakeDocker()
+    for module in (docker_client, evidence):
+        monkeypatch.setattr(module, "run_docker", fake.run_docker)
+    monkeypatch.setattr(runner, "follow", fake.follow)
+    monkeypatch.setattr(manual, "subprocess", fake)
+    yield fake
+    assert not any(fake.problems.values()), fake.problems
 
 
 @pytest.fixture
@@ -40,23 +50,6 @@ def no_docker(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(batches, "sweep", lambda: None)
     monkeypatch.setattr(batches, "batch_images", images)
     monkeypatch.setattr(batches, "release_harness", lambda _batch: None)
-
-
-def write_output(stdout: object, files: Mapping[str, str]):
-    """Stream `files` under out/workspace/ as `docker cp NAME:/out -` does, to the descriptor a fake docker
-    receives as its stdout."""
-    assert isinstance(stdout, int)
-    with os.fdopen(os.dup(stdout), "wb") as stream, tarfile.open(fileobj=stream, mode="w|") as archive:
-        for folder in ("out", "out/workspace"):
-            entry = tarfile.TarInfo(folder)
-            entry.type = tarfile.DIRTYPE
-            entry.mode = 0o755
-            archive.addfile(entry)
-        for name, text in files.items():
-            data = text.encode()
-            entry = tarfile.TarInfo(f"out/{name}")
-            entry.size = len(data)
-            archive.addfile(entry, io.BytesIO(data))
 
 
 @pytest.fixture(name="write_output")

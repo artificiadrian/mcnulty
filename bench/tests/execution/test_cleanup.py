@@ -1,103 +1,117 @@
-import subprocess
+import logging
 from pathlib import Path
+from subprocess import TimeoutExpired
 
 import pytest
-from tasks import task
+from fake_docker import COMPOSE_PROJECT, Container, FakeDocker, Problem
+from tasks import add_checkouts, installation, task
 
-from bench import cli, manual, paths
+from bench import manual
+from bench.cli import run_command
 from bench.docker import CLEANUP_SECONDS
-from bench.execution import cleanup, images, names
+from bench.execution import cleanup, images, runner
+from bench.execution.evidence import Failures
 from bench.execution.names import Names
 from bench.locks import batch_lock, exclusive
 
-
-def test_down_removes_only_the_images_the_task_built(monkeypatch: pytest.MonkeyPatch):
-    commands: list[tuple[str, ...]] = []
-
-    def command(args: list[str], **_kwargs: object):
-        commands.append(tuple(args))
-        built = (
-            tuple(args[1:3]) == ("image", "ls") and ("docker", "image", "rm", "-f", "built") not in commands
-        )
-        return subprocess.CompletedProcess(args, 0, stdout="built\n" if built else "")
-
-    monkeypatch.setattr(subprocess, "run", command)
-    assert cleanup.down(names.Names(task("xbow", "XBEN-001-24").project)) == []
-    label = "label=com.docker.compose.project=bench-xbow-xben-001-24"
-    assert ("docker", "image", "ls", "-q", "--filter", label) in commands
-    assert ("docker", "image", "rm", "-f", "built") in commands
-
-
-@pytest.mark.parametrize("failure", ["ps", "image", "clean", "inspect", "rm"])
-def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str):
-    sample = task("xbow", "sample", root=tmp_path)
-    commands: list[list[str]] = []
-
-    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
-        assert timeout
-        assert 0 < timeout <= CLEANUP_SECONDS
-        args = list(args)
-        commands.append(args)
-        if failure in ("inspect", "rm") and failure in args:
-            raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
-        failed = failure == "ps" and failure in args
-        output = ""
-        if failure in ("inspect", "rm") and args[1:3] == ["network", "ls"]:
-            output = "owned"
-        if failure == "image" and args[1:3] == ["image", "ls"]:
-            output = "owned"
-        return subprocess.CompletedProcess(args, int(failed), stdout=output, stderr="private")
-
-    monkeypatch.setattr(subprocess, "run", command)
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: [sample])
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr("sys.argv", ["bench", "down", sample.id])
-    if failure == "clean":
-        cleanup.start_clean(names.Names(sample.project))
-    else:
-        with pytest.raises(RuntimeError) as caught:
-            cleanup.start_clean(names.Names(sample.project))
-        if failure in ("inspect", "rm"):
-            assert "timed out" in str(caught.value)
-            assert "PRIVATE_" not in str(caught.value)
-    assert cli.main() == int(failure != "clean")
-    if failure == "image":
-        assert ["docker", "image", "rm", "-f", "owned"] in commands
-    assert all("private" not in args for args in commands)
-
-
 RUN = "bench-arithmetic-product-run-0123abcd"
-
-
 SAMPLE = task("arithmetic", "product")
 
 
-@pytest.fixture
-def removed(monkeypatch: pytest.MonkeyPatch):
-    """The projects and image tags that were removed, while Docker lists what one run and two batches left."""
-    gone: list[str] = []
-
-    def listing(*args: str, **_kwargs: object):
-        return f"{RUN}-web-1\nunrelated\n" if args[0] == "ps" else ""
-
-    def down(names: Names):
-        gone.append(names.project)
-        return list[str]()
-
-    monkeypatch.setattr(cleanup, "docker", listing)
-    monkeypatch.setattr(images, "docker", lambda *_args, **_kwargs: "latest\nlive\ndead\n")
-    monkeypatch.setattr(images, "quiet", lambda *args: gone.append(args[-1]))
-    monkeypatch.setattr(cleanup, "down", down)
-    monkeypatch.setattr(manual, "down", down)
-    return gone
+def leave(docker: FakeDocker, project: str):
+    """What a killed copy of a task leaves: Bench's own parts and those that Compose labelled."""
+    names = Names(project)
+    container, volume, image = f"{project}-web-1", f"{project}_data", f"{project}-web"
+    docker.containers |= {name: Container(name) for name in (container, names.harness)}
+    docker.networks |= {f"{project}_default": {container}, names.edge: {container, names.harness}}
+    docker.volumes.add(volume)
+    docker.images[image] = image
+    parts = (container, f"{project}_default", volume, image)
+    docker.labels |= dict.fromkeys(parts, f"{COMPOSE_PROJECT}={project}")
 
 
-def test_the_next_batch_removes_only_what_dead_ones_left(removed: list[str]):
-    tags = [f"{image}:dead" for image in (images.PROXY_IMAGE, images.RECORDER_IMAGE)]
+def left(docker: FakeDocker, project: str):
+    parts = (*docker.containers, *docker.networks, *docker.volumes, *docker.images)
+    return [part for part in parts if part.startswith(project)]
+
+
+def test_down_removes_only_what_belongs_to_the_copy(docker: FakeDocker):
+    other = "bench-xbow-xben-001-240"
+    for project in ("bench-xbow-xben-001-24", other):
+        leave(docker, project)
+    kept = left(docker, other)
+    # A container that somebody attached by hand is only disconnected.
+    docker.containers["mine"] = Container("mine")
+    docker.networks["bench-xbow-xben-001-24-edge"].add("mine")
+    assert cleanup.down(Names("bench-xbow-xben-001-24")) == []
+    assert left(docker, "bench-xbow-xben-001-24") == kept
+    assert "mine" in docker.containers
+
+
+@pytest.mark.parametrize(
+    ("step", "problem", "message"),
+    [
+        ("ps", 1, "docker ps failed"),
+        ("image rm", 1, "image bench-xbow-xben-a-web"),
+        ("network inspect edge", TimeoutExpired, "timed out"),
+        ("network rm edge", TimeoutExpired, "timed out"),
+    ],
+)
+def test_failed_cleanup_is_reported(
+    tmp_path: Path,
+    docker: FakeDocker,
+    capsys: pytest.CaptureFixture[str],
+    step: str,
+    problem: Problem,
+    message: str,
+):
+    here = installation(tmp_path)
+    add_checkouts(here, "xbow/XBEN-a")
+    project = "bench-xbow-xben-a"
+    argv = ["down", "xbow/XBEN-a"]
+    for clean in (lambda: cleanup.start_clean(Names(project)), lambda: run_command(argv, here)):
+        leave(docker, project)
+        docker.fail(step, problem)
+        try:
+            assert clean() == 1
+            text = capsys.readouterr().err
+        except RuntimeError as error:
+            text = str(error)
+        assert message in text
+        assert "PRIVATE_" not in text
+    assert run_command(argv, here) == 0
+    cleanup.start_clean(Names(project))
+    assert not left(docker, project)
+    assert all(call.timeout and call.timeout <= CLEANUP_SECONDS for call in docker.calls)
+
+
+def test_the_next_batch_removes_only_what_dead_ones_left(
+    docker: FakeDocker, caplog: pytest.LogCaptureFixture
+):
+    leave(docker, RUN)
+    docker.containers["unrelated"] = Container("unrelated")
+    for image in (images.PROXY_IMAGE, images.RECORDER_IMAGE):
+        docker.images |= {f"{image}:{tag}": f"{image}-{tag}" for tag in ("latest", "live", "dead")}
+    before = left(docker, "")
+    dead = {f"{image}:dead" for image in (images.PROXY_IMAGE, images.RECORDER_IMAGE)}
     with exclusive(batch_lock(Path("live")), wait=False):
         with exclusive(RUN, wait=False):
             cleanup.sweep()
-        assert removed == tags
-        removed.clear()
+        assert left(docker, "") == [part for part in before if part not in dead]
+        leave(docker, SAMPLE.project)
+        docker.fail("network rm edge", 1)
         assert manual.remove([SAMPLE])
-    assert removed == [RUN, *tags, SAMPLE.project]
+        assert left(docker, "bench-arithmetic") == [f"{RUN}-edge"]
+        assert "a killed run left network" in caplog.text
+        assert manual.remove([SAMPLE])
+    assert left(docker, "") == [part for part in before if part not in dead and not part.startswith(RUN)]
+
+
+def test_a_ctrl_c_during_cleanup_does_not_stop_it(docker: FakeDocker, caplog: pytest.LogCaptureFixture):
+    leave(docker, RUN)
+    docker.fail("ps", KeyboardInterrupt)
+    failures = Failures()
+    with exclusive(RUN, wait=False), caplog.at_level(logging.WARNING):
+        runner.clean_up(Names(RUN), failures)
+    assert not left(docker, RUN)
+    assert (failures.cancelled, failures.details) == (True, [])

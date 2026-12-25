@@ -5,15 +5,14 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import pytest
+from fake_docker import Container, FakeDocker
 from tasks import task
 
 from bench.execution import runner
-from bench.execution.evidence import Failures
 from bench.execution.names import RUN_PROJECT, Names, run_names
 from bench.locks import exclusive
 
 SAMPLE = task("arithmetic", "product")
-RUN = "bench-arithmetic-product-run-0123abcd"
 
 
 def test_every_run_has_its_own_names():
@@ -24,8 +23,8 @@ def test_every_run_has_its_own_names():
         assert match[0] == first.project
 
 
-def test_a_run_that_cannot_share_waits(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
-    monkeypatch.setattr(runner, "inventory", lambda _names: {"container": []})
+@pytest.mark.usefixtures("docker")
+def test_a_run_that_cannot_share_waits(caplog: pytest.LogCaptureFixture):
     entered = Event()
 
     def wait():
@@ -41,23 +40,8 @@ def test_a_run_that_cannot_share_waits(monkeypatch: pytest.MonkeyPatch, caplog: 
     assert "waiting for another run of the task" in caplog.text
 
 
-def test_a_copy_started_by_hand_keeps_its_subnet(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(runner, "inventory", lambda _names: {"container": ["web"]})
+def test_a_copy_started_by_hand_keeps_its_subnet(docker: FakeDocker):
+    name = Names(SAMPLE.project).harness
+    docker.containers[name] = Container(name)
     with pytest.raises(RuntimeError, match="bench down arithmetic/product"), runner.alone(SAMPLE):
         pytest.fail("both would ask for the same addresses")
-
-
-def test_a_ctrl_c_during_cleanup_does_not_stop_it(monkeypatch: pytest.MonkeyPatch):
-    calls: list[Names] = []
-
-    def down(names: Names):
-        calls.append(names)
-        if len(calls) == 1:
-            raise KeyboardInterrupt
-        return list[str]()
-
-    monkeypatch.setattr(runner, "down", down)
-    failures = Failures()
-    runner.clean_up(Names(RUN), failures)
-    assert len(calls) == 2
-    assert (failures.cancelled, failures.details) == (True, [])

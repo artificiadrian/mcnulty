@@ -3,12 +3,14 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
+from fake_docker import FakeDocker
 from saved import changed, saved
 from tasks import CODE, SETUP, installation, task
 
 from bench import batch as batches
 from bench.attempts import Planned, read_result, result_json
 from bench.cli import run_command
+from bench.execution.images import HARNESS_IMAGE
 from bench.execution.runner import Setup
 from bench.locks import batch_lock, exclusive
 from bench.results import (
@@ -22,7 +24,6 @@ from bench.results import (
 )
 from bench.suites.base import Status
 
-pytestmark = pytest.mark.usefixtures("no_docker")
 PRODUCT = task("arithmetic", "product")
 
 
@@ -53,9 +54,10 @@ def stopped(tmp_path: Path):
 
 
 @pytest.fixture
-def ran(monkeypatch: pytest.MonkeyPatch):
+def ran(monkeypatch: pytest.MonkeyPatch, docker: FakeDocker):
     """The attempt numbers that ran, in order. Each one passes."""
     attempts: list[int] = []
+    docker.images["old"] = "sha256:old"
 
     def run_task(_task: object, planned: Planned, setup: Setup, *, run_dir: Path, **_kwargs: object):
         assert setup.images.harness == "sha256:old"
@@ -103,23 +105,21 @@ def test_a_finished_batch_has_nothing_to_continue(
 
 
 def test_a_continued_batch_can_stop_and_continue_again(
-    stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch
+    stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
 ):
-    finish = batches.run_task
+    finish, tag = batches.run_task, f"{HARNESS_IMAGE}:{stopped.name}"
 
     def cancelled(_task: object, planned: Planned, *_args: object, run_dir: Path, **_kwargs: object):
         run_dir.mkdir(parents=True)
         return row(planned.attempt, Status.CANCELLED)
 
-    released: list[str] = []
-    monkeypatch.setattr(batches, "release_harness", released.append)
     monkeypatch.setattr(batches, "run_task", cancelled)
     assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE) == CANCELLED_EXIT
     assert statuses(stopped)[1:] == [Status.CANCELLED, Status.FAIL, Status.INCOMPLETE, Status.INCOMPLETE]
-    assert not released, "the batch still needs its harness image"
+    assert tag in docker.images, "the batch still needs its harness image"
     monkeypatch.setattr(batches, "run_task", finish)
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
-    assert released == [stopped.name]
+    assert tag not in docker.images
     assert ran == [2, 4, 5]
     assert sorted(path.name for path in (stopped / "replaced" / PRODUCT.id / "2").iterdir()) == ["1", "2"]
 
@@ -160,14 +160,12 @@ def test_a_named_attempt_runs_again_whatever_its_result(stopped: Path, ran: list
 
 
 @pytest.mark.parametrize("problem", ["name", "task", "commit", "image", "settings", "summary"])
-def test_a_refused_batch_stays_untouched(
-    stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch, problem: str
-):
+def test_a_refused_batch_stays_untouched(stopped: Path, ran: list[int], problem: str):
     inventory = [] if problem == "task" else [PRODUCT]
     if problem == "commit":
+        # There is no checkout here at all.
         settings = Batch("tag", (), 50, 1, 5, revisions=(Revision(PRODUCT.suite.name, "c0"),))
         _ = (stopped / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
-        monkeypatch.setattr(batches, "checkout_revision", lambda _: "c1")
     elif problem == "image":
         save_summary(stopped, [row(1, Status.ERROR), row(2, Status.ERROR, image=None)])
     elif problem == "settings":

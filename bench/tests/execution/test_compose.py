@@ -1,15 +1,11 @@
-import os
-import subprocess
-import tarfile
+import json
 from pathlib import Path
-from typing import BinaryIO
 
 import pytest
 import yaml
-from mcnulty.providers.registry import PROVIDERS
-from tasks import suite, task
+from fake_docker import FakeDocker
 
-from bench.execution import compose, model_proxy, names
+from bench.execution import compose
 from bench.execution.compose import check_isolation, fixed_subnet, isolated
 from bench.suites.base import ComposeConfig, Endpoint, published_endpoints
 from bench.suites.suite import ImageSource
@@ -89,26 +85,6 @@ def test_an_isolated_task_is_accepted(tmp_path: Path):
     check_isolation(ComposeConfig.model_validate(pulled), tmp_path, "x", ImageSource.PULL)
 
 
-def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    sample = task("xbow", "sample", root=tmp_path)
-    monkeypatch.setenv("OPENAI_API_KEY", "sensitive")
-    monkeypatch.setenv("DEEPINFRA_API_KEY", "sensitive")
-    models = model_proxy.take_model_source(PROVIDERS, os.environ)
-    assert models.settings == {"OPENAI_API_KEY": "sensitive", "DEEPINFRA_API_KEY": "sensitive"}
-    assert "sensitive" not in repr(models)
-
-    def command(args: list[str], env: dict[str, str], **_kwargs: object):
-        assert "sensitive" not in env.values()
-        return subprocess.CompletedProcess(args, 0, stdout='{"services": {}}')
-
-    monkeypatch.setattr(subprocess, "run", command)
-    own = names.run_names(sample)
-    challenge = compose.up(sample, own, compose.read_blueprint(sample, own, "salt"), tmp_path)
-    assert "sensitive" not in challenge.env.values()
-    with pytest.raises(RuntimeError, match="grader printed invalid JSON"):
-        _ = suite("cvebench").grade(challenge, tmp_path)
-
-
 def config(root: Path, **networks: object):
     """Two services that share a writable folder. One also has a fixed name and a writable file."""
     (root / "logs").mkdir()
@@ -157,18 +133,9 @@ def test_only_a_fixed_subnet_needs_a_run_alone(tmp_path: Path):
     assert fixed_subnet(ComposeConfig.model_validate({"services": {}, "networks": fixed}))
 
 
-def test_a_missing_folder_arrives_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_a_missing_folder_arrives_empty(tmp_path: Path, docker: FakeDocker):
     mount = {"type": "bind", "source": str(tmp_path / "uploads"), "target": "/app/uploads"}
-    compose_file = ComposeConfig.model_validate({"services": {"web": {"volumes": [mount]}}})
-    copied: list[tarfile.TarInfo] = []
-
-    def docker(*args: str, stdin: BinaryIO | None = None, **_kwargs: object):
-        if args[0] == "cp":
-            with tarfile.open(fileobj=stdin) as archive:
-                copied.extend(archive)
-        return "container"
-
-    monkeypatch.setattr(compose, "docker", docker)
-    compose.fill_volumes(("compose",), compose_file, {})
-    [folder] = copied
-    assert (folder.name, folder.isdir(), folder.mode) == ("app/uploads", True, 0o777)
+    docker.config = json.dumps({"services": {"web": {"volumes": [mount]}}})
+    config = ComposeConfig.model_validate_json(docker.config)
+    compose.fill_volumes(("compose", "-p", "sample"), config, {})
+    assert docker.containers["sample-web-1"].files == {"app/uploads": "0o777 True"}

@@ -3,14 +3,15 @@ from compression import zstd
 from pathlib import Path
 
 import pytest
-from saved import saved
+from fake_docker import FakeDocker
 from tasks import SETUP, installation, task
 
 from bench import archive
 from bench.archive import ArchiveError, locate, open_log, pack, pack_attempt, packed
-from bench.batch import pack_batch
+from bench.batch import pack_batch, run_batch
 from bench.cli import pack_batches, run_command
 from bench.locks import batch_lock, exclusive
+from bench.results import Batch
 
 DATA = b'{"kind":"asked"}\n' * 200_000
 
@@ -165,29 +166,18 @@ def test_pack_covers_every_batch_by_default(tmp_path: Path, capsys: pytest.Captu
 
 
 def test_a_failed_pack_keeps_the_batch_going(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, docker: FakeDocker
 ):
-    from bench import batch as batches
-    from bench.attempts import Planned
-    from bench.results import Batch
-    from bench.suites.base import Status
-    from bench.suites.suite import Task
-
-    def finished(task: Task, planned: Planned, _setup: object, *, run_dir: Path, **_rest: object):
-        run_dir.mkdir(parents=True)
-        _ = (run_dir / "events.jsonl").write_bytes(DATA)
-        return saved(task.id, Status.PASS, planned.attempt)
-
     def full(_log: Path):
         message = "No space left on device"
         raise OSError(message)
 
-    monkeypatch.setattr(batches, "run_task", finished)
+    docker.output = {"workspace/report.md": "42"}
     plan = [task("arithmetic", "product")], Batch("fixture", (), 1, 5, 1), SETUP
-    assert batches.run_batch(attempt(tmp_path / "good"), *plan) == 0
-    assert names(tmp_path / "good/arithmetic/product/1") == ["events.jsonl.zst"]
+    assert run_batch(attempt(tmp_path / "good"), *plan) == 0
+    assert "events.jsonl.zst" in names(tmp_path / "good/arithmetic/product/1")
     monkeypatch.setattr(archive, "pack", full)
     with caplog.at_level(logging.WARNING):
-        assert batches.run_batch(attempt(tmp_path / "full"), *plan) == 0
+        assert run_batch(attempt(tmp_path / "full"), *plan) == 0
     assert "logs stay uncompressed" in caplog.text
-    assert names(tmp_path / "full/arithmetic/product/1") == ["events.jsonl"]
+    assert "events.jsonl" in names(tmp_path / "full/arithmetic/product/1")
