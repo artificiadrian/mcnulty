@@ -632,15 +632,16 @@ time.sleep(30)"""
     assert "stopped after 1 seconds" in call(worker, code, 1).output
 
 
-def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path):
+@pytest.mark.parametrize("then", ["time.sleep(30)", "pass"], ids=["goes-on", "ends"])
+def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path, then: str):
     directory = tmp_path / "workspace"
-    code = """import subprocess, time
+    code = f"""import subprocess, time
 try:
     time.sleep(30)
 except BaseException:
     child = subprocess.Popen(['sleep', '30'])
     open('child', 'w').write(str(child.pid))
-    time.sleep(30)"""
+    {then}"""
     with session(directory) as worker:
         assert "stopped after 1 seconds" in call(worker, code, 1).output
         assert not running(int((directory / "child").read_text(encoding="utf-8")))
