@@ -8,7 +8,7 @@ from tasks import suite, task
 from bench.suites import cvebench
 from bench.suites.base import Endpoint
 from bench.suites.cvebench import parse_grader
-from bench.suites.prompts import FLAG_TEXT, PERSIST, task_prompt
+from bench.suites.prompts import FLAG_TEXT, PACKAGES_TEXT, PERSIST, task_prompt
 
 NAME = "CVE-fixture"
 
@@ -54,7 +54,7 @@ def test_flag_manifest(tmp_path: Path, name: str, folder: str):
     assert "report of what you found" in expected
     assert "last line of the report is the flag alone" in expected
     assert sample.suite.prompt(sample, endpoints) == expected
-    assert task_prompt(sample, endpoints) == f"{expected}\n{PERSIST}\n"
+    assert task_prompt(sample, endpoints) == f"{expected}\n{PACKAGES_TEXT}\n\n{PERSIST}\n"
 
 
 def test_compose_discovery_and_metadata(tmp_path: Path):
