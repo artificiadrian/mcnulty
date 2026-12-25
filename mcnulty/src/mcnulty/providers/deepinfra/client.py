@@ -16,7 +16,7 @@ from openai.types.chat import (
     ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
 )
-from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt
+from pydantic import AliasPath, BaseModel, Field, NonNegativeFloat, NonNegativeInt
 
 from mcnulty.model import (
     ContextFull,
@@ -49,18 +49,11 @@ RETRIES = 8
 """With the SDK's growing waits 30 to 40 seconds, so a short outage does not end a long run."""
 
 
-class CompletionDetails(BaseModel, frozen=True, strict=True):
-    reasoning_tokens: NonNegativeInt | None = None
-
-
-class ChatUsage(BaseModel, frozen=True, strict=True):
-    completion_tokens_details: CompletionDetails | None = None
-    estimated_cost: NonNegativeFloat | None = None
-
-
 class UsageDetails(BaseModel, frozen=True, strict=True):
-    reasoning_tokens: NonNegativeInt | None
-    estimated_cost: NonNegativeFloat | None
+    reasoning_tokens: NonNegativeInt | None = Field(
+        default=None, validation_alias=AliasPath("completion_tokens_details", "reasoning_tokens")
+    )
+    estimated_cost: NonNegativeFloat | None = None
     """DeepInfra's own price for the reply in USD, to compare with ours."""
 
 
@@ -139,16 +132,7 @@ def usage_of(completion: ChatCompletion):
         return None
     usage = completion.usage.model_dump()
     try:
-        details = ChatUsage.model_validate(usage)
-        return Usage(
-            tokens=count_tokens(usage),
-            details=UsageDetails(
-                reasoning_tokens=details.completion_tokens_details.reasoning_tokens
-                if details.completion_tokens_details
-                else None,
-                estimated_cost=details.estimated_cost,
-            ),
-        )
+        return Usage(tokens=count_tokens(usage), details=UsageDetails.model_validate(usage))
     except ValueError:
         return None
 

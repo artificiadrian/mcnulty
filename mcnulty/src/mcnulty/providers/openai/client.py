@@ -18,10 +18,9 @@ from openai.types.responses import (
     ResponseReasoningItem,
 )
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
-from pydantic import BaseModel, NonNegativeInt, ValidationError
+from pydantic import AliasPath, BaseModel, Field, NonNegativeInt, ValidationError
 
 from mcnulty.model import (
-    UNANSWERED,
     ContextFull,
     Failure,
     FunctionCall,
@@ -58,11 +57,9 @@ RETRIES = 8
 
 
 class UsageDetails(BaseModel, frozen=True, strict=True):
-    reasoning_tokens: NonNegativeInt | None = None
-
-
-class ReplyUsage(BaseModel, frozen=True, strict=True):
-    output_tokens_details: UsageDetails | None = None
+    reasoning_tokens: NonNegativeInt | None = Field(
+        default=None, validation_alias=AliasPath("output_tokens_details", "reasoning_tokens")
+    )
 
 
 class TextDetails(BaseModel, frozen=True, strict=True):
@@ -145,10 +142,7 @@ def completed_result(output: tuple[Output, ...]):
     ]
     if any(text and text.status != "completed" for _, text in kept):
         return cut_off(output)
-    selected = tuple(item for item, _ in kept)
-    if not selected and output:
-        return UNANSWERED
-    return decide(selected)
+    return decide(tuple(item for item, _ in kept))
 
 
 def usage_of(response: Response):
@@ -156,8 +150,7 @@ def usage_of(response: Response):
         return None
     usage = response.usage.model_dump()
     try:
-        details = ReplyUsage.model_validate(usage).output_tokens_details
-        return Usage(tokens=count_tokens(usage), details=details or UsageDetails())
+        return Usage(tokens=count_tokens(usage), details=UsageDetails.model_validate(usage))
     except ValueError:
         return None
 
@@ -182,16 +175,18 @@ def send(client: OpenAI, request: Request):
         raise RequestFailed(message)
     usage = usage_of(response)
     output, unknown = outputs(response)
-    limited = response.incomplete_details and response.incomplete_details.reason == "max_output_tokens"
-    if response.status == "incomplete" and not (limited and usage and not unknown):
-        result = Failure.INCOMPLETE
-    elif response.status == "incomplete":
-        result = cut_off(output)
-    elif response.status != "completed" or usage is None or unknown:
-        result = Failure.ERROR
-    else:
-        result = completed_result(output)
     cut = response.incomplete_details and response.incomplete_details.reason
+    # Without valid usage the reply cannot be charged, so the run ends.
+    readable = usage is not None and not unknown
+    match response.status:
+        case "completed" if readable:
+            result = completed_result(output)
+        case "incomplete" if readable and cut == "max_output_tokens":
+            result = cut_off(output)
+        case "incomplete":
+            result = Failure.INCOMPLETE
+        case _:
+            result = Failure.ERROR
     return Reply(
         id=response.id,
         model=response.model,
