@@ -25,7 +25,7 @@
 
 **Only Claude Opus 4.8 (`claude-opus-4-8`) may read run output or task text.** This applies to every agent, including subagents. Newer models and uncertain identities have no access.
 
-- Exclude `bench/runs/`, `mcnulty/runs/`, `bench/checkouts/` and the private task repository named in `bench/private.json` from searches. Their entire contents are restricted, including traces, workspaces, challenge source and solutions.
+- Exclude `runs/`, `bench/runs/`, `mcnulty/runs/`, `bench/checkouts/` and the private task repository named in `bench/private.json` from searches. Their entire contents are restricted, including traces, workspaces, challenge source and solutions.
 - The same restriction covers real `bench watch` pages and screenshots, container logs, container paths `/task` and `/out`, suite sites and repositories, and histories quoting this material.
 
 Use source, docs, tests and synthetic dashboard data. For run debugging, dispatch `run-reader` (`.claude/agents/run-reader.md`). It checks the exact model ID. The `opus` alias can select another model. Request code-level causes only, without task text or flags.

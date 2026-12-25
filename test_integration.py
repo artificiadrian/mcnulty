@@ -18,7 +18,7 @@ import pytest
 
 from bench import cli, paths
 from bench.archive import open_log
-from bench.execution import resources
+from bench.execution import model_proxy
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
 from mcnulty.providers.access import HARNESS_MODEL_PATH
 
@@ -124,18 +124,18 @@ def read_log(log: Path):
 
 
 def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(paths, "RUNS", tmp_path)
+    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     # The check needs to find the proxy, whose port is random in a real run.
-    monkeypatch.setattr(resources, "PROXY_PORTS", (PROXY_PORT,))
+    monkeypatch.setattr(model_proxy, "PROXY_PORTS", (PROXY_PORT,))
     with fake_openai() as port:
         monkeypatch.setenv("OPENAI_BASE_URL", f"http://host.docker.internal:{port}/v1")
         argv = ["bench", "run", "arithmetic/product", "--image", "mcnulty:local", "--timeout", "120"]
         monkeypatch.setattr(sys, "argv", argv)
         status = cli.main()
 
-    [batch] = tmp_path.iterdir()
+    [batch] = (tmp_path / "runs").iterdir()
     run = batch / "arithmetic/product/1"
     assert status == 0, (run / "harness.log").read_text(encoding="utf-8")
     [result] = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
