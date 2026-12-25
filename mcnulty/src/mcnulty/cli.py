@@ -28,7 +28,7 @@ class Options(argparse.Namespace):
     """The options as typed, with their defaults, before the model is looked up."""
 
     task: str | None = None
-    prompt: Path = Path("/task/prompt.md")
+    prompt: Path = Path("/task/instructions.md")
     out: Path = Path("/out")
     model: str = DEFAULT_ID
     effort: Effort | None = None

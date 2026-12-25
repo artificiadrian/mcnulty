@@ -147,7 +147,7 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert FakeOpenAI.authorizations == [f"Bearer {KEY}"] * 3
     out = run / "out"
     events = [json.loads(row) for row in (out / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert events[0]["task"] == (run / "task/prompt.md").read_text(encoding="utf-8")
+    assert events[0]["task"] == (run / "task/instructions.md").read_text(encoding="utf-8")
     assert [row["output"] for row in events if row["event"] == "tool_result"] == ["", "42\n"]
     assert events[-1]["reason"] == "completed"
     assert result["stop_reason"] == "completed"

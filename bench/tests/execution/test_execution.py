@@ -348,7 +348,7 @@ def test_offline_lifecycle(
         ],
     }
     attempt = run_dir / PRODUCT.id / "1"
-    prompt = (attempt / "task/prompt.md").read_text(encoding="utf-8")
+    prompt = (attempt / "task/instructions.md").read_text(encoding="utf-8")
     assert prompt.endswith(f"\n\n{PERSIST}\n")
     assert "last nonblank line" not in prompt
     [result] = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
@@ -378,7 +378,7 @@ def test_offline_lifecycle(
     assert "OPENAI_" not in options
     # Anything more could name the suite or the task.
     task_files = {name: text for name, text in harness.files.items() if name.startswith("/task")}
-    assert task_files == {"/task/prompt.md": prompt}
+    assert task_files == {"/task/instructions.md": prompt}
     # The provider's key goes to the proxy alone, and never onto a command line.
     assert [call.step for call in docker.calls if "PRIVATE_KEY" in call.env.values()] == ["create proxy"]
     assert not [arg for call in docker.calls for arg in call.args if "PRIVATE_KEY" in arg]

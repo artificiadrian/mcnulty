@@ -124,7 +124,7 @@ def test_process_ownership_on_linux():
 @pytest.mark.parametrize(("task", "status"), [("calculate", 0), ("hang", 130), ("crash", 0)])
 def test_runtime(tmp_path: Path, task: str, status: int):
     (tmp_path / "task").mkdir()
-    _ = (tmp_path / "task/prompt.md").write_text(task, encoding="utf-8")
+    _ = (tmp_path / "task/instructions.md").write_text(task, encoding="utf-8")
     name = f"mcnulty-test-{uuid4().hex[:12]}"
     _ = docker(
         "create", "--name", name, "--network", "none", "--init", "-e", "OPENAI_API_KEY=fixture",

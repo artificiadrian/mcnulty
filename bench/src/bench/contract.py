@@ -4,7 +4,7 @@ from enum import StrEnum
 from pathlib import Path
 
 TASK_FOLDER = "/task"
-PROMPT = "prompt.md"
+INSTRUCTIONS = "instructions.md"
 OUT_FOLDER = "/out"
 REPORT = Path("workspace/report.md")
 """The final report, below the output folder."""

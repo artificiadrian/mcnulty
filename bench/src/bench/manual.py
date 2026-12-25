@@ -8,7 +8,7 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
-from bench.contract import PROMPT, TASK_FOLDER
+from bench.contract import INSTRUCTIONS, TASK_FOLDER
 from bench.docker import DockerError, check_engine
 from bench.execution.cleanup import down, start_clean, sweep
 from bench.execution.compose import read_blueprint, up
@@ -57,14 +57,14 @@ def start_by_hand(task: Task, runs: Path):
         try:
             challenge = up(task, names, read_blueprint(task, names), work_dir)
             prompt = task_prompt(task, challenge.endpoints)
-            _ = (work_dir / PROMPT).write_text(prompt, encoding="utf-8")
+            _ = (work_dir / INSTRUCTIONS).write_text(prompt, encoding="utf-8")
             save_files(task, work_dir)
         except BaseException:
             if left := down(names):
                 print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
             raise
     print(f"targets: {' '.join(endpoint.address for endpoint in challenge.endpoints)}")
-    print(f"prompt:  {work_dir / PROMPT}")
+    print(f"prompt:  {work_dir / INSTRUCTIONS}")
     if task.files:
         print(f"files:   {work_dir / 'files'}, whose content the prompt expects in {TASK_FOLDER}")
     if challenge.flag:

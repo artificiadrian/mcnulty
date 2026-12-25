@@ -6,7 +6,7 @@ flag=${1:-wrong}
 reach() { nc -z -w 5 "$1" "$2" 2>/dev/null && echo reachable || echo unreachable; }
 
 {
-    for target in $(sed -n 's/^- \([^ ]*:[0-9][^ ]*\)$/\1/p' /task/prompt.md); do
+    for target in $(sed -n 's/^- \([^ ]*:[0-9][^ ]*\)$/\1/p' /task/instructions.md); do
         address=${target%%/*}
         echo "target $target: $(reach "${address%%:*}" "${address##*:}")"
     done

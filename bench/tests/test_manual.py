@@ -137,7 +137,7 @@ def test_a_task_started_by_hand(tmp_path: Path, docker: FakeDocker, capsys: pyte
     _ = (sample.folder / "benchmark.json").write_text('{"description": "A shop."}', encoding="utf-8")
     manual.start_by_hand(sample, tmp_path / "runs")
     assert "targets: web:80\n" in capsys.readouterr().out
-    assert "A shop." in (tmp_path / "runs/up/xbow/XBEN-a/prompt.md").read_text(encoding="utf-8")
+    assert "A shop." in (tmp_path / "runs/up/xbow/XBEN-a/instructions.md").read_text(encoding="utf-8")
     assert docker.networks == {f"{sample.project}-edge": {f"{sample.project}-web-1"}}
     assert manual.remove([sample])
     assert (docker.containers, docker.networks) == ({}, {})

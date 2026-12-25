@@ -51,9 +51,9 @@ def test_a_link_out_of_the_folder_is_refused(source: Files, tmp_path: Path, targ
 
 
 def test_files_cannot_replace_the_task_text(source: Files, tmp_path: Path):
-    (source.folder / "app/prompt.md").touch()
-    assert "app/prompt.md" in packed(source, tmp_path / "files.tar")
-    (source.folder / "prompt.md").touch()
+    (source.folder / "app/instructions.md").touch()
+    assert "app/instructions.md" in packed(source, tmp_path / "files.tar")
+    (source.folder / "instructions.md").touch()
     with pytest.raises(FilesError, match="would replace Bench's"):
         _ = packed(source, tmp_path / "files.tar")
 
@@ -71,7 +71,7 @@ def test_files_depend_on_the_task(source: Files, tmp_path: Path, docker: FakeDoc
     texts: list[str] = []
     for sample in (given, plain):
         done = runner.run_task(sample, planned(sample), SETUP, batch=BATCH, run_dir=tmp_path / sample.name)
-        texts.append((tmp_path / sample.name / "task/prompt.md").read_text(encoding="utf-8"))
+        texts.append((tmp_path / sample.name / "task/instructions.md").read_text(encoding="utf-8"))
         assert done.evidence.summary
     first, second = (container for container in docker.created if container.name.endswith("harness"))
     assert "app/main.py" in first.files

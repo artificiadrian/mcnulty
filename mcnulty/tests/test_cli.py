@@ -28,7 +28,7 @@ from tests.responses import CHOICES, GPT_OSS, MESSAGE, MODEL, openai_client
 def test_defaults_and_overrides():
     defaults = parse_args([], PROVIDERS)
     assert defaults.task is None
-    assert defaults.prompt == Path("/task/prompt.md")
+    assert defaults.prompt == Path("/task/instructions.md")
     assert defaults.out == Path("/out")
     assert defaults.limits == Limits()
     assert defaults.selection == MODEL
@@ -68,7 +68,7 @@ def test_an_invalid_limit_is_named_in_one_line(capsys: pytest.CaptureFixture[str
 
 
 def test_task_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    prompt = tmp_path / "prompt.md"
+    prompt = tmp_path / "instructions.md"
     _ = prompt.write_text("from the file", encoding="utf-8")
     assert (
         read_task(parse_args(["from the argument", "--prompt", str(prompt)], PROVIDERS))

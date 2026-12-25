@@ -63,7 +63,7 @@ services:
 """
 AGENT = """\
 import os, pathlib, signal, sys, time, urllib.request
-assert sorted(os.listdir("/task")) == ["init.txt", "prompt.md"]
+assert sorted(os.listdir("/task")) == ["init.txt", "instructions.md"]
 assert pathlib.Path("/task/init.txt").read_text() == "read only"
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 while not pathlib.Path("/go").exists():

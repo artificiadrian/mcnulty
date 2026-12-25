@@ -6,7 +6,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
-from bench.contract import PROMPT
+from bench.contract import INSTRUCTIONS
 
 
 class FilesError(RuntimeError):
@@ -28,8 +28,8 @@ def pack(files: Files, target: BinaryIO):
         path = PurePosixPath(item.name)
         if any(fnmatchcase(path.name, glob) for glob in files.without):
             return None
-        if item.name == PROMPT:
-            message = f"the task's {PROMPT} would replace Bench's"
+        if item.name == INSTRUCTIONS:
+            message = f"the task's {INSTRUCTIONS} would replace Bench's"
             raise FilesError(message)
         if item.issym() and not (root / path).resolve().is_relative_to(root):
             message = f"{path} links to a place outside the task's files"
