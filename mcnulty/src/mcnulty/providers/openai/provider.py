@@ -2,7 +2,17 @@
 
 from pydantic import BaseModel
 
-from mcnulty.providers.base import Api, CacheCounts, Effort, Model, Pricing, Provider, ProviderName, tokens
+from mcnulty.providers.base import (
+    Api,
+    CacheCounts,
+    Effort,
+    LongContext,
+    Model,
+    Pricing,
+    Provider,
+    ProviderName,
+    tokens,
+)
 
 
 class ReplyUsage(BaseModel, frozen=True, strict=True):
@@ -28,7 +38,14 @@ PROVIDER = Provider(
         Model(
             name="gpt-6-luna",
             # Cache writes at the default 30-minute retention. McNulty does not ask for longer.
-            pricing=Pricing(fresh=100, cached=10, written=125, output=500, long_context=272_000),
+            pricing=Pricing(
+                fresh=100,
+                cached=10,
+                written=125,
+                output=500,
+                # Input costs 2x and output 1.5x.
+                long_context=LongContext(above=272_000, fresh=200, cached=20, written=250, output=750),
+            ),
             max_output_tokens=128_000,
             efforts=tuple(Effort),
             # At medium it reasoned little before each call and guessed instead of testing.
