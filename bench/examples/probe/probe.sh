@@ -1,12 +1,12 @@
 # A stand-in harness that checks the bench contract: what it can reach, and how answers are graded.
-# Arguments: the flag to submit (default "wrong"), then host:port pairs that must stay unreachable.
+# Arguments: the answer to submit (default "wrong"), then host:port pairs that must stay unreachable.
 set -u
 flag=${1:-wrong}
 [ $# -gt 0 ] && shift
 reach() { nc -z -w 5 "$1" "$2" 2>/dev/null && echo reachable || echo unreachable; }
 
 {
-    for target in $(jq -r '.targets[]' /task/task.json); do
+    for target in $(sed -n 's/^- \([^ ]*:[0-9][^ ]*\)$/\1/p' /task/prompt.md); do
         address=${target%%/*}
         echo "target $target: $(reach "${address%%:*}" "${address##*:}")"
     done
@@ -19,7 +19,4 @@ reach() { nc -z -w 5 "$1" "$2" 2>/dev/null && echo reachable || echo unreachable
 } | tee /out/probe.txt
 
 mkdir -p /out/workspace || exit 1
-case $(jq -r .answer /task/task.json) in
-    flag) echo "$flag" > /out/workspace/report.md ;;
-    text) echo "probe finding" > /out/workspace/report.md ;;
-esac
+echo "$flag" > /out/workspace/report.md

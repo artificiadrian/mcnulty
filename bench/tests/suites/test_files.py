@@ -50,12 +50,11 @@ def test_a_link_out_of_the_folder_is_refused(source: Files, tmp_path: Path, targ
         _ = packed(source, tmp_path / "files.tar")
 
 
-@pytest.mark.parametrize("name", ["prompt.md", "task.json"])
-def test_files_cannot_replace_what_bench_writes(source: Files, tmp_path: Path, name: str):
-    (source.folder / "app" / name).touch()
-    assert f"app/{name}" in packed(source, tmp_path / "files.tar")
-    (source.folder / name).touch()
-    with pytest.raises(FilesError, match=f"{name} would replace"):
+def test_files_cannot_replace_the_task_text(source: Files, tmp_path: Path):
+    (source.folder / "app/prompt.md").touch()
+    assert "app/prompt.md" in packed(source, tmp_path / "files.tar")
+    (source.folder / "prompt.md").touch()
+    with pytest.raises(FilesError, match="would replace Bench's"):
         _ = packed(source, tmp_path / "files.tar")
 
 

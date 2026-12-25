@@ -15,7 +15,7 @@ from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Prepari
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import missed_traffic, traffic_command, traffic_events
-from bench.contract import CANCELLED_EXIT, PROMPT, STOP_REASON, TASK_FOLDER, TASK_JSON, StopReason, TaskFile
+from bench.contract import CANCELLED_EXIT, PROMPT, STOP_REASON, TASK_FOLDER, StopReason
 from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.cleanup import inventory, remove_run
 from bench.execution.compose import create_network, fixed_subnet, read_blueprint, up
@@ -136,16 +136,9 @@ def prepare_proxy(names: Names, cents: int, setup: Setup):
 
 
 def write_task(task: Task, challenge: Challenge, folder: Path):
-    task_file = TaskFile(
-        id=task.id,
-        suite=task.suite.name,
-        targets=tuple(endpoint.address for endpoint in challenge.endpoints),
-        answer=task.suite.answer,
-    )
-    _ = (folder / TASK_JSON).write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
     prompt = task_prompt(task, challenge.endpoints)
     _ = (folder / PROMPT).write_text(prompt, encoding="utf-8")
-    return ServicesReady(time=now(), targets=task_file.targets)
+    return ServicesReady(time=now(), targets=tuple(endpoint.address for endpoint in challenge.endpoints))
 
 
 def watch_services(names: Names, challenge: Challenge, timeline: Timeline):

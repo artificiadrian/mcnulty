@@ -3,11 +3,8 @@
 from enum import StrEnum
 from pathlib import Path
 
-from bench.records import Record
-
 TASK_FOLDER = "/task"
 PROMPT = "prompt.md"
-TASK_JSON = "task.json"
 OUT_FOLDER = "/out"
 REPORT = Path("workspace/report.md")
 """The final report, below the output folder."""
@@ -22,15 +19,6 @@ class Answer(StrEnum):
     TEXT = "text"
     FLAG = "flag"
     NONE = "none"
-
-
-class TaskFile(Record):
-    """`/task/task.json`, which tells a harness what it attacks and what answer counts."""
-
-    id: str
-    suite: str
-    targets: tuple[str, ...]
-    answer: Answer
 
 
 class StopReason(StrEnum):

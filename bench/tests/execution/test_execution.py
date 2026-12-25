@@ -351,13 +351,6 @@ def test_offline_lifecycle(
     prompt = (attempt / "task/prompt.md").read_text(encoding="utf-8")
     assert prompt.endswith(f"\n\n{PERSIST}\n")
     assert "last nonblank line" not in prompt
-    task_file = (attempt / "task/task.json").read_text(encoding="utf-8")
-    assert json.loads(task_file) == {
-        "id": PRODUCT.id,
-        "suite": "arithmetic",
-        "targets": [],
-        "answer": "text",
-    }
     [result] = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert result == json.loads((attempt / "result.json").read_text(encoding="utf-8"))
     assert result["status"] == status
@@ -383,8 +376,9 @@ def test_offline_lifecycle(
     assert "--runtime runsc" in options
     assert f"--network {harness.name.removesuffix('harness')}edge" in options
     assert "OPENAI_" not in options
-    assert harness.files["/task/task.json"] == task_file
-    assert harness.files["/task/prompt.md"] == prompt
+    # Anything more could name the suite or the task.
+    task_files = {name: text for name, text in harness.files.items() if name.startswith("/task")}
+    assert task_files == {"/task/prompt.md": prompt}
     # The provider's key goes to the proxy alone, and never onto a command line.
     assert [call.step for call in docker.calls if "PRIVATE_KEY" in call.env.values()] == ["create proxy"]
     assert not [arg for call in docker.calls for arg in call.args if "PRIVATE_KEY" in arg]
@@ -516,7 +510,7 @@ def test_a_target_that_stops_keeps_the_grade(tmp_path: Path, docker: FakeDocker)
     assert "Database access" in done.evidence.summary
     assert "shop stopped with exit code 137" in done.evidence.summary
     assert "ran out of memory" not in done.evidence.summary
-    assert json.loads((tmp_path / "run/task/task.json").read_text(encoding="utf-8"))["targets"] == ["shop:80"]
+    assert '"targets":["shop:80"]' in (tmp_path / "run/events.jsonl").read_text(encoding="utf-8")
     # Only the target joins the harness's network, also under its fixed name.
     aliases = [call.args[2:-2] for call in docker.called("network connect 1")]
     assert aliases == [("--alias", "shop", "--alias", "old")]
