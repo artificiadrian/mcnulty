@@ -119,7 +119,8 @@ def outputs(completion: ChatCompletion):
         if extra.reasoning_content:
             found.append(Reasoning(text=extra.reasoning_content))
         for call in message.tool_calls or []:
-            if call.type == "function":
+            # Some hosts leave out the type, and the SDK then reads a function call.
+            if call.type is None or call.type == "function":  # pyright: ignore[reportUnnecessaryComparison]
                 function = call.function
                 found.append(FunctionCall(call_id=call.id, name=function.name, arguments=function.arguments))
             else:

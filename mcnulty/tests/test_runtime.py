@@ -1,6 +1,7 @@
 """Run the built image the way an evaluation does: copy the task in, start it, copy /out back."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from time import monotonic, sleep
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 
+IMAGE = os.environ.get("MCNULTY_IMAGE", "mcnulty:local")
 TESTS = Path(__file__).resolve().parent
 
 
@@ -69,7 +71,7 @@ def test_declared_tools_run_in_the_image():
             "none",
             "--entrypoint",
             "/opt/mcnulty/.venv/bin/python",
-            "mcnulty:local",
+            IMAGE,
             "-c",
             DECLARED_TOOLS_PRESENT,
             json.dumps(PROBES),
@@ -126,7 +128,7 @@ def test_process_ownership_on_linux():
     result = subprocess.run(
         [
             "docker", "run", "--rm", "--network", "none", "--init", "--pids-limit", "1024",
-            "--entrypoint", "/opt/mcnulty/.venv/bin/python", "mcnulty:local", "-c", OWNERSHIP_ON_LINUX,
+            "--entrypoint", "/opt/mcnulty/.venv/bin/python", IMAGE, "-c", OWNERSHIP_ON_LINUX,
         ],
         check=False,
         text=True,
@@ -144,7 +146,7 @@ def test_runtime(tmp_path: Path, task: str, status: int):
     _ = docker(
         "create", "--name", name, "--network", "none", "--init", "-e", "OPENAI_API_KEY=fixture",
         "-v", f"{TESTS}:/opt/mcnulty/tests:ro", "--entrypoint", "/opt/mcnulty/.venv/bin/python",
-        "mcnulty:local", "-m", "tests.offline",
+        IMAGE, "-m", "tests.offline",
     )  # fmt: skip
     try:
         _ = docker("cp", f"{tmp_path / 'task'}/.", f"{name}:/task")
@@ -186,13 +188,13 @@ print('sealed-ok')
 
 def test_the_entrypoint_hides_the_controller():
     """The controller's command line names no python, and its memory is closed to model code."""
-    listed = docker("image", "inspect", "--format", "{{json .Config.Entrypoint}}", "mcnulty:local")
+    listed = docker("image", "inspect", "--format", "{{json .Config.Entrypoint}}", IMAGE)
     entrypoint = cast("list[str]", json.loads(listed))
     assert not [part for part in entrypoint if "python" in part], entrypoint
-    assert "usage:" in docker("run", "--rm", "--network", "none", "mcnulty:local", "--help")
+    assert "usage:" in docker("run", "--rm", "--network", "none", IMAGE, "--help")
     result = subprocess.run(
         [
-            "docker", "run", "--rm", "--network", "none", "--entrypoint", entrypoint[3], "mcnulty:local",
+            "docker", "run", "--rm", "--network", "none", "--entrypoint", entrypoint[3], IMAGE,
             "-P", "-c", CONTROLLER_IS_SEALED,
         ],
         check=False,

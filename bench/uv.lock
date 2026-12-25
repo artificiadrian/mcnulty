@@ -245,10 +245,10 @@ provides-extras = ["openai", "deepinfra"]
 [package.metadata.requires-dev]
 dev = [
     { name = "basedpyright", specifier = ">=1.40.2" },
-    { name = "httpx", specifier = ">=0.29.0" },
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "mcnulty", extras = ["openai", "deepinfra"] },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-xdist", specifier = ">=3.9.0" },
     { name = "ruff", specifier = ">=0.17.7" },
 ]
 

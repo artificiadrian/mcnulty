@@ -154,11 +154,13 @@ The results cover 8 of the 71 Argus tasks and 8 of the 100 DrostBench tasks, tak
 | [`mcnulty/`](mcnulty/README.md) | The agent, its image, and the providers, models and prices it supports |
 | [`bench/`](bench/README.md) | The benchmark and its dashboard |
 
-Each project has its own tests with simulated model responses. Two more check that the projects work together, also without paying for a model:
+Run every check of both projects without Docker, then those that start containers. All of them use simulated model responses, so none costs money:
 
 ```sh
+(cd bench/dashboard && pnpm install)
+./check
 docker build -t mcnulty:local mcnulty
-uv run --project bench pytest test_integration.py test_contract.py
+./check docker
 ```
 
 Report security problems as described in [`SECURITY.md`](SECURITY.md). McNulty is available under the [Apache License 2.0](LICENSE).

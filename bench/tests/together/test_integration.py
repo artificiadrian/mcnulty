@@ -4,6 +4,7 @@ Build the image first: `docker build -t mcnulty:local mcnulty` in the repository
 """
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Generator
@@ -23,6 +24,7 @@ from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
 
 pytestmark = pytest.mark.docker
 KEY = "upstream-key"
+IMAGE = os.environ.get("MCNULTY_IMAGE", "mcnulty:local")
 PROXY_PORT = 23456
 USAGE = {
     "input_tokens": 100,
@@ -131,7 +133,7 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(model_proxy, "PROXY_PORTS", (PROXY_PORT,))
     with fake_openai() as port:
         monkeypatch.setenv("OPENAI_BASE_URL", f"http://host.docker.internal:{port}/v1")
-        argv = ["bench", "run", "arithmetic/product", "--image", "mcnulty:local", "--timeout", "120"]
+        argv = ["bench", "run", "arithmetic/product", "--image", IMAGE, "--timeout", "120"]
         monkeypatch.setattr(sys, "argv", argv)
         status = cli.main()
 

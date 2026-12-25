@@ -321,6 +321,15 @@ def test_a_reply_without_output_is_a_failed_request(tmp_path: Path, body: dict[s
         _ = run(respond, MODEL, "test", tmp_path / "openai", Limits(), unexpected_call)
 
 
+def test_deepinfra_calls_need_no_type(tmp_path: Path):
+    turns = (
+        chat_calls({key: value for key, value in CHAT_TOOL_CALL.items() if key != "type"}),
+        chat(CHAT_MESSAGE),
+    )
+    with chat_client_for(*turns) as respond, session(tmp_path / "workspace") as execute:
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), execute) is StopReason.COMPLETED
+
+
 @pytest.mark.parametrize("kind", ["custom", "web_search"])
 def test_deepinfra_unknown_calls_are_recorded(tmp_path: Path, kind: str):
     turn = chat_calls(CHAT_TOOL_CALL, {"id": "other", "type": kind})

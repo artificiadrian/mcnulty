@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Runs the checks of both projects side by side. `./check docker` runs those that start containers instead,
+# which need the image: docker build -t mcnulty:local mcnulty
+set -u
+cd "$(dirname "$0")" || exit
+logs=$(mktemp -d)
+names=()
+pids=()
+
+part() {
+    local name=$1 folder=$2
+    shift 2
+    (cd "$folder" && "$@") >"$logs/$name" 2>&1 &
+    names+=("$name")
+    pids+=($!)
+}
+
+if [ "${1:-}" = docker ]; then
+    part bench-docker bench uv run pytest -q -m docker -n 3
+    part mcnulty-docker mcnulty uv run pytest -q tests/test_runtime.py
+else
+    for project in bench mcnulty; do
+        part "$project-lint" "$project" uv run ruff check
+        part "$project-format" "$project" uv run ruff format --check
+        part "$project-types" "$project" uv run basedpyright
+    done
+    part bench-tests bench uv run pytest -q -n 4
+    part mcnulty-tests mcnulty uv run pytest -q --ignore tests/test_runtime.py
+    for script in check lint test; do
+        part "dashboard-$script" bench/dashboard pnpm "$script"
+    done
+fi
+
+failed=0
+for index in "${!pids[@]}"; do
+    if wait "${pids[$index]}"; then
+        echo "ok      ${names[$index]}"
+    else
+        echo "FAILED  ${names[$index]}  $logs/${names[$index]}"
+        failed=1
+    fi
+done
+[ "$failed" = 1 ] || rm -r "$logs"
+exit "$failed"
