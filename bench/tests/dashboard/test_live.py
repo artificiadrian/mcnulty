@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from timelines import START
 
 from bench.capture.events import Asked, Call, Language, Request
 from bench.dashboard import timelines
@@ -17,7 +18,9 @@ def line(event: Asked | Call | Request):
 
 
 def response(text: str):
-    return line(Request(sent=None, status=200, ms=1, type="text/plain", received=text, received_bytes=4))
+    return line(
+        Request(time=START, sent=None, status=200, ms=1, type="text/plain", received=text, received_bytes=4)
+    )
 
 
 def test_append_during_every_read_preserves_the_published_turn(
@@ -45,8 +48,8 @@ def test_append_during_every_read_preserves_the_published_turn(
         ],
     )
     _ = path.write_bytes(
-        line(Asked(turn=1))
-        + line(Call(turn=1, name="run", text="print('hi')", language=Language.PYTHON))
+        line(Asked(time=START, turn=1))
+        + line(Call(time=START, turn=1, name="run", text="print('hi')", language=Language.PYTHON))
         + response("test") * 6
     )
     read = timelines.identity
@@ -86,7 +89,7 @@ def test_append_during_every_read_preserves_the_published_turn(
         assert show_turn(latest).requests[0].received_preview == preview.received_preview
         assert not show_turn(latest).requests[-1].received_preview
 
-        _ = path.write_bytes(line(Asked(turn=1)) + response("edit"))
+        _ = path.write_bytes(line(Asked(time=START, turn=1)) + response("edit"))
         replaced = library.find_turn(name, "drost/example", 1, 1, row.revision)
         assert replaced
         assert replaced.revision != row.revision
@@ -95,8 +98,8 @@ def test_append_during_every_read_preserves_the_published_turn(
 
 def test_only_complete_lines_are_reused(tmp_path: Path):
     path = tmp_path / "events.jsonl"
-    first = line(Asked(turn=1))
-    next_line = line(Asked(turn=2))
+    first = line(Asked(time=START, turn=1))
+    next_line = line(Asked(time=START, turn=2))
     _ = path.write_bytes(first + next_line[:-2])
     before = timelines.read_live(path, None, None)
     assert len(before.reading.story.turns) == 1
@@ -121,7 +124,7 @@ def test_only_complete_lines_are_reused(tmp_path: Path):
 
 def test_live_read_failure_is_not_a_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     path = tmp_path / "events.jsonl"
-    _ = path.write_bytes(line(Asked(turn=1)))
+    _ = path.write_bytes(line(Asked(time=START, turn=1)))
 
     def interrupted(*_args: object, **_kwargs: object):
         raise PermissionError

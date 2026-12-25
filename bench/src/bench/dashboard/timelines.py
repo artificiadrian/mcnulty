@@ -23,7 +23,7 @@ from bench.attempts import Result, Unfinished
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
 from bench.dashboard.digest import Digest, digest, slice_traffic
-from bench.dashboard.story import Story, tell
+from bench.dashboard.story import Gap, Story, tell
 from bench.results import (
     Snapshot,
     attempt_folder,
@@ -34,29 +34,23 @@ from bench.suites.base import Model
 logger = logging.getLogger(__name__)
 
 
-def read_events(lines: Iterable[bytes], *, live: bool, offset: int = 0) -> Iterator[TimelineEvent]:
+def read_events(lines: Iterable[bytes], *, live: bool, offset: int = 0) -> Iterator[TimelineEvent | Gap]:
     number = 0
     last: TimelineEvent | None = None
     for number, line in enumerate(lines, start=offset + 1):
         try:
-            row = EVENT.validate_json(line)
+            last = EVENT.validate_json(line)
         except ValidationError as error:
             if live and not line.endswith(b"\n") and error.errors()[0]["type"] == "json_invalid":
                 return
-            yield events.Loss(text=f"Invalid events.jsonl line {number}")
-            continue
-        if "time" not in row.model_fields_set:
-            yield events.Loss(text=f"events.jsonl line {number} has no timestamp")
-        elif row.time.tzinfo is None:
-            yield events.Loss(text=f"events.jsonl line {number} has no time zone")
+            yield Gap(f"Invalid events.jsonl line {number}")
         else:
-            last = row
-            yield row
+            yield last
     if not live:
         if not number:
-            yield events.Loss(text="Timeline empty")
+            yield Gap("Timeline empty")
         elif last is not None and not isinstance(last, events.Finished | events.Loss):
-            yield events.Loss(text="Timeline incomplete")
+            yield Gap("Timeline incomplete")
 
 
 def read_story(run_dir: Path, *, live: bool = False):
@@ -102,7 +96,7 @@ class LiveTimeline:
     path: Path
     source: Source
     prefix: bytes
-    rows: tuple[TimelineEvent, ...]
+    rows: tuple[TimelineEvent | Gap, ...]
     reading: Reading
 
 
@@ -121,7 +115,7 @@ def read_live(path: Path, previous: LiveTimeline | None, revision: str | None):
             after != stamp and (after.inode != stamp.inode or after.size <= stamp.size)
         ):
             continue
-        rows: tuple[TimelineEvent, ...] = ()
+        rows: tuple[TimelineEvent | Gap, ...] = ()
         offset = 0
         if previous and data.startswith(previous.prefix):
             # A lazy detail request belongs to the snapshot the page just received.

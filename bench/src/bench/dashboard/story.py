@@ -156,11 +156,18 @@ class Story:
     incidents: tuple[Incident, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class Gap:
+    """What the reader of a timeline found missing."""
+
+    text: str
+
+
 def labelled(text: str, choice: int | None):
     return text if choice is None else f"Choice {choice}\n{text}"
 
 
-def tell(timeline: Iterable[TimelineEvent]):
+def tell(timeline: Iterable[TimelineEvent | Gap]):
     """Match model events by request ID. Unlabelled traffic follows the latest question."""
     started = harness_started = None
     observation: Observation | None = None
@@ -174,6 +181,9 @@ def tell(timeline: Iterable[TimelineEvent]):
     turns: list[_Turn] = []
     by_id: dict[int, _Turn] = {}
     for event in timeline:
+        if isinstance(event, Gap):
+            coverage.append(event.text)
+            continue
         time = event.time
         if isinstance(event, events.TurnEvent) and not isinstance(event, events.Asked):
             turn = by_id.get(event.turn)

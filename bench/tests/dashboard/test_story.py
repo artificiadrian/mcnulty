@@ -19,6 +19,7 @@ def test_missing_time_and_invalid_tokens_are_coverage_losses():
     seen = event(4, "flag_seen", turn=1, source="response")
     rows = [
         b'{"kind":"harness_started"}',
+        b'{"kind":"harness_started","time":"2026-12-18T07:00:00"}',
         asked(1).model_dump_json().encode(),
         b'{"kind":"flag_seen"}',
         replied(2).model_copy(update={"input_tokens": -1}).model_dump_json().encode(),
@@ -31,7 +32,7 @@ def test_missing_time_and_invalid_tokens_are_coverage_losses():
     assert story.observation
     assert story.observation.time == seen.time
     assert digest(story).input_tokens == 10
-    assert len(story.coverage) == 3
+    assert story.coverage == tuple(f"Invalid events.jsonl line {number}" for number in (1, 2, 4, 5))
 
 
 @pytest.mark.parametrize("field", ["status", "received_bytes", "bytes", "ms"])

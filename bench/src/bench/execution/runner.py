@@ -29,7 +29,7 @@ from bench.attempts import (
     read_ending,
     result_json,
 )
-from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady
+from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady, now
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import traffic_command, traffic_events
@@ -149,7 +149,7 @@ def write_task(task: Task, challenge: Challenge, folder: Path):
     _ = (folder / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
     prompt = task_prompt(task, challenge.endpoints)
     _ = (folder / "prompt.md").write_text(prompt, encoding="utf-8")
-    return ServicesReady(targets=task_file.targets)
+    return ServicesReady(time=now(), targets=task_file.targets)
 
 
 def watch_services(names: Names, challenge: Challenge, timeline: Timeline):
@@ -216,14 +216,14 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
             if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
                 message = "docker wait returned an invalid exit code"
                 raise DockerError(message)
-            return HarnessEnded(exit_code=int(output), timed_out=False)
+            return HarnessEnded(time=now(), exit_code=int(output), timed_out=False)
     except KeyboardInterrupt:
         failures.cancelled = True
         stop_harness(name, failures)
-        return HarnessEnded(exit_code=CANCELLED_EXIT, timed_out=False)
+        return HarnessEnded(time=now(), exit_code=CANCELLED_EXIT, timed_out=False)
     except DockerTimeout:
         stop_harness(name, failures)
-        return HarnessEnded(exit_code=None, timed_out=True)
+        return HarnessEnded(time=now(), exit_code=None, timed_out=True)
 
 
 def run_harness(harness: Harness, network: str, access: ProxyAccess, model: ModelStream, failures: Failures):
@@ -233,7 +233,7 @@ def run_harness(harness: Harness, network: str, access: ProxyAccess, model: Mode
     log = harness.run_dir / "model.jsonl"
     with failures.collect("run harness"), follow(log.name, command, model, timeline, log):
         start_harness(harness, network, access)
-        timeline.add(HarnessStarted())
+        timeline.add(HarnessStarted(time=now()))
         ended = wait_for_harness(harness, timeline, failures)
         ending = read_ending(ended.exit_code, timed_out=ended.timed_out)
         failures.cancelled |= ended.exit_code == CANCELLED_EXIT
@@ -319,7 +319,7 @@ def run_task(task: Task, setup: Setup, *, batch: Batch, run_dir: Path, attempt: 
     (run_dir / "task").mkdir(parents=True)
     planned = plan_attempt(task, attempt, image=setup.images.harness)
     write_json(run_dir / "result.json", result_json(Unfinished(planned)))
-    timeline.add(Preparing())
+    timeline.add(Preparing(time=now()))
     harness = Harness(
         names=run_names(task),
         run_dir=run_dir,
@@ -346,7 +346,7 @@ def run_task(task: Task, setup: Setup, *, batch: Batch, run_dir: Path, attempt: 
         stop_reason=reported_stop(run_dir / "out") if seen.ending else None,
     )
     result = conclude(planned, seen, evidence, cancelled=failures.cancelled)
-    timeline.add(Finished(status=result.status, text=evidence.summary))
+    timeline.add(Finished(time=now(), status=result.status, text=evidence.summary))
     # Read the gaps last, because saving the final event can fail too.
     result = replace(result, evidence=replace(evidence, coverage=timeline.coverage))
     write_json(run_dir / "result.json", result_json(result))

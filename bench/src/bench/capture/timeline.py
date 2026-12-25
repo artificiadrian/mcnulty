@@ -15,7 +15,7 @@ from typing import IO, final
 
 from pydantic import Field
 
-from bench.capture.events import Loss, State, TimelineEvent
+from bench.capture.events import Loss, State, TimelineEvent, now
 from bench.suites.base import Model
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ class Timeline:
 
     def loss(self, text: str):
         logger.warning("%s", text)
-        self.add(Loss(text=text))
+        self.add(Loss(time=now(), text=text))
 
 
 FOLLOW_SECONDS = 1

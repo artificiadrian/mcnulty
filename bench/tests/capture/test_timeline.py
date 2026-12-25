@@ -12,7 +12,7 @@ from pydantic import JsonValue
 from tasks import SETUP, task
 
 from bench.attempts import read_result
-from bench.capture.events import Asked
+from bench.capture.events import Asked, now
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, body_text, traffic_events
@@ -537,7 +537,7 @@ def test_body_budget_is_spent_on_arrival(timeline: Timeline, monkeypatch: pytest
     for index in ("2", "1"):
         feed(handle, packet(http_request_in=index, http_response_code="200", http_file_data="62"))
     assert digest(read_story(timeline.path.parent)).requests == 2
-    timeline.add(Asked(turn=1))
+    timeline.add(Asked(time=now(), turn=1))
     second, first = read_story(timeline.path.parent).turns[0].requests
     assert first.sent
     assert second.sent
@@ -557,7 +557,7 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
     story = read_story(timeline.path.parent)
     assert "dropped" in story.coverage[0]
     assert digest(story).server_errors == 1
-    timeline.add(Asked(turn=1))
+    timeline.add(Asked(time=now(), turn=1))
     first, second = read_story(timeline.path.parent).turns[0].requests
     assert first.sent is None
     assert first.received_bytes == 1
