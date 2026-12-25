@@ -67,6 +67,8 @@
     background: var(--color-page);
     /* Pages with and without a scrollbar keep the same width. */
     scrollbar-gutter: stable;
+    /* Focus must not land under the bars that stick to the top. */
+    scroll-padding-top: --spacing(40);
     color-scheme: dark;
     scrollbar-color: var(--color-edge) transparent;
   }

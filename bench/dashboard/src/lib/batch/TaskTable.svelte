@@ -88,29 +88,33 @@
 
 <svelte:window onscroll={scrolled} />
 
-{#snippet head(sort: Sort, label: string, place: string, right = false)}
+{#snippet sorter(sort: Sort, label: string, place: string)}
   {@const active = here.view.sort === sort}
+  <button
+    type="button"
+    onclick={() => sortBy(sort)}
+    class={[
+      "flex h-7 w-full items-center gap-1 whitespace-nowrap -outline-offset-2 hover:text-ink",
+      active ? "text-ink" : "text-dim",
+      place,
+    ]}
+  >
+    {label}
+    <ChevronDown
+      class={["size-3 shrink-0", !active && "hidden", here.view.direction === "up" && "rotate-180"]}
+      strokeWidth={2.5}
+    />
+  </button>
+{/snippet}
+
+{#snippet head(sort: Sort, label: string, place: string, right = false)}
   <th
     scope="col"
     title={sort === "cost" ? "Final charges across solved, failed, errored and ungraded attempts" : undefined}
     aria-sort={direction(sort)}
     class={["font-normal", place]}
   >
-    <button
-      type="button"
-      onclick={() => sortBy(sort)}
-      class={[
-        "flex h-7 w-full items-center gap-1 px-2 whitespace-nowrap -outline-offset-2 hover:text-ink",
-        right && "flex-row-reverse",
-        active ? "text-ink" : "text-dim",
-      ]}
-    >
-      {label}
-      <ChevronDown
-        class={["size-3", !active && "hidden", here.view.direction === "up" && "rotate-180"]}
-        strokeWidth={2.5}
-      />
-    </button>
+    {@render sorter(sort, label, right ? "flex-row-reverse px-2" : "px-2")}
   </th>
 {/snippet}
 
@@ -131,7 +135,7 @@
       onpointermove={(event) => hover(event, run)}
       onpointerleave={() => (pointer = null)}
       class={[
-        "relative z-10 flex h-6 min-w-0 scroll-mt-40 items-center gap-1 rounded-sm px-1 hover:bg-edge/70",
+        "relative z-10 flex h-6 min-w-0 items-center gap-1 rounded-sm px-1 hover:bg-edge/70",
         strips && "flex-1",
         shown && !shown.has(run) && "opacity-50 hover:opacity-100 focus-visible:opacity-100",
       ]}
@@ -169,24 +173,7 @@
           repeat === 4 && "w-96",
         ]}
       >
-        <button
-          type="button"
-          onclick={() => sortBy("result")}
-          class={[
-            "flex h-7 w-full items-center gap-1 px-1 -outline-offset-2 hover:text-ink",
-            here.view.sort === "result" ? "text-ink" : "text-dim",
-          ]}
-        >
-          <span>{compared ? "Batch attempts" : repeat > 1 ? "Attempts" : "Result"}</span>
-          <ChevronDown
-            class={[
-              "size-3 shrink-0",
-              here.view.sort !== "result" && "hidden",
-              here.view.direction === "up" && "rotate-180",
-            ]}
-            strokeWidth={2.5}
-          />
-        </button>
+        {@render sorter("result", compared ? "Batch attempts" : repeat > 1 ? "Attempts" : "Result", "px-1")}
       </th>
       {@render head("repeated", "Repeated", "w-24 max-xl:hidden", true)}
       {@render head("turns", means.turns, "w-22", true)}
@@ -229,7 +216,7 @@
                 href={runPath(batch, main)}
                 title={task.id}
                 aria-label={task.id}
-                class="group flex scroll-mt-40 font-mono text-xs text-ink after:absolute after:inset-0 focus-visible:block focus-visible:wrap-anywhere"
+                class="group flex font-mono text-xs text-ink after:absolute after:inset-0 focus-visible:block focus-visible:wrap-anywhere"
               >
                 <span class="min-w-0 truncate group-focus-visible:whitespace-normal">
                   {#if suites > 1}<span class="text-dim">{task.suite}/</span>{/if}{task.name.slice(0, -7)}
@@ -253,7 +240,7 @@
                         attempt.status
                       ].word.toLowerCase()}"
                       title="Baseline attempt {attempt.attempt} · {statuses[attempt.status].word}"
-                      class="relative z-10 flex h-6 scroll-mt-40 items-center rounded-sm px-1 hover:bg-edge/70 hover:text-ink"
+                      class="relative z-10 flex h-6 items-center rounded-sm px-1 hover:bg-edge/70 hover:text-ink"
                     >
                       <StatusMark status={attempt.status} />
                     </a>
