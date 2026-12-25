@@ -1,7 +1,7 @@
 """A run as a row of its batch."""
 
 from collections.abc import Iterable
-from typing import Literal
+from enum import StrEnum
 
 from bench.attempts import Result, charges_of, save_result
 from bench.comparison import (
@@ -16,8 +16,15 @@ from bench.results import (
 )
 from bench.suites.base import Answer, Model, Status
 
-# The page's statuses: Bench's own, and these two for what is unfinished in a live batch.
-type Shown = Status | Literal["running", "waiting"]
+
+class Progress(StrEnum):
+    """An unfinished run of a live batch."""
+
+    RUNNING = "running"
+    WAITING = "waiting"
+
+
+type Shown = Status | Progress
 
 
 class RunRow(Model):
@@ -44,11 +51,11 @@ def describe_run(result: Result, facts: Digest, *, live: bool, settings: Batch |
     if saved.coverage:
         facts = facts.model_copy(update={"coverage": facts.coverage + saved.coverage})
     status: Shown = saved.status
-    if status == Status.INCOMPLETE and live:
+    if status is Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
-        status = "running" if facts.started else "waiting"
-    counted = status == "running" and not facts.coverage and not facts.uncertain
-    unfinished = status in ("running", "waiting")
+        status = Progress.RUNNING if facts.started else Progress.WAITING
+    counted = status is Progress.RUNNING and not facts.coverage and not facts.uncertain
+    unfinished = isinstance(status, Progress)
     return RunRow(
         facts=facts,
         task=saved.task,
@@ -77,5 +84,5 @@ def comparable(run: RunRow):
 
 def turn_counts(runs: Iterable[RunRow]):
     return task_means(
-        (row.task, row.status == Status.PASS, row.facts.turns) for row in runs if comparable(row)
+        (row.task, row.status is Status.PASS, row.facts.turns) for row in runs if comparable(row)
     )

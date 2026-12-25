@@ -16,7 +16,7 @@ from bench.dashboard import api as dashboard
 from bench.dashboard import library as batches
 from bench.dashboard.digest import STRIP_COLUMNS, Digest, Ending, digest
 from bench.dashboard.library import BatchState, Library
-from bench.dashboard.runs import Shown, describe_run
+from bench.dashboard.runs import Progress, describe_run
 from bench.dashboard.story import tell
 from bench.dashboard.turns import show_turn
 from bench.results import Batch, save_summary
@@ -182,7 +182,7 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         ],
         "requestBodies": client.get(f"{run}/turns/1/requests/1", params={"revision": revisions[0]}).json(),
         "batchStates": sorted(BatchState),
-        "statuses": [*sorted(Status), *get_args(get_args(Shown.__value__)[1])],
+        "statuses": [*sorted(Status), *Progress],
         "endings": sorted(Ending),
         "matchSources": sorted(MatchSource),
         "stopReasons": sorted(StopReason),
