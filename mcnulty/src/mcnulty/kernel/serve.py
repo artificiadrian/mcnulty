@@ -68,6 +68,25 @@ def ignore(_signum: int, _frame: FrameType | None):
     """A handler that does nothing. Unlike SIG_IGN, exec resets it, so commands still get the signal."""
 
 
+def prepare_workers(runtime: Runtime, pipes: list[int]):
+    """Make each process that model code forks one that can be stopped and can use the helpers. `pipes` are
+    the descriptors that lead to the controller."""
+
+    def in_worker():
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            _ = signal.signal(number, signal.SIG_DFL)
+        _ = signal.signal(signal.SIGINT, signal.default_int_handler)
+        # The controller sees the kernel's end by these pipes closing. Closing the files could wait for a
+        # lock that a thread of the kernel held. A worker that forks again has none left to close.
+        while pipes:
+            os.close(pipes.pop())
+        runtime.start_loops()
+
+    os.register_at_fork(after_in_child=in_worker)
+    # Python's default starts workers that load the program from its file, and there is none.
+    multiprocessing.set_start_method("fork")
+
+
 def main():
     with out_of_reach():
         requests = os.fdopen(os.dup(0), "rb")
@@ -92,25 +111,10 @@ def main():
     # Python's exit() closes stdin before raising, which breaks a later input().
     builtin = helpers(runtime, jobs)
     installed = {**builtin, "exit": sys.exit, "quit": sys.exit}
-    # A real module, because pickle and multiprocessing look up the model's functions and classes in it.
-    pipes = [requests.fileno(), replies.fileno()]
-
-    def in_worker():
-        """Make a forked worker process one that can be stopped and can use the helpers."""
-        for number in (signal.SIGTERM, signal.SIGHUP):
-            _ = signal.signal(number, signal.SIG_DFL)
-        _ = signal.signal(signal.SIGINT, signal.default_int_handler)
-        # The controller sees the kernel's end by these pipes closing. Closing the files could wait for a
-        # lock that a thread of the kernel held. A worker that forks again has none left to close.
-        while pipes:
-            os.close(pipes.pop())
-        runtime.start_loops()
-
-    os.register_at_fork(after_in_child=in_worker)
+    prepare_workers(runtime, [requests.fileno(), replies.fileno()])
     # As in a script, `import` finds the files model code writes. Last, so none can hide a library.
     sys.path.append(str(origin))
-    # Python's default starts workers that load the program from its file, and there is none.
-    multiprocessing.set_start_method("fork")
+    # A real module, because pickle and multiprocessing look up the model's functions and classes in it.
     module = sys.modules["__main__"] = ModuleType("__main__")
     namespace = vars(module)
     reminders = Reminders(builtin)
