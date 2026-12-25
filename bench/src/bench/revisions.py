@@ -16,8 +16,9 @@ from bench.saved.batches import Version
 # These only read finished runs. `page` is the built dashboard.
 READERS = ("analysis", "dashboard", "page")
 
-# McNulty's own side of its providers. The proxy uses the rest, to price replies.
-CLIENTS = ("access.py", "client.py", "clients.py", "selection.py")
+# McNulty's own side of its providers. Bench uses the rest, to price replies and to give the harness its
+# model access.
+CLIENTS = ("client.py", "clients.py", "selection.py")
 
 
 def iter_files(folder: Path, exclude: tuple[str, ...] = ()) -> Iterator[Path]:
@@ -47,22 +48,24 @@ class Code:
     """The uncommitted changes as a Git patch, or empty."""
 
 
-def uncommitted(repository: Path, folders: Iterable[Path]):
+def uncommitted(repository: Path, commit: str, folders: Iterable[Path]):
     """Changes and new files since the commit. Git compares through an index of its own, so the real one,
     which may hold a commit in progress, stays as it is."""
-    names = [str(folder.relative_to(repository)) for folder in folders]
+    # Hidden files, such as an open editor's, are not part of the code. `source_revision` skips them too.
+    names = [*(str(folder.relative_to(repository)) for folder in folders), ":(exclude,glob)**/.*"]
     with TemporaryDirectory() as scratch:
         index = {"GIT_INDEX_FILE": f"{scratch}/index"}
-        _ = git(repository, "read-tree", "HEAD", env=index)
+        _ = git(repository, "read-tree", commit, env=index)
         _ = git(repository, "add", "--intent-to-add", "--", *names, env=index)
-        return git(repository, "diff", "--binary", "HEAD", "--", *names, env=index)
+        # Unlike `git diff`, this ignores the user's settings, some of which make a patch nobody can apply.
+        return git(repository, "diff-index", "--binary", commit, "--", *names, env=index)
 
 
 def read_code(
     repository: Path, package: Path, dockerfile: Path, pricing: Path, providers: Iterable[Provider]
 ):
     commit = checkout_revision(repository)
-    patch = uncommitted(repository, (package, dockerfile, pricing)) if commit else ""
+    patch = uncommitted(repository, commit, (package, dockerfile, pricing)) if commit else ""
     prices = {
         f"{provider.name}/{model.name}": model.pricing for provider in providers for model in provider.models
     }
@@ -73,4 +76,4 @@ def read_code(
 def save_patch(run_dir: Path, code: Code):
     if code.patch:
         path = run_dir / code.version.patch_name
-        _ = path.write_text(code.patch, encoding="utf-8", errors="surrogateescape")
+        _ = path.write_text(code.patch, encoding="utf-8", errors="surrogateescape", newline="")

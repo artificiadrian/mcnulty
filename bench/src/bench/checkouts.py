@@ -8,12 +8,12 @@ from fnmatch import fnmatchcase
 from hashlib import sha256
 from pathlib import Path
 
+from bench.docker import NO_VARIABLES
 from bench.locks import BusyError, shared
 from bench.suites.base import Fix, Pin
 from bench.suites.suite import Checkout, Task
 
 GIT_SECONDS = 60
-NO_VARIABLES: Mapping[str, str] = frozendict()
 DOWNLOAD_SECONDS = 1800
 
 
@@ -31,8 +31,6 @@ def git(root: Path, *args: str, seconds: float = GIT_SECONDS, env: Mapping[str, 
             env=os.environ | env,
             timeout=seconds,
             capture_output=True,
-            encoding="utf-8",
-            errors="surrogateescape",
             check=False,
             start_new_session=True,
         )
@@ -40,11 +38,11 @@ def git(root: Path, *args: str, seconds: float = GIT_SECONDS, env: Mapping[str, 
         message = f"git {args[0]} failed: {type(error).__name__}"
         raise CheckoutError(message) from None
     if result.returncode:
-        fatal = [line for line in result.stderr.splitlines() if line.startswith("fatal: ")]
+        fatal = [line for line in os.fsdecode(result.stderr).splitlines() if line.startswith("fatal: ")]
         reason = fatal[0].removeprefix("fatal: ") if fatal else f"exit code {result.returncode}"
         message = f"git {args[0]} failed: {reason}"
         raise CheckoutError(message)
-    return result.stdout
+    return os.fsdecode(result.stdout)
 
 
 def fetch(pin: Pin, target: Path):
@@ -91,7 +89,11 @@ def changes(root: Path, folders: Iterable[Path], fixes: tuple[Fix, ...]):
     found |= edited.keys() - candidates
     for path in candidates:
         text = path.read_text(encoding="utf-8")
-        committed = git(root, "show", f"HEAD:{path.relative_to(root)}") if path in edited else text
+        committed = text
+        if path in edited:
+            shown = git(root, "show", f"HEAD:{path.relative_to(root)}")
+            # Line ends as `read_text` gives them.
+            committed = shown.replace("\r\n", "\n").replace("\r", "\n")
         if fixed(path.name, committed, fixes) != text:
             found.add(path)
     return tuple(sorted(found))

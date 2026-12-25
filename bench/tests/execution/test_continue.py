@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -191,3 +192,22 @@ def test_a_running_batch_is_refused(stopped: Path, ran: list[int]):
     with exclusive(batch_lock(stopped), wait=False), pytest.raises(SystemExit, match="is active"):
         _ = run_command(["continue", str(stopped)], installation(stopped.parent))
     assert not ran
+
+
+def test_the_record_of_the_code_changes_only_with_the_code(stopped: Path, ran: list[int]):
+    """The patch of an unchanged version stays, and an older batch keeps the fields it was saved with."""
+    path = stopped / "batch.json"
+    older = json.dumps({**json.loads(path.read_bytes()), "versions": [], "runner_revision": "abc"})
+    kept = stopped / CODE.version.patch_name
+    _ = kept.write_text("the first patch", encoding="utf-8")
+    recorded = path.read_text(encoding="utf-8")
+    other = Code(replace(CODE.version, patched=True), "a change to the dashboard")
+    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, SETUP.salt, other) == 1
+    assert ran == [2, 4, 5]
+    assert kept.read_text(encoding="utf-8") == "the first patch"
+    assert path.read_text(encoding="utf-8") == recorded
+
+    _ = path.write_text(older, encoding="utf-8")
+    again = [f"{PRODUCT.id}/1"]
+    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, SETUP.salt, other, again) == 1
+    assert path.read_text(encoding="utf-8") == older

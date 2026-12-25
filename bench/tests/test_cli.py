@@ -8,7 +8,7 @@ from mcnulty.providers.registry import PROVIDERS
 from tasks import SETUP, add_checkouts, installation, suite, task
 
 from bench import cli, paths
-from bench.cli import run_command, select
+from bench.cli import read_installation, run_command, select
 from bench.saved.attempts import Unfinished
 from bench.saved.batches import Batch, plan_attempt, save_summary, write_json
 from bench.suites.registry import SUITES
@@ -213,3 +213,10 @@ def test_up_starts_one_task_with_services(tmp_path: Path, here: cli.Installation
     assert error.value.code == 2
     with pytest.raises(SystemExit, match="no services"):
         _ = run_command(["up", PRODUCT.id], installation(tmp_path))
+
+
+def test_unreadable_source_is_reported_without_a_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / "broken.py").symlink_to("missing")
+    monkeypatch.setattr(paths, "PACKAGE", tmp_path)
+    with pytest.raises(SystemExit, match=r"broken\.py"):
+        _ = read_installation({})

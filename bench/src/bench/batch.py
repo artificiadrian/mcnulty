@@ -77,8 +77,8 @@ def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: P
         with batch_images(batch.image, run_dir.name) as images:
             run_dir.mkdir(parents=True)
             print(f"logs in {run_dir}", flush=True)
-            save_settings(run_dir, batch)
             save_patch(run_dir, code)
+            save_settings(run_dir, batch)
             return run_batch(run_dir, tasks, batch, Setup(images=images, models=models, salt=salt))
 
 
@@ -185,8 +185,10 @@ def continue_batch(
             print(f"Combined soft limit ${len(again) * batch.cents / 100:.2f}", flush=True)
             for row in again:
                 print(f"  {row.planned.id}  was {row.status}")
-            save_settings(run_dir, with_version(batch, code.version))
-            save_patch(run_dir, code)
+            versioned = with_version(batch, code.version)
+            if versioned is not batch:
+                save_patch(run_dir, code)
+                save_settings(run_dir, versioned)
             results = [Unfinished(row.planned) if row in again else row for row in rows]
             # A result still in its folder is found again if Bench is killed between these two steps.
             save_summary(run_dir, results)
@@ -219,7 +221,8 @@ def harness_image(rows: list[Result]):
 
 
 def with_version(batch: Batch, version: Version):
-    """The settings to save. Other code or prices are added, so the batch shows all its attempts ran on."""
+    """Adds other code or prices, so the batch shows all its attempts ran on. Returns `batch` itself when there
+    is nothing to add."""
     if not batch.versions:
         print("This batch did not record the code and prices it started with.")
         return batch

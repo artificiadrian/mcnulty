@@ -2,7 +2,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
-from bench.revisions import read_code
+from bench.revisions import read_code, save_patch
 
 
 def git(root: Path, *args: str):
@@ -30,13 +30,23 @@ def test_the_recorded_code_can_be_rebuilt(tmp_path: Path):
     _ = git(tmp_path, "init", "-q")
     _ = git(tmp_path, "add", ".")
     _ = git(tmp_path, "commit", "-qm", "first")
+    # A user's own settings and an editor's hidden files must not change what is recorded.
+    for setting in ("diff.noprefix=true", "color.ui=always", "diff.external=false", "diff.context=0"):
+        _ = git(tmp_path, "config", *setting.split("="))
+    _ = after(package / ".grade.py.swp", "unsaved")
     first = after(tmp_path / "README.md", "words")
     assert first.version == replace(unversioned.version, commit=git(tmp_path, "rev-parse", "HEAD").strip())
 
     digests = {first.version.digest}
-    for path in (package / "grade.py", package / "new.py", pricing / "provider.py", dockerfile):
+    for path in (
+        package / "grade.py",
+        package / "new.py",
+        pricing / "provider.py",
+        pricing / "access.py",
+        dockerfile,
+    ):
         digests.add(after(path, "changed").version.digest)
-    assert len(digests) == 5
+    assert len(digests) == 6
     # Neither can change a run or its price.
     digest = read().version.digest
     assert after(package / "dashboard/api.py", "pass").version.digest == digest
@@ -45,10 +55,12 @@ def test_the_recorded_code_can_be_rebuilt(tmp_path: Path):
         "the index is untouched"
     )
 
+    _ = (package / "lines.py").write_bytes(b"one\r\ntwo\rthree\n")
     clone = tmp_path.with_name(f"{tmp_path.name}-clone")
     _ = git(tmp_path, "clone", "-q", ".", str(clone))
-    patch = tmp_path / "bench.patch"
-    _ = patch.write_text(read().patch, encoding="utf-8")
-    _ = git(clone, "apply", str(patch))
+    code = read()
+    save_patch(tmp_path, code)
+    _ = git(clone, "apply", str(tmp_path / code.version.patch_name))
+    assert (clone / "bench/lines.py").read_bytes() == b"one\r\ntwo\rthree\n"
     for name in ("bench/grade.py", "bench/new.py", "providers/provider.py", "proxy.Dockerfile"):
         assert (clone / name).read_text(encoding="utf-8") == "changed"

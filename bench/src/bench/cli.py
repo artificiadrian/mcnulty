@@ -322,13 +322,17 @@ def read_installation(environ: MutableMapping[str, str]):
         private = private_suites(paths.PRIVATE)
     except (OSError, ValueError) as error:
         sys.exit(f"{paths.PRIVATE} is unusable: {error}")
+    try:
+        code = read_code(paths.REPOSITORY, paths.PACKAGE, paths.PROXY_DOCKERFILE, paths.PROVIDERS, PROVIDERS)
+    except (OSError, CheckoutError) as error:
+        sys.exit(f"Bench cannot read its own code: {error}")
     return Installation(
         suites=(*SUITES, *private),
         models=take_model_source(PROVIDERS, environ),
         checkouts=paths.CHECKOUTS,
         runs=paths.RUNS,
         salt=paths.SALT,
-        code=read_code(paths.REPOSITORY, paths.PACKAGE, paths.PROXY_DOCKERFILE, paths.PROVIDERS, PROVIDERS),
+        code=code,
     )
 
 
