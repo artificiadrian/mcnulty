@@ -1,9 +1,9 @@
 import json
 import sys
-import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import WriteOutput
@@ -579,9 +579,18 @@ def test_responses_without_a_status_are_reported_once(timeline: Timeline):
 
 
 def test_an_unreadable_line_names_its_source_and_keeps_its_text_private(timeline: Timeline):
-    command = [sys.executable, "-c", "print('PRIVATE_DETAIL')"]
-    with follow("traffic recorder", command, traffic_events(timeline), timeline):
-        time.sleep(0.5)
+    from threading import Event
+
+    arrived = Event()
+    handle = traffic_events(timeline)
+
+    def signalled(line: str):
+        arrived.set()
+        handle(line)
+
+    command = [sys.executable, "-uc", "print('PRIVATE_DETAIL'); import time; time.sleep(10)"]
+    with follow("traffic recorder", command, signalled, timeline):
+        assert arrived.wait(3)
     text = str(read(timeline)[0]["text"])
     assert text == "traffic recorder line 1 unreadable (ValidationError)"
 
@@ -712,9 +721,19 @@ def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.Monkey
         release.set()
 
 
-def test_early_observer_exit(timeline: Timeline):
+def test_early_observer_exit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    import subprocess
+
+    launch = subprocess.Popen[str]
+    launched: list[subprocess.Popen[str]] = []
+
+    def recorded(command: list[str], **options: Any):
+        launched.append(launch(command, **options))
+        return launched[0]
+
+    monkeypatch.setattr("bench.capture.timeline.subprocess.Popen", recorded)
     with follow("test", [sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
-        time.sleep(0.3)
+        assert launched[0].wait(3) == 1
     assert "exited early" in read_story(timeline.path.parent).coverage[0]
 
 
