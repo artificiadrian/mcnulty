@@ -4,6 +4,7 @@ import io
 import os
 from contextlib import suppress
 from contextvars import ContextVar
+from select import select
 from typing import BinaryIO, cast, final, override
 
 SAVED_BYTES = 1024**3
@@ -15,7 +16,11 @@ LINGER_SECONDS = 1
 def write_all(descriptor: int, data: bytes):
     view = memoryview(data)
     while view:
-        view = view[os.write(descriptor, view) :]
+        try:
+            view = view[os.write(descriptor, view) :]
+        except BlockingIOError:
+            # A program that shares the pipe, such as Node.js, can make it non-blocking.
+            _ = select([], [descriptor], [])
 
 
 def report(text: str):

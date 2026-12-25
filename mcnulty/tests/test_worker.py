@@ -772,6 +772,12 @@ def test_a_wrapped_or_closed_stdout_loses_nothing(worker: Worker):
     assert call(worker, "print('open', flush=True)").output == "open\n"
 
 
+def test_a_program_that_makes_the_pipe_non_blocking_does_not_break_print(worker: Worker):
+    result = call(worker, "import os\nos.set_blocking(1, False)\nprint('x' * 3_000_000)")
+    assert result.exit_code == 0, result.output
+    assert call(worker, "os.path.getsize('calls/0001.out')").output == "3000001\n"
+
+
 def test_a_stalled_interpreter_ends_the_session(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """A request the interpreter does not read cannot hang the controller."""
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 1)
