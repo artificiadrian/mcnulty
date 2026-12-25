@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { BatchDetail, Run } from "../api/schema";
-  import { count, duration, money, percent, plural, signed, totalCost } from "../ui/format";
+  import { count, elapsed, money, percent, plural, signed, totalCost } from "../ui/format";
   import { statuses } from "../ui/status";
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";
@@ -16,8 +16,8 @@
   const answers = $derived(submissions(batch.runs));
   const comparison = $derived(batch.comparison);
 
-  function elapsed(runs: Run[]) {
-    return duration(
+  function runTime(runs: Run[]) {
+    return elapsed(
       runs.reduce(
         (sum, run) =>
           sum +
@@ -53,7 +53,7 @@
       Batch cost <span class="ml-1 font-medium text-ink"><Value text={totalCost(batch.runs)} /></span>
     </span>
     <span>
-      Total time <span class="ml-1 font-medium text-ink"><Value text={elapsed(batch.runs)} /></span>
+      Total time <span class="ml-1 font-medium text-ink"><Value text={runTime(batch.runs)} /></span>
     </span>
   </div>
 
@@ -146,7 +146,7 @@
             <td>
               {#if turns}<Value text={turns.value.toFixed(1)} />{:else}—{/if}
             </td>
-            <td title={elapsed(runs)}><Value text={totalCost(runs)} /></td>
+            <td title={runTime(runs)}><Value text={totalCost(runs)} /></td>
           {/if}
         </tr>
       {/each}

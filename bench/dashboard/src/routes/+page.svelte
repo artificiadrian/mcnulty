@@ -11,7 +11,7 @@
   import { batchText, batchTitle, sharedStarts } from "#lib/navigation/batches.ts";
   import { batchPath } from "#lib/navigation/here.svelte.ts";
   import { matcher } from "#lib/ui/search.ts";
-  import { batchTime, charge, count, duration } from "#lib/ui/format.ts";
+  import { batchTime, charge, count, elapsed } from "#lib/ui/format.ts";
   import Notice from "#lib/ui/Notice.svelte";
   import Value from "#lib/ui/Value.svelte";
   import type { PageProps } from "./$types";
@@ -202,7 +202,7 @@
                   </span>
                 </div>
               </td>
-              <td class="text-right whitespace-nowrap"><Value text={duration(batch.seconds)} /></td>
+              <td class="text-right whitespace-nowrap"><Value text={elapsed(batch.seconds)} /></td>
               <td class="text-right"><Value text={charge(batch.spending)} /></td>
               <td class="pr-6! text-right">
                 {#if baseline && !selected}

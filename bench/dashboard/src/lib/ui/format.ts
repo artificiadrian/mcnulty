@@ -9,6 +9,11 @@ export function duration(seconds: number) {
   return `${Math.floor(whole / 3600)}h ${pad(Math.floor((whole % 3600) / 60))}m`;
 }
 
+/** How long finished work took. Nothing is known about a run whose Bench process was killed. */
+export function elapsed(seconds: number) {
+  return seconds ? duration(seconds) : "Unknown";
+}
+
 export function offset(milliseconds: number) {
   return `${milliseconds < 0 ? "−" : "+"}${duration(Math.abs(milliseconds) / 1000)}`;
 }
@@ -72,7 +77,7 @@ export function atMost(usd: number) {
 export function money(usd: number | null, observed = 0) {
   if (usd === null && !observed) return "Unknown";
   const amount = usd ?? observed;
-  if (amount > 0 && amount < 0.001) return usd === null ? ">$0.00" : "<$0.001";
+  if (amount > 0 && amount < 0.001) return usd === null ? "≥$0.00" : "<$0.001";
   const small = amount > 0 && amount < 1;
   if (usd === null) return `≥$${(small ? mills : cents).format(amount)}`;
   return `$${amount.toFixed(small ? 3 : 2)}`;

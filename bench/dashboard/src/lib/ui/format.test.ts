@@ -77,7 +77,7 @@ test("unknown charges never round a lower bound upward or an observed charge to 
   expect(money(null, 1.006)).toBe("≥$1.00");
   expect(money(null, 1.15)).toBe("≥$1.15");
   expect(money(null, 0.0099)).toBe("≥$0.009");
-  expect(money(null, 0.00001345)).toBe(">$0.00");
+  expect(money(null, 0.00001345)).toBe("≥$0.00");
   expect(money(0.00001345)).toBe("<$0.001");
 });
 
