@@ -27,7 +27,7 @@
         <dt class="text-dim">Reported stop reason</dt>
         <dd>{run.stop_reason?.replaceAll("_", " ") ?? "Unknown"}</dd>
         <dt class="text-dim">Exit code</dt>
-        <dd>{run.exit_code === null ? (run.timed_out ? "Timed out" : "Unknown") : run.exit_code}</dd>
+        <dd>{run.exit === "timeout" ? "Timed out" : (run.exit ?? "Unknown")}</dd>
         <dt class="text-dim">Image ID</dt>
         <dd class="font-mono wrap-anywhere">{run.image ?? "Unknown"}</dd>
       </dl>

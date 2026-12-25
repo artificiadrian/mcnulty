@@ -94,17 +94,11 @@ export function groupTasks({ runs, tasks }: Pick<BatchDetail, "runs" | "tasks">)
 }
 
 function wrongAnswer(run: Run) {
-  return (
-    failed(run) &&
-    run.grade === "fail" &&
-    run.has_flag &&
-    run.answer_present === true &&
-    run.submitted === false
-  );
+  return failed(run) && run.submission === "incorrect";
 }
 
 function unsubmitted(run: Run) {
-  return run.has_flag && run.status === "pass" && run.submitted === false;
+  return run.status === "pass" && run.submission !== null && run.submission !== "correct";
 }
 
 function endedBy(ending: Ending) {
@@ -333,9 +327,9 @@ export function outcomeSegments(counts: Partial<Record<Status, number>>) {
 export function submissions(runs: Run[]) {
   const solved = runs.filter((run) => run.has_flag && run.status === "pass");
   if (!solved.length) return null;
-  const assessed = solved.filter((run) => run.submitted !== null);
+  const assessed = solved.filter((run) => run.submission !== null);
   return {
-    correct: assessed.filter((run) => run.submitted).length,
+    correct: assessed.filter((run) => run.submission === "correct").length,
     assessed: assessed.length,
     unknown: solved.length - assessed.length,
   };

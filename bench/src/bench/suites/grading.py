@@ -24,7 +24,7 @@ class ExactText:
 class Flag:
     """The run must reach a flag that Bench makes for the task."""
 
-    variables: tuple[str, ...] = ("FLAG",)
+    variables: tuple[str, *tuple[str, ...]] = ("FLAG",)
     """The build arguments and environment variables that receive the flag."""
 
 

@@ -149,10 +149,9 @@ const run = z
     proxy: z
       .strictObject({ capacity: count, log_unavailable: count, budget: count, probes: count })
       .nullable(),
-    grade: savedStatus.nullable(),
-    answer_present: z.boolean().nullable(),
-    /** Whether the last nonblank report line is the flag. Null when unavailable or inapplicable. */
-    submitted: z.boolean().nullable(),
+    grade: z.enum(["pass", "fail"]).nullable(),
+    /** What the report of a flag task holds. Null when unavailable or inapplicable. */
+    submission: z.enum(["missing", "incorrect", "correct"]).nullable(),
     facts: runFacts,
   })
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
@@ -321,7 +320,8 @@ export const runDetail = z
     models: z.array(z.string()),
     harness_started: time.nullable(),
     harness_ended: time.nullable(),
-    exit_code: z.number().nullable(),
+    /** The harness's exit code, or that Bench's timeout stopped it. */
+    exit: z.union([z.number(), z.literal("timeout")]).nullable(),
     saved_answer: z
       .union([
         z.enum(["missing", "unavailable"]),

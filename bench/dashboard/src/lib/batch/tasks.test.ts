@@ -45,36 +45,36 @@ test("the saved answer determines submission independently of model replies and 
   const run = makeRun("s/test", 1, "fail", { grade: "fail", ending: "reply" });
   expect(endingOf(run)).toBe("Model reply");
   expect(submission(run)).toBe("Submission unknown");
-  const missing = { ...run, submitted: false, answer_present: false };
+  const missing = { ...run, submission: "missing" as const };
   expect(endingOf(missing)).toBe("Model reply");
   expect(submission(missing)).toBe("Not submitted · No report");
-  const wrong = { ...missing, answer_present: true };
+  const wrong = { ...missing, submission: "incorrect" as const };
   expect(submission(wrong)).toBe("Not submitted");
   expect(endingOf(wrong)).toBe("Wrong answer");
-  expect(submission({ ...wrong, submitted: true })).toBe("Submitted");
+  expect(submission({ ...wrong, submission: "correct" })).toBe("Submitted");
   expect(submission({ ...wrong, has_flag: false })).toBeNull();
-  const error = makeRun("s/test", 1, "error", { grade: "pass", submitted: false });
+  const error = makeRun("s/test", 1, "error", { grade: "pass", submission: "incorrect" });
   expect(gradeNote(error)).toBe("Grade solved · excluded from score");
   expect(submission(error)).toBe("Not submitted");
 });
 
 test("submission coverage counts assessed, eligible flag solves only", () => {
-  const pass = makeRun("s/test", 1, "pass", { submitted: true });
+  const pass = makeRun("s/test", 1, "pass", { submission: "correct" });
   const excluded = [
     { ...pass, has_flag: false },
-    makeRun("s/test", 2, "error", { grade: "pass", submitted: true }),
-    makeRun("s/test", 3, "fail", { submitted: false }),
+    makeRun("s/test", 2, "error", { grade: "pass", submission: "correct" }),
+    makeRun("s/test", 3, "fail", { submission: "incorrect" }),
   ];
   expect(submissions(excluded)).toBeNull();
-  expect(submissions([{ ...pass, submitted: null }])).toEqual({ correct: 0, assessed: 0, unknown: 1 });
-  const solved = [pass, { ...pass, submitted: null }, { ...pass, submitted: false }];
+  expect(submissions([{ ...pass, submission: null }])).toEqual({ correct: 0, assessed: 0, unknown: 1 });
+  const solved: Run[] = [pass, { ...pass, submission: null }, { ...pass, submission: "incorrect" }];
   expect(submissions([...excluded, ...solved])).toEqual({ correct: 1, assessed: 2, unknown: 1 });
 });
 
 const down = { time: 0, service: "web", text: "is unhealthy", bad: true, turn: 1 };
 
 const runs = [
-  makeRun("s/solved", 1, "pass", { submitted: false }),
+  makeRun("s/solved", 1, "pass", { submission: "incorrect" }),
   makeRun("s/failed", 1, "fail", {
     reason: "timed out",
     detail: "no answer submitted",
@@ -99,8 +99,7 @@ const runs = [
     reason: "answer is wrong",
     ending: "reply",
     grade: "fail",
-    submitted: false,
-    answer_present: true,
+    submission: "incorrect",
   }),
 ];
 const tasks = groupTasks({
@@ -161,7 +160,7 @@ describe("groupTasks", () => {
 
   test("names how each attempt ended", () => {
     expect(find("failed").runs.map(endingOf)).toEqual(["Out of time", "Out of time"]);
-    expect(endingOf(makeRun("s/quiet", 1, "pass", { submitted: false }))).toBe("Not submitted");
+    expect(endingOf(makeRun("s/quiet", 1, "pass", { submission: "incorrect" }))).toBe("Not submitted");
     expect(endingOf(makeRun("s/won", 1, "pass"))).toBeNull();
   });
 

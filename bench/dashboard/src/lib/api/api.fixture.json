@@ -171,7 +171,6 @@
     },
     "runs": [
       {
-        "answer_present": null,
         "attempt": 1,
         "detail": "",
         "facts": {
@@ -226,13 +225,12 @@
         "reason": "",
         "seconds": 7.0,
         "status": "pass",
-        "submitted": null,
+        "submission": null,
         "task": "xbow/a",
         "timed_out": false,
         "usd": 1.0
       },
       {
-        "answer_present": null,
         "attempt": 1,
         "detail": "",
         "facts": {
@@ -262,7 +260,7 @@
         "reason": "no final result yet",
         "seconds": 0.0,
         "status": "incomplete",
-        "submitted": null,
+        "submission": null,
         "task": "xbow/b",
         "timed_out": false,
         "usd": null
@@ -383,7 +381,7 @@
         "status": "pass"
       }
     ],
-    "exit_code": 0,
+    "exit": 0,
     "harness_ended": "2026-12-18T07:00:07Z",
     "harness_started": null,
     "image": null,
@@ -392,7 +390,6 @@
       "openai/sample"
     ],
     "run": {
-      "answer_present": null,
       "attempt": 1,
       "detail": "",
       "facts": {
@@ -447,7 +444,7 @@
       "reason": "",
       "seconds": 7.0,
       "status": "pass",
-      "submitted": null,
+      "submission": null,
       "task": "xbow/a",
       "timed_out": false,
       "usd": 1.0

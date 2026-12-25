@@ -50,11 +50,15 @@ export function gradeNote(run: Run) {
   return `Grade ${statuses[run.grade].word.toLowerCase()} · excluded from score`;
 }
 
+const submissions = {
+  correct: "Submitted",
+  incorrect: "Not submitted",
+  missing: "Not submitted · No report",
+} satisfies Record<NonNullable<Run["submission"]>, string>;
+
 export function submission(run: Run) {
   if (!run.has_flag || run.status === "running" || run.status === "waiting") return null;
-  if (run.submitted === null) return "Submission unknown";
-  if (run.submitted) return "Submitted";
-  return run.answer_present === false ? "Not submitted · No report" : "Not submitted";
+  return run.submission ? submissions[run.submission] : "Submission unknown";
 }
 
 export const endings = {

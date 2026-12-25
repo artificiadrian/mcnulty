@@ -8,11 +8,11 @@ from statistics import mean
 from bench.analysis.conditions import RunningSide, conditions, identities, running_side
 from bench.analysis.delivery import Delivery, Spending, delivery, spending
 from bench.analysis.digest import RunFacts
-from bench.analysis.scores import Difference, Exclusions, Scores, by_suite, scored
+from bench.analysis.scores import Difference, Exclusions, Scores, by_suite
 from bench.analysis.timelines import Timelines
 from bench.contract import Answer
 from bench.records import Record, frozen
-from bench.saved.attempts import Result, charges_of, solved, verdict_of
+from bench.saved.attempts import Graded, Result, solved, submission_of
 from bench.saved.batches import Batch, Snapshot, read_settings
 from bench.suites.base import suite_of
 from bench.verdicts import Status, Submission
@@ -97,7 +97,7 @@ def costs(rows: Iterable[Result]):
     return task_means(
         (row.planned.task, solved(row), charges.usd)
         for row in rows
-        if scored(row.status) and (charges := charges_of(row))
+        if isinstance(row, Graded) and (charges := row.evidence.charges)
     )
 
 
@@ -136,17 +136,11 @@ def spending_changes(before: Iterable[Result], after: Iterable[Result]):
     )
 
 
-def submission(row: Result):
-    """What the report of a flag task holds. None when that was not checked."""
-    report = verdict.report if (verdict := verdict_of(row)) else None
-    return report if isinstance(report, Submission) else None
-
-
 def submission_rates(rows: list[Result]):
     return task_means(
         (row.planned.task, solved(row), report is Submission.CORRECT)
         for row in rows
-        if (report := submission(row))
+        if (report := submission_of(row))
     )
 
 
@@ -155,8 +149,8 @@ def compare_submissions(before: list[Result], after: list[Result]):
         return None
     return Submissions(
         sample=paired(submission_rates(before), submission_rates(after)),
-        before_unknown=sum(submission(row) is None for row in before),
-        after_unknown=sum(submission(row) is None for row in after),
+        before_unknown=sum(submission_of(row) is None for row in before),
+        after_unknown=sum(submission_of(row) is None for row in after),
     )
 
 
@@ -164,7 +158,9 @@ def shared_runs(rows: Iterable[Result], scores: Scores):
     return by_suite(
         row
         for row in rows
-        if scored(row.status) and (score := scores.tasks.get(row.planned.task)) and score.change is not None
+        if isinstance(row, Graded)
+        and (score := scores.tasks.get(row.planned.task))
+        and score.change is not None
     )
 
 
@@ -199,7 +195,7 @@ def observed_models(runs: Iterable[tuple[Result, RunFacts]]):
     """The models each task's scored runs called. None stands for a run without a known model."""
     models: defaultdict[str, set[str | None]] = defaultdict(set)
     for row, facts in runs:
-        if scored(row.status):
+        if isinstance(row, Graded):
             models[row.planned.task].update(facts.models or (None,))
     return frozen({task: frozenset(names) for task, names in models.items()})
 
@@ -233,7 +229,7 @@ def turn_counts(runs: Runs):
     return task_means(
         (row.planned.task, solved(row), facts.digest.turns)
         for row, facts in runs
-        if scored(row.status) and charges_of(row) and complete(facts)
+        if isinstance(row, Graded) and row.evidence.charges and complete(facts)
     )
 
 
@@ -272,7 +268,7 @@ def compare(baseline: Snapshot, after: Side, scoring: Scores, timelines: Timelin
     rows = [
         row
         for row in baseline.rows
-        if row.planned.task in after.turns and scored(row.status) and charges_of(row)
+        if row.planned.task in after.turns and isinstance(row, Graded) and row.evidence.charges
     ]
     before = read_side(baseline, rows, timelines)
     old, new = before.batch, after.batch

@@ -298,7 +298,7 @@ def explain(seen: Observed, failures: Failures):
             return ("timed out", seen.grade.detail, *others)
         case Crashed(exit_code):
             return (f"harness exited with code {exit_code}", seen.grade.detail, *others)
-        case _:
+        case Completed() | None:
             return (seen.grade.detail, *others)
 
 

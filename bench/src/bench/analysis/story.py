@@ -139,9 +139,7 @@ class Observation(Record):
 class Story:
     started: datetime | None = None
     harness_started: datetime | None = None
-    harness_ended: datetime | None = None
-    exit_code: int | None = None
-    timed_out: bool = False
+    end: events.HarnessEnded | None = None
     budget_spent: bool = False
     spent: float = 0
     lost: float = 0
@@ -273,9 +271,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
     return Story(
         started=started,
         harness_started=harness_started,
-        harness_ended=end.time if end else None,
-        exit_code=end.exit_code if end else None,
-        timed_out=end.timed_out if end else False,
+        end=end,
         budget_spent=budget_spent,
         spent=spent,
         lost=lost,

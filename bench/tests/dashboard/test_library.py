@@ -59,7 +59,7 @@ def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[
 def test_file_only_grade_and_submission_survive_a_harness_error():
     saved = result("xbow/a", Status.ERROR, grade=Status.PASS, submitted=False)
     row = describe_run(saved, run_facts(tell([])), live=False)
-    assert (row.grade, row.status, row.submitted, row.answer_present) == ("pass", "error", False, True)
+    assert (row.grade, row.status, row.submission) == ("pass", "error", "incorrect")
     assert row.facts.observation is None
 
 
@@ -109,11 +109,21 @@ def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Libr
     save_summary(library.root / BATCH, [saved])
     detail = found(library.run(BATCH, saved.planned.task, 1))
     assert detail.run.timed_out
-    assert detail.exit_code is None
+    assert detail.exit == "timeout"
     assert detail.stop_reason == StopReason.COMPLETED
     assert detail.match_source == MatchSource.ANSWER
     assert detail.run.status == Status.PASS
-    assert detail.run.submitted is False
+    assert detail.run.submission == "incorrect"
+
+
+def test_a_run_without_a_result_shows_the_timeout_its_timeline_saw(library: Library):
+    unfinished = result("xbow/a", Status.INCOMPLETE)
+    folder = library.root / BATCH / unfinished.planned.id
+    lines = [event(0, "preparing"), asked(1), harness_ended(9, None, timed_out=True)]
+    text = "".join(f"{line.model_dump_json()}\n" for line in lines)
+    _ = (folder / "events.jsonl").write_text(text, encoding="utf-8")
+    save_summary(library.root / BATCH, [unfinished])
+    assert found(library.run(BATCH, "xbow/a", 1)).exit == "timeout"
 
 
 def test_unknown_final_cost_is_distinct_from_zero_and_live_spending():

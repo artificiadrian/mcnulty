@@ -154,6 +154,13 @@ def verdict_of(result: Result):
     return result.verdict if isinstance(result, Graded | Errored) else None
 
 
+def submission_of(result: Result):
+    """What the report of a flag task holds. None when that was not checked."""
+    report = verdict.report if (verdict := verdict_of(result)) else None
+    flagged = result.planned.answer is Answer.FLAG
+    return report if flagged and isinstance(report, Submission) else None
+
+
 def solved(result: Result):
     return isinstance(result, Graded) and isinstance(result.verdict, Passed)
 

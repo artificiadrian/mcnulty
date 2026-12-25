@@ -124,10 +124,10 @@
       <div class="flex flex-wrap items-center gap-x-3 text-xs/5 text-dim">
         {#if gradeNote(run)}<span class="text-ink">{gradeNote(run)}</span>{/if}
         {#if submission(run)}<span class="text-text">{submission(run)}</span>{/if}
-        {#if run.timed_out}
+        {#if run.exit === "timeout"}
           <span class="text-text">Bench timeout</span>
-        {:else if run.exit_code !== null}
-          <span>Exit {run.exit_code}</span>
+        {:else if run.exit !== null}
+          <span>Exit {run.exit}</span>
         {/if}
         {#if run.over_budget}<span class="text-ink">Over budget</span>{/if}
         {#if run.has_flag && live && run.turns && !run.observation}Flag not observed yet{/if}

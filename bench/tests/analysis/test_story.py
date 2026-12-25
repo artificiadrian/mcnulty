@@ -3,7 +3,7 @@ from typing import get_args
 
 import pytest
 from pydantic import ValidationError
-from timelines import EVENTS, START, asked, ended, event, finished, harness_ended, replied, request
+from timelines import EVENTS, START, asked, ended, event, finished, found, harness_ended, replied, request
 
 from bench.analysis import timelines
 from bench.analysis.digest import TRAFFIC_SLICES, Ending, Stretch, digest
@@ -64,7 +64,7 @@ def test_events_become_turns():
     with pytest.raises(ValidationError, match="frozen"):
         step.output = "changed"
     assert first.facts.ended == second.facts.asked
-    assert (second.answer, second.facts.ended) == ("done", story.harness_ended)
+    assert (second.answer, second.facts.ended) == ("done", found(story.end).time)
     assert story.incidents[0].turn == 1
 
 
@@ -184,8 +184,7 @@ def test_late_observation_preserves_settled_cost_without_guessing_an_origin():
     assert seen
     assert seen.source == "refusal"
     assert seen.turn is None
-    assert story.harness_ended
-    assert seen.time > story.harness_ended
+    assert seen.time > found(story.end).time
     assert (seen.spent, seen.uncertain, story.spent) == (0.5, True, 0.8)
 
 

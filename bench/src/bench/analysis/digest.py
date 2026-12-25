@@ -50,16 +50,17 @@ def longest_repeat(turns: tuple[Turn, ...]):
 
 
 def ending(story: Story):
-    if story.harness_ended is None or story.exit_code == CANCELLED_EXIT:
+    end = story.end
+    if end is None or end.exit_code == CANCELLED_EXIT:
         return None
-    if story.timed_out:
+    if end.timed_out:
         return Ending.TIME
     if story.budget_spent:
         return Ending.BUDGET
     last = story.turns[-1] if story.turns else None
     if last and last.facts.failure:
         return Ending.MODEL
-    if story.exit_code:
+    if end.exit_code:
         return Ending.HARNESS if last else Ending.STARTUP
     if last and last.answers and not any(step.call for step in last.steps):
         return Ending.REPLY

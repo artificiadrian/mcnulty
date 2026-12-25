@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import final
+from typing import Literal, final
 
 from bench.analysis.comparison import (
     Attempt,
@@ -20,12 +20,13 @@ from bench.analysis.delivery import Spending, spending
 from bench.analysis.digest import TrafficSlice
 from bench.analysis.scores import Score, TaskScore, scores
 from bench.analysis.timelines import Reading, Timelines
+from bench.capture.events import HarnessEnded
 from bench.contract import StopReason
 from bench.dashboard.answer import SavedAnswer, saved_answer
 from bench.dashboard.runs import RunRow, describe_run
 from bench.dashboard.turns import TurnRow, describe_turn
 from bench.records import Record, frozen
-from bench.saved.attempts import Result, Unfinished, evidence_of, save_result
+from bench.saved.attempts import Result, SavedAttempt, Unfinished, evidence_of, save_result
 from bench.saved.batches import BATCH_NAME, Batch, Snapshot, read_settings, snapshot
 from bench.verdicts import MatchSource, Status
 
@@ -82,6 +83,12 @@ class BatchDetail(Record):
     comparison: Comparison | None
 
 
+def describe_exit(end: HarnessEnded | SavedAttempt | None):
+    if end is None:
+        return None
+    return "timeout" if end.timed_out else end.exit_code
+
+
 class RunDetail(Record):
     run: RunRow
     saved_answer: SavedAnswer
@@ -91,7 +98,8 @@ class RunDetail(Record):
     models: tuple[str, ...]
     harness_started: datetime | None
     harness_ended: datetime | None
-    exit_code: int | None
+    exit: int | Literal["timeout"] | None
+    """The harness's exit code, or that Bench's timeout stopped it. None when unknown."""
     timeline: tuple[TurnRow, ...]
     traffic: tuple[TrafficSlice, ...]
     attempts: tuple[Attempt, ...]
@@ -173,8 +181,8 @@ class Library:
             image=saved.image,
             models=story.models,
             harness_started=story.harness_started,
-            harness_ended=story.harness_ended,
-            exit_code=story.exit_code if isinstance(result, Unfinished) else saved.exit_code,
+            harness_ended=story.end.time if story.end else None,
+            exit=describe_exit(story.end if isinstance(result, Unfinished) else saved),
             timeline=tuple(describe_turn(turn) for turn in story.turns),
             traffic=found.reading.traffic,
             attempts=tuple(

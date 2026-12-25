@@ -8,9 +8,8 @@ from statistics import mean, stdev
 from pydantic import Field, computed_field
 
 from bench.records import Record, frozen
-from bench.saved.attempts import Result, solved
+from bench.saved.attempts import Graded, Result, solved
 from bench.suites.base import suite_of
-from bench.verdicts import Status
 
 
 class TaskScore(Record):
@@ -68,16 +67,12 @@ class Scores:
     exclusions: tuple[Exclusions, ...]
 
 
-def scored(status: str):
-    return status in (Status.PASS, Status.FAIL)
-
-
 def attempts(results: Iterable[Result]):
     """Every task stays in the report. Only passes and failures contribute to its score."""
     groups: defaultdict[str, list[bool]] = defaultdict(list)
     for result in results:
         task = groups[result.planned.task]
-        if scored(result.status):
+        if isinstance(result, Graded):
             task.append(solved(result))
     return groups
 
