@@ -26,7 +26,8 @@ def responses(name: str):
 DECLARED_TOOLS_PRESENT = """
 from pathlib import Path
 from mcnulty.machine import PACKAGES, TOOLS, WORDLISTS
-from mcnulty.worker import Script, session
+from mcnulty.tool import Script
+from mcnulty.worker import session
 with session(Path('/tmp/toolcheck')) as run:
     for program in TOOLS:
         result = run(Script(code=f'r = sh({program.probe!r})\\nr.returncode, r.stdout[:40]', timeout=None))
@@ -67,9 +68,10 @@ def test_declared_tools_run_in_the_image():
 OWNERSHIP_ON_LINUX = """
 from pathlib import Path
 from time import sleep
-from mcnulty import worker
-from mcnulty.worker import Script, session
-worker.CALL_SECONDS = 2
+from mcnulty import tool
+from mcnulty.tool import Script
+from mcnulty.worker import session
+tool.CALL_SECONDS = 2
 def alive(pid):
     try:
         return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] != 'Z'

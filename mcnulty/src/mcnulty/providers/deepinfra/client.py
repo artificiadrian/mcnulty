@@ -19,7 +19,6 @@ from openai.types.chat import (
 from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt
 
 from mcnulty.model import (
-    TOOLS,
     ContextFull,
     Conversation,
     Failure,
@@ -34,22 +33,17 @@ from mcnulty.model import (
     Request,
     RequestFailed,
     Respond,
-    Tool,
     Usage,
     cut_off,
     decide,
 )
 from mcnulty.providers.deepinfra.provider import count_tokens
+from mcnulty.tool import RUN
 
-
-def tool_param(tool: Tool) -> ChatCompletionFunctionToolParam:
-    return {
-        "type": "function",
-        "function": {"name": tool.name, "description": tool.description, "parameters": tool.parameters},
-    }
-
-
-TOOL_PARAMS: tuple[ChatCompletionFunctionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
+TOOL_PARAM: ChatCompletionFunctionToolParam = {
+    "type": "function",
+    "function": {"name": RUN.name, "description": RUN.description, "parameters": RUN.parameters},
+}
 
 
 class CompletionDetails(BaseModel, frozen=True, strict=True):
@@ -158,7 +152,7 @@ def send(client: OpenAI, request: Request):
     completion = client.chat.completions.create(
         model=request.model,
         messages=list(messages(request.instructions, request.conversation)),
-        tools=list(TOOL_PARAMS),
+        tools=[TOOL_PARAM],
         # DeepInfra's docs do not list this parameter, so a reply can still hold several calls.
         parallel_tool_calls=False,
         reasoning_effort=request.effort.value,

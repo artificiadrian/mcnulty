@@ -23,8 +23,6 @@ from mcnulty.agent import (
 )
 from mcnulty.kernel.capture import OUTPUT_BYTES
 from mcnulty.model import (
-    RUN_HELP,
-    TOOLS,
     Call,
     Failure,
     FunctionCall,
@@ -35,7 +33,6 @@ from mcnulty.model import (
     Request,
     RequestFailed,
     Respond,
-    ToolName,
     Usage,
     decide,
 )
@@ -43,7 +40,8 @@ from mcnulty.providers.base import Tokens
 from mcnulty.providers.deepinfra import client as deepinfra
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.selection import Selection
-from mcnulty.worker import Execution, Script, SessionError, session
+from mcnulty.tool import RUN, Script
+from mcnulty.worker import Execution, SessionError, session
 from tests.responses import (
     CALL,
     CHAT_CALL,
@@ -365,7 +363,7 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
         model="fake",
         output=(call,),
         usage=usage,
-        result=Call("call_test", ToolName.RUN, script),
+        result=Call("call_test", script),
         details=details,
     )
     refused = Reply(
@@ -780,7 +778,7 @@ def test_prompt_gives_full_paths():
     assert "Your workspace is the folder /out/workspace. " in text
     assert "/out/workspace/calls/0012.out" in text
     assert "Keep your report in /out/workspace/report.md. " in text
-    assert "WORKSPACE" not in text + RUN_HELP
+    assert "WORKSPACE" not in text + RUN.description
 
 
 def test_prompt_states_the_output_cap():
@@ -823,9 +821,8 @@ def test_sh_runs_a_command(tmp_path: Path):
         assert run(respond, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
     events = events_of(tmp_path)
     # The start event declares the one tool.
-    assert [tool.name for tool in TOOLS] == ["run"]
     assert events[0]["tools"] == [
-        {"name": "run", "description": RUN_HELP, "parameters": Script.model_json_schema()}
+        {"name": "run", "description": RUN.description, "parameters": Script.model_json_schema()}
     ]
     [result] = [event for event in events if event["event"] == "tool_result"]
     assert (result["tool"], result["output"], result["exit_code"]) == ("run", "42\n", 0)

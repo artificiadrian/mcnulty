@@ -2,13 +2,15 @@ import json
 import os
 import secrets
 from contextlib import contextmanager, suppress
+from dataclasses import asdict
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import TextIO
 
-from mcnulty.model import TOOLS, Reply, Request, ToolName, latest
+from mcnulty.model import Reply, Request, latest
 from mcnulty.providers.selection import Selection
+from mcnulty.tool import RUN
 
 
 class Event(StrEnum):
@@ -67,10 +69,7 @@ def start(stream: TextIO, selection: Selection, instructions: str, task: str, li
         effort=selection.effort,
         limits=limits,
         instructions=instructions,
-        tools=[
-            {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
-            for tool in TOOLS
-        ],
+        tools=[asdict(RUN)],
         task=task,
     )
 
@@ -108,7 +107,6 @@ def result(
     stream: TextIO,
     turn: int,
     call_id: str,
-    tool: ToolName,
     seconds: float,
     output: str,
     exit_code: int,
@@ -119,7 +117,7 @@ def result(
         turn,
         Event.TOOL_RESULT,
         call_id=call_id,
-        tool=tool,
+        tool=RUN.name,
         seconds=seconds,
         output=output,
         exit_code=exit_code,

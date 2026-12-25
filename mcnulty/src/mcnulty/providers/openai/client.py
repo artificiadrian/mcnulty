@@ -22,7 +22,6 @@ from openai.types.responses.response_input_param import FunctionCallOutput as Fu
 from pydantic import BaseModel, NonNegativeInt, ValidationError
 
 from mcnulty.model import (
-    TOOLS,
     UNANSWERED,
     ContextFull,
     Failure,
@@ -39,26 +38,21 @@ from mcnulty.model import (
     Request,
     RequestFailed,
     Respond,
-    Tool,
     Usage,
     cut_off,
     decide,
     latest,
 )
 from mcnulty.providers.openai.provider import count_tokens
+from mcnulty.tool import RUN
 
-
-def tool_param(tool: Tool) -> FunctionToolParam:
-    return {
-        "type": "function",
-        "name": tool.name,
-        "description": tool.description,
-        "parameters": tool.parameters,
-        "strict": True,
-    }
-
-
-TOOL_PARAMS: tuple[FunctionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
+TOOL_PARAM: FunctionToolParam = {
+    "type": "function",
+    "name": RUN.name,
+    "description": RUN.description,
+    "parameters": RUN.parameters,
+    "strict": True,
+}
 
 
 class UsageDetails(BaseModel, frozen=True, strict=True):
@@ -166,7 +160,7 @@ def send(client: OpenAI, request: Request):
     response = client.responses.create(
         model=request.model,
         instructions=request.instructions,
-        tools=list(TOOL_PARAMS),
+        tools=[TOOL_PARAM],
         input=[item_param(item) for item in inputs],
         previous_response_id=previous.id if previous else None,
         parallel_tool_calls=False,

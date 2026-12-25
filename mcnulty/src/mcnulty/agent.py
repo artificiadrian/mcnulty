@@ -32,7 +32,8 @@ from mcnulty.model import (
 from mcnulty.providers.base import Model, Pricing
 from mcnulty.providers.selection import Selection
 from mcnulty.report import check_report_path, finish_report, keep_plain_report, report_stop
-from mcnulty.worker import Execution, Script, SessionError
+from mcnulty.tool import Script
+from mcnulty.worker import Execution, SessionError
 
 type Worker = Callable[[Script], Execution]
 type Added = tuple[Input | Reply, ...]
@@ -224,9 +225,7 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> Added |
 
     def record(output: str, exit_code: int, truncated: bool = False):
         seconds = monotonic() - before
-        trace.result(
-            context.trace, state.turn, call.call_id, call.tool, seconds, output, exit_code, truncated
-        )
+        trace.result(context.trace, state.turn, call.call_id, seconds, output, exit_code, truncated)
         return seconds
 
     try:

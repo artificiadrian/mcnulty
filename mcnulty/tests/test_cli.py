@@ -13,14 +13,13 @@ from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import parse_args, read_access, read_task
 from mcnulty.kernel.runtime import Runtime
-from mcnulty.model import RUN_HELP, TOOLS, Tool
 from mcnulty.providers.access import Access, HarnessModel
 from mcnulty.providers.base import Effort, Provider, ProviderName
 from mcnulty.providers.clients import connect
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import select
-from mcnulty.worker import CALL_SECONDS, MAX_CALL_SECONDS, Script
+from mcnulty.tool import CALL_SECONDS, MAX_CALL_SECONDS, RUN, Script
 from tests.responses import CHOICES, GPT_OSS, MESSAGE, MODEL, openai_client
 
 
@@ -172,17 +171,15 @@ class StrictSchema(BaseModel):
     additionalProperties: Literal[False]
 
 
-@pytest.mark.parametrize("tool", TOOLS, ids=[tool.name for tool in TOOLS])
-def test_the_tool_schema_is_strict(tool: object):
+def test_the_tool_schema_is_strict():
     """OpenAI's strict mode needs every property required and no others allowed."""
-    assert isinstance(tool, Tool)
-    schema = StrictSchema.model_validate(tool.parameters)
+    schema = StrictSchema.model_validate(RUN.parameters)
     assert schema.required == list(schema.properties)
 
 
 def test_the_tool_description_names_every_helper(tmp_path: Path):
     for name in Runtime(tmp_path).helpers():
-        assert re.search(rf"\b{name}\b", RUN_HELP), name
+        assert re.search(rf"\b{name}\b", RUN.description), name
 
 
 def test_every_default_effort_is_accepted_and_shown(capsys: pytest.CaptureFixture[str]):
