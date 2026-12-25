@@ -1,3 +1,4 @@
+import os
 import shutil
 import signal
 import sys
@@ -249,9 +250,14 @@ def deliver(context: Context, state: State, answer: Answer):
         # The reply still reaches stdout and the trace.
         print(f"could not save the report: {error}", file=sys.stderr)
         report = BytesIO(text)
-    with report:
-        shutil.copyfileobj(report, sys.stdout.buffer)
-    _ = sys.stdout.buffer.flush()
+    try:
+        with report:
+            shutil.copyfileobj(report, sys.stdout.buffer)
+        _ = sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        # The reader, such as `head`, has seen enough. Python flushes stdout again as it exits, which would
+        # fail once more.
+        _ = os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     progress(state, "answered")
     return StopReason.COMPLETED
 

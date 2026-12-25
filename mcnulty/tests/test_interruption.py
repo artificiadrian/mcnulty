@@ -57,6 +57,29 @@ cli.main()
     assert (out / "workspace/partial").read_text(encoding="utf-8") == "ok"
 
 
+def test_a_reader_that_stops_early_leaves_a_completed_run(tmp_path: Path):
+    code = """
+from tests.responses import MESSAGE, openai_client
+from mcnulty import cli
+from mcnulty.providers.openai import client as openai_client_module
+text = [dict(type="output_text", text="finding " * 100_000)]
+openai_client_module.OpenAI = lambda **_kwargs: openai_client({"output": [MESSAGE | {"content": text}]})
+cli.main()
+"""
+    args = [sys.executable, "-c", code, "test", "--out", str(tmp_path)]
+    environment = os.environ | {"OPENAI_API_KEY": "fixture"}
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        ran = subprocess.run(
+            args, stdout=writer, stderr=subprocess.PIPE, text=True, env=environment, check=False
+        )
+    finally:
+        os.close(writer)
+    assert (ran.returncode, ran.stderr) == (0, "turn 1: answered, 110 tokens, $0.00\n")
+    assert (tmp_path / "stop_reason.txt").read_text(encoding="utf-8") == "completed\n"
+
+
 def test_a_signal_during_cleanup_does_not_interrupt_it(tmp_path: Path):
     code = """
 import time
