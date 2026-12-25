@@ -11,8 +11,9 @@ from tasks import task
 from bench import cli, paths
 from bench.batch import Plan
 from bench.cli import select
-from bench.execution import resources
-from bench.execution.resources import flag_for, isolated
+from bench.execution import cleanup, images, model_proxy, names
+from bench.execution.compose import isolated
+from bench.execution.flags import flag_for
 from bench.results import Batch, read_settings, write_json
 from bench.revisions import source_revision
 from bench.suites.base import ComposeConfig, Endpoint, published_endpoints
@@ -169,7 +170,7 @@ def test_preview_is_read_only(
     monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
     monkeypatch.setattr(cli, "check_models", lambda *_: pytest.fail("checked credentials"))
-    monkeypatch.setattr(cli, "build_images", lambda: pytest.fail("built images"))
+    monkeypatch.setattr(cli, "run", lambda *_: pytest.fail("started a batch"))
     monkeypatch.setattr(cli, "snapshot", lambda *_: pytest.fail("tried to recover a baseline"))
     argv = [
         "bench", "preview", "cvebench", "*/one_day", "argus", "nua", "typo",
@@ -242,7 +243,7 @@ def test_invalid_plan_fails_before_setup(
 ):
     monkeypatch.setattr(cli, "all_tasks", lambda *_args: tasks)
     monkeypatch.setattr(cli, "check_models", lambda *_: None)
-    monkeypatch.setattr(cli, "build_images", lambda *_: pytest.fail("unexpected build"))
+    monkeypatch.setattr(cli, "run", lambda *_: pytest.fail("started a batch"))
     monkeypatch.setattr(sys, "argv", ["bench", command, "argus", "--image", "agent"])
     with pytest.raises(SystemExit) as error:
         _ = cli.main()
@@ -378,7 +379,7 @@ def test_proxy_command(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFi
     assert match
     [create] = [command for command in commands if command[1] == "create"]
     [build] = [command for command in commands if command[1] == "build"]
-    assert resources.PROXY_IMAGE in build
+    assert f"{images.PROXY_IMAGE}:latest" in build
     assert create[-1] == "sha256:manual"
     assert commands.index(build) < commands.index(create)
     assert f"PROXY_TOKEN={match[1]}" in create
@@ -404,7 +405,7 @@ def test_proxy_always_cleans_up(monkeypatch: pytest.MonkeyPatch, failure: str):
         return subprocess.CompletedProcess(args, int(failed), stdout="fixture-id", stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    monkeypatch.setattr(resources, "PROXY_READY_SECONDS", 0 if failure == "timeout" else 1)
+    monkeypatch.setattr(model_proxy, "PROXY_READY_SECONDS", 0 if failure == "timeout" else 1)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "proxy", "--network", "scope"])
     if failure == "timeout":
@@ -426,7 +427,7 @@ def test_down_removes_only_the_images_the_task_built(monkeypatch: pytest.MonkeyP
         return subprocess.CompletedProcess(args, 0, stdout="built\n" if built else "")
 
     monkeypatch.setattr(subprocess, "run", command)
-    assert resources.down(resources.Names(XBEN.project)) == []
+    assert cleanup.down(names.Names(XBEN.project)) == []
     label = "label=com.docker.compose.project=bench-xbow-xben-001-24"
     assert ("docker", "image", "ls", "-q", "--filter", label) in commands
     assert ("docker", "image", "rm", "-f", "built") in commands
@@ -479,8 +480,8 @@ def test_build_contexts_and_import_boundaries():
     root = Path(__file__).resolve().parents[2]
     assert root == paths.REPOSITORY
     assert (root / "bench/proxy.Dockerfile").is_file()
-    assert root / "bench/src/bench/recorder" == resources.RECORDER_FOLDER
-    assert (resources.RECORDER_FOLDER / "Dockerfile").is_file()
+    assert root / "bench/src/bench/recorder" == images.RECORDER_FOLDER
+    assert (images.RECORDER_FOLDER / "Dockerfile").is_file()
     assert set(REQUESTS) == set(REPLIES) == set(Api)
     script = """
 import sys

@@ -6,7 +6,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -33,23 +33,20 @@ from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Prepari
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import traffic_command, traffic_events
-from bench.checkouts import restore
 from bench.docker import DockerError, DockerTimeout, docker
+from bench.execution.cleanup import down, inventory
+from bench.execution.compose import fixed_subnet, read_blueprint, up
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
-from bench.execution.resources import (
-    Names,
+from bench.execution.images import Images
+from bench.execution.model_proxy import (
+    ModelSource,
     ProxyAccess,
-    Setup,
     create_proxy,
-    down,
     harness_model,
     hidden_access,
-    read_blueprint,
-    run_names,
-    shared_state,
     start_proxy,
-    up,
 )
+from bench.execution.names import Names, run_names
 from bench.locks import BusyError, exclusive, is_locked, lock_path
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import CANCELLED_EXIT, Batch, plan_attempt, write_json
@@ -61,11 +58,21 @@ from bench.suites.base import (
     TaskFile,
 )
 from bench.suites.prompts import with_closing
-from bench.suites.suite import Checkout, Task
+from bench.suites.suite import Task
 
 logger = logging.getLogger(__name__)
 
 STOP_SECONDS = 30
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Setup:
+    """What every attempt shares."""
+
+    images: Images
+    models: ModelSource
+    salt: str = field(repr=False)
+    """Makes the flags. Empty when no task needs one."""
 
 
 def record_traffic(names: Names, timeline: Timeline, recorder: str):
@@ -89,32 +96,27 @@ def clean_up(names: Names, failures: Failures):
         if left := down(names):
             failures.details.append(f"cleanup left {', '.join(left)}")
         else:
-            # A lock file without an owner marks a killed run, whose leftovers the next batch removes.
             lock_path(names.project).unlink(missing_ok=True)
 
 
 @contextmanager
-def alone(task: Task, reason: str, failures: Failures):
-    """Hold the task's lock for a run that cannot share the task, and give its folder back unchanged."""
+def alone(task: Task):
+    """Hold the task's lock while the run has the task's fixed subnet."""
     if is_locked(task.project):
-        logger.info("%s: waiting for another run of the task, because %s", task.id, reason)
+        logger.info("%s: waiting for another run of the task, because its subnet is fixed", task.id)
     with exclusive(task.project, wait=True):
-        try:
-            yield
-        finally:
-            source = task.suite.source
-            if isinstance(source, Checkout):
-                with failures.collect("restore the checkout"):
-                    if left := restore(task.suite.name, task.root, [task.folder], source.fixes):
-                        failures.details.append(f"{len(left)} files in the checkout stay changed")
+        # A copy started by hand keeps running without the lock.
+        if any(inventory(Names(task.project)).values()):
+            message = f"a copy started by hand has the task's subnet. Run `bench down {task.id}`"
+            raise RuntimeError(message)
+        yield
 
 
 @contextmanager
 def task_resources(task: Task, names: Names, salt: str, run_dir: Path, failures: Failures):
     blueprint = read_blueprint(task, names, salt)
-    reason = shared_state(blueprint.config) if blueprint else ""
     with (
-        alone(task, reason, failures) if reason else nullcontext(),
+        alone(task) if blueprint and fixed_subnet(blueprint.config) else nullcontext(),
         exclusive(names.project, wait=False),
     ):
         try:

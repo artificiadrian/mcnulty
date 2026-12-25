@@ -10,10 +10,10 @@ import yaml
 from tasks import task
 
 from bench import manual
-from bench.execution import resources, runner
-from bench.execution.evidence import Failures
-from bench.execution.resources import Names, isolated, run_names, shared_state
-from bench.locks import exclusive, lock_path
+from bench.execution import cleanup, images, runner
+from bench.execution.compose import fixed_subnet, isolated
+from bench.execution.names import RUN_PROJECT, Names, run_names
+from bench.locks import batch_lock, exclusive
 from bench.suites.base import ComposeConfig
 
 SAMPLE = task("arithmetic", "product")
@@ -62,30 +62,26 @@ def test_the_override_keeps_writes_off_the_host(tmp_path: Path):
     assert list(override["volumes"]) == [logs["source"]]
 
 
-def test_only_fixed_subnets_and_folders_with_files_need_a_run_alone(tmp_path: Path):
-    plain = config(tmp_path)
-    assert shared_state(plain) == ""
+def test_only_a_fixed_subnet_needs_a_run_alone(tmp_path: Path):
+    assert not fixed_subnet(config(tmp_path))
     fixed = {"back": {"ipam": {"config": [{"subnet": "172.28.0.0/16"}]}}}
-    networks = ComposeConfig.model_validate({"services": {}, "networks": fixed})
-    assert shared_state(networks) == "network back has a fixed subnet"
-    _ = (tmp_path / "logs/index.php").write_text("site")
-    assert "service db can write" in shared_state(plain)
-    assert "/evidence" not in isolated(plain)
+    assert fixed_subnet(ComposeConfig.model_validate({"services": {}, "networks": fixed}))
 
 
 def test_every_run_has_its_own_names():
     first, second = run_names(SAMPLE), run_names(SAMPLE)
     assert first != second
     for name in (first.edge, first.model, first.harness, first.proxy, first.recorder):
-        assert (match := resources.RUN_PROJECT.match(name))
+        assert (match := RUN_PROJECT.match(name))
         assert match[0] == first.project
 
 
-def test_a_run_that_cannot_share_waits(caplog: pytest.LogCaptureFixture):
+def test_a_run_that_cannot_share_waits(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    monkeypatch.setattr(runner, "inventory", lambda _names: {"container": []})
     entered = Event()
 
     def wait():
-        with runner.alone(SAMPLE, "a reason", Failures()):
+        with runner.alone(SAMPLE):
             entered.set()
 
     with ThreadPoolExecutor(max_workers=1) as pool, caplog.at_level(logging.INFO):
@@ -94,47 +90,41 @@ def test_a_run_that_cannot_share_waits(caplog: pytest.LogCaptureFixture):
             assert not entered.wait(0.3)
         waiting.result(timeout=5)
     assert entered.is_set()
-    assert "waiting for another run of the task, because a reason" in caplog.text
+    assert "waiting for another run of the task" in caplog.text
+
+
+def test_a_copy_started_by_hand_keeps_its_subnet(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(runner, "inventory", lambda _names: {"container": ["web"]})
+    with pytest.raises(RuntimeError, match="bench down arithmetic/product"), runner.alone(SAMPLE):
+        pytest.fail("both would ask for the same addresses")
 
 
 @pytest.fixture
 def removed(monkeypatch: pytest.MonkeyPatch):
-    """The projects that were removed, while Docker lists what one run left."""
-    projects: list[str] = []
+    """The projects and image tags that were removed, while Docker lists what one run and two batches left."""
+    gone: list[str] = []
 
-    def docker(*args: str, **_kwargs: object):
+    def listing(*args: str, **_kwargs: object):
         return f"{RUN}-web-1\nunrelated\n" if args[0] == "ps" else ""
 
     def down(names: Names):
-        projects.append(names.project)
+        gone.append(names.project)
         return list[str]()
 
-    monkeypatch.setattr(resources, "docker", docker)
-    monkeypatch.setattr(resources, "down", down)
+    monkeypatch.setattr(cleanup, "docker", listing)
+    monkeypatch.setattr(images, "docker", lambda *_args, **_kwargs: "latest\nlive\ndead\n")
+    monkeypatch.setattr(images, "quiet", lambda *args: gone.append(args[-1]))
+    monkeypatch.setattr(cleanup, "down", down)
     monkeypatch.setattr(manual, "down", down)
-    return projects
+    return gone
 
 
-def test_the_next_batch_removes_a_killed_run(removed: list[str]):
-    lock_path(RUN).touch()
-    resources.sweep()
-    assert removed == [RUN]
-    assert not lock_path(RUN).exists()
-
-
-def test_a_live_run_stays(removed: list[str], capsys: pytest.CaptureFixture[str]):
-    with exclusive(RUN, wait=False):
-        resources.sweep()
-        assert not removed
-        assert not manual.remove([SAMPLE])
-    assert removed == [SAMPLE.project]
-    assert "is active" in capsys.readouterr().err
-
-
-def test_a_run_of_unknown_state_stays_until_asked(removed: list[str], caplog: pytest.LogCaptureFixture):
-    """Its owner may keep its locks in another temporary folder."""
-    resources.sweep()
-    assert not removed
-    assert "`bench down` removes it" in caplog.text
-    assert manual.remove([SAMPLE])
-    assert removed == [SAMPLE.project, RUN]
+def test_the_next_batch_removes_only_what_dead_ones_left(removed: list[str]):
+    tags = [f"{image}:dead" for image in (images.PROXY_IMAGE, images.RECORDER_IMAGE)]
+    with exclusive(batch_lock(Path("live")), wait=False):
+        with exclusive(RUN, wait=False):
+            cleanup.sweep()
+        assert removed == tags
+        removed.clear()
+        assert manual.remove([SAMPLE])
+    assert removed == [RUN, *tags, SAMPLE.project]

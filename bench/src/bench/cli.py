@@ -33,14 +33,22 @@ from bench.arguments import (
     read_command,
 )
 from bench.attempts import Unfinished, parse_result, save_result, unique_attempts
-from bench.batch import ContinueError, continue_batch, pack_batch, preview, run, unready_checkout
-from bench.checkouts import checkout_revision, fetch, restore
+from bench.batch import ContinueError, continue_batch, pack_batch, preview, run
+from bench.checkouts import (
+    CheckoutError,
+    checkout_lock,
+    checkout_revision,
+    fetch,
+    ready_checkouts,
+    restore,
+)
 from bench.comparison import describe_comparison
 from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
 from bench.docker import DockerError
-from bench.execution.resources import ModelSource, Setup, build_images, read_salt, take_model_source
-from bench.locks import BusyError
+from bench.execution.flags import read_salt
+from bench.execution.model_proxy import ModelSource, take_model_source
+from bench.locks import BusyError, exclusive
 from bench.manual import remove, serve_proxy, start_by_hand
 from bench.proxy.config import routes
 from bench.results import CANCELLED_EXIT, Batch, Revision, plan_attempt, snapshot
@@ -171,10 +179,12 @@ def fetch_suites(names: Iterable[str], here: Installation):
         source, root = suites[name].source, here.checkouts / name
         if not isinstance(source, Checkout):
             continue
-        fetch(source.pin, root)
-        folders = [task.folder for task in suites[name].tasks(root)]
-        if left := restore(name, root, folders, source.fixes):
-            sys.exit(f"{name}: could not restore {left[0]}")
+        try:
+            with exclusive(checkout_lock(name), wait=False):
+                fetch(source.pin, root)
+                restore(root, [task.folder for task in suites[name].tasks(root)], source.fixes)
+        except BusyError:
+            sys.exit(f"{name}: a batch is using the checkout")
         print(f"{name}: {source.pin.commit[:8]}")
 
 
@@ -183,9 +193,11 @@ def start_task(name: str, here: Installation):
     if len(matches) != 1:
         message = "select exactly one task"
         raise UsageError(message)
-    if problem := unready_checkout(matches):
-        sys.exit(problem)
-    start_by_hand(matches[0], here.runs, salt_for(matches, here.salt))
+    try:
+        with ready_checkouts(matches):
+            start_by_hand(matches[0], here.runs, salt_for(matches, here.salt))
+    except CheckoutError as error:
+        sys.exit(str(error))
 
 
 def plan(command: Planned, inventory: list[Task], here: Installation):
@@ -224,14 +236,10 @@ def preview_batch(command: Preview, here: Installation):
 def start_batch(command: Run, here: Installation):
     check_models(here.models)
     tasks, batch = plan(command, here.tasks(), here)
-    if problem := unready_checkout(tasks):
-        sys.exit(problem)
     try:
-        with cancellation_handler():
-            salt = salt_for(tasks, here.salt)
-            setup = Setup(images=build_images(batch.image), models=here.models, salt=salt)
-            return run(tasks, batch, setup, here.runs)
-    except DockerError as error:
+        with cancellation_handler(), ready_checkouts(tasks):
+            return run(tasks, batch, here.models, salt_for(tasks, here.salt), here.runs)
+    except (CheckoutError, DockerError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:
         return CANCELLED_EXIT
@@ -244,7 +252,7 @@ def finish_batch(command: Continue, here: Installation):
     try:
         with cancellation_handler():
             return continue_batch(command.batch, inventory, here.models, salt, here.code, command.again)
-    except (BusyError, ContinueError, DockerError) as error:
+    except (BusyError, CheckoutError, ContinueError, DockerError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:
         return CANCELLED_EXIT

@@ -10,7 +10,7 @@ from typing import IO
 from bench.attempts import Charges
 from bench.capture.model_events import ModelStream
 from bench.docker import DockerError, docker, run_docker
-from bench.execution.resources import Names
+from bench.execution.names import Names
 from bench.proxy import config as proxy
 from bench.proxy.records import read_diagnostics
 from bench.results import ledger

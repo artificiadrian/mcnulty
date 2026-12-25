@@ -1,7 +1,8 @@
 import fcntl
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+
+from bench import paths
 
 
 class BusyError(Exception):
@@ -9,19 +10,30 @@ class BusyError(Exception):
 
 
 def lock_path(name: str):
-    return Path(tempfile.gettempdir()) / f"{name}.lock"
+    return paths.LOCKS / f"{name}.lock"
 
 
 @contextmanager
-def exclusive(name: str, *, wait: bool):
-    """Hold a lock shared by every run on this machine, since Docker names and checkouts are too."""
-    with lock_path(name).open("a", encoding="utf-8") as handle:
+def lock(name: str, kind: int):
+    path = lock_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle, kind)
         except BlockingIOError:
             message = f"another run of {name} is active"
             raise BusyError(message) from None
         yield
+
+
+def exclusive(name: str, *, wait: bool):
+    """Hold a lock that no other process on this machine can hold."""
+    return lock(name, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def shared(name: str):
+    """Hold a lock together with others, while nobody has it exclusively."""
+    return lock(name, fcntl.LOCK_SH | fcntl.LOCK_NB)
 
 
 def is_locked(name: str):

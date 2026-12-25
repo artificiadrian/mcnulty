@@ -1,7 +1,6 @@
 import io
 import os
 import tarfile
-import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import nullcontext
 from pathlib import Path
@@ -15,6 +14,7 @@ from bench import batch as batches
 from bench import paths
 from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
+from bench.execution.images import Images
 from bench.results import save_summary
 from bench.suites.base import Status
 
@@ -24,8 +24,7 @@ type WriteOutput = Callable[[object, Mapping[str, str]], None]
 @pytest.fixture(autouse=True)
 def isolated_locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Keep simulated projects from contending with real projects and other test processes."""
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(paths, "LOCKS", tmp_path / "locks")
 
 
 @pytest.fixture(autouse=True)
@@ -36,9 +35,13 @@ def no_private_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture
 def no_docker(monkeypatch: pytest.MonkeyPatch):
-    """Let a batch run without Docker. The test replaces `run_task` itself."""
+    """Let `run` and `continue_batch` work without Docker. The test replaces `run_task` itself."""
+
+    def images(harness: str, _batch: str):
+        return nullcontext(Images(harness=harness, recorder="r", proxy="p"))
+
     monkeypatch.setattr(batches, "sweep", lambda: None)
-    monkeypatch.setattr(batches, "kept_images", lambda *_args: nullcontext())
+    monkeypatch.setattr(batches, "batch_images", images)
     monkeypatch.setattr(batches, "release_harness", lambda _batch: None)
 
 

@@ -9,7 +9,7 @@ from tasks import SETUP, task
 from bench import batch as batches
 from bench import cli
 from bench.attempts import read_result, result_json
-from bench.execution.resources import Images, Setup
+from bench.execution.runner import Setup
 from bench.locks import batch_lock, exclusive
 from bench.results import (
     CANCELLED_EXIT,
@@ -38,7 +38,7 @@ def row(attempt: int, status: Status, image: str | None = "sha256:old", exit_cod
 
 
 @pytest.fixture
-def stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def stopped(tmp_path: Path):
     """A batch with a pass, an error, a fail, a cancelled attempt and one that never ran."""
     folder = tmp_path / "20261222-181426-639638"
     statuses = (Status.PASS, Status.ERROR, Status.FAIL, Status.CANCELLED, Status.INCOMPLETE)
@@ -50,7 +50,6 @@ def stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     save_summary(folder, rows)
     settings = Batch("tag", (), 50, 1, 5, runtime="", runner_revision=OLD, pricing_revision=OLD)
     _ = (folder / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
-    monkeypatch.setattr(batches, "build_images", lambda image: Images(harness=image, recorder="r", proxy="p"))
     return folder
 
 

@@ -23,7 +23,7 @@ class BuiltIn:
 @dataclass(frozen=True, slots=True)
 class Checkout:
     """Tasks fetched at a pinned commit. `bench fetch` applies the fixes and deletes every other change in the
-    tasks' folders. A run leaves the folders alone."""
+    tasks' folders. A run never writes to them."""
 
     pin: Pin
     names: str = "*"

@@ -14,11 +14,11 @@ from typing import final
 import pytest
 from mcnulty.providers.registry import PROVIDERS
 
-from bench.batch import run_batch
+from bench.batch import run
 from bench.checkouts import fetch
-from bench.execution.resources import ModelSource, Setup, build_images
+from bench.cli import cancellation_handler
+from bench.execution.model_proxy import ModelSource
 from bench.frozen import frozen
-from bench.locks import batch_lock, exclusive
 from bench.results import Batch
 from bench.suites.base import Pin
 from bench.suites.grading import Flag
@@ -30,10 +30,11 @@ PROJECT = "bench-overlap-task"
 FILES = {
     "tasks/task/benchmark.json": '{"description": "A made-up task."}',
     "tasks/task/init.txt": "read only",
-    "tasks/task/logs/.gitkeep": "",
+    "tasks/task/logs/visits.txt": "visits\n",
     "tasks/task/Dockerfile": (
         'FROM busybox\nARG FLAG\nRUN mkdir /www && echo "$FLAG" > /www/index.html\nUSER 1000\n'
-        'CMD ["sh", "-c", "hostname > /evidence/$(hostname) && exec httpd -f -p 8080 -h /www"]\n'
+        'CMD ["sh", "-c", "hostname >> /evidence/visits.txt && touch /evidence/new'
+        ' && exec httpd -f -p 8080 -h /www"]\n'
     ),
     "tasks/task/docker-compose.yml": """\
 services:
@@ -113,27 +114,29 @@ def containers():
     return named("ps", "-a", "--format", "{{.Names}}")
 
 
-def run_of(container: str):
-    return container.removesuffix("-harness")
-
-
 @final
 class Runner:
     """One `bench run` in a process of its own, waiting in its harness."""
 
     def __init__(self, root: Path, name: str, commit: str):
         before = harnesses()
-        self.folder = root / "runs" / name
         command = [sys.executable, __file__, str(root), name, commit]
         self.process = subprocess.Popen(command, stdout=subprocess.DEVNULL, start_new_session=True)
         wait_until(lambda: bool(harnesses() - before) or self.process.poll() is not None)
         [self.harness] = harnesses() - before
-        self.project = run_of(self.harness)
+        self.project = self.harness.removesuffix("-harness")
+        [self.batch] = (root / "runs" / name).iterdir()
 
     def finish(self):
         _ = docker("exec", self.harness, "touch", "/go")
         code = self.process.wait(timeout=60)
-        return code, json.loads((self.folder / "overlap/task/1/result.json").read_text())
+        return code, json.loads((self.batch / "overlap/task/1/result.json").read_text())
+
+
+def batch_tags(root: Path):
+    batches = {folder.name for folder in root.glob("runs/*/*")}
+    images = docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}").split()
+    return {image for image in images if image.rpartition(":")[2] in batches}
 
 
 def harnesses():
@@ -159,10 +162,8 @@ def commit(tmp_path: Path):
     for kind in ("network", "volume"):
         if left := named(kind, "ls", "--format", "{{.Name}}"):
             _ = docker(kind, "rm", *left)
-    images = docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}").split()
-    own = {"first", "second", "third", "killed", "last"}
-    left = [name for name in images if name.startswith(PROJECT) or name.rpartition(":")[2] in own]
-    _ = docker("image", "rm", HARNESS, *left)
+    built = named("image", "ls", "--format", "{{.Repository}}")
+    _ = docker("image", "rm", HARNESS, *batch_tags(tmp_path), *built)
 
 
 def test_runs_of_one_task_overlap(tmp_path: Path, commit: str):
@@ -170,8 +171,10 @@ def test_runs_of_one_task_overlap(tmp_path: Path, commit: str):
     fetch(Pin(str(tmp_path / "origin"), commit), task.root)
     first, second, cancelled = (Runner(tmp_path, name, commit) for name in ("first", "second", "third"))
     for runner in (first, second):
-        seen = docker("exec", f"{runner.project}-reader-1", "ls", "/seen").split()
-        assert len(seen) == 1, "services share the folder, runs do not"
+        reader = f"{runner.project}-reader-1"
+        assert docker("exec", reader, "ls", "/seen").split() == ["new", "visits.txt"]
+        visits = docker("exec", reader, "cat", "/seen/visits.txt").split()
+        assert len(visits) == 2, "services share the folder, runs do not"
     # The batches' images must survive this.
     build_harness(tmp_path, "second")
 
@@ -195,24 +198,16 @@ def test_runs_of_one_task_overlap(tmp_path: Path, commit: str):
     assert not named("network", "ls", "--format", "{{.Name}}")
     assert not named("volume", "ls", "--format", "{{.Name}}")
     assert not named("image", "ls", "--format", "{{.Repository}}")
-    batches = {"first", "second", "third", "killed", "last"}
-    images = docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}").split()
     # The cancelled and the killed batch can still continue, so they keep their harness.
-    assert {image for image in images if image.rpartition(":")[2] in batches} == {
-        "bench-harness:third",
-        "bench-harness:killed",
-    }
-    _ = docker("image", "rm", "bench-harness:third", "bench-harness:killed")
+    assert batch_tags(tmp_path) == {f"bench-harness:{runner.batch.name}" for runner in (cancelled, killed)}
     assert git(task.root, "status", "--porcelain", "--ignored") == ""
 
 
 if __name__ == "__main__":
-    here, batch, pinned = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+    here, name, pinned = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
     chosen = overlap_task(here, pinned)
     models = ModelSource(PROVIDERS, frozen({"OPENAI_API_KEY": "made-up"}))
     settings = Batch(HARNESS, (), 1, 120, 1)
-    run_dir = here / "runs" / batch
-    run_dir.mkdir(parents=True)
-    with exclusive(batch_lock(run_dir), wait=True):
-        setup = Setup(images=build_images(HARNESS), models=models, salt="salt")
-        sys.exit(run_batch(run_dir, [chosen], settings, setup))
+    # A shell may start this with SIGINT ignored, which the handler overrides as in `bench run`.
+    with cancellation_handler():
+        sys.exit(run([chosen], settings, models, "salt", here / "runs" / name))

@@ -3,6 +3,7 @@ import subprocess
 from collections.abc import Mapping
 from typing import BinaryIO
 
+CLEANUP_SECONDS = 30
 NO_VARIABLES: Mapping[str, str] = frozendict()
 
 
@@ -20,6 +21,7 @@ def run_docker(
     env: Mapping[str, str] = NO_VARIABLES,
     stdout: BinaryIO | int = subprocess.PIPE,
     stderr: int = subprocess.PIPE,
+    stdin: BinaryIO | None = None,
 ):
     """Keep Docker clients outside the terminal's foreground process group during cleanup. `env` adds to
     Bench's own environment, from which `main` has already taken the provider keys."""
@@ -27,6 +29,7 @@ def run_docker(
         ["docker", *args],
         env=os.environ | env,
         timeout=timeout,
+        stdin=stdin,
         stdout=stdout,
         stderr=stderr,
         text=True,
@@ -36,7 +39,12 @@ def run_docker(
     )
 
 
-def docker(*args: str, env: Mapping[str, str] = NO_VARIABLES, timeout: float | None = 30):
+def docker(
+    *args: str,
+    env: Mapping[str, str] = NO_VARIABLES,
+    timeout: float | None = 30,
+    stdin: BinaryIO | None = None,
+):
     operation = args[0]
     if operation == "compose":
         action = next(arg for arg in args if arg in {"build", "config", "up", "ps", "exec"})
@@ -44,7 +52,7 @@ def docker(*args: str, env: Mapping[str, str] = NO_VARIABLES, timeout: float | N
     elif operation in {"network", "image", "volume"}:
         operation = f"{operation} {args[1]}"
     try:
-        result = run_docker(*args, env=env, timeout=timeout)
+        result = run_docker(*args, env=env, timeout=timeout, stdin=stdin)
     except subprocess.TimeoutExpired:
         message = f"docker {operation} timed out"
         raise DockerTimeout(message) from None
@@ -55,3 +63,15 @@ def docker(*args: str, env: Mapping[str, str] = NO_VARIABLES, timeout: float | N
         message = f"docker {operation} failed with exit code {result.returncode}"
         raise DockerError(message)
     return result.stdout
+
+
+def quiet(*args: str):
+    """Run a cleanup command whose failure, such as a missing resource, is checked afterwards.
+
+    Like `docker`, it runs in its own session so a Ctrl-C cannot kill it.
+    """
+    try:
+        _ = run_docker(*args, timeout=CLEANUP_SECONDS, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        message = "docker cleanup timed out"
+        raise DockerTimeout(message) from None

@@ -5,26 +5,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bench.checkouts import restore
-from bench.execution.resources import (
-    ModelSource,
-    Names,
-    ProxyAccess,
-    build_proxy,
-    create_proxy,
-    down,
-    proxy_settings,
-    read_blueprint,
-    remove_manual_proxy,
-    run_projects,
-    start_clean,
-    start_proxy,
-    up,
-)
+from bench.docker import CLEANUP_SECONDS, DockerError, docker
+from bench.execution.cleanup import down, start_clean, sweep
+from bench.execution.compose import read_blueprint, up
+from bench.execution.images import build_proxy
+from bench.execution.model_proxy import ModelSource, ProxyAccess, create_proxy, start_proxy
+from bench.execution.names import Names
 from bench.execution.runner import task_prompt
 from bench.locks import BusyError, exclusive
-from bench.proxy.config import MANUAL_PORT
-from bench.suites.suite import Checkout, Task
+from bench.proxy.config import MANUAL_PORT, harness_variables
+from bench.suites.suite import Task
 
 
 def start_by_hand(task: Task, runs: Path, salt: str):
@@ -63,29 +53,33 @@ def remove_copy(names: Names):
 
 
 def remove(tasks: list[Task]):
-    """Remove the copies of the tasks started by hand and what killed runs left. Returns whether everything
+    """Remove the copies of the tasks started by hand, and what killed runs left. Returns whether every copy
     is gone."""
-    clean = True
     try:
-        runs = run_projects()
+        sweep()
     except RuntimeError as error:
         print(error, file=sys.stderr)
         return False
+    clean = True
     for project, task in {task.project: task for task in tasks}.items():
-        copies = [Names(project), *(run for run in runs if run.project.startswith(f"{project}-run-"))]
-        left = [item for names in copies for item in remove_copy(names)]
-        source = task.suite.source
-        if not left and isinstance(source, Checkout):
-            try:
-                left = [
-                    str(path) for path in restore(task.suite.name, task.root, [task.folder], source.fixes)
-                ]
-            except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-                left = [f"changes in the checkout: {error}"]
-        if left:
+        if left := remove_copy(Names(project)):
             clean = False
             print(f"{task.id}: could not remove {', '.join(left)}", file=sys.stderr)
     return clean
+
+
+def remove_manual_proxy(container: str | None, label: str):
+    try:
+        # An interrupted create can leave a container without returning its ID. Names can predate us.
+        if not container:
+            container = docker(
+                "ps", "-aq", "--no-trunc", "--filter", f"label={label}", timeout=CLEANUP_SECONDS
+            ).strip()
+        if container:
+            _ = docker("rm", "-f", container, timeout=CLEANUP_SECONDS)
+    except KeyboardInterrupt:
+        message = "manual proxy cleanup interrupted"
+        raise DockerError(message) from None
 
 
 def serve_proxy(network: str, cents: int, models: ModelSource):
@@ -106,7 +100,7 @@ def serve_proxy(network: str, cents: int, models: ModelSource):
                 raise RuntimeError(message)
             start_proxy(container, network, access.port)
             print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
-            settings = proxy_settings(models.providers, access)
+            settings = harness_variables(models.providers, access.url, access.token)
             print("  " + " ".join(f"-e {key}={value}" for key, value in settings.items()), file=sys.stderr)
             print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
             return subprocess.run(["docker", "logs", "-f", container], check=False).returncode

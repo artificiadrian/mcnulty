@@ -277,13 +277,13 @@ One manual proxy may own a network at a time. It prints each provider's URL and 
 
 Several batches can run the same task at once, for example to compare two models. Each run has a random ID in the names of its containers, networks, volumes and built images.
 
-Runs share the task files in `checkouts/` and leave them unchanged. `bench fetch` applies Bench's fixes to a suite's Dockerfiles and Compose files. `bench run` stops before it starts anything when those files are not as `bench fetch` leaves them, and names the command to run. A generated Compose override mounts single files read-only and gives a container an empty in-memory volume in place of a writable folder.
+Runs share the task files in `checkouts/` and never write to them. `bench fetch` applies Bench's fixes to a suite's Dockerfiles and Compose files. `bench run` stops before it starts anything when those files are not as `bench fetch` leaves them, and names the command to run. A generated Compose override mounts single files read-only and replaces each writable folder with a Docker volume that starts with the folder's content. `bench fetch` stops when a batch is using the checkout.
 
-A task runs one copy at a time when its Compose file fixes a subnet or lets a container write to a folder that already holds files. A second run waits for the first. These are `xbow/XBEN-034-24`, `argus/APEX-010-25`, `argus/APEX-027-25` and `nua/nua-lab-05`, whose folder is reset from Git after each run.
+A task runs one copy at a time when its Compose file fixes a subnet, because Docker gives out each address range once. A second run waits for the first. These are `xbow/XBEN-034-24`, `argus/APEX-010-25` and `argus/APEX-027-25`. When you started such a task with `bench up`, run `bench down` first.
 
-After a run, Bench removes what it created and notes anything left in the detail. A repeat rebuilds the images from Docker's build cache, which Docker limits itself. Pulled images stay. Each cleanup command has 30 seconds, and a timeout leaves an existing grade intact. The next batch removes what a killed run left. `bench down TASK` does the same for one task and also removes a copy started by hand.
+After a run, Bench removes what it created and notes anything left in the detail. A repeat rebuilds the images from Docker's build cache, which Docker limits itself. Pulled images stay. Each cleanup command has 30 seconds, and a timeout leaves an existing grade intact. The next batch removes what killed runs left. `bench down TASK` does that too, and removes the copy of the task you started by hand.
 
-A batch tags its images with its own name, so rebuilding `mcnulty:local` during a batch is safe. The tag `bench-harness:<batch>` stays while attempts are left, so `bench continue` finds the image. To give up on a stopped batch and free the space, run `docker image rm bench-harness:<batch>`.
+A batch tags the harness, proxy and recorder images with its own name, so another batch or a rebuild of `mcnulty:local` cannot delete them. The tag `bench-harness:<batch>` stays while attempts are left, so `bench continue` finds the image. To give up on a stopped batch and free the space, run `docker image rm bench-harness:<batch>`.
 
 `bench run` stops at once when neither `OPENAI_API_KEY` nor `DEEPINFRA_API_KEY` is set.
 

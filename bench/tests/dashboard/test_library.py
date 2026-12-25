@@ -30,6 +30,7 @@ from bench.dashboard.story import tell
 from bench.locks import batch_lock, exclusive
 from bench.results import Batch, save_summary
 from bench.suites.base import MatchSource, Status
+from bench.suites.suite import Task
 
 
 @pytest.mark.parametrize(
@@ -164,16 +165,16 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
     tasks = [task("xbow", "a"), task("xbow", "b")]
     seen: list[list[str]] = []
 
-    def run_task(*_args: object, attempt: int, run_dir: Path, **_kwargs: object):
+    def run_task(chosen: Task, *_args: object, attempt: int, run_dir: Path, **_kwargs: object):
         folder = run_dir.parents[2]
         seen.append([row["status"] for row in json.loads((folder / "summary.json").read_bytes())])
         batch = Library(tmp_path).batch(folder.name, None)
         assert batch is not None
         assert batch.batch.live
-        return result("xbow/a", Status.PASS, attempt)
+        return result(chosen.id, Status.PASS, attempt)
 
     monkeypatch.setattr(batches, "run_task", run_task)
-    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP, tmp_path) == 0
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, SETUP.salt, tmp_path) == 0
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
 
 

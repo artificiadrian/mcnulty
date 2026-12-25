@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from bench.batch import unready_checkout
-from bench.checkouts import changes, fetch, restore
+from bench.checkouts import CheckoutError, checkout_lock, fetch, ready_checkouts, restore
+from bench.locks import BusyError, exclusive
 from bench.suites.base import Fix, Pin
 from bench.suites.grading import Ungraded
 from bench.suites.suite import BuiltIn, Checkout, Services, Suite, Task
@@ -45,21 +45,31 @@ def origin(tmp_path: Path):
 def checkout(origin: Path, tmp_path: Path):
     root = tmp_path / "checkout"
     fetch(Pin(str(origin), git(origin, "rev-parse", "HEAD")), root)
-    assert restore("sample", root, [root / NAME], FIXES) == ()
+    restore(root, [root / NAME], FIXES)
     return root
+
+
+def sample(root: Path):
+    suite = Suite(
+        name="sample",
+        source=Checkout(Pin("unused", "0" * 40), fixes=FIXES),
+        services=Services("{task}/docker-compose.yml"),
+        grading=Ungraded("saved"),
+        prompt=lambda _task, _endpoints: "",
+    )
+    return Task(suite, root, NAME)
 
 
 def contents(root: Path):
     paths = (path for path in root.rglob("*") if path.is_file() and ".git" not in path.parts)
-    return {str(path.relative_to(root)): (path.read_text(), path.stat().st_mtime_ns) for path in paths}
+    return {str(path.relative_to(root)): path.read_text() for path in paths}
 
 
 def test_a_second_fetch_changes_nothing(checkout: Path, origin: Path):
-    """Runs may be reading the files."""
     before = contents(checkout)
-    assert before["task/web/Dockerfile"][0] == "FROM scratch\nRUN fix\n"
+    assert before["task/web/Dockerfile"] == "FROM scratch\nRUN fix\n"
     fetch(Pin(str(origin), git(origin, "rev-parse", "HEAD")), checkout)
-    assert restore("sample", checkout, [checkout / NAME], FIXES) == ()
+    restore(checkout, [checkout / NAME], FIXES)
     assert contents(checkout) == before
 
 
@@ -67,7 +77,7 @@ def test_a_new_commit_replaces_fixed_files(checkout: Path, origin: Path):
     _ = (origin / "task/web/Dockerfile").write_text("FROM busybox\n")
     _ = git(origin, "commit", "-qam", "second")
     fetch(Pin(str(origin), git(origin, "rev-parse", "HEAD")), checkout)
-    assert restore("sample", checkout, [checkout / NAME], FIXES) == ()
+    restore(checkout, [checkout / NAME], FIXES)
     assert (checkout / "task/web/Dockerfile").read_text() == "FROM busybox\nRUN fix\n"
 
 
@@ -81,36 +91,47 @@ def test_a_new_commit_replaces_fixed_files(checkout: Path, origin: Path):
     ],
 )
 def test_a_run_needs_the_fetched_files(checkout: Path, name: str, text: str | None):
-    suite = Suite(
-        name="sample",
-        source=Checkout(Pin("unused", "0" * 40), fixes=FIXES),
-        services=Services("{task}/docker-compose.yml"),
-        grading=Ungraded("saved"),
-        prompt=lambda _task, _endpoints: "",
-    )
-    task = Task(suite, checkout, NAME)
-    expected = contents(checkout)[name][0]
-    assert unready_checkout([task, task]) == ""
+    task = sample(checkout)
+    expected = contents(checkout)[name]
+    with ready_checkouts([task, task]):
+        pass
     if text is None:
         (checkout / name).unlink()
     else:
         _ = (checkout / name).write_text(text)
-    assert "Run `bench fetch sample`" in unready_checkout([task])
-    assert restore("sample", checkout, [checkout / NAME], FIXES) == ()
+    with pytest.raises(CheckoutError, match="Run `bench fetch sample`"), ready_checkouts([task]):
+        pytest.fail("the files changed")
+    restore(checkout, [checkout / NAME], FIXES)
     assert (checkout / name).read_text() == expected
-    assert unready_checkout([task]) == ""
+    with ready_checkouts([task]):
+        pass
+
+
+def test_a_fetch_and_a_batch_exclude_each_other(checkout: Path):
+    task, lock = sample(checkout), checkout_lock("sample")
+    with (
+        ready_checkouts([task]),
+        ready_checkouts([task]),
+        pytest.raises(BusyError),
+        exclusive(lock, wait=False),
+    ):
+        pytest.fail("a batch reads the files")
+    with (
+        exclusive(lock, wait=False),
+        pytest.raises(CheckoutError, match="is running"),
+        ready_checkouts([task]),
+    ):
+        pytest.fail("a fetch writes the files")
 
 
 def test_restoring_deletes_what_runs_left_in_the_task_folder_only(checkout: Path):
-    before = {name: text for name, (text, _) in contents(checkout).items()}
+    before = contents(checkout)
     for name in ("task/new file.txt", "task/debug.log"):
         _ = (checkout / name).write_text("left")
     _ = (checkout / "shared.txt").write_text("edited")
     folders = [checkout / NAME]
-    assert changes(checkout, folders, FIXES, untracked=False) == ()
-    assert len(changes(checkout, folders, FIXES, untracked=True)) == 2
-    assert restore("sample", checkout, folders, FIXES) == ()
-    assert {name: text for name, (text, _) in contents(checkout).items()} == before | {"shared.txt": "edited"}
+    restore(checkout, folders, FIXES)
+    assert contents(checkout) == before | {"shared.txt": "edited"}
 
 
 def test_a_checkout_needs_services():

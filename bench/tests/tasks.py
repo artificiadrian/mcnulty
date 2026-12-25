@@ -5,7 +5,9 @@ from pathlib import Path
 
 from mcnulty.providers.registry import PROVIDERS
 
-from bench.execution.resources import Images, ModelSource, Setup
+from bench.execution.images import Images
+from bench.execution.model_proxy import ModelSource
+from bench.execution.runner import Setup
 from bench.suites.registry import SUITES
 from bench.suites.suite import Suite, Task
 

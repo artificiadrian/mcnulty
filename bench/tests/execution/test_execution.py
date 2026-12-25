@@ -18,9 +18,9 @@ from bench import cli, manual, paths
 from bench.archive import packed
 from bench.attempts import Completed, Crashed, Ending, TimedOut
 from bench.batch import run_batch
-from bench.checkouts import GIT_SECONDS
 from bench.dashboard.library import Library
-from bench.execution import evidence, resources, runner
+from bench.docker import CLEANUP_SECONDS
+from bench.execution import cleanup, compose, evidence, flags, model_proxy, names, runner
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.results import Batch
 from bench.suites.base import Challenge, Failed, Grade, Status
@@ -35,8 +35,8 @@ def test_private_failure(
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    monkeypatch.setattr(resources.secrets, "token_urlsafe", lambda _: "PRIVATE_TOKEN")
-    monkeypatch.setattr(resources, "flag_for", lambda *_args: "PRIVATE_FLAG")
+    monkeypatch.setattr(model_proxy.secrets, "token_urlsafe", lambda _: "PRIVATE_TOKEN")
+    monkeypatch.setattr(compose, "flag_for", lambda *_args: "PRIVATE_FLAG")
 
     def command(args: list[str], **_kwargs: object):
         if "config" in args:
@@ -116,7 +116,7 @@ def test_partial_results_survive_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput, stage: str
 ):
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    removed: list[resources.Names] = []
+    removed: list[names.Names] = []
 
     def command(args: list[str], **kwargs: object):
         if args[1] == "cp" and args[2].endswith(":/out"):
@@ -128,7 +128,7 @@ def test_partial_results_survive_failure(
     def grade(*_args: object):
         raise ValueError("PRIVATE_GRADE")
 
-    def cleanup(names: resources.Names):
+    def cleanup(names: names.Names):
         with pytest.raises(cli.BusyError), runner.exclusive(names.project, wait=False):
             pytest.fail("cleanup must hold the run's lock")
         removed.append(names)
@@ -168,7 +168,7 @@ def test_partial_results_survive_failure(
 def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str):
     product = task("arithmetic", "product")
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    cleaned: list[resources.Names] = []
+    cleaned: list[names.Names] = []
 
     def command(args: list[str], timeout: float | None = None, **_kwargs: object):
         assert timeout
@@ -184,7 +184,7 @@ def test_stalled_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: s
         value = "0" if args[1] == "wait" else ""
         return subprocess.CompletedProcess(args, 0, stdout=value)
 
-    def cleanup(names: resources.Names):
+    def cleanup(names: names.Names):
         with pytest.raises(cli.BusyError), runner.exclusive(names.project, wait=False):
             pytest.fail("cleanup must hold the run's lock")
         cleaned.append(names)
@@ -277,38 +277,35 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
     assert "PRIVATE_" not in text
 
 
-@pytest.mark.parametrize("failure", ["ps", "status", "image", "dirty", "clean", "inspect", "rm"])
+@pytest.mark.parametrize("failure", ["ps", "image", "clean", "inspect", "rm"])
 def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str):
     sample = task("xbow", "sample", root=tmp_path)
     commands: list[list[str]] = []
 
     def command(args: list[str], timeout: float | None = None, **_kwargs: object):
         assert timeout
-        assert 0 < timeout <= (GIT_SECONDS if args[0] == "git" else resources.CLEANUP_SECONDS)
+        assert 0 < timeout <= CLEANUP_SECONDS
         args = list(args)
         commands.append(args)
         if failure in ("inspect", "rm") and failure in args:
             raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
-        failed = failure in ("ps", "status") and failure in args
+        failed = failure == "ps" and failure in args
         output = ""
         if failure in ("inspect", "rm") and args[1:3] == ["network", "ls"]:
             output = "owned"
         if failure == "image" and args[1:3] == ["image", "ls"]:
             output = "owned"
-        if failure == "dirty" and "status" in args:
-            output = " M sample/file\0"
         return subprocess.CompletedProcess(args, int(failed), stdout=output, stderr="private")
 
     monkeypatch.setattr(subprocess, "run", command)
     monkeypatch.setattr(cli, "all_tasks", lambda *_args: [sample])
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr("sys.argv", ["bench", "down", sample.id])
-    if failure in ("clean", "dirty", "status"):
-        # The state of the checkout matters to `bench down` alone.
-        resources.start_clean(resources.Names(sample.project))
+    if failure == "clean":
+        cleanup.start_clean(names.Names(sample.project))
     else:
         with pytest.raises(RuntimeError) as caught:
-            resources.start_clean(resources.Names(sample.project))
+            cleanup.start_clean(names.Names(sample.project))
         if failure in ("inspect", "rm"):
             assert "timed out" in str(caught.value)
             assert "PRIVATE_" not in str(caught.value)
@@ -352,16 +349,16 @@ def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     path = tmp_path / ".salt"
     barrier = Barrier(2, timeout=5)
-    generate = resources.secrets.token_hex
+    generate = flags.secrets.token_hex
 
     def together(size: int):
         _ = barrier.wait()
         return generate(size)
 
-    monkeypatch.setattr(resources.secrets, "token_hex", together)
+    monkeypatch.setattr(flags.secrets, "token_hex", together)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = pool.map(resources.read_salt, [path, path])
-    assert first == second == resources.read_salt(path)
+        first, second = pool.map(flags.read_salt, [path, path])
+    assert first == second == flags.read_salt(path)
     assert len(first) == 32
     assert path.stat().st_mode & 0o077 == 0
 
@@ -372,14 +369,14 @@ def test_invalid_or_interrupted_salt(tmp_path: Path, monkeypatch: pytest.MonkeyP
     def interrupt(*_args: object):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(resources.secrets, "token_hex", interrupt)
+    monkeypatch.setattr(flags.secrets, "token_hex", interrupt)
     with pytest.raises(KeyboardInterrupt):
-        _ = resources.read_salt(path)
+        _ = flags.read_salt(path)
     assert not path.exists()
     for invalid in ("", "abc", "g" * 32):
         _ = path.write_text(invalid, encoding="utf-8")
         with pytest.raises(ValueError, match="salt"):
-            _ = resources.read_salt(path)
+            _ = flags.read_salt(path)
         assert path.read_text(encoding="utf-8") == invalid
 
 
@@ -431,7 +428,7 @@ def test_manual_proxy_cleanup(monkeypatch: pytest.MonkeyPatch, stage: str):
             raise KeyboardInterrupt
         if args[1] == "rm":
             assert timeout
-            assert 0 < timeout <= resources.CLEANUP_SECONDS
+            assert 0 < timeout <= CLEANUP_SECONDS
             removed.extend(args[3:])
             if stage == "interrupt cleanup":
                 raise KeyboardInterrupt
@@ -453,7 +450,7 @@ def test_manual_proxy_cleanup(monkeypatch: pytest.MonkeyPatch, stage: str):
 
 def test_manual_up_rolls_back_on_prompt_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     sample = task("xbow", "sample", root=tmp_path)
-    removed: list[resources.Names] = []
+    removed: list[names.Names] = []
     monkeypatch.setattr(paths, "RUNS", tmp_path)
     monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
     monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
@@ -463,14 +460,14 @@ def test_manual_up_rolls_back_on_prompt_failure(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(manual, "down", removed.append)
     with pytest.raises(FileNotFoundError):
         manual.start_by_hand(sample, tmp_path, "salt")
-    assert removed == [resources.Names(sample.project)]
+    assert removed == [names.Names(sample.project)]
 
 
 def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     sample = task("xbow", "sample", root=tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "sensitive")
     monkeypatch.setenv("DEEPINFRA_API_KEY", "sensitive")
-    models = resources.take_model_source(PROVIDERS, os.environ)
+    models = model_proxy.take_model_source(PROVIDERS, os.environ)
     assert models.settings == {"OPENAI_API_KEY": "sensitive", "DEEPINFRA_API_KEY": "sensitive"}
     assert "sensitive" not in repr(models)
 
@@ -479,8 +476,8 @@ def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.
         return subprocess.CompletedProcess(args, 0, stdout='{"services": {}}')
 
     monkeypatch.setattr(subprocess, "run", command)
-    names = resources.run_names(sample)
-    challenge = resources.up(sample, names, resources.read_blueprint(sample, names, "salt"), tmp_path)
+    own = names.run_names(sample)
+    challenge = compose.up(sample, own, compose.read_blueprint(sample, own, "salt"), tmp_path)
     assert "sensitive" not in challenge.env.values()
     with pytest.raises(RuntimeError, match="grader printed invalid JSON"):
         _ = suite("cvebench").grade(challenge, tmp_path)
@@ -503,7 +500,7 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monke
     monkeypatch.setattr(runner, "docker", command)
     (tmp_path / "task").mkdir()
     harness = runner.Harness(
-        names=resources.Names("bench-task"),
+        names=names.Names("bench-task"),
         run_dir=tmp_path,
         image="harness-id",
         recorder="recorder-id",
@@ -512,7 +509,7 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monke
         timeout=1,
         providers=PROVIDERS,
     )
-    runner.start_harness(harness, "task-network", resources.ProxyAccess(23456, "run-token"))
+    runner.start_harness(harness, "task-network", model_proxy.ProxyAccess(23456, "run-token"))
     [create] = created
     assert "-e" not in create
     assert all("run-token" not in arg for arg in create)
@@ -534,7 +531,7 @@ def test_harness_end_precedes_observer_cleanup(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(runner, "record_traffic", observer)
     monkeypatch.setattr(runner, "docker", lambda *_args, **_kwargs: "0")
     harness = runner.Harness(
-        names=resources.Names("bench-task"),
+        names=names.Names("bench-task"),
         run_dir=tmp_path,
         image="id",
         recorder="recorder",
@@ -550,7 +547,7 @@ def test_harness_end_precedes_observer_cleanup(tmp_path: Path, monkeypatch: pyte
 
 def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
     times = iter((0, 1, 2, 3))
-    monkeypatch.setattr(resources, "monotonic", lambda: next(times))
+    monkeypatch.setattr(model_proxy, "monotonic", lambda: next(times))
     deadlines: list[float] = []
 
     def command(args: list[str], timeout: float | None = None, **_kwargs: object):
@@ -566,8 +563,8 @@ def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(subprocess, "run", command)
     with pytest.raises(RuntimeError, match="did not start"):
-        resources.start_proxy("owned", "scope", 23456)
-    assert deadlines == [resources.PROXY_READY_SECONDS - elapsed for elapsed in (1, 2, 3)]
+        model_proxy.start_proxy("owned", "scope", 23456)
+    assert deadlines == [model_proxy.PROXY_READY_SECONDS - elapsed for elapsed in (1, 2, 3)]
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,7 @@ from conftest import WriteOutput
 from saved import facts
 from tasks import SETUP, task
 
-from bench.execution import resources, runner
+from bench.execution import compose, runner
 from bench.results import Batch
 from bench.suites.base import Challenge, Endpoint, Status
 
@@ -35,7 +35,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
         return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    monkeypatch.setattr(resources, "create_edge", lambda _task: CHALLENGE)
+    monkeypatch.setattr(compose, "create_edge", lambda _task: CHALLENGE)
 
     def follow(
         _source: str,
@@ -90,7 +90,7 @@ command, args = sys.argv[1], sys.argv[2:]
 if command == "build":
     print("sha256:build")
 if command == "image" and args[-1] == "fixture":
-    print("sha256:second" if (state / "ran").exists() else "sha256:first")
+    print("sha256:second 1" if (state / "ran").exists() else "sha256:first 1")
 if command == "wait" and (state / "ran").exists():
     os.kill(os.getppid(), int(os.environ["FAKE_SIGNAL"]))
     time.sleep(5)
@@ -131,6 +131,7 @@ from pathlib import Path
 from bench import cli, paths
 paths.RUNS = Path(sys.argv.pop(1))
 paths.CHECKOUTS = paths.RUNS.parent / "empty"
+paths.LOCKS = paths.RUNS.parent / "locks"
 sys.exit(cli.main())
 """
     arguments = ["run", "arithmetic", "--repeat", "2", "--image", "fixture"]
@@ -157,8 +158,8 @@ REPEATED_CTRL_C = """
 import os, signal, sys, time
 from pathlib import Path
 state = Path(os.environ["FAKE_STATE"])
-if sys.argv[1] == "image":
-    print("sha256:fixture")
+if sys.argv[1:3] == ["image", "inspect"]:
+    print("sha256:fixture 1")
 if sys.argv[1] == "build":
     print("sha256:build")
 if (state / "cancelled").exists():
@@ -195,6 +196,7 @@ from pathlib import Path
 from bench import cli, paths
 paths.RUNS = Path(sys.argv.pop(1))
 paths.CHECKOUTS = paths.RUNS.parent / "empty"
+paths.LOCKS = paths.RUNS.parent / "locks"
 sys.exit(cli.main())
 """
     command = [sys.executable, "-c", script, str(runs), "run", "arithmetic/product", "--image", "fixture"]
