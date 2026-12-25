@@ -194,7 +194,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
                 coverage.append(event.text)
             case events.Preparing():
                 started = time
-            case events.ServicesReady() | events.Finished():
+            case events.ServicesReady() | events.FilesGiven() | events.Finished():
                 pass
             case events.HarnessStarted():
                 harness_started = time

@@ -10,12 +10,14 @@ from pydantic import AwareDatetime, Field, NonNegativeInt, PlainSerializer, Type
 
 from bench.proxy.records import RefusalCode
 from bench.records import Record
+from bench.suites.files import GivenFile
 from bench.verdicts import Status
 
 
 class Kind(StrEnum):
     PREPARING = "preparing"
     SERVICES_READY = "services_ready"
+    FILES_GIVEN = "files_given"
     HARNESS_STARTED = "harness_started"
     HARNESS_ENDED = "harness_ended"
     FINISHED = "finished"
@@ -60,6 +62,13 @@ class Preparing(Event):
 class ServicesReady(Event):
     kind: Literal[Kind.SERVICES_READY] = Kind.SERVICES_READY
     targets: tuple[str, ...]
+
+
+class FilesGiven(Event):
+    """The task's own files that the harness got. The pinned commit holds their content."""
+
+    kind: Literal[Kind.FILES_GIVEN] = Kind.FILES_GIVEN
+    files: tuple[GivenFile, ...]
 
 
 class HarnessStarted(Event):
@@ -210,6 +219,7 @@ type TimelineEvent = Annotated[
     Preparing
     | Loss
     | ServicesReady
+    | FilesGiven
     | HarnessStarted
     | HarnessEnded
     | Finished

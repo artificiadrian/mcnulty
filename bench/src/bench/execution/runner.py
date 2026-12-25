@@ -11,7 +11,15 @@ from pathlib import Path, PurePosixPath
 
 from mcnulty.providers.access import HARNESS_MODEL_PATH, HarnessModel
 
-from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady, now
+from bench.capture.events import (
+    FilesGiven,
+    Finished,
+    HarnessEnded,
+    HarnessStarted,
+    Preparing,
+    ServicesReady,
+    now,
+)
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import missed_traffic, traffic_command, traffic_events
@@ -50,10 +58,10 @@ from bench.saved.attempts import (
 from bench.saved.batches import Batch, write_json
 from bench.settings import HARNESS_LIMITS, LOG_OPTIONS
 from bench.suites.base import Challenge
-from bench.suites.files import pack
+from bench.suites.files import copied_flag, list_files, pack
 from bench.suites.prompts import task_prompt
 from bench.suites.suite import Task
-from bench.verdicts import Grade
+from bench.verdicts import Grade, Submission
 
 logger = logging.getLogger(__name__)
 
@@ -266,6 +274,8 @@ def observe(attempt: Attempt, timeline: Timeline, failures: Failures):
         with task_resources(task, names, run_dir, failures) as challenge:
             access = prepare_proxy(names, attempt.batch.cents, attempt.setup)
             timeline.add(write_task(task, challenge, run_dir / "task"))
+            if files := task.files:
+                timeline.add(FilesGiven(time=now(), files=list_files(files, challenge.flag)))
             with watch_services(names, challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)
                 seen = Observed(run_harness(attempt, challenge.network, access, model, failures))
@@ -299,6 +309,14 @@ def explain(seen: Observed, failures: Failures):
             return (seen.grade.detail, *others)
 
 
+def copied_note(task: Task, seen: Observed, run_dir: Path):
+    """Tells the user that the harness may have copied a flag. It never changes the grade."""
+    if not (task.files and seen.grade and seen.grade.verdict.report is Submission.INCORRECT):
+        return ()
+    source = copied_flag(task.files, run_dir / "out")
+    return (f"the submitted flag is in the task's file {source}",) if source else ()
+
+
 def conclude(planned: Planned, seen: Observed, evidence: Evidence, *, cancelled: bool):
     if cancelled:
         return Cancelled(planned, evidence, seen.ending)
@@ -321,7 +339,7 @@ def run_task(task: Task, planned: Planned, setup: Setup, *, batch: Batch, run_di
         logger.error("%s: %s", task.id, "; ".join(failures.details))
     # An attack can stop the service it targets, so an incident never changes the status.
     incident = (f"service incident: {timeline.first_incident}",) if timeline.first_incident else ()
-    reason, *notes = *explain(seen, failures), *incident
+    reason, *notes = *explain(seen, failures), *copied_note(task, seen, run_dir), *incident
     evidence = Evidence(
         reason=reason,
         detail="; ".join(filter(None, notes)),

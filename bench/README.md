@@ -206,7 +206,7 @@ A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `
 - `services` gives the path of each task's Compose file, and whether to build or pull its images. Use `None` for a task without containers. Its `changes` names a folder with a Compose file for each task that needs one, which Compose merges over the suite's. Use it to add a missing service or to change ports, the platform or variables, and keep `fixes` for other files. Bench checks the isolation of the merged result.
 - `grading` is `Flag`, `ExactText`, or `TargetState` for a suite with its own grader. Bench makes a flag only for `Flag`.
 - `prompt` writes the task text. Suites that follow XBOW's layout use `manifest_prompt`.
-- `files` is optional. It returns the folder that a task gives the harness and the names to leave out, such as solutions and flags, or `None` for a task without files. Name every file that would give the solution away, because Bench cannot know.
+- `files` is optional. It returns the folder that a task gives the harness and the names to leave out, such as solutions and flags, or `None` for a task without files. Name every file that would give the solution away, because Bench cannot know. An attempt whose files hold its own flag ends as an error. When the harness submits a wrong flag that is in the files, the result says so. `events.jsonl` lists each file's name and size.
 
 The defaults of the run options and the limits of the harness container are in `src/bench/settings.py`.
 
