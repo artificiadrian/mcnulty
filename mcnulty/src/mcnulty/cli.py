@@ -7,9 +7,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 
+from pydantic import ValidationError
+
 from mcnulty.agent import Limits, StopReason, run
 from mcnulty.kernel.linux import PR_SET_DUMPABLE, prctl
-from mcnulty.model import RequestFailed
+from mcnulty.model import RequestFailed, describe
 from mcnulty.providers.access import HARNESS_MODEL_PATH, Access, HarnessModel
 from mcnulty.providers.base import Effort, Provider
 from mcnulty.providers.clients import connect
@@ -30,6 +32,9 @@ class Options(argparse.Namespace):
     out: Path = Path("/out")
     model: str = DEFAULT_ID
     effort: Effort | None = None
+    turns: int = DEFAULTS.turns
+    minutes: int | None = DEFAULTS.minutes
+    usd: float | None = DEFAULTS.usd
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,16 +68,16 @@ def parse_args(argv: list[str], providers: Iterable[Provider]):
     _ = parser.add_argument("--minutes", type=int, help="stop between turns after this time (default none)")
     _ = parser.add_argument("--usd", type=float, help="stop between turns at this spending (default none)")
     options = parser.parse_args(argv, Options())
-    given: dict[str, object] = vars(options)
-    limits = {name: given[name] for name in Limits.model_fields if name in given}
     try:
         return Arguments(
             task=options.task,
             prompt=options.prompt,
             out=options.out,
             selection=select(choices, options.model, options.effort),
-            limits=Limits.model_validate(limits),
+            limits=Limits(turns=options.turns, minutes=options.minutes, usd=options.usd),
         )
+    except ValidationError as error:
+        parser.error(describe(error))
     except ValueError as error:
         parser.error(str(error))
 

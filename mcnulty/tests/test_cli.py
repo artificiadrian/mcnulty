@@ -58,6 +58,13 @@ def test_invalid_options(args: list[str]):
     assert error.value.code == 2
 
 
+def test_an_invalid_limit_is_named_in_one_line(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit):
+        _ = parse_args(["--turns", "0"], PROVIDERS)
+    message = capsys.readouterr().err.splitlines()[-1]
+    assert message.endswith("error: turns: Input should be greater than 0")
+
+
 def test_task_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     prompt = tmp_path / "prompt.md"
     _ = prompt.write_text("from the file", encoding="utf-8")
