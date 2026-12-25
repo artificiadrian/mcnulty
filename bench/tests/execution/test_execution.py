@@ -14,19 +14,21 @@ from mcnulty.providers.base import ProviderName
 from saved import facts
 from tasks import CODE, SETUP, installation, planned, suite, task
 
-from bench.archive import packed
-from bench.attempts import Completed, Crashed, Ending, TimedOut
+from bench.analysis.scores import scores
 from bench.batch import run_batch
 from bench.cli import run_command
+from bench.contract import CANCELLED_EXIT
 from bench.dashboard.library import Library
 from bench.execution import evidence, runner
 from bench.execution.flags import flag_for
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
-from bench.results import CANCELLED_EXIT, Batch, load_summary, scores
-from bench.suites.base import Failed, Grade, Status
+from bench.saved.archive import packed
+from bench.saved.attempts import Completed, Crashed, Ending, TimedOut
+from bench.saved.batches import Batch, snapshot
 from bench.suites.grading import TargetState
 from bench.suites.prompts import PERSIST
 from bench.suites.suite import Services
+from bench.verdicts import Failed, Grade, Status
 
 PRODUCT = task("arithmetic", "product")
 BATCH = Batch("fixture", (), 1, 5, 1)
@@ -133,7 +135,7 @@ def test_partial_results_survive_failure(tmp_path: Path, docker: FakeDocker, sta
 def test_stalled_setup(tmp_path: Path, docker: FakeDocker, step: str):
     docker.fail(step, TimeoutExpired)
     assert run_batch(tmp_path, [PRODUCT], replace(BATCH, repeat=2), SETUP) == 1
-    first, second = map(facts, load_summary(tmp_path))
+    first, second = map(facts, snapshot(tmp_path).rows)
     assert first.status == Status.ERROR
     assert first.image == SETUP.images.harness
     assert first.usd == (0 if step.endswith("harness") else None)
@@ -177,7 +179,7 @@ def test_failed_finalization(
     assert code == (CANCELLED_EXIT if cancelled else 1)
     ends = ["wait harness", "logs harness", "cp harness:/out", "stop proxy", "logs proxy"]
     assert [step for step in docker.steps if step in ends] == ends
-    first = facts(load_summary(tmp_path)[0])
+    first = facts(snapshot(tmp_path).rows[0])
     assert first.grade is None
     assert all(text in f"{first.reason}; {first.detail}" for text in reported)
 
@@ -194,7 +196,7 @@ def test_stalled_transfers(tmp_path: Path, docker: FakeDocker, cancelled: bool):
     transfers = [call for call in docker.calls if call.args[0] in {"cp", "logs"}]
     assert [call.step for call in transfers] == ["cp harness:/task", "cp harness:/run/", *stalled]
     assert all(call.timeout and call.timeout <= evidence.TRANSFER_SECONDS for call in transfers)
-    [result] = map(facts, load_summary(tmp_path))
+    [result] = map(facts, snapshot(tmp_path).rows)
     text = f"{result.reason}; {result.detail}"
     assert result.grade is None
     assert result.usd is None
@@ -209,7 +211,7 @@ def test_cleanup_failure_keeps_verdict(tmp_path: Path, docker: FakeDocker, probl
     docker.output = {"workspace/report.md": "42"}
     docker.fail("ps", problem)
     assert run_batch(tmp_path, [PRODUCT], BATCH, SETUP) == 0
-    [saved] = map(facts, load_summary(tmp_path))
+    [saved] = map(facts, snapshot(tmp_path).rows)
     assert "product matches" in saved.reason
     assert message in saved.detail
     assert "PRIVATE_" not in saved.reason + saved.detail

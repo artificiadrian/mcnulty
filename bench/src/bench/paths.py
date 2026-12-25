@@ -1,4 +1,4 @@
-"""Where Bench keeps its files. Read these through the module, so a test can point them elsewhere."""
+"""Where Bench keeps its files."""
 
 from pathlib import Path
 

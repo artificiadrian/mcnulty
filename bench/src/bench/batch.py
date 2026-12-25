@@ -8,31 +8,31 @@ from dataclasses import asdict, dataclass, replace
 from itertools import product
 from pathlib import Path
 
-from bench.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
-from bench.attempts import Cancelled, Errored, Graded, Planned, Result, Unfinished, read_summary
+from bench.analysis.conditions import settings_changes
+from bench.analysis.text import describe_scores
 from bench.checkouts import checkout_revision, ready_checkouts
-from bench.conditions import settings_changes
+from bench.contract import CANCELLED_EXIT
 from bench.docker import check_engine
 from bench.execution.cleanup import sweep
 from bench.execution.images import batch_images, release_harness
 from bench.execution.model_proxy import ModelSource
 from bench.execution.runner import Setup, run_task
 from bench.locks import BusyError, batch_lock, claim, exclusive
-from bench.results import (
-    CANCELLED_EXIT,
+from bench.revisions import CodeRevisions
+from bench.saved.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
+from bench.saved.attempts import Cancelled, Errored, Graded, Planned, Result, Unfinished, read_summary
+from bench.saved.batches import (
     Batch,
     attempt_folder,
     batch_name,
-    describe_scores,
     plan_attempt,
     read_settings,
     recover,
     save_summary,
     write_json,
 )
-from bench.revisions import CodeRevisions
-from bench.suites.base import Status
 from bench.suites.suite import Task
+from bench.verdicts import Status
 
 logger = logging.getLogger(__name__)
 

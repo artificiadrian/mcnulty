@@ -16,6 +16,10 @@ from typing import assert_never
 from mcnulty.providers.registry import PROVIDERS
 
 from bench import paths
+from bench.analysis.comparison import compare, read_side
+from bench.analysis.scores import scores
+from bench.analysis.text import describe_comparison
+from bench.analysis.timelines import Timelines
 from bench.arguments import (
     BatchOptions,
     Command,
@@ -32,7 +36,6 @@ from bench.arguments import (
     Watch,
     read_command,
 )
-from bench.attempts import Unfinished, parse_result, save_result, unique_attempts
 from bench.batch import ContinueError, continue_batch, pack_batch, preview, run
 from bench.checkouts import (
     CheckoutError,
@@ -42,16 +45,16 @@ from bench.checkouts import (
     ready_checkouts,
     restore,
 )
-from bench.comparison import describe_comparison
-from bench.dashboard.library import Library
+from bench.contract import CANCELLED_EXIT
 from bench.docker import DockerError
 from bench.execution.flags import read_salt
 from bench.execution.model_proxy import ModelSource, take_model_source
 from bench.locks import BusyError, exclusive
 from bench.manual import remove, serve_proxy, start_by_hand
 from bench.proxy.config import routes
-from bench.results import CANCELLED_EXIT, Batch, Revision, plan_attempt, snapshot
 from bench.revisions import CodeRevisions, code_revisions
+from bench.saved.attempts import Unfinished, parse_result, save_result, unique_attempts
+from bench.saved.batches import Batch, Revision, plan_attempt, snapshot
 from bench.suites.private import private_suites
 from bench.suites.registry import SUITES
 from bench.suites.suite import Checkout, Suite, Task
@@ -281,15 +284,16 @@ def pack_saved(named: tuple[Path, ...], here: Installation):
     return pack_batches(batches)
 
 
-def compare(command: Compare):
+def compare_batches(command: Compare):
     try:
         before, after = snapshot(command.before), snapshot(command.after)
     except OSError, ValueError:
         message = "unreadable or invalid summary.json. Each task and attempt must be unique."
         raise UsageError(message) from None
-    comparison = Library(command.after.parent).describe(after, before).comparison
-    if comparison:
-        print(*describe_comparison(comparison), sep="\n")
+    timelines = Timelines()
+    side = read_side(after, after.rows, timelines)
+    comparison = compare(before, side, scores(after.rows, before.rows), timelines)
+    print(*describe_comparison(comparison), sep="\n")
 
 
 def run_proxy(command: Proxy, here: Installation):
@@ -323,7 +327,7 @@ def execute(command: Command, here: Installation) -> int:
         case Pack():
             return pack_saved(command.batches, here)
         case Compare():
-            compare(command)
+            compare_batches(command)
         case Watch():
             # Only this command needs the web server, which takes longer to load than the rest of Bench.
             from bench.dashboard import api as dashboard

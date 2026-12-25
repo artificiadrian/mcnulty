@@ -1,20 +1,15 @@
 """A run as a row of its batch."""
 
-from collections.abc import Iterable
 from enum import StrEnum
 
-from bench.attempts import Result, charges_of, save_result
-from bench.comparison import (
-    task_means,
-)
-from bench.dashboard.digest import Digest, RunFacts
-from bench.delivery import over_budget
+from bench.analysis.delivery import over_budget
+from bench.analysis.digest import Digest, RunFacts
+from bench.contract import Answer
 from bench.proxy.records import ProxyDiagnostics
-from bench.results import (
-    Batch,
-    scored,
-)
-from bench.suites.base import Answer, Model, Status
+from bench.records import Record
+from bench.saved.attempts import Result, charges_of, save_result
+from bench.saved.batches import Batch
+from bench.verdicts import Status
 
 
 class Progress(StrEnum):
@@ -27,7 +22,7 @@ class Progress(StrEnum):
 type Shown = Status | Progress
 
 
-class RunRow(Model):
+class RunRow(Record):
     facts: Digest
     task: str
     attempt: int
@@ -74,16 +69,4 @@ def describe_run(result: Result, seen: RunFacts, *, live: bool, settings: Batch 
         timed_out=saved.timed_out,
         proxy=saved.proxy,
         over_budget=over_budget(charges_of(result), settings),
-    )
-
-
-def comparable(run: RunRow):
-    """Whether a scored run's cost and turns are both known."""
-    known = run.usd is not None and run.facts.started and not run.facts.coverage
-    return scored(run.status) and known
-
-
-def turn_counts(runs: Iterable[RunRow]):
-    return task_means(
-        (row.task, row.status is Status.PASS, row.facts.turns) for row in runs if comparable(row)
     )

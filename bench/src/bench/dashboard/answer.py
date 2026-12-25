@@ -3,15 +3,15 @@
 from pathlib import Path
 from typing import Literal
 
-from bench.attempts import Result, Unfinished
+from bench.records import Record
 from bench.reports import open_report
-from bench.results import attempt_folder
-from bench.suites.base import Model
+from bench.saved.attempts import Result, Unfinished
+from bench.saved.batches import attempt_folder
 
 PREVIEW_BYTES = 16_384
 
 
-class Preview(Model):
+class Preview(Record):
     text: str
     truncated: bool
 

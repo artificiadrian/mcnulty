@@ -14,8 +14,8 @@ from bench.cli import run_command
 from bench.docker import CLEANUP_SECONDS
 from bench.execution.images import PROXY_IMAGE
 from bench.execution.model_proxy import ModelSource
-from bench.frozen import frozen
 from bench.locks import BusyError
+from bench.records import frozen
 
 NAME = "bench-proxy-scope"
 SETTINGS = {

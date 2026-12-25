@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from itertools import groupby
 
-from bench.dashboard.story import Incident, Observation, Story, Turn, count_statuses, errors
-from bench.results import CANCELLED_EXIT
-from bench.suites.base import Model
+from bench.analysis.story import Incident, Observation, Story, Turn, count_statuses, errors
+from bench.contract import CANCELLED_EXIT
+from bench.records import Record
 
 STRIP_COLUMNS = 40
 
@@ -31,7 +31,7 @@ class Ending(StrEnum):
     """The harness exited normally after a tool call or without a model reply."""
 
 
-class Stretch(Model):
+class Stretch(Record):
     first: int
     last: int
 
@@ -64,7 +64,7 @@ def ending(story: Story):
     return Ending.STOPPED
 
 
-class TrafficSlice(Model):
+class TrafficSlice(Record):
     """The requests of a short time from `time` on."""
 
     time: datetime
@@ -94,7 +94,7 @@ def slice_traffic(turns: tuple[Turn, ...]):
         yield TrafficSlice(time=start, requests=requests[index], failed=failed[index])
 
 
-class StripPart(Model):
+class StripPart(Record):
     first: int
     last: int
     requests: int
@@ -116,7 +116,7 @@ def strip(turns: tuple[Turn, ...]):
     ]
 
 
-class Digest(Model):
+class Digest(Record):
     """What the page shows of a run's timeline, without any of its text."""
 
     started: datetime | None
@@ -136,7 +136,7 @@ class Digest(Model):
     strip: tuple[StripPart, ...]
 
 
-class RunFacts(Model):
+class RunFacts(Record):
     """A digest with what Bench needs beside it to describe and compare the run."""
 
     digest: Digest

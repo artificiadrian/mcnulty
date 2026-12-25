@@ -11,13 +11,12 @@ from mcnulty.providers.base import Api, ProviderName, Tokens
 from pydantic import JsonValue
 from tasks import SETUP, planned, task
 
-from bench.attempts import read_result
+from bench.analysis.digest import digest
+from bench.analysis.timelines import read_story
 from bench.capture.events import Asked, now
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, HEADER_CHARACTERS, body_text, traffic_events
-from bench.dashboard.digest import digest
-from bench.dashboard.timelines import read_story
 from bench.dashboard.turns import show_turn
 from bench.proxy.records import (
     ROW,
@@ -33,6 +32,7 @@ from bench.proxy.records import (
     ResponseRow,
     Row,
 )
+from bench.saved.attempts import read_result
 
 type JsonObject = dict[str, JsonValue]
 
@@ -690,8 +690,8 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     from contextlib import nullcontext
 
     from bench.execution import runner
-    from bench.results import Batch
-    from bench.suites.base import Status
+    from bench.saved.batches import Batch
+    from bench.verdicts import Status
 
     def command(args: list[str], **kwargs: object):
         if args[1] == "cp" and args[2].endswith(":/out"):

@@ -11,8 +11,8 @@ from bench.batch import run_batch
 from bench.cli import run_command
 from bench.docker import DockerError
 from bench.execution import images
-from bench.results import Batch, load_summary
-from bench.suites.base import Status
+from bench.saved.batches import Batch, snapshot
+from bench.verdicts import Status
 
 
 @pytest.mark.parametrize("removed", [False, True])
@@ -23,7 +23,7 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, docker: FakeDocker, remov
         docker.images["fixture"] = "sha256:other"
         batch = Batch("fixture", (), 1, 5, 2)
         _ = run_batch(tmp_path, [task("arithmetic", "product")], batch, replace(SETUP, images=built))
-    first, second = map(facts, load_summary(tmp_path))
+    first, second = map(facts, snapshot(tmp_path).rows)
     assert first.image == second.image == "harness-id"
     assert first.exit_code == 0
     if removed:

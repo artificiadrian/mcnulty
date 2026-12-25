@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from bench.suites.base import Challenge, ComposeConfig, Endpoint, Fix, Pin, task_id
+from bench.suites.base import Challenge, Endpoint, Fix, Pin, task_id
 from bench.suites.grading import Flag, Grading, Ungraded, expected_answer, grade_run
 
 TASK = "{task}"
@@ -49,7 +49,7 @@ class Services:
     """Docker platform, such as `linux/amd64`. Empty means the machine's own."""
     environment: Callable[[Path], Mapping[str, str]] | None = None
     """More variables for docker compose, from the checkout's path."""
-    endpoints: Callable[[Task, ComposeConfig], Sequence[Endpoint]] | None = None
+    endpoints: Callable[[Task], Sequence[Endpoint]] | None = None
     """None means the ports the Compose file publishes, which are the ones a player is meant to reach."""
     network: str = ""
     """The Compose file's key of a network for the harness to join. Empty means the runner creates a network

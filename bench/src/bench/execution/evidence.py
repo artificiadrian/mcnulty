@@ -7,13 +7,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
-from bench.attempts import Charges
 from bench.capture.model_events import ModelStream
+from bench.contract import OUT_FOLDER
 from bench.docker import DockerError, docker, run_docker
 from bench.execution.names import Names
 from bench.proxy import config as proxy
 from bench.proxy.ledger import ledger
 from bench.proxy.records import ROW, read_diagnostics
+from bench.saved.attempts import Charges
 
 TRANSFER_SECONDS = 120
 OUTPUT_BYTES = 1024**3
@@ -132,7 +133,7 @@ def copy_output(name: str, run_dir: Path, model: ModelStream):
     thread = threading.Thread(target=extract)
     thread.start()
     try:
-        result = run_docker("cp", f"{name}:/out", "-", stdout=writer, timeout=TRANSFER_SECONDS)
+        result = run_docker("cp", f"{name}:{OUT_FOLDER}", "-", stdout=writer, timeout=TRANSFER_SECONDS)
     finally:
         os.close(writer)
         thread.join()

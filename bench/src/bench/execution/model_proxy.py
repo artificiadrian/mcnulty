@@ -8,8 +8,8 @@ from time import monotonic, sleep
 from mcnulty.providers.base import Provider
 
 from bench.docker import DockerError, DockerTimeout, docker
-from bench.frozen import frozen
 from bench.proxy import config as proxy
+from bench.records import frozen
 
 PROXY_HOST = "model-proxy"
 PROXY_READY_SECONDS = 30

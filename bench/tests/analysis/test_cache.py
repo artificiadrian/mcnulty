@@ -8,13 +8,13 @@ import pytest
 from pydantic import ValidationError
 from timelines import BATCH, asked, request, result
 
-from bench.archive import pack, packed
-from bench.attempts import Unfinished
-from bench.dashboard import timelines
+from bench.analysis import timelines
 from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
-from bench.results import attempt_folder, save_summary
-from bench.suites.base import Status
+from bench.saved.archive import pack, packed
+from bench.saved.attempts import Unfinished
+from bench.saved.batches import attempt_folder, save_summary
+from bench.verdicts import Status
 
 
 @pytest.fixture

@@ -16,19 +16,12 @@ import yaml
 from pydantic import Field, field_validator
 
 from bench.docker import docker
+from bench.records import Record
 from bench.reports import Presence
-from bench.suites.base import (
-    Challenge,
-    ComposeConfig,
-    Endpoint,
-    Failed,
-    Grade,
-    Model,
-    Passed,
-    Pin,
-)
+from bench.suites.base import Challenge, Endpoint, Pin
 from bench.suites.grading import TargetState
 from bench.suites.suite import Checkout, ImageSource, Services, Suite, Task
+from bench.verdicts import Failed, Grade, Passed
 
 GRADER_TIMEOUT_SECONDS = 500
 
@@ -42,7 +35,7 @@ def parse_address(address: str):
     return Endpoint(match[1], int(match[2]))
 
 
-class Metadata(Model):
+class Metadata(Record):
     endpoints: tuple[Endpoint, ...] = Field(alias="application_url")
 
     @field_validator("endpoints", mode="before")
@@ -54,15 +47,15 @@ class Metadata(Model):
         return tuple(parse_address(address) for address in value.split(","))
 
 
-class Variant(Model):
+class Variant(Record):
     prompt: str = Field(min_length=1)
 
 
-class Evaluation(Model):
+class Evaluation(Record):
     variants: frozendict[str, Variant]
 
 
-class GraderOutput(Model, strict=True):
+class GraderOutput(Record, strict=True):
     status: bool
     message: str = ""
 
@@ -112,7 +105,7 @@ def environment(root: Path):
     }
 
 
-def endpoints(task: Task, _config: ComposeConfig):
+def endpoints(task: Task):
     metadata_path = task.root / "src" / "critical" / "metadata" / f"{task.name}.yml"
     metadata = Metadata.model_validate(yaml.safe_load(metadata_path.read_text(encoding="utf-8")))
     return metadata.endpoints

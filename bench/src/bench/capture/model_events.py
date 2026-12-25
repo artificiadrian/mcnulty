@@ -24,7 +24,7 @@ from bench.capture.events import (
 )
 from bench.capture.timeline import Timeline
 from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow, Row
-from bench.suites.base import Model
+from bench.records import Record
 
 # The parts of provider bodies the timeline reads. Other fields are ignored.
 
@@ -33,7 +33,7 @@ def as_text(value: JsonValue):
     return value if isinstance(value, str) else json.dumps(value)
 
 
-class InputItem(Model):
+class InputItem(Record):
     """A Responses input item. Messages may omit "type"."""
 
     type: str = "message"
@@ -42,7 +42,7 @@ class InputItem(Model):
     call_id: str | None = None
 
 
-class ResponsesRequest(Model):
+class ResponsesRequest(Record):
     input: str | tuple[InputItem, ...] = ""
     """Optional in the API. A single string is one user message."""
 
@@ -57,13 +57,13 @@ class ResponsesRequest(Model):
         return reversed(found)
 
 
-class ChatMessage(Model):
+class ChatMessage(Record):
     role: str
     content: JsonValue = None
     tool_call_id: str | None = None
 
 
-class ChatRequest(Model):
+class ChatRequest(Record):
     messages: tuple[ChatMessage, ...]
 
     def outputs(self):
@@ -76,7 +76,7 @@ class ChatRequest(Model):
         return reversed(found)
 
 
-class PythonArguments(Model, extra="forbid", strict=True):
+class PythonArguments(Record, extra="forbid", strict=True):
     code: str
     timeout: int | None = None
 
@@ -103,35 +103,35 @@ def call(
     return Call(time=time, turn=turn, call_id=call_id, choice=choice, name=name, text=text, language=language)
 
 
-class SummaryText(Model):
+class SummaryText(Record):
     type: Literal["summary_text"]
     text: str
 
 
-class ReasoningItem(Model):
+class ReasoningItem(Record):
     type: Literal["reasoning"]
     summary: tuple[SummaryText, ...]
     """OpenAI returns a summary only."""
 
 
-class FunctionCallItem(Model):
+class FunctionCallItem(Record):
     type: Literal["function_call"]
     call_id: str | None = None
     name: str
     arguments: str
 
 
-class OutputText(Model):
+class OutputText(Record):
     type: Literal["output_text"]
     text: str
 
 
-class OutputRefusal(Model):
+class OutputRefusal(Record):
     type: Literal["refusal"]
     refusal: str
 
 
-class MessageItem(Model):
+class MessageItem(Record):
     type: Literal["message"]
     content: tuple[Annotated[OutputText | OutputRefusal, Field(discriminator="type")], ...]
 
@@ -139,7 +139,7 @@ class MessageItem(Model):
 type ReplyPart = Thought | Call | ModelText
 
 
-class ResponsesReply(Model):
+class ResponsesReply(Record):
     """Unknown output items or message parts fail validation."""
 
     output: tuple[Annotated[ReasoningItem | FunctionCallItem | MessageItem, Field(discriminator="type")], ...]
@@ -159,29 +159,29 @@ class ResponsesReply(Model):
                     yield ModelText(time=time, turn=turn, text=text)
 
 
-class ChatFunction(Model):
+class ChatFunction(Record):
     name: str
     arguments: str
 
 
-class ChatToolCall(Model):
+class ChatToolCall(Record):
     type: Literal["function"] = "function"
     id: str | None = None
     function: ChatFunction
 
 
-class ChatReplyMessage(Model):
+class ChatReplyMessage(Record):
     content: str | None = None
     reasoning_content: str | None = None
     """DeepInfra adds the model's whole reasoning."""
     tool_calls: tuple[ChatToolCall, ...] | None = None
 
 
-class ChatChoice(Model):
+class ChatChoice(Record):
     message: ChatReplyMessage
 
 
-class ChatReply(Model):
+class ChatReply(Record):
     choices: tuple[ChatChoice, ...]
 
     def parts(self, time: datetime, turn: int) -> Iterator[ReplyPart]:
@@ -251,11 +251,11 @@ class Projection:
         origin: int | None
         match row:
             case RefusedRow():
-                source, origin = "refusal", None
+                source, origin = FlagSource.REFUSAL, None
                 self.spent = row.spent
                 events.append(Refused(time=row.time, status=row.status, code=row.code, text=row.refused))
             case RequestRow():
-                source, origin = "request", row.id
+                source, origin = FlagSource.REQUEST, row.id
                 events.append(
                     Asked(time=row.time, turn=row.id, provider=row.key.provider, model=row.key.model)
                 )
@@ -267,10 +267,10 @@ class Projection:
                     )
                 else:
                     if origins:
-                        source = "output"
+                        source = FlagSource.OUTPUT
                         origin = origins.pop() if len(origins) == 1 else None
             case ResponseRow():
-                source, origin = "response", row.id
+                source, origin = FlagSource.RESPONSE, row.id
                 self.spent = row.spent
                 self.uncertain |= row.cost is None
                 try:

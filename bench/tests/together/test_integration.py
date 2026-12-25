@@ -18,12 +18,12 @@ from mcnulty.providers.access import HARNESS_MODEL_PATH
 from mcnulty.providers.registry import PROVIDERS
 from tasks import installation
 
-from bench.archive import open_log
 from bench.cli import run_command
 from bench.execution import model_proxy
 from bench.execution.model_proxy import ModelSource
-from bench.frozen import frozen
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
+from bench.records import frozen
+from bench.saved.archive import open_log
 
 pytestmark = pytest.mark.docker
 KEY = "upstream-key"

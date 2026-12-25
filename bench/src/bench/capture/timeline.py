@@ -16,7 +16,7 @@ from typing import IO, final
 from pydantic import Field
 
 from bench.capture.events import Loss, State, TimelineEvent, now
-from bench.suites.base import Model
+from bench.records import Record
 
 logger = logging.getLogger(__name__)
 
@@ -165,11 +165,11 @@ def target_command(project: str, since: datetime):
     ]  # fmt: skip
 
 
-class Actor(Model):
+class Actor(Record):
     attributes: frozendict[str, str] = Field(alias="Attributes")
 
 
-class DockerEvent(Model):
+class DockerEvent(Record):
     action: str = Field(alias="Action")
     actor: Actor = Field(alias="Actor")
     time_nano: int = Field(alias="timeNano")

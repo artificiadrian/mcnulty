@@ -10,12 +10,11 @@ from functools import cached_property
 
 from bench.capture import events
 from bench.capture.events import EventTime, FlagSource, State, TimelineEvent
-from bench.frozen import frozen
 from bench.proxy.records import RefusalCode
-from bench.suites.base import Model
+from bench.records import Record, frozen
 
 
-class TurnFacts(Model):
+class TurnFacts(Record):
     """What the timeline shows before a turn opens."""
 
     number: int
@@ -33,12 +32,12 @@ class TurnFacts(Model):
     """The first turn with the same output. None for new or empty output."""
 
 
-class Step(Model):
+class Step(Record):
     call: events.Call | None = None
     output: str | None = None
 
 
-class Turn(Model):
+class Turn(Record):
     facts: TurnFacts
     answers: tuple[str, ...]
     steps: tuple[Step, ...]
@@ -113,7 +112,7 @@ class _Turn:
         )
 
 
-class Incident(Model):
+class Incident(Record):
     """A change of a target service, good or bad."""
 
     time: EventTime
@@ -124,7 +123,7 @@ class Incident(Model):
     """The visible turn number. None before the first turn."""
 
 
-class Observation(Model):
+class Observation(Record):
     """The first record that held the flag."""
 
     time: EventTime

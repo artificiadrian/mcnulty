@@ -6,12 +6,14 @@ import pytest
 from saved import facts
 from timelines import BATCH, EVENTS, OLDER, asked, event, finished, replied, result
 
-from bench.comparison import Attempt, Average, Pair, Submissions, SuiteChange, describe_comparison
-from bench.dashboard import timelines
+from bench.analysis import timelines
+from bench.analysis.comparison import Attempt, Average, Pair, Submissions, SuiteChange
+from bench.analysis.scores import Difference
+from bench.analysis.text import describe_comparison, describe_difference, describe_scores
 from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
-from bench.results import Difference, attempt_folder, describe_difference, describe_scores, save_summary
-from bench.suites.base import Status
+from bench.saved.batches import attempt_folder, save_summary
+from bench.verdicts import Status
 
 
 def test_batch_facts_and_comparison(library: Library):

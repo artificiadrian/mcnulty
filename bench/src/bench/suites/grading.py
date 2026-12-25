@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from bench.reports import REPORT, Presence, UnsafeReport, matches, open_report, report_presence
-from bench.suites.base import Answer, Challenge, Failed, Grade, MatchSource, NotGraded, Passed, Submission
+from bench.contract import OUT_FOLDER, REPORT, Answer
+from bench.reports import Presence, UnsafeReport, matches, open_report, report_presence
+from bench.suites.base import Challenge
+from bench.verdicts import Failed, Grade, MatchSource, NotGraded, Passed, Submission
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +77,7 @@ def grade_text(run_dir: Path, grading: ExactText):
             if matches(report, grading.expected, last_line=False):
                 return Grade(Passed(Presence.PRESENT), f"{grading.label} matches")
     except FileNotFoundError, UnsafeReport:
-        return Grade(Failed(Presence.ABSENT), f"no /out/{REPORT}")
+        return Grade(Failed(Presence.ABSENT), f"no {OUT_FOLDER}/{REPORT}")
     except UnicodeDecodeError:
         return Grade(Failed(Presence.PRESENT), f"{REPORT} is not valid UTF-8")
     return Grade(Failed(Presence.PRESENT), f"wrong {grading.label}")

@@ -9,10 +9,11 @@ from itertools import groupby
 from pathlib import Path
 
 from bench.docker import docker
+from bench.execution.config import ComposeConfig, ComposeMount, ComposeService, published_endpoints
 from bench.execution.flags import flag_for
 from bench.execution.names import Names
-from bench.frozen import frozen
-from bench.suites.base import Challenge, ComposeConfig, ComposeMount, ComposeService, published_endpoints
+from bench.records import frozen
+from bench.suites.base import Challenge
 from bench.suites.suite import ImageSource, Services, Task
 
 UP_TIMEOUT_SECONDS = 600
@@ -221,7 +222,7 @@ def up(task: Task, names: Names, blueprint: Blueprint | None, work_dir: Path):
         env=env, timeout=UP_TIMEOUT_SECONDS + 60,
     )  # fmt: skip
 
-    endpoints = services.endpoints(task, config) if services.endpoints else published_endpoints(config)
+    endpoints = services.endpoints(task) if services.endpoints else published_endpoints(config)
     if services.network:
         network = f"{names.project}_{services.network}"
     else:

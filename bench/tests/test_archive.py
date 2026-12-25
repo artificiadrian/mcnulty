@@ -6,12 +6,12 @@ import pytest
 from fake_docker import FakeDocker
 from tasks import SETUP, installation, task
 
-from bench import archive
-from bench.archive import ArchiveError, locate, open_log, pack, pack_attempt, packed
 from bench.batch import pack_batch, run_batch
 from bench.cli import pack_batches, run_command
 from bench.locks import batch_lock, exclusive
-from bench.results import Batch
+from bench.saved import archive
+from bench.saved.archive import ArchiveError, locate, open_log, pack, pack_attempt, packed
+from bench.saved.batches import Batch
 
 DATA = b'{"kind":"asked"}\n' * 200_000
 

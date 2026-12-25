@@ -2,45 +2,19 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from enum import StrEnum
 from sys import float_info
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field, StrictBool, TypeAdapter
 
-from bench.frozen import frozen
+from bench.contract import Answer, StopReason
 from bench.proxy.records import ProxyDiagnostics
+from bench.records import Record, frozen
 from bench.reports import Presence
-from bench.suites.base import (
-    Answer,
-    Failed,
-    MatchSource,
-    Model,
-    NotGraded,
-    Passed,
-    Status,
-    Submission,
-    Verdict,
-)
+from bench.verdicts import Failed, MatchSource, NotGraded, Passed, Status, Submission, Verdict
 
 # The dashboard must be able to represent every saved count exactly.
 type PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
-
-
-class StopReason(StrEnum):
-    """Optional categories a harness can report independently of Bench's observations."""
-
-    COMPLETED = "completed"
-    TURN_LIMIT = "turn_limit"
-    TIME_LIMIT = "time_limit"
-    COST_LIMIT = "cost_limit"
-    CONTEXT_LIMIT = "context_limit"
-    INTERPRETER_LOST = "interpreter_lost"
-    REFUSAL = "refusal"
-    INCOMPLETE = "incomplete"
-    MALFORMED = "malformed"
-    CANCELLED = "cancelled"
-    ERROR = "error"
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +160,7 @@ def solved(result: Result):
     return isinstance(result, Graded) and isinstance(result.verdict, Passed)
 
 
-class SavedAttempt(Model):
+class SavedAttempt(Record):
     """The file format: one flat object for every outcome."""
 
     task: str = Field(pattern=r"^[\w-][\w.-]*/[\w-][\w.-]*(/[\w-][\w.-]*)?$")

@@ -9,7 +9,7 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import BinaryIO
 
-REPORT = Path("workspace/report.md")
+from bench.contract import REPORT
 
 
 class UnsafeReport(OSError):

@@ -16,18 +16,15 @@ from typing import final
 from pydantic import ValidationError
 
 from bench import paths
-from bench.archive import is_file, locate, open_log, packed
-from bench.attempts import Result, Unfinished
+from bench.analysis.digest import RunFacts, run_facts, slice_traffic
+from bench.analysis.story import Gap, Story, tell
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
-from bench.dashboard.digest import RunFacts, run_facts, slice_traffic
-from bench.dashboard.story import Gap, Story, tell
-from bench.results import (
-    Snapshot,
-    attempt_folder,
-)
+from bench.records import Record
 from bench.revisions import source_revision
-from bench.suites.base import Model
+from bench.saved.archive import is_file, locate, open_log, packed
+from bench.saved.attempts import Result, Unfinished
+from bench.saved.batches import Snapshot, attempt_folder
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +149,7 @@ def read_saved(run_dir: Path):
 DIGEST = "digest.json"
 
 
-class SavedDigest(Model):
+class SavedDigest(Record):
     """A finished run's facts, so opening a batch does not read every timeline again."""
 
     code: str
@@ -163,7 +160,7 @@ class SavedDigest(Model):
 
 @cache
 def digest_code():
-    return source_revision(paths.PACKAGE / "dashboard", paths.PACKAGE / "capture/events.py")
+    return source_revision(paths.PACKAGE / "analysis", paths.PACKAGE / "capture/events.py")
 
 
 def load_digest(version: Version):

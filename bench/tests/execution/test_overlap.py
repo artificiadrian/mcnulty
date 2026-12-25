@@ -17,8 +17,8 @@ from bench.batch import run
 from bench.checkouts import fetch
 from bench.cli import cancellation_handler
 from bench.execution.model_proxy import ModelSource
-from bench.frozen import frozen
-from bench.results import Batch
+from bench.records import frozen
+from bench.saved.batches import Batch
 from bench.suites.base import Pin
 from bench.suites.grading import Flag
 from bench.suites.prompts import manifest_prompt

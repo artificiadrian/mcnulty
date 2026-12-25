@@ -1,84 +1,35 @@
 """The saved batches and their runs, as the page asks for them."""
 
 import logging
-from collections import Counter, defaultdict
-from collections.abc import Iterable, Set
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import final
 
-from bench.attempts import Result, StopReason, Unfinished, charges_of, evidence_of, save_result
-from bench.comparison import (
+from bench.analysis.comparison import (
     Attempt,
     Average,
     Comparison,
-    Means,
-    Pair,
-    baseline_attempts,
-    costs,
-    paired,
-    spending_changes,
-    suite_changes,
+    compare,
+    read_side,
     suite_means,
 )
-from bench.conditions import conditions, identities, running_side
+from bench.analysis.delivery import Spending, spending
+from bench.analysis.digest import TrafficSlice
+from bench.analysis.scores import Score, TaskScore, scores
+from bench.analysis.timelines import Reading, Timelines
+from bench.contract import StopReason
 from bench.dashboard.answer import SavedAnswer, saved_answer
-from bench.dashboard.digest import RunFacts, TrafficSlice
-from bench.dashboard.runs import RunRow, describe_run, turn_counts
-from bench.dashboard.timelines import Reading, Timelines
+from bench.dashboard.runs import RunRow, describe_run
 from bench.dashboard.turns import TurnRow, describe_turn
-from bench.delivery import Spending, delivery, spending
-from bench.frozen import frozen
-from bench.results import (
-    BATCH_NAME,
-    Batch,
-    Score,
-    Scores,
-    Snapshot,
-    TaskScore,
-    read_settings,
-    scored,
-    scores,
-    snapshot,
-)
-from bench.suites.base import MatchSource, Model, Status
+from bench.records import Record, frozen
+from bench.saved.attempts import Result, Unfinished, evidence_of, save_result
+from bench.saved.batches import BATCH_NAME, Batch, Snapshot, read_settings, snapshot
+from bench.verdicts import MatchSource, Status
 
 logger = logging.getLogger(__name__)
-
-# The observed models of each compared task.
-type Models = Iterable[Set[str | None]]
-
-
-def observed_models(runs: Iterable[tuple[Result, RunFacts]]):
-    """The models each task's scored runs called. None stands for a run without a known model."""
-    models: defaultdict[str, set[str | None]] = defaultdict(set)
-    for row, facts in runs:
-        if scored(row.status):
-            models[row.planned.task].update(facts.models or (None,))
-    return frozen({task: frozenset(names) for task, names in models.items()})
-
-
-def model_notes(scores: Scores, sample: Pair | None, old: Models, new: Models):
-    """`old` and `new` hold the models of the tasks whose turns are compared."""
-    tasks = sum(row.shared for row in scores.differences)
-    if not sample:
-        if tasks:
-            yield f"Model comparison covers 0/{tasks} paired tasks"
-        return
-    left_runs = sum(row.before_runs for row in scores.differences)
-    right_runs = sum(row.after_runs for row in scores.differences)
-    if sample.before.runs < left_runs or sample.after.runs < right_runs:
-        yield (
-            f"Model comparison covers {sample.shared}/{tasks} paired tasks, "
-            f"{sample.before.runs}/{left_runs} → {sample.after.runs}/{right_runs} scored runs"
-        )
-    # A partial timeline can still identify a model, even when its turn count is unusable.
-    left = set[str | None]().union(*old)
-    right = set[str | None]().union(*new)
-    if left != right or len(left) != 1 or None in left:
-        yield f"Observed models on paired tasks {identities(left)} → {identities(right)}"
 
 
 def read_batch(folder: Path):
@@ -98,7 +49,7 @@ class BatchState(StrEnum):
     COMPLETED = "completed"
 
 
-class BatchRow(Model):
+class BatchRow(Record):
     name: str
     state: BatchState
     settings: Batch | None
@@ -115,14 +66,14 @@ def describe_batch(batch: Snapshot, settings: Batch | None, suites: tuple[Score,
     return BatchRow(name=batch.folder.name, state=state, settings=settings, scores=suites)
 
 
-class BatchSummary(Model):
+class BatchSummary(Record):
     batch: BatchRow
     counts: frozendict[Status, int]
     spending: Spending
     seconds: float
 
 
-class BatchDetail(Model):
+class BatchDetail(Record):
     batch: BatchRow
     tasks: frozendict[str, TaskScore]
     cost: frozendict[str, Average]
@@ -131,7 +82,7 @@ class BatchDetail(Model):
     comparison: Comparison | None
 
 
-class RunDetail(Model):
+class RunDetail(Record):
     run: RunRow
     saved_answer: SavedAnswer
     match_source: MatchSource | None
@@ -151,43 +102,6 @@ class SavedRun:
     batch: Snapshot
     result: Result
     reading: Reading
-
-
-@dataclass(frozen=True, slots=True)
-class Side:
-    """One batch of a comparison."""
-
-    batch: Snapshot
-    settings: Batch | None
-    runs: tuple[RunRow, ...]
-    models: frozendict[str, frozenset[str | None]]
-    cost: Means
-    turns: Means
-
-
-def compare(before: Side, after: Side, scoring: Scores):
-    old, new = before.batch, after.batch
-    sample = paired(before.turns, after.turns)
-    shared = before.turns.keys() & after.turns.keys()
-    notes = (
-        *conditions(old, new, before.settings, after.settings),
-        *model_notes(
-            scoring, sample, [before.models[task] for task in shared], [after.models[task] for task in shared]
-        ),
-    )
-    return Comparison(
-        running=running_side(old, new),
-        baseline=baseline_attempts(old.rows, scoring),
-        suites=suite_changes(
-            scoring, old.rows, new.rows, cost=(before.cost, after.cost), turns=(before.turns, after.turns)
-        ),
-        cost=paired(before.cost, after.cost),
-        turns=sample,
-        spending=spending_changes(old.rows, new.rows),
-        delivery=delivery(old, new, before.settings, after.settings),
-        exclusions=scoring.exclusions,
-        conditions=notes,
-    )
 
 
 @final
@@ -221,31 +135,19 @@ class Library:
         before = self.find(against) if against else None
         return self.describe(batch, before)
 
-    def side(self, batch: Snapshot, rows: Iterable[Result]):
-        settings = read_settings(batch.folder)
-        read = [(row, self.timelines.summary(batch, row)) for row in rows]
-        runs = tuple(describe_run(row, facts, live=batch.live, settings=settings) for row, facts in read)
-        return Side(batch, settings, runs, observed_models(read), costs(batch.rows), turn_counts(runs))
-
     def describe(self, batch: Snapshot, before: Snapshot | None):
         scoring = scores(batch.rows, before.rows if before else None)
-        after = self.side(batch, batch.rows)
-        comparison = None
-        if before:
-            # Reading a timeline is slow, so only runs that can be paired are read.
-            rows = [
-                row
-                for row in before.rows
-                if row.planned.task in after.turns and scored(row.status) and charges_of(row)
-            ]
-            comparison = compare(self.side(before, rows), after, scoring)
+        after = read_side(batch, batch.rows, self.timelines)
         return BatchDetail(
             batch=describe_batch(batch, after.settings, scoring.suites),
             tasks=scoring.tasks,
             cost=frozen(suite_means(after.cost)),
             turns=frozen(suite_means(after.turns)),
-            runs=after.runs,
-            comparison=comparison,
+            runs=tuple(
+                describe_run(row, facts, live=batch.live, settings=after.settings)
+                for row, facts in after.runs
+            ),
+            comparison=compare(before, after, scoring, self.timelines) if before else None,
         )
 
     def attempt(self, name: str, task: str, attempt: int, revision: str | None = None):

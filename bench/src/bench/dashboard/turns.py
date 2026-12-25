@@ -4,9 +4,9 @@ import hashlib
 from datetime import datetime
 from itertools import islice
 
+from bench.analysis.story import Turn, TurnFacts, labelled
 from bench.capture import events
-from bench.dashboard.story import Turn, TurnFacts, labelled
-from bench.suites.base import Model
+from bench.records import Record
 
 TURN_BARS = 300
 
@@ -18,7 +18,7 @@ SHOWN_CHARS = 100_000
 FIRST_LINE_CHARS = 300
 
 
-class RequestMark(Model):
+class RequestMark(Record):
     time: datetime
     status: int
     ms: float | None
@@ -28,7 +28,7 @@ class RequestMark(Model):
         return cls(time=request.time, status=request.status, ms=request.ms)
 
 
-class TurnRow(Model):
+class TurnRow(Record):
     """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
 
     facts: TurnFacts
@@ -59,14 +59,14 @@ def describe_turn(turn: Turn):
     )
 
 
-class Bodies(Model):
+class Bodies(Record):
     """The start of each body, empty when it was not saved."""
 
     sent: str
     received: str
 
 
-class Clipped(Model):
+class Clipped(Record):
     """The start of a text that may be too long for the page, with the size of all of it."""
 
     text: str
@@ -78,18 +78,18 @@ def clip(text: str):
     return Clipped(text=text[:SHOWN_CHARS], lines=text.count("\n") + 1, chars=len(text))
 
 
-class ClippedCall(Model):
+class ClippedCall(Record):
     name: str
     code: Clipped
     language: events.Language | None
 
 
-class ClippedStep(Model):
+class ClippedStep(Record):
     call: ClippedCall | None
     output: Clipped | None
 
 
-class SentPreview(Model):
+class SentPreview(Record):
     method: str
     host: str
     url: str
@@ -101,7 +101,7 @@ def preview_revision(text: str):
     return hashlib.sha256(text.encode()).hexdigest() if text else None
 
 
-class RequestPreview(Model):
+class RequestPreview(Record):
     index: int
     """The request's position in its turn, which stays the same in a filtered list."""
     mark: RequestMark
@@ -126,14 +126,14 @@ class RequestPreview(Model):
         )
 
 
-class Bar(Model):
+class Bar(Record):
     """The slowest time and the worst status of neighbouring requests."""
 
     ms: float | None
     status: int
 
 
-class Bars(Model):
+class Bars(Record):
     """Every request of a turn in order, with neighbours joined in long turns."""
 
     size: int
@@ -156,7 +156,7 @@ def draw_bars(requests: tuple[events.Request, ...]):
     )
 
 
-class TurnDetail(Model):
+class TurnDetail(Record):
     answer: str
     steps: tuple[ClippedStep, ...]
     chart: Bars

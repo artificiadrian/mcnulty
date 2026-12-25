@@ -1,15 +1,10 @@
 """What else differed between two batches, besides the results."""
 
 from collections.abc import Iterator
+from typing import Literal
 
-from bench.attempts import Unfinished
-from bench.comparison import (
-    RunningSide,
-)
-from bench.results import (
-    Batch,
-    Snapshot,
-)
+from bench.saved.attempts import Unfinished
+from bench.saved.batches import Batch, Snapshot
 
 
 def identities(ids: set[str | None]):
@@ -75,6 +70,9 @@ def conditions(
     new = builds(after)
     if old != new or len(old) != 1 or None in old:
         yield f"Image IDs {identities(old)} → {identities(new)}"
+
+
+type RunningSide = Literal["Baseline", "Batch", "Both batches"]
 
 
 def running_side(before: Snapshot, batch: Snapshot) -> RunningSide | None:

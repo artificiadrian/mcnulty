@@ -5,8 +5,8 @@ from timelines import BATCH, result
 
 from bench.dashboard.answer import PREVIEW_BYTES, Preview, saved_answer
 from bench.dashboard.library import Library
-from bench.results import attempt_folder, save_summary
-from bench.suites.base import Status
+from bench.saved.batches import attempt_folder, save_summary
+from bench.verdicts import Status
 
 
 @pytest.mark.parametrize("task", ["xbow/b", "external/sample"])

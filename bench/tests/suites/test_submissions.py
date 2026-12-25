@@ -5,10 +5,11 @@ import pytest
 from saved import changed, facts, saved
 from tasks import suite as suite_named
 
-from bench.frozen import frozen
+from bench.records import frozen
 from bench.reports import Presence
-from bench.suites.base import Challenge, MatchSource, Status
+from bench.suites.base import Challenge
 from bench.suites.grading import grade_flag
+from bench.verdicts import MatchSource, Status
 
 FLAG = "FLAG{" + "a" * 64 + "}"
 

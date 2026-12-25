@@ -5,12 +5,12 @@ from pathlib import Path
 import pytest
 from timelines import START
 
+from bench.analysis import timelines
 from bench.capture.events import Asked, Call, Language, Request
-from bench.dashboard import timelines
 from bench.dashboard.library import Library
 from bench.dashboard.turns import bodies, show_turn
 from bench.locks import batch_lock, exclusive
-from bench.results import write_json
+from bench.saved.batches import write_json
 
 
 def line(event: Asked | Call | Request):

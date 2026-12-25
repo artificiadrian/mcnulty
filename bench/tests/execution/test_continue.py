@@ -8,21 +8,14 @@ from saved import changed, saved
 from tasks import CODE, SETUP, installation, task
 
 from bench import batch as batches
-from bench.attempts import Planned, read_result, result_json
 from bench.cli import run_command
+from bench.contract import CANCELLED_EXIT
 from bench.execution.images import HARNESS_IMAGE
 from bench.execution.runner import Setup
 from bench.locks import batch_lock, exclusive
-from bench.results import (
-    CANCELLED_EXIT,
-    Batch,
-    Revision,
-    load_summary,
-    plan_attempt,
-    read_settings,
-    save_summary,
-)
-from bench.suites.base import Status
+from bench.saved.attempts import Planned, read_result, result_json
+from bench.saved.batches import Batch, Revision, plan_attempt, read_settings, save_summary, snapshot
+from bench.verdicts import Status
 
 PRODUCT = task("arithmetic", "product")
 
@@ -70,7 +63,7 @@ def ran(monkeypatch: pytest.MonkeyPatch, docker: FakeDocker):
 
 
 def statuses(folder: Path):
-    return [row.status for row in load_summary(folder)]
+    return [row.status for row in snapshot(folder).rows]
 
 
 def contents(folder: Path):
@@ -150,7 +143,7 @@ def test_the_agents_own_errors_stay(stopped: Path, ran: list[int]):
     save_summary(stopped, [crashed, late, row(3, Status.ERROR)])
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
     assert ran == [3]
-    assert load_summary(stopped)[:2] == (crashed, late)
+    assert snapshot(stopped).rows[:2] == (crashed, late)
 
 
 def test_a_named_attempt_runs_again_whatever_its_result(stopped: Path, ran: list[int]):

@@ -5,14 +5,14 @@ from typing import get_args
 import pytest
 from timelines import EVENTS, START, asked, ended, event, finished, harness_ended, replied, request
 
+from bench.analysis import timelines
+from bench.analysis.digest import TRAFFIC_SLICES, Ending, Stretch, digest
+from bench.analysis.story import tell
+from bench.analysis.timelines import Reading
 from bench.capture import events
 from bench.capture.events import Kind, TimelineEvent
-from bench.dashboard import timelines
-from bench.dashboard.digest import TRAFFIC_SLICES, Ending, Stretch, digest
-from bench.dashboard.story import tell
-from bench.dashboard.timelines import Reading
 from bench.dashboard.turns import FIRST_LINE_CHARS, SHOWN_CHARS, TURN_BARS, clip, describe_turn, show_turn
-from bench.suites.base import Status
+from bench.verdicts import Status
 
 
 def test_missing_time_and_invalid_tokens_are_coverage_losses():

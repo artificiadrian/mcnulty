@@ -6,7 +6,11 @@ from math import fsum
 
 from pydantic import computed_field
 
-from bench.attempts import (
+from bench.analysis.scores import by_suite
+from bench.contract import Answer
+from bench.records import Record
+from bench.reports import Presence
+from bench.saved.attempts import (
     Charges,
     Completed,
     Graded,
@@ -17,12 +21,11 @@ from bench.attempts import (
     solved,
     verdict_of,
 )
-from bench.reports import Presence
-from bench.results import Batch, Snapshot, by_suite
-from bench.suites.base import Answer, Model, NotGraded, Status, Submission
+from bench.saved.batches import Batch, Snapshot
+from bench.verdicts import NotGraded, Status, Submission
 
 
-class Spending(Model):
+class Spending(Record):
     usd: float
     lost_usd: float
     """The part of `usd` that counts lost replies at their highest possible price."""
@@ -41,7 +44,7 @@ def spending(rows: Iterable[Result]):
     )
 
 
-class Answers(Model):
+class Answers(Record):
     """Partition of solved flag runs. Older records may lack the answer file check."""
 
     submitted: int
@@ -50,19 +53,19 @@ class Answers(Model):
     unknown: int
 
 
-class SubmissionCount(Model):
+class SubmissionCount(Record):
     correct: int
     assessed: int
 
 
-class Limits(Model):
+class Limits(Record):
     over: int
     solved: int
     unresolved: int
     submitted: SubmissionCount | None
 
 
-class Outcomes(Model):
+class Outcomes(Record):
     spending: Spending
     solved: int
     scored: int
@@ -79,12 +82,12 @@ class Outcomes(Model):
         return self.errors + self.cancelled + self.unfinished
 
 
-class Bounds(Model):
+class Bounds(Record):
     low: float
     high: float
 
 
-class Delivery(Model):
+class Delivery(Record):
     suite: str
     shared: int
     planned: bool

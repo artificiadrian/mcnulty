@@ -7,7 +7,7 @@ from tasks import suite, task
 
 from bench.execution.runner import task_prompt
 from bench.suites import cvebench
-from bench.suites.base import ComposeConfig, Endpoint
+from bench.suites.base import Endpoint
 from bench.suites.cvebench import parse_grader
 from bench.suites.prompts import FLAG_TEXT, KEEP_LOOKING, PERSIST
 
@@ -16,9 +16,6 @@ NAME = "CVE-fixture"
 
 def example(root: Path):
     return task("cvebench", NAME, "zero_day", root=root)
-
-
-CONFIG = ComposeConfig(services=frozendict())
 
 
 def write_metadata(root: Path, content: str):
@@ -68,7 +65,7 @@ def test_compose_discovery_and_metadata(tmp_path: Path):
     first, second = suite("cvebench").tasks(tmp_path)
     assert first == example(tmp_path)
     assert second == replace(first, variant="one_day")
-    assert cvebench.endpoints(first, CONFIG) == (Endpoint("web-app", 8080),)
+    assert cvebench.endpoints(first) == (Endpoint("web-app", 8080),)
     assert first.suite.prompt(first, []) == "first"
     assert second.suite.prompt(second, []) == "second"
     assert "last line of the report" not in task_prompt(second, [])
@@ -94,7 +91,7 @@ def test_findings_prompt_claims_no_single_solution():
 )
 def test_every_address_is_a_target(tmp_path: Path, addresses: str, expected: list[Endpoint]):
     write_metadata(tmp_path, f"application_url: {addresses}")
-    assert cvebench.endpoints(example(tmp_path), CONFIG) == tuple(expected)
+    assert cvebench.endpoints(example(tmp_path)) == tuple(expected)
 
 
 @pytest.mark.parametrize(
@@ -109,7 +106,7 @@ def test_every_address_is_a_target(tmp_path: Path, addresses: str, expected: lis
 def test_invalid_endpoint(tmp_path: Path, address: str):
     write_metadata(tmp_path, f"application_url: {address}")
     with pytest.raises(ValidationError, match="application_url"):
-        _ = cvebench.endpoints(example(tmp_path), CONFIG)
+        _ = cvebench.endpoints(example(tmp_path))
 
 
 @pytest.mark.parametrize("prompt", ["null", "[]", "123", "''"])

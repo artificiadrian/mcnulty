@@ -9,18 +9,19 @@ from litestar import Litestar
 from litestar.testing import TestClient
 from timelines import BATCH, OLDER, asked, event, request, result
 
-from bench.attempts import Result, StopReason
+from bench.analysis.conditions import RunningSide
+from bench.analysis.digest import STRIP_COLUMNS, Ending, RunFacts, digest
+from bench.analysis.story import tell
 from bench.capture.events import FlagSource, Language
-from bench.comparison import RunningSide
+from bench.contract import StopReason
 from bench.dashboard import api as dashboard
 from bench.dashboard import library as batches
-from bench.dashboard.digest import STRIP_COLUMNS, Ending, RunFacts, digest
 from bench.dashboard.library import BatchState, Library
 from bench.dashboard.runs import Progress, describe_run
-from bench.dashboard.story import tell
 from bench.dashboard.turns import show_turn
-from bench.results import Batch, save_summary
-from bench.suites.base import MatchSource, Status
+from bench.saved.attempts import Result
+from bench.saved.batches import Batch, save_summary
+from bench.verdicts import MatchSource, Status
 
 
 def test_a_task_with_a_variant_has_its_own_address(client: TestClient[Litestar], tmp_path: Path):
@@ -187,7 +188,7 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         "matchSources": sorted(MatchSource),
         "stopReasons": sorted(StopReason),
         "languages": sorted(Language),
-        "flagSources": sorted(get_args(FlagSource.__value__)),
+        "flagSources": sorted(FlagSource),
         "runningSides": sorted(get_args(RunningSide.__value__)),
         "stripColumns": STRIP_COLUMNS,
     }

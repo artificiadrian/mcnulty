@@ -5,15 +5,7 @@ import pytest
 from saved import changed, results, saved
 from tasks import task
 
-from bench.attempts import (
-    Charges,
-    Result,
-    Unfinished,
-    charges_of,
-)
-from bench.comparison import describe_comparison, describe_outcomes
-from bench.dashboard.library import Library
-from bench.delivery import (
+from bench.analysis.delivery import (
     Answers,
     Limits,
     Spending,
@@ -23,16 +15,13 @@ from bench.delivery import (
     over_budget,
     spending,
 )
-from bench.results import (
-    Batch,
-    Snapshot,
-    plan_attempt,
-    save_summary,
-    scores,
-    snapshot,
-    write_json,
-)
-from bench.suites.base import Answer, Status
+from bench.analysis.scores import scores
+from bench.analysis.text import describe_comparison, describe_outcomes
+from bench.contract import Answer
+from bench.dashboard.library import Library
+from bench.saved.attempts import Charges, Result, Unfinished, charges_of
+from bench.saved.batches import Batch, Snapshot, plan_attempt, save_summary, snapshot, write_json
+from bench.verdicts import Status
 
 
 def run(

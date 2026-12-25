@@ -15,8 +15,8 @@ from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
 from bench.execution import evidence, runner
 from bench.execution.images import Images
-from bench.results import save_summary
-from bench.suites.base import Status
+from bench.saved.batches import save_summary
+from bench.verdicts import Status
 
 
 @pytest.fixture(autouse=True)

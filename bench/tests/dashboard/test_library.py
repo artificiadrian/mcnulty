@@ -19,18 +19,19 @@ from timelines import (
 )
 
 from bench import batch as batches
-from bench.attempts import Planned, StopReason
+from bench.analysis import timelines
+from bench.analysis.comparison import Average
+from bench.analysis.digest import Ending, digest, run_facts
+from bench.analysis.story import tell
 from bench.capture import events
-from bench.comparison import Average
-from bench.dashboard import timelines
-from bench.dashboard.digest import Ending, digest, run_facts
+from bench.contract import StopReason
 from bench.dashboard.library import BatchState, Library
 from bench.dashboard.runs import describe_run
-from bench.dashboard.story import tell
 from bench.locks import batch_lock, exclusive
-from bench.results import Batch, save_summary
-from bench.suites.base import MatchSource, Status
+from bench.saved.attempts import Planned
+from bench.saved.batches import Batch, save_summary
 from bench.suites.suite import Task
+from bench.verdicts import MatchSource, Status
 
 
 @pytest.mark.parametrize(

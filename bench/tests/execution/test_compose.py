@@ -7,7 +7,8 @@ from fake_docker import FakeDocker
 
 from bench.execution import compose
 from bench.execution.compose import check_isolation, fixed_subnet, isolated
-from bench.suites.base import ComposeConfig, Endpoint, published_endpoints
+from bench.execution.config import ComposeConfig, published_endpoints
+from bench.suites.base import Endpoint
 from bench.suites.suite import ImageSource
 
 CONFIG = ComposeConfig.model_validate(

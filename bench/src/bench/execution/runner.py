@@ -12,26 +12,11 @@ from pathlib import Path, PurePosixPath
 
 from mcnulty.providers.access import HARNESS_MODEL_PATH, HarnessModel
 
-from bench.attempts import (
-    Cancelled,
-    Charges,
-    Completed,
-    Crashed,
-    Ending,
-    Errored,
-    Evidence,
-    Graded,
-    Planned,
-    StopReason,
-    TimedOut,
-    Unfinished,
-    read_ending,
-    result_json,
-)
 from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady, now
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import traffic_command, traffic_events
+from bench.contract import CANCELLED_EXIT, STOP_REASON, TASK_FOLDER, StopReason, TaskFile
 from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.cleanup import down, inventory
 from bench.execution.compose import create_network, fixed_subnet, read_blueprint, up
@@ -48,16 +33,27 @@ from bench.execution.model_proxy import (
 from bench.execution.names import Names, run_names
 from bench.locks import BusyError, exclusive, is_locked, lock_path
 from bench.proxy.records import ProxyDiagnostics
-from bench.results import CANCELLED_EXIT, Batch, write_json
-from bench.settings import HARNESS_LIMITS
-from bench.suites.base import (
-    Challenge,
-    Endpoint,
-    Grade,
-    TaskFile,
+from bench.saved.attempts import (
+    Cancelled,
+    Charges,
+    Completed,
+    Crashed,
+    Ending,
+    Errored,
+    Evidence,
+    Graded,
+    Planned,
+    TimedOut,
+    Unfinished,
+    read_ending,
+    result_json,
 )
+from bench.saved.batches import Batch, write_json
+from bench.settings import HARNESS_LIMITS
+from bench.suites.base import Challenge, Endpoint
 from bench.suites.prompts import with_closing
 from bench.suites.suite import Task
+from bench.verdicts import Grade
 
 logger = logging.getLogger(__name__)
 
@@ -189,7 +185,7 @@ def start_harness(attempt: Attempt, network: str, access: ProxyAccess):
     )  # fmt: skip
     # Keep the proxy off the task network where the agent scans for targets.
     _ = docker("network", "connect", attempt.names.model, name)
-    _ = docker("cp", f"{attempt.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
+    _ = docker("cp", f"{attempt.run_dir / 'task'}/.", f"{name}:{TASK_FOLDER}", timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
         deliver_model_access(name, harness_model(attempt.setup.models.providers, access), Path(work))
     _ = docker("start", name)
@@ -240,7 +236,7 @@ def run_harness(attempt: Attempt, network: str, access: ProxyAccess, model: Mode
 
 def reported_stop(out: Path):
     """Read only the optional category from the copied output, never the harness's private trace."""
-    path = out / "stop_reason.txt"
+    path = out / STOP_REASON
     if out.is_symlink() or not path.is_file(follow_symlinks=False):
         return None
     try:

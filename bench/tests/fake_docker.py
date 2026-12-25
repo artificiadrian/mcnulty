@@ -14,9 +14,9 @@ from subprocess import PIPE, CompletedProcess, TimeoutExpired
 from typing import BinaryIO, final
 
 from bench.docker import NO_VARIABLES
+from bench.execution.config import ComposeConfig
 from bench.execution.names import RUN_PROJECT
 from bench.locks import is_locked
-from bench.suites.base import ComposeConfig
 
 type WriteOutput = Callable[[object, Mapping[str, str]], None]
 type Problem = int | type[BaseException]

@@ -9,7 +9,13 @@ from pydantic import ValidationError
 from saved import changed, results, saved
 from tasks import installation, task
 
-from bench.attempts import (
+from bench.analysis.conditions import conditions, settings_changes
+from bench.analysis.scores import Exclusions, scores
+from bench.analysis.text import describe_difference, describe_scores, points
+from bench.cli import run_command
+from bench.dashboard.library import Library
+from bench.locks import batch_lock, exclusive
+from bench.saved.attempts import (
     Crashed,
     TimedOut,
     Unfinished,
@@ -18,29 +24,19 @@ from bench.attempts import (
     save_result,
     verdict_of,
 )
-from bench.cli import run_command
-from bench.conditions import conditions, settings_changes
-from bench.dashboard.library import Library
-from bench.locks import batch_lock, exclusive
-from bench.results import (
+from bench.saved.batches import (
     BATCH_NAME,
     SETTINGS,
     Batch,
-    Exclusions,
     Revision,
     batch_name,
-    describe_difference,
-    describe_scores,
-    load_summary,
     plan_attempt,
-    points,
     read_settings,
     save_summary,
-    scores,
     snapshot,
     write_json,
 )
-from bench.suites.base import Passed, Status
+from bench.verdicts import Passed, Status
 
 # Task a passes half its scored runs, b none. The error counts for neither, and nua has no grader.
 BEFORE = [
@@ -141,9 +137,9 @@ def test_recovery_preserves_the_pinned_image(tmp_path: Path):
     path.parent.mkdir(parents=True)
     [other] = results("xbow/a", Status.PASS)
     write_json(path, result_json(other) | {"image": "different"})
-    assert load_summary(tmp_path) == (planned,)
+    assert snapshot(tmp_path).rows == (planned,)
     write_json(path, result_json(other) | {"image": "original"})
-    assert load_summary(tmp_path)[0].status == Status.PASS
+    assert snapshot(tmp_path).rows[0].status == Status.PASS
 
 
 def test_recovery_requires_matching_grader_policy(tmp_path: Path):
@@ -153,7 +149,7 @@ def test_recovery_requires_matching_grader_policy(tmp_path: Path):
     path.parent.mkdir(parents=True)
     [other] = results("xbow/a", Status.ERROR, has_grader=False)
     write_json(path, result_json(other))
-    assert load_summary(tmp_path) == (planned,)
+    assert snapshot(tmp_path).rows == (planned,)
     with pytest.raises(ValueError, match="has_grader"):
         _ = changed(planned, has_grader="false")
 
@@ -162,7 +158,7 @@ def test_compare_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     for name, batch in (("before", BEFORE), ("after", AFTER)):
         (tmp_path / name).mkdir()
         save_summary(tmp_path / name, batch)
-    assert [run.status for run in load_summary(tmp_path / "before")] == [run.status for run in BEFORE]
+    assert [run.status for run in snapshot(tmp_path / "before").rows] == [run.status for run in BEFORE]
     argv = ["compare", str(tmp_path / "before"), str(tmp_path / "after")]
     assert run_command(argv, installation(tmp_path)) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -180,7 +176,7 @@ def test_duplicate_attempt_is_rejected(tmp_path: Path, status: Status):
     folder.mkdir()
     save_summary(folder, results("s/a", Status.PASS) + results("s/a", status))
     with pytest.raises(ValueError, match="duplicate attempt"):
-        _ = load_summary(folder)
+        _ = snapshot(folder).rows
     assert Library(tmp_path).batch(folder.name, None) is None
 
 
@@ -217,7 +213,7 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
 
 def test_stopped_batch_recovery(tmp_path: Path):
     from bench.dashboard.library import Library
-    from bench.results import write_json
+    from bench.saved.batches import write_json
 
     folder = tmp_path / "20261218-121212-000000"
     waiting = results("xbow/a", Status.INCOMPLETE, Status.INCOMPLETE, Status.INCOMPLETE)
@@ -231,8 +227,8 @@ def test_stopped_batch_recovery(tmp_path: Path):
     wrong.mkdir()
     write_json(wrong / "result.json", result_json(done))
     with exclusive(batch_lock(folder), wait=True):
-        assert list(load_summary(folder)) == waiting
-    assert list(load_summary(folder)) == [done, *waiting[1:]]
+        assert list(snapshot(folder).rows) == waiting
+    assert list(snapshot(folder).rows) == [done, *waiting[1:]]
     batch = Library(tmp_path).batch(folder.name, None)
     assert batch
     assert [row.status for row in batch.runs] == ["pass", "incomplete", "incomplete"]
@@ -240,7 +236,7 @@ def test_stopped_batch_recovery(tmp_path: Path):
     assert (folder / "summary.json").read_bytes() == summary
     path.unlink()
     path.symlink_to(wrong / "result.json")
-    assert list(load_summary(folder)) == waiting
+    assert list(snapshot(folder).rows) == waiting
 
 
 @pytest.mark.parametrize("task", ["../a", "s/../a", "/bad", "a//b", "s/a/b/c"])
@@ -295,19 +291,19 @@ def test_an_impossible_result_never_enters_a_summary(tmp_path: Path, bad: dict[s
     invalid = result_json(complete) | bad
     write_json(tmp_path / "summary.json", [invalid])
     with pytest.raises(ValueError, match=problem):
-        _ = load_summary(tmp_path)
+        _ = snapshot(tmp_path).rows
     waiting = results("s/a", Status.INCOMPLETE)
     save_summary(tmp_path, waiting)
     folder = tmp_path / "s/a/1"
     folder.mkdir(parents=True)
     write_json(folder / "result.json", invalid)
-    assert list(load_summary(tmp_path)) == waiting
+    assert list(snapshot(tmp_path).rows) == waiting
 
 
 @pytest.mark.parametrize(("exit_code", "usd"), [(None, None), (0, 0), (255, 0.125)])
 def test_saved_zero_and_unknown(tmp_path: Path, exit_code: int | None, usd: float | None):
     save_summary(tmp_path, [saved("s/a", Status.ERROR, exit_code=exit_code, usd=usd, seconds=0)])
-    [row] = map(save_result, load_summary(tmp_path))
+    [row] = map(save_result, snapshot(tmp_path).rows)
     assert (row.exit_code, row.usd, row.seconds) == (exit_code, usd, 0)
 
 

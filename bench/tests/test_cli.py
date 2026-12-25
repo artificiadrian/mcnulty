@@ -7,10 +7,10 @@ import pytest
 from tasks import SETUP, add_checkouts, installation, suite, task
 
 from bench import cli, paths
-from bench.attempts import Unfinished
 from bench.batch import Plan
 from bench.cli import run_command, select
-from bench.results import Batch, plan_attempt, save_summary, write_json
+from bench.saved.attempts import Unfinished
+from bench.saved.batches import Batch, plan_attempt, save_summary, write_json
 from bench.suites.registry import SUITES
 from bench.suites.suite import Suite, Task
 

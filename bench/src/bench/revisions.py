@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # These only read finished runs. `page` is the built dashboard.
-READERS = ("comparison.py", "conditions.py", "dashboard", "delivery.py", "page")
+READERS = ("analysis", "dashboard", "page")
 
 # McNulty's own side of its providers. It changes neither prices nor how usage is counted.
 CLIENTS = ("access.py", "client.py", "clients.py", "selection.py")

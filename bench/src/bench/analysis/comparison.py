@@ -1,66 +1,61 @@
 """Comparable samples for the command and dashboard. Only turn counts need a timeline."""
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Set
+from dataclasses import dataclass
 from statistics import mean
-from typing import Literal
 
-from bench.attempts import Result, charges_of, solved, verdict_of
-from bench.delivery import Delivery, Limits, Outcomes, Spending, spending
-from bench.frozen import frozen
-from bench.results import (
-    Difference,
-    Exclusions,
-    Scores,
-    by_suite,
-    describe_difference,
-    points,
-    scored,
-)
-from bench.suites.base import Answer, Model, Status, Submission, suite_of
+from bench.analysis.conditions import RunningSide, conditions, identities, running_side
+from bench.analysis.delivery import Delivery, Spending, delivery, spending
+from bench.analysis.digest import RunFacts
+from bench.analysis.scores import Difference, Exclusions, Scores, by_suite, scored
+from bench.analysis.timelines import Timelines
+from bench.contract import Answer
+from bench.records import Record, frozen
+from bench.saved.attempts import Result, charges_of, evidence_of, solved, verdict_of
+from bench.saved.batches import Batch, Snapshot, read_settings
+from bench.suites.base import suite_of
+from bench.verdicts import Status, Submission
 
 
-class Average(Model):
+class Average(Record):
     value: float
     solved: float
     runs: int
 
 
-class Pair(Model):
+class Pair(Record):
     shared: int
     before: Average
     after: Average
 
 
-class Submissions(Model):
+class Submissions(Record):
     sample: Pair | None
     before_unknown: int
     after_unknown: int
 
 
-class SuiteChange(Model):
+class SuiteChange(Record):
     score: Difference
     submissions: Submissions | None
     cost: Pair | None
     turns: Pair | None
 
 
-class ExcludedSpend(Model):
+class ExcludedSpend(Record):
     suite: str
     status: Status
     before: Spending
     after: Spending
 
 
-class Attempt(Model):
+class Attempt(Record):
     attempt: int
     status: Status
 
 
-type RunningSide = Literal["Baseline", "Batch", "Both batches"]
-
-
-class Comparison(Model):
+class Comparison(Record):
     running: RunningSide | None
     baseline: frozendict[str, tuple[Attempt, ...]]
     suites: tuple[SuiteChange, ...]
@@ -196,97 +191,110 @@ def suite_changes(
     )
 
 
-def dollars(usd: float):
-    return "<$0.0001" if 0 < usd < 0.0001 else f"${usd:.4f}"
+# The observed models of each compared task.
+type Models = Iterable[Set[str | None]]
 
 
-def sample(label: str, pair: Pair | None, row: Difference, display: Callable[[float], str]):
-    if not pair:
-        return (
-            f"  {label} unavailable on {row.shared} shared tasks (0/{row.before_runs} → 0/{row.after_runs})"
+def observed_models(runs: Iterable[tuple[Result, RunFacts]]):
+    """The models each task's scored runs called. None stands for a run without a known model."""
+    models: defaultdict[str, set[str | None]] = defaultdict(set)
+    for row, facts in runs:
+        if scored(row.status):
+            models[row.planned.task].update(facts.models or (None,))
+    return frozen({task: frozenset(names) for task, names in models.items()})
+
+
+def model_notes(scores: Scores, sample: Pair | None, old: Models, new: Models):
+    """`old` and `new` hold the models of the tasks whose turns are compared."""
+    tasks = sum(row.shared for row in scores.differences)
+    if not sample:
+        if tasks:
+            yield f"Model comparison covers 0/{tasks} paired tasks"
+        return
+    left_runs = sum(row.before_runs for row in scores.differences)
+    right_runs = sum(row.after_runs for row in scores.differences)
+    if sample.before.runs < left_runs or sample.after.runs < right_runs:
+        yield (
+            f"Model comparison covers {sample.shared}/{tasks} paired tasks, "
+            f"{sample.before.runs}/{left_runs} → {sample.after.runs}/{right_runs} scored runs"
         )
-    left, right = pair.before, pair.after
-    return (
-        f"  {label} {display(left.value)} → {display(right.value)}, "
-        f"solved {left.solved:.1%} → {right.solved:.1%} on {pair.shared} shared tasks, "
-        f"{left.runs}/{row.before_runs} → {right.runs}/{row.after_runs} scored runs"
+    # A partial timeline can still identify a model, even when its turn count is unusable.
+    left = set[str | None]().union(*old)
+    right = set[str | None]().union(*new)
+    if left != right or len(left) != 1 or None in left:
+        yield f"Observed models on paired tasks {identities(left)} → {identities(right)}"
+
+
+type Runs = tuple[tuple[Result, RunFacts], ...]
+
+
+def turn_counts(runs: Runs):
+    """Of the scored runs whose cost and turns are both known."""
+    return task_means(
+        (row.planned.task, solved(row), facts.digest.turns)
+        for row, facts in runs
+        if scored(row.status) and charges_of(row) and complete(row, facts)
     )
 
 
-def spending_label(item: Spending):
-    known = f"at most {dollars(item.usd)}" if item.lost_usd else dollars(item.usd)
-    return f"{known} known, {item.unknown} unknown of {item.runs}"
+def complete(row: Result, facts: RunFacts):
+    """Whether a run's timeline is there without a gap."""
+    evidence = evidence_of(row)
+    return bool(facts.digest.started and not facts.digest.coverage and not (evidence and evidence.coverage))
 
 
-def submission_label(limits: Limits):
-    count = limits.submitted
-    if count is None:
-        return ""
-    if count.assessed == limits.solved:
-        return f", {count.correct} also submitted"
-    correct = count.correct if count.assessed else "—"
-    return f", {correct} also submitted ({count.assessed}/{limits.solved} assessed)"
+@dataclass(frozen=True, slots=True)
+class Side:
+    """One batch of a comparison."""
+
+    batch: Snapshot
+    settings: Batch | None
+    runs: Runs
+    models: frozendict[str, frozenset[str | None]]
+    cost: Means
+    turns: Means
 
 
-def describe_outcomes(label: str, item: Outcomes):
-    yield (
-        f"  {label} {item.solved}/{item.spending.runs} solved, {item.scored} scored, "
-        f"{item.errors} errors, {item.cancelled} cancelled, {item.unfinished} unfinished, "
-        f"{spending_label(item.spending)}"
+def read_side(batch: Snapshot, rows: Iterable[Result], timelines: Timelines):
+    """A batch with what the timelines of `rows` say."""
+    runs = tuple((row, timelines.summary(batch, row)) for row in rows)
+    return Side(
+        batch=batch,
+        settings=read_settings(batch.folder),
+        runs=runs,
+        models=observed_models(runs),
+        cost=costs(batch.rows),
+        turns=turn_counts(runs),
     )
-    if answers := item.answers:
-        yield (
-            f"    Of {item.solved} solved: {answers.submitted} submitted, {answers.missing} missing, "
-            f"{answers.incorrect} incorrect, {answers.unknown} unknown"
-        )
-    if limits := item.limits:
-        yield (
-            f"    {item.timeouts} timeouts, {limits.over} over budget, "
-            f"{limits.solved} solved within limits{submission_label(limits)}, {limits.unresolved} unresolved"
-        )
-    else:
-        yield f"    {item.timeouts} timeouts, budget unknown"
 
 
-def describe_comparison(comparison: Comparison) -> Iterator[str]:
-    if comparison.running:
-        yield f"Provisional comparison · {comparison.running} running"
-    if not comparison.suites:
-        yield "no task was scored in both batches"
-    for row in comparison.suites:
-        score = row.score
-        yield describe_difference(score)
-        yield sample("Cost", row.cost, score, dollars)
-        yield sample("Turns", row.turns, score, lambda n: f"{n:.1f}")
-        if submissions := row.submissions:
-            yield sample("Correct answers", submissions.sample, score, lambda n: f"{n:.1%}")
-            if submissions.before_unknown or submissions.after_unknown:
-                yield f"  Unknown verdicts {submissions.before_unknown} → {submissions.after_unknown}"
-    for item in comparison.delivery:
-        scope = "planned" if item.planned else "recorded (plan unknown)"
-        yield f"{item.suite} delivery on {item.shared} shared tasks, {scope} runs"
-        yield from describe_outcomes("Baseline", item.before)
-        yield from describe_outcomes("Batch", item.after)
-        if not (item.before.gaps or item.after.gaps):
-            continue
-        line = (
-            f"  Gaps {item.before.gaps}/{item.before.spending.runs} → "
-            f"{item.after.gaps}/{item.after.spending.runs}"
-        )
-        if bounds := item.bounds:
-            low, high = points(bounds.low, None, "+"), points(bounds.high, None, "+")
-            line += f", possible change {low} to {high} points"
-        yield line
-    for spend in comparison.spending:
-        yield (
-            f"{spend.suite} {spend.status} spending: "
-            f"{spending_label(spend.before)} → {spending_label(spend.after)}"
-        )
-    for skipped in comparison.exclusions:
-        yield (
-            f"{skipped.suite} exclusions: {skipped.baseline_only} baseline only, "
-            f"{skipped.batch_only} batch only, shared but unscored "
-            f"{skipped.baseline_unscored} baseline, {skipped.batch_unscored} batch"
-        )
-    for line in comparison.conditions:
-        yield line if line.isprintable() else ascii(line)
+def compare(baseline: Snapshot, after: Side, scoring: Scores, timelines: Timelines):
+    # Reading a timeline is slow, so only runs that can be paired are read.
+    rows = [
+        row
+        for row in baseline.rows
+        if row.planned.task in after.turns and scored(row.status) and charges_of(row)
+    ]
+    before = read_side(baseline, rows, timelines)
+    old, new = before.batch, after.batch
+    sample = paired(before.turns, after.turns)
+    shared = before.turns.keys() & after.turns.keys()
+    notes = (
+        *conditions(old, new, before.settings, after.settings),
+        *model_notes(
+            scoring, sample, [before.models[task] for task in shared], [after.models[task] for task in shared]
+        ),
+    )
+    return Comparison(
+        running=running_side(old, new),
+        baseline=baseline_attempts(old.rows, scoring),
+        suites=suite_changes(
+            scoring, old.rows, new.rows, cost=(before.cost, after.cost), turns=(before.turns, after.turns)
+        ),
+        cost=paired(before.cost, after.cost),
+        turns=sample,
+        spending=spending_changes(old.rows, new.rows),
+        delivery=delivery(old, new, before.settings, after.settings),
+        exclusions=scoring.exclusions,
+        conditions=notes,
+    )

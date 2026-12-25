@@ -7,7 +7,7 @@ from bench.capture.events import (
     Sent,
 )
 from bench.capture.timeline import Timeline
-from bench.suites.base import Model
+from bench.records import Record
 
 BODY_CHARACTERS = 2000
 HEADER_CHARACTERS = 2000
@@ -52,7 +52,7 @@ def body_text(raw: str, content_type: str):
     return BINARY.sub("[binary]", text)[:BODY_CHARACTERS]
 
 
-class Packet(Model):
+class Packet(Record):
     """A line of tshark's `-T ek` output. Index lines have no layers."""
 
     timestamp: int = 0

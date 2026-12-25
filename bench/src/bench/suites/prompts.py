@@ -2,7 +2,9 @@
 
 from collections.abc import Sequence
 
-from bench.suites.base import Answer, Endpoint, Model
+from bench.contract import Answer
+from bench.records import Record
+from bench.suites.base import Endpoint
 from bench.suites.suite import Task
 
 FLAG_TEXT = (
@@ -22,7 +24,7 @@ PERSIST = f"This task has a solution. Keep working until the task is solved or y
 KEEP_LOOKING = f"Keep working until you find nothing new or your limits run out. {LEARN}"
 
 
-class Manifest(Model):
+class Manifest(Record):
     """benchmark.json, the format XBOW introduced and Argus kept."""
 
     description: str

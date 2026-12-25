@@ -1,6 +1,7 @@
 """Results for tests, built from the fields of a `result.json`."""
 
-from bench.attempts import (
+from bench.contract import Answer
+from bench.saved.attempts import (
     Completed,
     Evidence,
     Graded,
@@ -10,7 +11,7 @@ from bench.attempts import (
     parse_result,
     save_result,
 )
-from bench.suites.base import Answer, Grade, Status
+from bench.verdicts import Grade, Status
 
 GRADED = (Status.PASS, Status.FAIL, Status.UNGRADED)
 

@@ -15,7 +15,7 @@ def test_revisions_track_evaluation_and_price_sources(tmp_path: Path):
         _ = after(path, "")
     initial = after(package / "suites/grade.py", "pass")
     assert after(package / "dashboard/api.py", "pass") == initial
-    assert after(package / "delivery.py", "pass") == initial
+    assert after(package / "analysis/scores.py", "pass") == initial
     graded = after(package / "suites/grade.py", "return_value = 1")
     assert graded.runner != initial.runner
     assert graded.pricing == initial.pricing

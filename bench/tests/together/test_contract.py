@@ -21,7 +21,7 @@ from mcnulty.providers.selection import default_selections
 from pydantic import JsonValue
 
 from bench import paths
-from bench.attempts import StopReason
+from bench.contract import StopReason
 from bench.execution.runner import reported_stop
 from bench.proxy import config, server
 from bench.proxy.records import ROW, RefusalCode, RefusedRow, ResponseRow

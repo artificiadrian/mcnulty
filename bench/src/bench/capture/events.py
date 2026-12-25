@@ -9,7 +9,8 @@ from mcnulty.providers.base import ProviderName
 from pydantic import AwareDatetime, Field, NonNegativeInt, PlainSerializer, TypeAdapter
 
 from bench.proxy.records import RefusalCode
-from bench.suites.base import Model, Status
+from bench.records import Record
+from bench.verdicts import Status
 
 
 class Kind(StrEnum):
@@ -43,7 +44,7 @@ def milliseconds(time: datetime):
 type EventTime = Annotated[AwareDatetime, PlainSerializer(milliseconds)]
 
 
-class Event(Model):
+class Event(Record):
     time: EventTime
 
 
@@ -83,7 +84,11 @@ class TurnEvent(Event):
     """The proxy request ID. The dashboard numbers visible turns separately."""
 
 
-type FlagSource = Literal["request", "response", "output", "refusal"]
+class FlagSource(StrEnum):
+    REQUEST = "request"
+    RESPONSE = "response"
+    OUTPUT = "output"
+    REFUSAL = "refusal"
 
 
 class FlagSeen(Event):
@@ -167,7 +172,7 @@ class Omission(StrEnum):
     """The run had already saved as much body text as one run may."""
 
 
-class Sent(Model):
+class Sent(Record):
     """What the recorder saw of a request."""
 
     method: str

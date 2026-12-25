@@ -6,13 +6,14 @@ from typing import Annotated
 
 from pydantic import StringConstraints
 
-from bench.suites.base import Model, Pin
+from bench.records import Record
+from bench.suites.base import Pin
 from bench.suites.grading import Flag
 from bench.suites.prompts import manifest_prompt
 from bench.suites.suite import Checkout, Services, Suite
 
 
-class PrivateSource(Model):
+class PrivateSource(Record):
     """The content of the file."""
 
     url: Annotated[str, StringConstraints(min_length=1)]
