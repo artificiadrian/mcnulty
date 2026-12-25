@@ -35,7 +35,14 @@
 
   const compared = $derived(comparison !== null);
   const tipId = $props.id();
-  let pointer = $state.raw<{ task: string; attempt: number; x: number; y: number } | null>(null);
+  /** Where the tooltip points. `link` is set when the keyboard brought it there. */
+  let pointer = $state.raw<{
+    task: string;
+    attempt: number;
+    x: number;
+    y: number;
+    link?: HTMLElement;
+  } | null>(null);
   const hovered = $derived(
     pointer &&
       tasks.find((task) => task.id === pointer?.task)?.runs.find((run) => run.attempt === pointer?.attempt),
@@ -66,8 +73,21 @@
       pointer = { task: run.task, attempt: run.attempt, x: event.clientX, y: event.clientY };
   }
 
+  function focus(link: HTMLElement, { task, attempt }: Pick<Run, "task" | "attempt">) {
+    const { left, bottom } = link.getBoundingClientRect();
+    pointer = { task, attempt, x: left, y: bottom, link };
+  }
+
+  /** Tab can scroll the table itself, so the tooltip follows a focused link. */
+  function scrolled() {
+    if (pointer?.link) focus(pointer.link, pointer);
+    else pointer = null;
+  }
+
   const parts = $derived(compared ? groupByChange(tasks) : [{ name: null, tasks }]);
 </script>
+
+<svelte:window onscroll={scrolled} />
 
 {#snippet head(sort: Sort, label: string, place: string, right = false)}
   {@const active = here.view.sort === sort}
@@ -108,10 +128,7 @@
         ? `, ${ending.toLowerCase()}`
         : ''}"
       aria-describedby={hovered === run ? tipId : undefined}
-      onfocus={(event) => {
-        const { left, bottom } = event.currentTarget.getBoundingClientRect();
-        pointer = { task: run.task, attempt: run.attempt, x: left, y: bottom };
-      }}
+      onfocus={(event) => focus(event.currentTarget, run)}
       onblur={() => (pointer = null)}
       onkeydown={(event) => {
         if (event.key === "Escape") pointer = null;
@@ -119,7 +136,7 @@
       onpointermove={(event) => hover(event, run)}
       onpointerleave={() => (pointer = null)}
       class={[
-        "relative z-10 flex h-6 min-w-0 items-center gap-1 rounded-sm px-1 hover:bg-edge/70",
+        "relative z-10 flex h-6 min-w-0 scroll-mt-40 items-center gap-1 rounded-sm px-1 hover:bg-edge/70",
         strips && "flex-1",
         shown && !shown.has(run) && "opacity-50 hover:opacity-100 focus-visible:opacity-100",
       ]}
@@ -141,7 +158,7 @@
   <thead class="text-left">
     <tr class="*:sticky *:top-(--table-top) *:z-20 *:border-b *:border-line *:bg-page">
       {@render head("task", "Task", "pl-4")}
-      {#if compared}<th scope="col" class="w-22 pl-1 font-normal text-dim">Baseline</th>{/if}
+      {#if compared}<th scope="col" class="w-24 pl-1 font-normal text-dim">Baseline</th>{/if}
       <!-- The width holds a mark, a strip and an ending for each attempt. -->
       <th
         scope="col"
@@ -221,7 +238,7 @@
                 })}
                 title={task.id}
                 aria-label={task.id}
-                class="group flex font-mono text-xs text-ink after:absolute after:inset-0 focus-visible:block focus-visible:wrap-anywhere"
+                class="group flex scroll-mt-40 font-mono text-xs text-ink after:absolute after:inset-0 focus-visible:block focus-visible:wrap-anywhere"
               >
                 <span class="min-w-0 truncate group-focus-visible:whitespace-normal">
                   {#if suites > 1}<span class="text-dim">{task.suite}/</span>{/if}{task.name.slice(0, -7)}
@@ -248,7 +265,7 @@
                         attempt.status
                       ].word.toLowerCase()}"
                       title="Baseline attempt {attempt.attempt} · {statuses[attempt.status].word}"
-                      class="relative z-10 flex h-6 items-center rounded-sm px-1 hover:bg-edge/70 hover:text-ink"
+                      class="relative z-10 flex h-6 scroll-mt-40 items-center rounded-sm px-1 hover:bg-edge/70 hover:text-ink"
                     >
                       <StatusMark status={attempt.status} />
                     </a>

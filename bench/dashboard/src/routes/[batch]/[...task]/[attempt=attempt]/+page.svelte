@@ -27,6 +27,7 @@
   import { firstTurn, foldRepeats, loopLength } from "#lib/run/timeline.ts";
   import { panels, type Show } from "#lib/navigation/view.ts";
   import { beforeNavigate } from "$app/navigation";
+  import { navigating } from "$app/state";
   import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { PageProps } from "./$types";
@@ -59,7 +60,7 @@
   /** The turn at the top of the transcript. Each run starts at the turn in the address, or where it opens. */
   let current = $derived.by(() => {
     void key;
-    return untrack(() => here.view.turn ?? firstTurn(run));
+    return untrack(() => (here.view.turn ? Math.min(here.view.turn, run.turns) : firstTurn(run)));
   });
   let transcript = $state<{ jump: (turn: number) => Promise<void> }>();
 
@@ -105,7 +106,8 @@
     if (following && end) return;
     const run = key;
     timer = setTimeout(() => {
-      if (run === key && here.view.turn !== top) void setView({ turn: top });
+      // The reader can still scroll while another page loads, and saving the turn would cancel that.
+      if (!navigating.to && run === key && here.view.turn !== top) void setView({ turn: top });
     }, 300);
   }
 </script>
