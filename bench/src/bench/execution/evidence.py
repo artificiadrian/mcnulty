@@ -1,3 +1,4 @@
+import errno
 import os
 import subprocess
 import tarfile
@@ -9,9 +10,9 @@ from typing import IO
 
 from bench.capture.model_events import ModelStream
 from bench.contract import OUT_FOLDER
-from bench.docker import DockerError, docker, run_docker
+from bench.docker import DockerError, run_docker
+from bench.execution.model_proxy import stop_proxy
 from bench.execution.names import Names
-from bench.proxy import config as proxy
 from bench.proxy.ledger import ledger
 from bench.proxy.records import ROW, read_diagnostics
 from bench.saved.attempts import Charges
@@ -92,10 +93,18 @@ class OverBudget(Exception):
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class Extracted:
+    complete: bool
+    """Whether everything fit."""
+    unwritable: int
+    """Files this machine could not hold, such as names that differ only in case on macOS."""
+
+
 def extract_output(stream: IO[bytes], destination: Path):
     """Extract a tar stream of harness output. Skips device nodes, FIFOs, absolute paths and links that leave
-    `destination`, which a model can create, and stops at OUTPUT_BYTES. Returns whether everything fit."""
-    copied = 0
+    `destination`, which a model can create, and stops at OUTPUT_BYTES."""
+    copied = unwritable = 0
 
     def kept(member: tarfile.TarInfo, path: str):
         nonlocal copied
@@ -110,17 +119,26 @@ def extract_output(stream: IO[bytes], destination: Path):
 
     try:
         with tarfile.open(fileobj=stream, mode="r|") as archive:
-            archive.extractall(destination, filter=kept)  # noqa: S202 - `kept` applies the data filter.
+            for member in archive:
+                # For a link to a skipped file, tarfile would read the rest of the stream to look for it.
+                if member.islnk() and not (destination / member.linkname).exists():
+                    continue
+                try:
+                    archive.extract(member, destination, filter=kept)
+                except OSError as error:
+                    if error.errno in (errno.ENOSPC, errno.EDQUOT):
+                        raise
+                    unwritable += 1
     except OverBudget:
-        return False
-    return True
+        return Extracted(complete=False, unwritable=unwritable)
+    return Extracted(complete=True, unwritable=unwritable)
 
 
 def copy_output(name: str, run_dir: Path, model: ModelStream):
     """Copy the harness's /out to `run_dir/out`. A plain `docker cp` writes sparse files in full and fails on
     device nodes, so the tar it streams is extracted here instead."""
     reader, writer = os.pipe()
-    outcome: list[bool | BaseException] = []
+    outcome: list[Extracted | OSError | tarfile.TarError] = []
 
     def extract():
         # Closing the reader early ends docker with a broken pipe.
@@ -137,15 +155,17 @@ def copy_output(name: str, run_dir: Path, model: ModelStream):
     finally:
         os.close(writer)
         thread.join()
-    [complete] = outcome
-    if complete is False:
+    [extracted] = outcome
+    if isinstance(extracted, Extracted) and extracted.unwritable:
+        model.timeline.loss(f"{extracted.unwritable} files of harness output could not be written here")
+    if isinstance(extracted, Extracted) and not extracted.complete:
         model.timeline.loss(f"harness output over {OUTPUT_BYTES} bytes; the rest was not copied")
         return
     if result.returncode:
         message = f"docker cp failed with exit code {result.returncode}"
         raise DockerError(message)
-    if isinstance(complete, BaseException):
-        message = f"harness output could not be extracted: {complete}"
+    if not isinstance(extracted, Extracted):
+        message = f"harness output could not be extracted: {extracted}"
         raise DockerError(message)
 
 
@@ -162,8 +182,7 @@ def collect_evidence(names: Names, run_dir: Path, model: ModelStream, failures: 
         copy_output(name, run_dir, model)
     drained = False
     with failures.collect("drain proxy"):
-        grace = proxy.DRAIN_SECONDS + 2
-        _ = docker("stop", "--timeout", str(grace), names.proxy, timeout=grace + 5)
+        stop_proxy(names.proxy)
         drained = True
     with failures.collect("save proxy log"):
         live = run_dir / "model.jsonl"

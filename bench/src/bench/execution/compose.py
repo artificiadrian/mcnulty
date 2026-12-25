@@ -18,7 +18,9 @@ from bench.suites.suite import ImageSource, Services, Task
 
 UP_TIMEOUT_SECONDS = 600
 FILL_SECONDS = 60
-NETWORK_OPTIONS: Mapping[str, str] = frozen({"com.docker.network.bridge.gateway_mode_ipv4": "isolated"})
+NETWORK_OPTIONS: Mapping[str, str] = frozen(
+    {f"com.docker.network.bridge.gateway_mode_ipv{version}": "isolated" for version in (4, 6)}
+)
 """An internal network alone still has this machine at its gateway address."""
 
 
@@ -40,6 +42,9 @@ def iter_way_out(config: ComposeConfig, root: Path):
         for mount in service.volumes:
             if mount.type == "bind" and not Path(mount.source).resolve().is_relative_to(root.resolve()):
                 yield f"service {name} mounts {mount.source}, which is outside the task's repository"
+    for name, volume in config.volumes.items():
+        if volume.driver_opts:
+            yield f"volume {name} has driver_opts, which can mount any folder of this machine"
 
 
 def iter_shared(config: ComposeConfig, project: str, images: ImageSource):

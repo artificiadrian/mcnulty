@@ -11,3 +11,6 @@ HARNESS_LIMITS = (
     "--init", "--security-opt", "no-new-privileges", "--memory", "4g", "--cpus", "2",
     "--pids-limit", "1024", "--shm-size", "256m",
 )  # fmt: skip
+
+LOG_OPTIONS = ("--log-driver", "json-file", "--log-opt", "max-size=1000g")
+"""The harness's and the proxy's logs are evidence, so Docker's own settings must not cut or drop them."""

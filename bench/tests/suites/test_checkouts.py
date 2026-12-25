@@ -49,6 +49,22 @@ def checkout(origin: Path, tmp_path: Path):
     return root
 
 
+def test_a_fetch_finishes_what_an_interrupted_one_began(origin: Path, tmp_path: Path):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    _ = git(root, "init", "-q")
+    fetch(Pin(str(origin), git(origin, "rev-parse", "HEAD")), root)
+    assert (root / NAME / "app.py").read_text() == "committed"
+
+
+def test_a_suite_may_move(checkout: Path, origin: Path, tmp_path: Path):
+    _ = (origin / "shared.txt").write_text("moved")
+    _ = git(origin, "commit", "-qam", "second")
+    moved = origin.rename(tmp_path / "moved")
+    fetch(Pin(str(moved), git(moved, "rev-parse", "HEAD")), checkout)
+    assert (checkout / "shared.txt").read_text() == "moved"
+
+
 def sample(root: Path):
     suite = Suite(
         name="sample",

@@ -50,6 +50,7 @@ class ComposeNetwork(Record):
 
 class ComposeVolume(Record):
     name: str
+    driver_opts: frozendict[str, object] = frozendict()
 
 
 class ComposeConfig(Record):

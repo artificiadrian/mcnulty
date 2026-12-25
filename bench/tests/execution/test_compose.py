@@ -37,7 +37,8 @@ def test_override_isolates_every_network():
     networks = {"default": {"name": "x_default"}, "back": {"name": "x_back"}}
     config = ComposeConfig.model_validate({"services": {"web": {}}, "networks": networks})
     override = yaml.safe_load(isolated(config).replace("!reset ", ""))
-    options = {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"}
+    mode = "com.docker.network.bridge.gateway_mode_ipv"
+    options = {f"{mode}4": "isolated", f"{mode}6": "isolated"}
     assert override["networks"] == {name: {"internal": True, "driver_opts": options} for name in networks}
 
 
@@ -58,6 +59,10 @@ SHARED_NAME = {"name": "shared"}
         ),
         ({"services": {}, "networks": {"out": SHARED_NAME}}, "network out has the fixed name shared"),
         ({"services": {}, "volumes": {"data": SHARED_NAME}}, "volume data has the fixed name shared"),
+        (
+            {"services": {}, "volumes": {"data": {"name": "x_data", "driver_opts": {"device": "/etc"}}}},
+            "volume data has driver_opts",
+        ),
         (
             {"services": {"web": {"build": {"context": "."}, "image": "app"}}},
             "builds the fixed image name app",

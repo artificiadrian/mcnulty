@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 from subprocess import PIPE, CompletedProcess, TimeoutExpired
+from types import SimpleNamespace
 from typing import BinaryIO, final
 
 from bench.docker import NO_VARIABLES
@@ -149,10 +150,11 @@ class FakeDocker:
             raise problem
         return CompletedProcess(args, problem, answer, self.report if step == "logs proxy" else "")
 
-    def run(self, command: list[str], *, check: bool):
+    @contextmanager
+    def Popen(self, command: list[str], *, start_new_session: bool):
         """The proxy's log that `bench proxy` shows until Ctrl-C."""
-        assert not check
-        return self.run_docker(*command[1:], timeout=float("inf"))
+        assert start_new_session, "Ctrl-C would cut the log"
+        yield SimpleNamespace(wait=lambda: self.run_docker(*command[1:], timeout=float("inf")).returncode)
 
     @contextmanager
     def follow(

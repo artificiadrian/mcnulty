@@ -8,7 +8,9 @@ from time import monotonic, sleep
 from mcnulty.providers.base import Provider
 
 from bench.docker import DockerError, DockerTimeout, docker
+from bench.proxy.config import DRAIN_SECONDS
 from bench.records import frozen
+from bench.settings import LOG_OPTIONS
 
 PROXY_HOST = "model-proxy"
 PROXY_READY_SECONDS = 30
@@ -50,7 +52,7 @@ def hidden_access():
 
 def create_proxy(name: str, cents: int, access: ProxyAccess, settings: Mapping[str, str], *, image: str):
     _ = docker(
-        "create", "--name", name, "--init", "--memory", "2g",
+        "create", "--name", name, "--init", *LOG_OPTIONS, "--memory", "2g",
         "--add-host", "host.docker.internal:host-gateway",
         # `-e NAME` copies the variable from docker's environment, which keeps keys off the command line.
         *(arg for variable in settings for arg in ("-e", variable)),
@@ -58,6 +60,12 @@ def create_proxy(name: str, cents: int, access: ProxyAccess, settings: Mapping[s
         "-e", f"PROXY_PORT={access.port}",
         "-e", f"CENTS={cents}", image, env=settings,
     )  # fmt: skip
+
+
+def stop_proxy(name: str):
+    """Let the proxy finish or give up its open calls, so its log holds every reply."""
+    grace = DRAIN_SECONDS + 2
+    _ = docker("stop", "--timeout", str(grace), name, timeout=grace + 5)
 
 
 def start_proxy(name: str, network: str, port: int):

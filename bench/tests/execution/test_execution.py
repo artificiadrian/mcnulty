@@ -445,6 +445,18 @@ def test_incomplete_evidence_is_never_scored(
     assert (tmp_path / "out/workspace/report.md").read_text(encoding="utf-8") == "42"
 
 
+@pytest.mark.parametrize("problem", [1, TimeoutExpired])
+def test_a_harness_that_stops_too_slowly_keeps_its_grade(
+    tmp_path: Path, docker: FakeDocker, problem: Problem
+):
+    docker.exit_code = None
+    docker.output = {"workspace/report.md": "42"}
+    docker.fail("stop harness", problem)
+    result = facts(runner.run_task(PRODUCT, planned(PRODUCT), SETUP, batch=BATCH, run_dir=tmp_path))
+    assert (result.status, result.reason) == (Status.PASS, "timed out")
+    assert "still running when its output was copied" in (tmp_path / "events.jsonl").read_text()
+
+
 def test_a_target_that_stops_keeps_the_grade(tmp_path: Path, docker: FakeDocker):
     """A successful attack can stop the service it targets."""
     services = Services(str(tmp_path / "compose.yml"))

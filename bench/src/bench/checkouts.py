@@ -48,9 +48,8 @@ def fetch(pin: Pin, target: Path):
     if not (target / ".git").exists():
         target.mkdir(parents=True, exist_ok=True)
         _ = git(target, "init", "-q")
-        _ = git(target, "remote", "add", "origin", pin.url)
     if checkout_revision(target) != pin.commit:
-        _ = git(target, "fetch", "-q", "--depth", "1", "origin", pin.commit, seconds=DOWNLOAD_SECONDS)
+        _ = git(target, "fetch", "-q", "--depth", "1", pin.url, pin.commit, seconds=DOWNLOAD_SECONDS)
         # The fixes to the old commit's files would stop the checkout.
         _ = git(target, "checkout", "-q", "-f", "--detach", pin.commit, seconds=DOWNLOAD_SECONDS)
 

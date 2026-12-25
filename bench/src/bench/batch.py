@@ -101,12 +101,12 @@ def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], 
             result = run_task(by_id[planned.task], planned, setup, batch=batch, run_dir=folder)
             results[index] = result
             save_summary(run_dir, results)
-            evidence = result.evidence
-            print(f"{result.status:9} {evidence.seconds:7.0f}s  {planned.task}  {evidence.summary[:120]}")
             try:
                 pack_attempt(folder)
             except (ArchiveError, OSError) as error:
                 logger.warning("%s: logs stay uncompressed: %s", planned.id, error)
+            evidence = result.evidence
+            print(f"{result.status:9} {evidence.seconds:7.0f}s  {planned.task}  {evidence.summary[:120]}")
             if isinstance(result, Cancelled):
                 return CANCELLED_EXIT
     finally:

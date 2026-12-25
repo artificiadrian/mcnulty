@@ -49,7 +49,7 @@ from bench.saved.attempts import (
     result_json,
 )
 from bench.saved.batches import Batch, write_json
-from bench.settings import HARNESS_LIMITS
+from bench.settings import HARNESS_LIMITS, LOG_OPTIONS
 from bench.suites.base import Challenge, Endpoint
 from bench.suites.prompts import with_closing
 from bench.suites.suite import Task
@@ -180,7 +180,8 @@ def start_harness(attempt: Attempt, network: str, access: ProxyAccess):
     name = attempt.names.harness
     runtime_args = ("--runtime", attempt.batch.runtime) if attempt.batch.runtime else ()
     _ = docker(
-        "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *runtime_args, "--network", network,
+        "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *LOG_OPTIONS, *runtime_args,
+        "--network", network,
         attempt.setup.images.harness, *attempt.batch.args,
     )  # fmt: skip
     # Keep the proxy off the task network where the agent scans for targets.
@@ -193,10 +194,14 @@ def start_harness(attempt: Attempt, network: str, access: ProxyAccess):
     _ = docker("start", name)
 
 
-def stop_harness(name: str, failures: Failures):
-    """Give the harness time to save its output. A slow stop does not change how the run ended."""
+def stop_harness(name: str, timeline: Timeline, failures: Failures):
+    """Give the harness time to save its output. A failed stop does not change how the run ended, because the
+    copied output and the proxy's log have checks of their own."""
     with failures.collect("stop harness"):
-        _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
+        try:
+            _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
+        except DockerError as error:
+            timeline.loss(f"harness still running when its output was copied: {error}")
 
 
 def wait_for_harness(attempt: Attempt, timeline: Timeline, failures: Failures):
@@ -214,10 +219,10 @@ def wait_for_harness(attempt: Attempt, timeline: Timeline, failures: Failures):
             return HarnessEnded(time=now(), exit_code=int(output), timed_out=False)
     except KeyboardInterrupt:
         failures.cancelled = True
-        stop_harness(name, failures)
+        stop_harness(name, timeline, failures)
         return HarnessEnded(time=now(), exit_code=CANCELLED_EXIT, timed_out=False)
     except DockerTimeout:
-        stop_harness(name, failures)
+        stop_harness(name, timeline, failures)
         return HarnessEnded(time=now(), exit_code=None, timed_out=True)
 
 

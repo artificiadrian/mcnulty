@@ -10,7 +10,7 @@ from bench.execution.cleanup import down, start_clean, sweep
 from bench.execution.compose import read_blueprint, up
 from bench.execution.evidence import Failures
 from bench.execution.images import build_proxy
-from bench.execution.model_proxy import ModelSource, ProxyAccess, create_proxy, start_proxy
+from bench.execution.model_proxy import ModelSource, ProxyAccess, create_proxy, start_proxy, stop_proxy
 from bench.execution.names import Names
 from bench.execution.runner import clean_up, task_prompt
 from bench.locks import BusyError, exclusive
@@ -87,7 +87,13 @@ def serve_proxy(network: str, cents: int, models: ModelSource):
             settings = harness_variables(models.providers, access.url, access.token)
             print("  " + " ".join(f"-e {key}={value}" for key, value in settings.items()), file=sys.stderr)
             print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
-            return subprocess.run(["docker", "logs", "-f", names.proxy], check=False).returncode
+            # In its own session, so Ctrl-C ends the record only once the proxy has written the last replies.
+            command = ["docker", "logs", "-f", names.proxy]
+            with subprocess.Popen(command, start_new_session=True) as record:
+                try:
+                    return record.wait()
+                finally:
+                    stop_proxy(names.proxy)
         finally:
             failures = Failures()
             clean_up(names, failures)

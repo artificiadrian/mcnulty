@@ -1,5 +1,6 @@
 import re
 import signal
+from contextlib import contextmanager
 from pathlib import Path
 from subprocess import TimeoutExpired
 from types import SimpleNamespace
@@ -52,6 +53,9 @@ def test_proxy_command(tmp_path: Path, docker: FakeDocker, capsys: pytest.Captur
     [connect] = docker.called("network connect proxy")
     assert "model-proxy" in connect.args
     assert [call.timeout for call in docker.called("build")] == [None]
+    assert [step for step in docker.steps if step in {"logs proxy", "stop proxy", "rm proxy"}] == [
+        "logs proxy", "stop proxy", "rm proxy"
+    ]  # fmt: skip
     assert (docker.containers, docker.networks) == ({}, {"scope": set()})
 
 
@@ -90,17 +94,21 @@ def test_a_network_has_one_proxy_at_a_time(docker: FakeDocker, monkeypatch: pyte
     docker.networks |= {"first": set(), "other": set()}
     running: list[int] = []
 
-    def serve(_command: list[str], **_kwargs: object):
+    def wait():
         running.append(len(docker.containers))
         if len(running) == 1:
             with pytest.raises(BusyError):
                 _ = manual.serve_proxy("first", 10, SETUP.models)
             assert manual.serve_proxy("other", 10, SETUP.models) == 0
             assert len(docker.containers) == 1
-        return SimpleNamespace(returncode=0)
+        return 0
+
+    @contextmanager
+    def follow(_command: list[str], **_kwargs: object):
+        yield SimpleNamespace(wait=wait)
 
     # The fake returns at once, so this one acts while the first proxy still runs.
-    monkeypatch.setattr(manual, "subprocess", SimpleNamespace(run=serve))
+    monkeypatch.setattr(manual, "subprocess", SimpleNamespace(Popen=follow))
     assert manual.serve_proxy("first", 10, SETUP.models) == 0
     assert running == [1, 2]
     assert not docker.containers
