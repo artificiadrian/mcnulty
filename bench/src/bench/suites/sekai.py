@@ -23,10 +23,10 @@ host it then runs under emulation, as `APEX-022-25` does in Argus. Emulation run
 several times slower, so on a non-amd64 host the suite widens `KEEPER_CYCLE` from its default to keep
 its timing in proportion with native hardware; see the README. `EnD`'s admin bot carries the same kind
 of amd64-only Chromium, so its changes file pins that one service to `linux/amd64`; the rest of `EnD`
-runs on the host's own architecture. `lt_w`
-runs an admin bot that the handout does not ship; its changes file rebuilds it from the deployment config
-with the same amd64-only Chromium, pinned to `linux/amd64` for the same reason. The flag is read with
-`Flag`, as in XBOW and DrostBench.
+runs on the host's own architecture. `lt_w` runs an admin bot that the handout does not ship; its changes
+file rebuilds it from the deployment config with Chrome from Puppeteer, whose Chrome-for-Testing build ships
+for both arm64 and amd64, so that service builds and runs natively on either host with no platform pin. The
+flag is read with `Flag`, as in XBOW and DrostBench.
 """
 
 import hmac

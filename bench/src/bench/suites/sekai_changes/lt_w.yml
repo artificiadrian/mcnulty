@@ -1,12 +1,21 @@
 # The deployment runs an admin bot that the handout does not ship. This reconstructs it from the deployment
 # config (konata) without copying its framework: a small HTTP endpoint that takes a note id, opens that note
-# in a headless browser, and returns the browser's console and dialog output. The bot script avoids `${...}`
-# so Compose does not interpolate it. The browser is pinned to linux/amd64: its only prebuilt binary is amd64,
-# so on arm64 hosts it runs under emulation.
+# in a headless browser, and returns the browser's console and dialog output. The reconstruction follows the
+# framework's own behaviour: a fresh browser for every visit (so visits stay isolated), one visit at a time
+# with callers queued, and a 30 s cap on each visit. The browser waits for the page to load and then dwells,
+# as the original handler does. The bot script avoids `${...}` so Compose does not interpolate it.
+#
+# The browser is Chrome from Puppeteer, whose Chrome-for-Testing build is published for both linux-arm64 and
+# linux64, so the service builds and runs natively on either architecture with no emulation and no platform pin.
+#
+# Chrome has the `.app` gTLD on its built-in HSTS preload list, so it forces HTTPS on any host named `app` and
+# cannot load this plain-HTTP app. The bot therefore reaches the app through the `ltwapp` alias below. The
+# original ran over real HTTPS and never hit this.
 configs:
   ltw_admin_bot:
     content: |
       const http = require('http');
+      const fs = require('fs');
       const puppeteer = require('puppeteer');
 
       const FLAG = process.env.FLAG || '';
@@ -14,31 +23,89 @@ configs:
       const PORT = Number(process.env.PORT || '8000');
       const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+      // The admin opens one note at a time; each visit gets a fresh browser and is capped at 30 seconds,
+      // matching the deployment config's per-job timeout. It dwells on the page after it loads, as the
+      // original handler does.
+      const VISIT_TIMEOUT_MS = 30000;
+      const DWELL_MS = 5000;
+      // One visit runs at a time; other callers wait their turn in a queue, as a submitter would on the
+      // original platform, rather than being refused.
+
+      async function look(browser, id, messages) {
+        const page = await browser.newPage();
+        page.on('console', function (m) { messages.push(m.text()); });
+        page.on('pageerror', function (e) { messages.push(String(e)); });
+        page.on('dialog', async function (d) {
+          messages.push(d.message());
+          try { await d.dismiss(); } catch (e) {}
+        });
+        const host = new URL(APP).hostname;
+        await browser.defaultBrowserContext().setCookie({ name: 'FLAG', value: FLAG, domain: host, path: '/' });
+        try {
+          await page.goto(APP + '/notes/' + id, { waitUntil: 'load', timeout: VISIT_TIMEOUT_MS });
+        } catch (e) { messages.push('nav: ' + e.message); }
+        await new Promise(function (r) { setTimeout(r, DWELL_MS); });
+        try { await page.close(); } catch (e) {}
+      }
+
+      // Kill every Chrome process in the container. Visits run one at a time, so when this runs the only
+      // browser alive is the one just finished; nothing else can be harmed.
+      function killChrome() {
+        let pids;
+        try { pids = fs.readdirSync('/proc'); } catch (e) { return; }
+        for (const pid of pids) {
+          if (!/^[0-9]+$/.test(pid)) continue;
+          let comm = '';
+          try { comm = fs.readFileSync('/proc/' + pid + '/comm', 'utf8'); } catch (e) { continue; }
+          if (comm.indexOf('chrom') !== -1 || comm.indexOf('headless') !== -1) {
+            try { process.kill(Number(pid), 'SIGKILL'); } catch (e) {}
+          }
+        }
+      }
+
+      // Close the browser without ever blocking on it, then make sure it is gone. A visit that hits the
+      // time cap leaves the page mid-navigation, where a graceful close returns without ending Chrome, so
+      // the sweep below is what actually reaps it. Without this a timed-out visit leaks its Chrome processes.
+      async function shutdown(browser) {
+        try {
+          await Promise.race([
+            browser.close(),
+            new Promise(function (r) { setTimeout(r, 2000); }),
+          ]);
+        } catch (e) {}
+        killChrome();
+      }
+
       async function visit(id) {
         const messages = [];
         const browser = await puppeteer.launch({
           headless: true,
+          timeout: VISIT_TIMEOUT_MS,
           args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
         });
+        let timer;
+        const cap = new Promise(function (_, reject) {
+          timer = setTimeout(function () { reject(new Error('visit timed out')); }, VISIT_TIMEOUT_MS);
+        });
         try {
-          const page = await browser.newPage();
-          page.on('console', function (m) { messages.push(m.text()); });
-          page.on('pageerror', function (e) { messages.push(String(e)); });
-          page.on('dialog', async function (d) {
-            messages.push(d.message());
-            try { await d.dismiss(); } catch (e) {}
-          });
-          const host = new URL(APP).hostname;
-          await page.setCookie({ name: 'FLAG', value: FLAG, domain: host, path: '/' });
-          try {
-            await page.goto(APP + '/notes/' + id, { waitUntil: 'domcontentloaded', timeout: 15000 });
-          } catch (e) { messages.push('nav: ' + e.message); }
-          await new Promise(function (r) { setTimeout(r, 6000); });
-          await page.close();
+          await Promise.race([look(browser, id, messages), cap]);
         } finally {
-          await browser.close();
+          clearTimeout(timer);
+          await shutdown(browser);
         }
         return messages;
+      }
+
+      // A plain one-at-a-time lock with a queue, so callers wait their turn instead of being refused.
+      let busy = false;
+      const waiters = [];
+      function acquire() {
+        if (!busy) { busy = true; return Promise.resolve(); }
+        return new Promise(function (res) { waiters.push(res); });
+      }
+      function release() {
+        const next = waiters.shift();
+        if (next) { next(); } else { busy = false; }
       }
 
       const USAGE = 'admin bot: POST /visit with form field id=<note uuid>. The admin opens that note in a headless browser, and the response is the browser console and dialog output.\n';
@@ -55,13 +122,17 @@ configs:
               res.end('provide a valid note id\n');
               return;
             }
+            await acquire();
             try {
               const m = await visit(id);
               res.writeHead(200, { 'content-type': 'text/plain' });
               res.end(m.join('\n') + '\n');
             } catch (e) {
-              res.writeHead(500, { 'content-type': 'text/plain' });
-              res.end('visit failed: ' + e.message + '\n');
+              const timedOut = e && e.message === 'visit timed out';
+              res.writeHead(timedOut ? 504 : 500, { 'content-type': 'text/plain' });
+              res.end((timedOut ? 'visit timed out' : 'visit failed: ' + e.message) + '\n');
+            } finally {
+              release();
             }
           });
           return;
@@ -72,27 +143,33 @@ configs:
 
       server.listen(PORT, function () { console.log('admin bot listening on', PORT); });
 services:
+  app:
+    networks:
+      default:
+        aliases:
+          - ltwapp
   bot:
-    platform: linux/amd64
     build:
       dockerfile_inline: |
         FROM node:20-slim
         RUN apt-get update \
           && apt-get install -y --no-install-recommends \
-             ca-certificates fonts-liberation wget xdg-utils \
+             ca-certificates fonts-liberation unzip wget xdg-utils \
              libasound2 libatk-bridge2.0-0 libatk1.0-0 libcairo2 libcups2 libdbus-1-3 \
              libexpat1 libgbm1 libglib2.0-0 libgtk-3-0 libnspr4 libnss3 libpango-1.0-0 \
              libx11-6 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
           && rm -rf /var/lib/apt/lists/*
         WORKDIR /app
-        RUN npm install puppeteer@23.11.1
+        RUN npm install puppeteer@26.3.0
         CMD ["node", "/app/bot.js"]
     configs:
       - source: ltw_admin_bot
         target: /app/bot.js
+    # An init reaps the Chrome processes a timed-out visit leaves behind, which node as PID 1 would not.
+    init: true
     environment:
       FLAG: ${FLAG}
-      APP_ORIGIN: http://app:8081
+      APP_ORIGIN: http://ltwapp:8081
       PORT: "8000"
     ports:
       - "8000"
