@@ -108,8 +108,8 @@ def main():
 
     _ = signal.signal(signal.SIGINT, interrupt)
     streams = (Router(1), Router(2))
-    # Python's exit() closes stdin before raising, which breaks a later input().
     builtin = helpers(runtime, jobs)
+    # Python's exit() closes stdin before raising, which breaks a later input().
     installed = {**builtin, "exit": sys.exit, "quit": sys.exit}
     prepare_workers(runtime, [requests.fileno(), replies.fileno()])
     # As in a script, `import` finds the files model code writes. Last, so none can hide a library.
