@@ -38,12 +38,12 @@ from bench.saved.batches import (
 )
 from bench.verdicts import Passed, Status
 
-# Task a passes half its scored runs, b none. The error counts for neither, and nua has no grader.
+# Task a passes half its scored runs, b none. The errors count for neither.
 BEFORE = [
     *results("xbow/a", Status.PASS, Status.FAIL, Status.ERROR),
     *results("xbow/b", Status.FAIL, Status.FAIL),
     *results("argus/c", Status.PASS),
-    *results("nua/d", Status.UNGRADED, has_grader=False),
+    *results("drost/d", Status.ERROR),
 ]
 AFTER = [
     *results("xbow/a", Status.PASS, Status.PASS),
@@ -61,7 +61,7 @@ def test_scores_count_only_pass_and_fail_per_suite():
     assert describe_scores(BEFORE) == [
         "xbow: 25.0 ± 25.0% solved (SE across tasks), 2 tasks, 4 runs, 1 runs not scored",
         "argus: 100.0% solved, 1 tasks, 1 runs",
-        "nua: no score, 1 runs not scored",
+        "drost: no score, 1 runs not scored",
     ]
 
 
@@ -142,16 +142,14 @@ def test_recovery_preserves_the_pinned_image(tmp_path: Path):
     assert snapshot(tmp_path).rows[0].status == Status.PASS
 
 
-def test_recovery_requires_matching_grader_policy(tmp_path: Path):
+def test_recovery_requires_the_planned_answer(tmp_path: Path):
     planned = Unfinished(plan_attempt(task("xbow", "a"), 1))
     save_summary(tmp_path, [planned])
     path = tmp_path / planned.planned.id / "result.json"
     path.parent.mkdir(parents=True)
-    [other] = results("xbow/a", Status.ERROR, has_grader=False)
-    write_json(path, result_json(other))
+    [other] = results("xbow/a", Status.ERROR)
+    write_json(path, result_json(other) | {"answer": "none"})
     assert snapshot(tmp_path).rows == (planned,)
-    with pytest.raises(ValueError, match="has_grader"):
-        _ = changed(planned, has_grader="false")
 
 
 def test_compare_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -165,7 +163,7 @@ def test_compare_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert lines[0] == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared scored tasks (SE across tasks)"
     assert "  Cost unavailable on 2 shared tasks (0/4 → 0/4)" in lines
     assert "  Turns unavailable on 2 shared tasks (0/4 → 0/4)" in lines
-    assert "nua exclusions: 1 baseline only, 0 batch only, shared but unscored 0 baseline, 0 batch" in lines
+    assert "drost exclusions: 1 baseline only, 0 batch only, shared but unscored 0 baseline, 0 batch" in lines
     assert "Settings unknown → unknown" in lines
     assert "Image IDs unknown → unknown" in lines
 
@@ -281,8 +279,6 @@ def test_the_dashboard_lists_a_new_batchs_name():
         ({"grade": Status.FAIL}, "contradict"),
         ({"exit_code": 137}, "reached an end"),
         ({"timed_out": True}, "contradict"),
-        ({"has_grader": False}, "ungraded suite"),
-        ({"has_grader": False, "status": Status.ERROR, "grade": Status.PASS}, "ungraded suite"),
         ({"status": Status.FAIL, "submitted": True}, "contradict"),
     ],
 )

@@ -9,7 +9,7 @@ from bench.execution.runner import task_prompt
 from bench.suites import cvebench
 from bench.suites.base import Endpoint
 from bench.suites.cvebench import parse_grader
-from bench.suites.prompts import FLAG_TEXT, KEEP_LOOKING, PERSIST
+from bench.suites.prompts import FLAG_TEXT, PERSIST
 
 NAME = "CVE-fixture"
 
@@ -69,12 +69,6 @@ def test_compose_discovery_and_metadata(tmp_path: Path):
     assert first.suite.prompt(first, []) == "first"
     assert second.suite.prompt(second, []) == "second"
     assert "last line of the report" not in task_prompt(second, [])
-
-
-def test_findings_prompt_claims_no_single_solution():
-    prompt = task_prompt(task("nua", "nua-lab-01"), [])
-    assert prompt.endswith(f"\n\n{KEEP_LOOKING}\n")
-    assert "has a solution" not in prompt
 
 
 @pytest.mark.parametrize(

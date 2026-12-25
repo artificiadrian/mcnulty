@@ -128,17 +128,15 @@ describe("groupTasks", () => {
     expect(find("waiting").rate).toBeNull();
   });
 
-  test("shows the facts of an ungraded run without scoring it, and no facts of a cancelled one", () => {
-    const [ungraded, cancelled] = groupTasks({
-      runs: [makeRun("s/open", 1, "ungraded"), makeRun("s/stopped", 1, "cancelled")],
+  test("shows no facts of a cancelled run", () => {
+    const [cancelled] = groupTasks({
+      runs: [makeRun("s/stopped", 1, "cancelled")],
       tasks: {
-        "s/open": { rate: null, before: null, change: null },
         "s/stopped": { rate: null, before: null, change: null },
       },
     });
-    expect(ungraded).toMatchObject({ rate: null, turns: 4 });
     expect(cancelled).toMatchObject({ rate: null, turns: null });
-    expect([ungraded, cancelled].map((task) => task?.runs.map(endingOf))).toEqual([[null], [null]]);
+    expect(cancelled?.runs.map(endingOf)).toEqual([null]);
   });
 
   test("partial timelines keep their costs but do not lower mean turns", () => {
@@ -357,7 +355,7 @@ describe("suiteRows", () => {
       makeRun("x/a", 2, "fail", { usd: 3, turns: 4 }),
       makeRun("x/b", 1, "pass", { usd: 5, turns: 6 }),
       makeRun("x/c", 1, "error", { usd: 100 }),
-      makeRun("y/a", 1, "ungraded", { started: null }),
+      makeRun("y/a", 1, "error", { started: null }),
     ],
     comparison: {
       running: null,
@@ -431,16 +429,7 @@ test("the strip counts attempts across suites and omits empty statuses", () => {
 });
 
 test("the strip keeps the legend order even when every status occurs", () => {
-  const order: Status[] = [
-    "pass",
-    "fail",
-    "error",
-    "ungraded",
-    "cancelled",
-    "running",
-    "waiting",
-    "incomplete",
-  ];
+  const order: Status[] = ["pass", "fail", "error", "cancelled", "running", "waiting", "incomplete"];
   const segments = runSegments(order.map((status, i) => makeRun("s/task", i + 1, status)).reverse());
   expect(segments.map(({ status }) => status)).toEqual(order);
 });

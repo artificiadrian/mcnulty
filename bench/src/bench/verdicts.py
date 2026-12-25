@@ -11,7 +11,6 @@ class Status(StrEnum):
     PASS = "pass"  # noqa: S105 - a run status, not a password
     FAIL = "fail"
     ERROR = "error"
-    UNGRADED = "ungraded"
     INCOMPLETE = "incomplete"
     CANCELLED = "cancelled"
 
@@ -43,15 +42,7 @@ class Failed:
     status: ClassVar[Literal[Status.FAIL]] = Status.FAIL
 
 
-@dataclass(frozen=True, slots=True)
-class NotGraded:
-    """The output is saved for grading outside Bench."""
-
-    report: Presence | None = None
-    status: ClassVar[Literal[Status.UNGRADED]] = Status.UNGRADED
-
-
-type Verdict = Passed | Failed | NotGraded
+type Verdict = Passed | Failed
 
 
 @dataclass(frozen=True, slots=True)

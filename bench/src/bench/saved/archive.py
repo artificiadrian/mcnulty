@@ -2,7 +2,6 @@
 
 import os
 import shutil
-from collections.abc import Iterator
 from compression.zstd import ZstdError, ZstdFile
 from io import BufferedIOBase
 from pathlib import Path
@@ -13,7 +12,6 @@ MODEL_LOG = "model.jsonl"
 REJECTED_LOG = "model.final.jsonl"
 LOGS = ("events.jsonl", MODEL_LOG, REJECTED_LOG)
 # Written by or for the harness, which can use the same file names.
-HARNESS_FOLDERS = ("out", "task")
 
 
 class ArchiveError(Exception):
@@ -100,16 +98,3 @@ def pack_attempt(folder: Path):
     for name in LOGS:
         if packable(folder / name):
             pack(folder / name)
-
-
-def iter_unpacked(batch: Path) -> Iterator[Path]:
-    """The attempt folders of a batch with a log to pack, including attempts that were replaced."""
-    for folder, folders, files in batch.walk():
-        folders[:] = sorted(name for name in folders if name not in HARNESS_FOLDERS)
-        if any(name in LOGS and packable(folder / name) for name in files):
-            yield folder
-
-
-def log_bytes(folder: Path):
-    paths = (path for name in LOGS for path in (folder / name, packed(folder / name)))
-    return sum(path.stat().st_size for path in paths if is_file(path))

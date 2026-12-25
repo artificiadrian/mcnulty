@@ -528,7 +528,6 @@
     "fail",
     "incomplete",
     "pass",
-    "ungraded",
     "running",
     "waiting"
   ],

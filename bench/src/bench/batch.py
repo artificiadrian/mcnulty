@@ -17,9 +17,9 @@ from bench.execution.cleanup import sweep
 from bench.execution.images import batch_images, release_harness
 from bench.execution.model_proxy import ModelSource
 from bench.execution.runner import Setup, run_task
-from bench.locks import BusyError, batch_lock, claim, exclusive
+from bench.locks import batch_lock, claim, exclusive
 from bench.revisions import CodeRevisions
-from bench.saved.archive import ArchiveError, iter_unpacked, log_bytes, pack_attempt
+from bench.saved.archive import ArchiveError, pack_attempt
 from bench.saved.attempts import Cancelled, Errored, Graded, Planned, Result, Unfinished, read_summary
 from bench.saved.batches import (
     Batch,
@@ -113,7 +113,7 @@ def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], 
         if not any(unfinished(row) for row in results):
             release_harness(run_dir.name)
     print(*describe_scores(results), sep="\n")
-    return int(any(result.status not in (Status.PASS, Status.UNGRADED) for result in results))
+    return int(any(result.status is not Status.PASS for result in results))
 
 
 class ContinueError(Exception):
@@ -225,24 +225,6 @@ def with_code(batch: Batch, code: CodeRevisions):
         print("The models or prices changed since this batch started.")
         pricing = None
     return replace(batch, runner_revision=runner, pricing_revision=pricing)
-
-
-def pack_batch(run_dir: Path):
-    """Pack the logs of a stopped batch. Return their size before and after, and what went wrong."""
-    before = after = 0
-    problems: list[str] = []
-    try:
-        with claim(batch_lock(run_dir)):
-            for folder in iter_unpacked(run_dir):
-                before += log_bytes(folder)
-                try:
-                    pack_attempt(folder)
-                except (ArchiveError, OSError) as error:
-                    problems.append(f"{folder.relative_to(run_dir)}: {error}")
-                after += log_bytes(folder)
-    except BusyError:
-        problems.append("still running")
-    return before, after, problems
 
 
 def set_aside(run_dir: Path, planned: Planned):

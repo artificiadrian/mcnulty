@@ -51,7 +51,7 @@ from bench.saved.attempts import (
 from bench.saved.batches import Batch, write_json
 from bench.settings import HARNESS_LIMITS, LOG_OPTIONS
 from bench.suites.base import Challenge, Endpoint
-from bench.suites.prompts import with_closing
+from bench.suites.prompts import PERSIST
 from bench.suites.suite import Task
 from bench.verdicts import Grade
 
@@ -83,7 +83,8 @@ def record_traffic(names: Names, timeline: Timeline, recorder: str):
 
 
 def task_prompt(task: Task, endpoints: Sequence[Endpoint]):
-    return with_closing(task.suite.prompt(task, endpoints), task.suite.answer)
+    """Every prompt ends by saying how long to keep working."""
+    return f"{task.suite.prompt(task, endpoints).rstrip()}\n\n{PERSIST}\n"
 
 
 def clean_up(names: Names, failures: Failures):

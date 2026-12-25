@@ -69,12 +69,6 @@ class Continue(Record, frozen=True):
     again: tuple[str, ...]
 
 
-class Pack(Record, frozen=True):
-    command: Literal["pack"]
-    batches: tuple[Path, ...]
-    """Every saved batch when empty."""
-
-
 class Compare(Record, frozen=True):
     command: Literal["compare"]
     before: Path
@@ -94,7 +88,7 @@ class Proxy(Record, frozen=True):
 
 
 type Command = Annotated[
-    Fetch | List | Up | Down | Run | Preview | Continue | Pack | Compare | Watch | Proxy,
+    Fetch | List | Up | Down | Run | Preview | Continue | Compare | Watch | Proxy,
     Field(discriminator="command"),
 ]
 COMMAND = TypeAdapter[Command](Command)
@@ -174,13 +168,6 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
     )
     _ = resume.add_argument("batch", type=Path, help="folder under runs/")
 
-    pack = commands.add_parser(
-        "pack",
-        help="compress the logs of stopped batches",
-        description="Batches compress each attempt's logs when it ends. This does the same for older ones.",
-    )
-    _ = pack.add_argument("batches", nargs="*", type=Path, help="folders under runs/ (default: all)")
-
     compare = commands.add_parser("compare", help="compare two batches on the tasks both scored")
     _ = compare.add_argument("before", type=Path, help="folder under runs/")
     _ = compare.add_argument("after", type=Path, help="folder under runs/")
@@ -200,7 +187,7 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
     )
     return {
         "fetch": fetch, "list": listing, "up": up, "down": down, "run": run, "preview": preview,
-        "continue": resume, "pack": pack, "compare": compare, "watch": watch, "proxy": proxy,
+        "continue": resume, "compare": compare, "watch": watch, "proxy": proxy,
     }  # fmt: skip
 
 

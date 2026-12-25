@@ -66,7 +66,7 @@ class Batch:
 
 
 def plan_attempt(task: Task, attempt: int, *, image: str | None = None):
-    return Planned(task.id, task.suite.answer, task.suite.has_grader, attempt, image)
+    return Planned(task.id, task.suite.answer, attempt, image)
 
 
 SETTINGS = TypeAdapter(Batch)

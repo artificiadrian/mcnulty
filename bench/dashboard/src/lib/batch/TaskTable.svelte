@@ -110,7 +110,7 @@
 {#snippet head(sort: Sort, label: string, place: string, right = false)}
   <th
     scope="col"
-    title={sort === "cost" ? "Final charges across solved, failed, errored and ungraded attempts" : undefined}
+    title={sort === "cost" ? "Final charges across solved, failed and errored attempts" : undefined}
     aria-sort={direction(sort)}
     class={["font-normal", place]}
   >

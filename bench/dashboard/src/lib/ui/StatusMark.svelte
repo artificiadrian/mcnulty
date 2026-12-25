@@ -1,6 +1,5 @@
 <script lang="ts">
   import Check from "@lucide/svelte/icons/check";
-  import Circle from "@lucide/svelte/icons/circle";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Minus from "@lucide/svelte/icons/minus";
@@ -21,7 +20,6 @@
     pass: Check,
     fail: X,
     error: TriangleAlert,
-    ungraded: Circle,
     cancelled: Square,
     running: LoaderCircle,
     waiting: Ellipsis,

@@ -37,7 +37,6 @@ def test_append_during_every_read_preserves_the_published_turn(
                 task="drost/example",
                 answer="flag",
                 attempt=1,
-                has_grader=True,
                 status="incomplete",
                 grade=None,
                 submitted=None,

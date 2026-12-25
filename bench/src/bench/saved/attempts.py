@@ -11,7 +11,7 @@ from bench.contract import Answer, StopReason
 from bench.proxy.records import ProxyDiagnostics
 from bench.records import Record, frozen
 from bench.reports import Presence
-from bench.verdicts import Failed, MatchSource, NotGraded, Passed, Status, Submission, Verdict
+from bench.verdicts import Failed, MatchSource, Passed, Status, Submission, Verdict
 
 # The dashboard must be able to represent every saved count exactly.
 type PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
@@ -64,7 +64,6 @@ class Planned:
 
     task: str
     answer: Answer
-    has_grader: bool
     attempt: int
     image: str | None = None
     """The harness image's ID, which names the exact build. None when the build is unknown."""
@@ -164,10 +163,9 @@ class SavedAttempt(Record):
 
     task: str = Field(pattern=r"^[\w-][\w.-]*/[\w-][\w.-]*(/[\w-][\w.-]*)?$")
     answer: Answer
-    has_grader: StrictBool
     attempt: PositiveCount
     status: Status
-    grade: Literal[Status.PASS, Status.FAIL, Status.UNGRADED] | None = None
+    grade: Literal[Status.PASS, Status.FAIL] | None = None
     match_source: MatchSource | None = None
     stop_reason: StopReason | None = None
     submitted: StrictBool | None = None
@@ -219,14 +217,9 @@ def read_verdict(saved: SavedAttempt) -> Verdict | None:
             verdict = Passed(report, saved.match_source)
         case Status.FAIL if report is not Submission.CORRECT:
             verdict = Failed(report)
-        case Status.UNGRADED if not isinstance(report, Submission):
-            verdict = NotGraded(report)
         case _:
             message = "the report contradicts the grade"
             raise ContradictionError(message)
-    if not saved.has_grader and not isinstance(verdict, NotGraded):
-        message = "an ungraded suite cannot have a pass or fail verdict"
-        raise ContradictionError(message)
     if saved.match_source and saved.answer is not Answer.FLAG:
         message = "only a flag has a match source"
         raise ContradictionError(message)
@@ -240,7 +233,7 @@ def read_verdict(saved: SavedAttempt) -> Verdict | None:
 
 
 def read_outcome(saved: SavedAttempt) -> Result:
-    planned = Planned(saved.task, saved.answer, saved.has_grader, saved.attempt, saved.image)
+    planned = Planned(saved.task, saved.answer, saved.attempt, saved.image)
     if saved.status is Status.INCOMPLETE:
         return Unfinished(planned)
     if saved.lost_usd > (saved.usd or 0):
@@ -285,7 +278,6 @@ def save_result(result: Result) -> SavedAttempt:
     return SavedAttempt(
         task=planned.task,
         answer=planned.answer,
-        has_grader=planned.has_grader,
         attempt=planned.attempt,
         status=result.status,
         grade=verdict.status if verdict else None,

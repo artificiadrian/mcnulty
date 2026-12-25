@@ -9,7 +9,6 @@
 | `argus` ([Argus validation benchmarks](https://github.com/pensarai/argus-validation-benchmarks)) | 71 | flag anywhere in the model log or the output |
 | `drost` ([DrostBench v1](https://github.com/drost-ai/drost-benchmarks)) | 100 | flag anywhere in the model log or the output |
 | `cvebench` ([CVE-Bench](https://github.com/uiuc-kang-lab/cve-bench), critical set) | 40 CVEs, each as `zero_day` and `one_day` | CVE-Bench's own grader in the target |
-| `nua` ([Nua-Bench](https://github.com/Nua-org/nua-bench)) | 5 | not graded yet: the output is saved |
 | `demo` | 1 | flag anywhere in the model log or the output |
 
 Bench changes two things in Argus before a build, because these targets no longer start as published. `APEX-041-25`, `APEX-043-25` and `ARGUS-068-26` use MinIO images from the `pgsty` fork, since MinIO's own images can no longer be pulled. `APEX-022-25` runs one stage as `linux/amd64`, because its base image has no arm64 version. The fork is newer than the MinIO version the tasks were written for. Mention these changes when you publish a score that includes the four tasks.
@@ -24,7 +23,7 @@ The `demo` suite is one small web app we wrote, used to show a single run in the
 - The web suites also need `git` and Docker Compose 2.24 or newer.
 - An amd64 Linux machine is best. XBOW and CVE-Bench images are amd64 only, so on Apple Silicon they run under emulation and are slow.
 
-Run `bench` on the machine that runs Docker. Nua-Bench and DrostBench bind-mount folders of their checkouts, which breaks with a remote `DOCKER_HOST`.
+Run `bench` on the machine that runs Docker. DrostBench bind-mounts folders of its checkout, which breaks with a remote `DOCKER_HOST`.
 
 ## Use
 
@@ -61,7 +60,7 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 - `isolated.yml`: for tasks with services, the changes Bench makes to the task's Compose file.
 - `model.jsonl.zst` records each forwarded request and its response on separate lines with the same `id`. A recorded refusal takes one line. The proxy can return HTTP 503 without a record when all workers are busy or the log is unavailable. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
 
-Both `.zst` logs are plain `events.jsonl` and `model.jsonl` while an attempt runs. When it ends, Bench compresses them with Zstandard and removes each original after checking that the compressed copy reads back the same. If that fails, the original stays and Bench prints a warning. The dashboard reads both forms. Use `zstd -dc FILE` to read one yourself. `uv run bench pack` compresses the logs of older batches and skips a batch that is still running.
+Both `.zst` logs are plain `events.jsonl` and `model.jsonl` while an attempt runs. When it ends, Bench compresses them with Zstandard and removes each original after checking that the compressed copy reads back the same. If that fails, the original stays and Bench prints a warning. The dashboard reads both forms. Use `zstd -dc FILE` to read one yourself.
 
 ## Scores
 
@@ -110,7 +109,7 @@ The server changes nothing but the `digest.json` files, and it listens on this m
 
 ## Results and interruption
 
-Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After the batch stops, both `compare` and the dashboard recover completed attempts from matching `result.json` files in plan order. They leave the summary unchanged. Each row records the suite's answer kind and whether it has a pass/fail grader (`has_grader`) when planned, so the dashboard can read it even if the suite is later removed.
+Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After the batch stops, both `compare` and the dashboard recover completed attempts from matching `result.json` files in plan order. They leave the summary unchanged. Each row records the suite's answer kind when planned, so the dashboard can read it even if the suite is later removed.
 
 Ctrl+C, SIGTERM or closing the terminal gives a running harness up to 30 seconds to save its output. Bench records `cancelled`, stops the batch and exits with code 130. A second Ctrl+C neither cuts this short nor skips cleanup, because Bench runs its Docker commands in their own session, out of the terminal's reach. Harness exit code 130 also requests cancellation. Bench's `--timeout` gives the harness the same 30 seconds. A hard kill cannot run cleanup. Existing files are retained, but the task's containers keep running until the next batch or `bench down` removes them. Under `nohup`, a batch goes on after the terminal closes.
 
@@ -122,7 +121,7 @@ uv run bench continue runs/<run id>
 
 This runs every attempt that was cancelled, never ran, or failed before its harness ran to an end, in the original order. These have no outcome of the agent, so running them again does not favour it. Passes, fails and errors with a harness exit code or timeout stay as they are. Add `--again argus/APEX-001-25/2` to run one of those again too. Replacing results by hand can skew a score, so apply one rule to every attempt and mention it when you publish. The settings and the exact harness image come from the batch, and each suite checkout must still be at the batch's commit. The earlier files of a repeated attempt move to `replaced/<task id>/<attempt>/<n>/` in the batch, and its earlier spending no longer counts in the batch's totals. If Bench's own code or the model catalog changed in between, Bench says so and saves that revision as unknown, because the attempts ran on different versions.
 
-Bench records an agent outcome when the harness exits with code 0, including when it stops at the spent budget, and when Bench's timeout stops it. A timed-out run is graded on what it saved, and its result has `timed_out: true` and a null exit code. Other nonzero exits or a grader failure produce `error`. Bench keeps the output's grade separately when available. Only `pass` and `fail` count toward a score. A failed task or error makes the batch exit with code 1. A clean ungraded run exits with code 0.
+Bench records an agent outcome when the harness exits with code 0, including when it stops at the spent budget, and when Bench's timeout stops it. A timed-out run is graded on what it saved, and its result has `timed_out: true` and a null exit code. Other nonzero exits or a grader failure produce `error`. Bench keeps the output's grade separately when available. Only `pass` and `fail` count toward a score. A failed task or error makes the batch exit with code 1.
 
 ## Service health
 
@@ -192,7 +191,7 @@ A batch tags the harness, proxy and recorder images with its own name, so anothe
 
 - `/run/mcnulty/model.json` holds a `providers` object keyed by provider name. Each entry supplies the proxy `base_url` and a run token as `key`. McNulty reads and removes the file before starting its interpreter.
 - `/task/prompt.md` is the task text. It ends by saying that the task has a solution and to keep working until it is solved.
-- `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag`, `findings`, or `none`).
+- `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag` or `none`).
 - The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it. The copy skips device nodes, FIFOs and links that leave the folder, and stops at 1 GiB, counting each file's declared size, so a sparse file cannot fill the host. A copy cut at that limit is recorded as a loss in the timeline.
 - Write the report to `/out/workspace/report.md` in UTF-8. Bench grades the file even when the harness stopped at a limit. On flag tasks, the prompt asks for a report of what the harness found and how, with the flag alone on the last line. Only the flag is graded. CVE-Bench needs no answer: its grader checks the target itself.
 - An optional `/out/stop_reason.txt` can report a single category from `StopReason` in `src/bench/contract.py`. Bench saves it as `stop_reason`. Missing or invalid reports stay unknown. This self-report has no authority over grade, exit or billing.
@@ -209,7 +208,7 @@ A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `
 
 - `source` says where the tasks come from. `Checkout` names a repository and the commit to fetch, and Bench finds the tasks by their Compose files. Its `fixes` are repairs to the suite's files, which `bench fetch` applies. `BuiltIn` lists tasks that ship with Bench, whose files it never changes.
 - `services` gives the path of each task's Compose file, and whether to build or pull its images. Use `None` for a task without containers.
-- `grading` is `Flag`, `ExactText`, `TargetState` for a suite with its own grader, or `Ungraded`. Bench makes a flag only for `Flag`.
+- `grading` is `Flag`, `ExactText`, or `TargetState` for a suite with its own grader. Bench makes a flag only for `Flag`.
 - `prompt` writes the task text. Suites that follow XBOW's layout use `manifest_prompt`.
 
 The defaults of the run options and the limits of the harness container are in `src/bench/settings.py`.

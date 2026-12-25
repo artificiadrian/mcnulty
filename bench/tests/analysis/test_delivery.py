@@ -228,11 +228,9 @@ def test_sensitivity_keeps_all_errors_as_gaps_even_with_known_grades(tmp_path: P
     assert (change.bounds.low, change.bounds.high) == (-1, 1)
 
 
-def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path: Path):
+def test_delivery_skips_live_and_omits_bounds_without_gaps(tmp_path: Path):
     config = Batch("agent", (), 1, 1, 1)
-    ungraded = Unfinished(plan_attempt(task("nua", "b"), 1))
-    assert ungraded.planned.has_grader is False
-    done = Snapshot(tmp_path, (*results("xbow/a", Status.PASS), ungraded), live=False)
+    done = Snapshot(tmp_path, tuple(results("xbow/a", Status.PASS)), live=False)
     [item] = delivery(done, done, config, config)
     assert item.suite == "xbow"
     assert item.planned
@@ -245,15 +243,12 @@ def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path
 def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path):
     config = Batch("agent", (), 1, 1, 1)
     gap = Unfinished(plan_attempt(task("xbow", "a"), 1))
-    assert gap.planned.has_grader is True
     baseline = Snapshot(tmp_path, (gap,), live=False)
     for row, settings in (
         (gap, None),
         (gap, Batch("agent", (), 1, 1, 2)),
         (changed(gap, attempt=2), config),
         (changed(gap, answer=Answer.TEXT), config),
-        (changed(gap, status=Status.ERROR, grade=Status.UNGRADED), config),
-        (changed(gap, has_grader=False), config),
     ):
         batch = Snapshot(tmp_path, (row,), live=False)
         [change] = delivery(baseline, batch, config, settings)

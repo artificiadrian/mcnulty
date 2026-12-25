@@ -13,7 +13,7 @@ from bench.saved.attempts import (
 )
 from bench.verdicts import Grade, Status
 
-GRADED = (Status.PASS, Status.FAIL, Status.UNGRADED)
+GRADED = (Status.PASS, Status.FAIL)
 
 
 def fields(result: Result) -> dict[str, object]:
@@ -26,7 +26,6 @@ def saved(task: str, status: Status, attempt: int = 1, **given: object) -> Resul
     values = {
         "task": task,
         "answer": Answer.FLAG,
-        "has_grader": status is not Status.UNGRADED,
         "attempt": attempt,
         "status": status,
         "grade": status if status in GRADED else None,
@@ -44,11 +43,11 @@ def changed(result: Result, **given: object) -> Result:
 def facts(result: Result | Grade):
     """The saved fields. A grade is shown as those of an attempt that earned it."""
     if isinstance(result, Grade):
-        planned = Planned("s/a", Answer.FLAG, has_grader=True, attempt=1)
+        planned = Planned("s/a", Answer.FLAG, attempt=1)
         result = Graded(planned, Evidence(reason=result.detail, seconds=0), Completed(), result.verdict)
     return save_result(result)
 
 
-def results(task: str, *statuses: Status, has_grader: bool = True):
+def results(task: str, *statuses: Status):
     """Attempts at one task, in order."""
-    return [saved(task, status, n, has_grader=has_grader) for n, status in enumerate(statuses, start=1)]
+    return [saved(task, status, n) for n, status in enumerate(statuses, start=1)]

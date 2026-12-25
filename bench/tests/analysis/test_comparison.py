@@ -150,7 +150,7 @@ def test_dashboard_and_cli_weight_tasks_equally(library: Library):
     before = [result("xbow/a", Status.PASS), result("xbow/b", Status.FAIL)]
     after = [
         result("xbow/a", Status.PASS), result("xbow/a", Status.FAIL, 2), result("xbow/a", Status.ERROR, 3),
-        result("xbow/b", Status.FAIL), result("xbow/c", Status.UNGRADED),
+        result("xbow/b", Status.FAIL), result("xbow/c", Status.ERROR),
     ]  # fmt: skip
     save_summary(library.root / OLDER, before)
     save_summary(library.root / BATCH, after)

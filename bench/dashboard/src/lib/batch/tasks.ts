@@ -66,7 +66,7 @@ export function endingOf(run: Run) {
 }
 
 function describe(id: string, runs: Run[], score: TaskScore): Task {
-  const done = runs.filter((run) => run.status === "pass" || run.status === "ungraded" || lost(run));
+  const done = runs.filter((run) => run.status === "pass" || lost(run));
   const losses = done.filter(lost);
   return {
     id,

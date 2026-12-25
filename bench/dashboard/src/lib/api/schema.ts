@@ -46,7 +46,7 @@ const batchRow = z.strictObject({
 });
 
 /** Bench's own statuses. */
-const savedStatus = z.enum(["pass", "fail", "error", "ungraded", "cancelled", "incomplete"]);
+const savedStatus = z.enum(["pass", "fail", "error", "cancelled", "incomplete"]);
 const spending = z.strictObject({
   usd: z.number().nonnegative(),
   lost_usd: z.number().nonnegative(),

@@ -19,7 +19,6 @@ class Answer(StrEnum):
 
     TEXT = "text"
     FLAG = "flag"
-    FINDINGS = "findings"
     NONE = "none"
 
 

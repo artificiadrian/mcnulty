@@ -19,10 +19,9 @@ from bench.saved.attempts import (
     charges_of,
     ending_of,
     solved,
-    verdict_of,
 )
 from bench.saved.batches import Batch, Snapshot
-from bench.verdicts import NotGraded, Status, Submission
+from bench.verdicts import Status, Submission
 
 
 class Spending(Record):
@@ -171,13 +170,7 @@ def complete_plan(rows: list[Result], tasks: int, settings: Batch | None, answer
     return (
         settings is not None
         and len(rows) == tasks * settings.repeat
-        and all(
-            row.planned.attempt <= settings.repeat
-            and row.planned.has_grader
-            and row.planned.answer is answer
-            and not isinstance(verdict_of(row), NotGraded)
-            for row in rows
-        )
+        and all(row.planned.attempt <= settings.repeat and row.planned.answer is answer for row in rows)
     )
 
 
@@ -192,7 +185,7 @@ def delivery(
         shared = {row.planned.task for row in old[name]} & {row.planned.task for row in new[name]}
         left = [row for row in old[name] if row.planned.task in shared]
         right = [row for row in new[name] if row.planned.task in shared]
-        if not shared or not any(row.planned.has_grader for row in left + right):
+        if not shared:
             continue
         answer = left[0].planned.answer
         changes.append(

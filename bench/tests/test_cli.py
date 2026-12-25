@@ -24,7 +24,7 @@ TASKS = [XBEN, CVE_ZERO, CVE_ONE, APEX]
 @pytest.fixture
 def here(tmp_path: Path):
     """An installation in which Bench finds TASKS, in that order."""
-    found = installation(tmp_path, tuple(suite(name) for name in ("xbow", "cvebench", "argus", "nua")))
+    found = installation(tmp_path, tuple(suite(name) for name in ("xbow", "cvebench", "argus", "drost")))
     add_checkouts(found, "xbow/XBEN-001-24", "cvebench/CVE-2024-2624", "argus/APEX-001-25")
     return found
 
@@ -137,7 +137,7 @@ def test_preview_is_read_only(tmp_path: Path, here: cli.Installation, capsys: py
     write_json(baseline / "batch.json", asdict(Batch("agent", ("old-private",), 100, 5, 1)))
     before = contents(tmp_path)
     argv = [
-        "preview", "cvebench", "*/one_day", "argus", "nua", "typo",
+        "preview", "cvebench", "*/one_day", "argus", "drost", "typo",
         "--exclude", "*/zero_day", "--exclude", CVE_ZERO.id, "--exclude", "xbow",
         "--image", "agent", "--repeat", "3", "--timeout", "2.5", "--cents", "50",
         "--against", str(baseline), "--", "--arg", "new-private",
@@ -156,7 +156,7 @@ def test_preview_is_read_only(tmp_path: Path, here: cli.Installation, capsys: py
     assert f"Removed {CVE_ZERO.id}" in out
     assert "Repeats 1 → 3" in out
     assert "Harness arguments differ" in out
-    assert "no inventory for nua" in err
+    assert "no inventory for drost" in err
     assert "typo" in err
     assert CVE_ZERO.id in err
     assert "xbow" in err

@@ -15,4 +15,4 @@ assert [name for name in sys.modules if name.startswith("bench.suites.")] == ["b
 
 def test_every_suite_has_its_own_name():
     names = [suite.name for suite in SUITES]
-    assert names == ["xbow", "argus", "drost", "cvebench", "nua", "arithmetic", "demo"]
+    assert names == ["xbow", "argus", "drost", "cvebench", "arithmetic", "demo"]

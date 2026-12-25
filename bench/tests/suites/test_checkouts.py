@@ -7,7 +7,7 @@ import pytest
 from bench.checkouts import CheckoutError, checkout_lock, checkout_revision, fetch, ready_checkouts, restore
 from bench.locks import BusyError, exclusive
 from bench.suites.base import Fix, Pin
-from bench.suites.grading import Flag, Ungraded
+from bench.suites.grading import ExactText, Flag
 from bench.suites.suite import BuiltIn, Checkout, Services, Suite, Task
 
 NAME = "task"
@@ -70,7 +70,7 @@ def sample(root: Path):
         name="sample",
         source=Checkout(Pin("unused", "0" * 40), fixes=FIXES),
         services=Services("{task}/docker-compose.yml"),
-        grading=Ungraded("saved"),
+        grading=ExactText("42", "answer"),
         prompt=lambda _task, _endpoints: "",
     )
     return Task(suite, root, NAME)
@@ -172,7 +172,7 @@ def test_a_checkout_and_a_flag_need_services():
         name="sample",
         source=BuiltIn((NAME,)),
         services=None,
-        grading=Ungraded("saved"),
+        grading=ExactText("42", "answer"),
         prompt=lambda _task, _endpoints: "",
     )
     with pytest.raises(ValueError, match="needs services"):

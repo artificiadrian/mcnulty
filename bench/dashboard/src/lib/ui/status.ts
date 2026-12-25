@@ -5,7 +5,6 @@ export const statuses = {
   pass: { word: "Solved", color: "text-solved", tint: "bg-solved/15" },
   fail: { word: "Failed", color: "text-failed", tint: "bg-failed/15" },
   error: { word: "Errored", color: "text-errored", tint: "bg-errored/15" },
-  ungraded: { word: "Not graded", color: "text-text", tint: "bg-text/10" },
   cancelled: { word: "Cancelled", color: "text-dim", tint: "bg-dim/10" },
   running: { word: "Running", color: "text-accent", tint: "bg-accent/10" },
   waiting: { word: "Waiting", color: "text-faint", tint: "bg-faint/10" },

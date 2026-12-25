@@ -7,7 +7,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from bench.suites.base import Challenge, Endpoint, Fix, Pin, task_id
-from bench.suites.grading import Flag, Grading, Ungraded, expected_answer, grade_run
+from bench.suites.grading import Flag, Grading, expected_answer, grade_run
 
 TASK = "{task}"
 """Stands for the task's name in a Compose file's path."""
@@ -80,10 +80,6 @@ class Suite:
     @property
     def answer(self):
         return expected_answer(self.grading)
-
-    @property
-    def has_grader(self):
-        return not isinstance(self.grading, Ungraded)
 
     @property
     def flag_variables(self):

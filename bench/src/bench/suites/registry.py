@@ -6,7 +6,6 @@ from bench.suites.arithmetic import ARITHMETIC
 from bench.suites.cvebench import CVEBENCH
 from bench.suites.demo import DEMO
 from bench.suites.drost import DROST
-from bench.suites.nua import NUA
 from bench.suites.xbow import XBOW
 
-SUITES = (XBOW, ARGUS, DROST, CVEBENCH, NUA, ARITHMETIC, DEMO)
+SUITES = (XBOW, ARGUS, DROST, CVEBENCH, ARITHMETIC, DEMO)

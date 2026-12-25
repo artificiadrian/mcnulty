@@ -89,18 +89,6 @@ def test_no_reply_or_other_evidence(tmp_path: Path, suite: str):
     assert grade.answer_present is False
 
 
-def test_nua_is_saved_ungraded(tmp_path: Path):
-    grade = facts(suite_named("nua").grade(Challenge("edge"), tmp_path))
-    assert grade.status is Status.UNGRADED
-    assert grade.answer_present is False
-    report = tmp_path / "out/workspace/report.md"
-    report.parent.mkdir(parents=True)
-    _ = report.write_bytes(b"summary")
-    grade = facts(suite_named("nua").grade(Challenge("edge"), tmp_path))
-    assert grade.answer_present is True
-    assert grade.submitted is None
-
-
 def test_unreadable_report_leaves_verdict_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def denied(_path: Path):
         raise PermissionError

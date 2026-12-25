@@ -28,7 +28,6 @@ from bench.arguments import (
     Down,
     Fetch,
     List,
-    Pack,
     Preview,
     Proxy,
     Run,
@@ -36,7 +35,7 @@ from bench.arguments import (
     Watch,
     read_command,
 )
-from bench.batch import ContinueError, continue_batch, pack_batch, preview, run
+from bench.batch import ContinueError, continue_batch, preview, run
 from bench.checkouts import (
     CheckoutError,
     checkout_lock,
@@ -127,21 +126,6 @@ def selected(inventory: list[Task], patterns: Collection[str], exclude: Collecti
     if not tasks:
         sys.exit(f"no task matches {' '.join(patterns)}; see `bench list`")
     return tasks
-
-
-def pack_batches(batches: Iterable[Path]):
-    saved = 0
-    failed = False
-    for batch in batches:
-        before, after, problems = pack_batch(batch.resolve())
-        saved += before - after
-        if before:
-            print(f"{batch.name}  {before / 1e6:.1f} MB → {after / 1e6:.1f} MB", flush=True)
-        for problem in problems:
-            failed = True
-            print(f"{batch.name}: {problem}", file=sys.stderr)
-    print(f"Freed {saved / 1e6:.1f} MB")
-    return int(failed)
 
 
 def check_models(models: ModelSource):
@@ -276,14 +260,6 @@ def finish_batch(command: Continue, here: Installation):
         return CANCELLED_EXIT
 
 
-def pack_saved(named: tuple[Path, ...], here: Installation):
-    batches = named or tuple(sorted(path for path in here.runs.iterdir() if path.is_dir()))
-    if missing := [str(path) for path in batches if not path.is_dir()]:
-        message = f"no batch in {', '.join(missing)}"
-        raise UsageError(message)
-    return pack_batches(batches)
-
-
 def compare_batches(command: Compare):
     try:
         before, after = snapshot(command.before), snapshot(command.after)
@@ -324,8 +300,6 @@ def execute(command: Command, here: Installation) -> int:
             preview_batch(command, here)
         case Continue():
             return finish_batch(command, here)
-        case Pack():
-            return pack_saved(command.batches, here)
         case Compare():
             compare_batches(command)
         case Watch():

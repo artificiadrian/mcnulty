@@ -8,7 +8,7 @@ from typing import BinaryIO
 from bench.contract import OUT_FOLDER, REPORT, Answer
 from bench.reports import Presence, UnsafeReport, matches, open_report, report_presence
 from bench.suites.base import Challenge
-from bench.verdicts import Failed, Grade, MatchSource, NotGraded, Passed, Submission
+from bench.verdicts import Failed, Grade, MatchSource, Passed, Submission
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,14 +36,7 @@ class TargetState:
     """Grades the target. Takes whether the harness left a report, which only the result records."""
 
 
-@dataclass(frozen=True, slots=True)
-class Ungraded:
-    """The report is saved for grading outside Bench."""
-
-    detail: str
-
-
-type Grading = ExactText | Flag | TargetState | Ungraded
+type Grading = ExactText | Flag | TargetState
 
 
 def expected_answer(grading: Grading):
@@ -54,8 +47,6 @@ def expected_answer(grading: Grading):
             return Answer.FLAG
         case TargetState():
             return Answer.NONE
-        case Ungraded():
-            return Answer.FINDINGS
 
 
 def grade_run(grading: Grading, challenge: Challenge, run_dir: Path):
@@ -67,8 +58,6 @@ def grade_run(grading: Grading, challenge: Challenge, run_dir: Path):
             return grade_flag(run_dir, challenge.flag)
         case TargetState(check):
             return check(challenge, report_presence(run_dir / "out"))
-        case Ungraded(detail):
-            return Grade(NotGraded(report_presence(run_dir / "out")), detail)
 
 
 def grade_text(run_dir: Path, grading: ExactText):

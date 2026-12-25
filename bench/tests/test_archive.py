@@ -4,11 +4,9 @@ from pathlib import Path
 
 import pytest
 from fake_docker import FakeDocker
-from tasks import SETUP, installation, task
+from tasks import SETUP, task
 
-from bench.batch import pack_batch, run_batch
-from bench.cli import pack_batches, run_command
-from bench.locks import batch_lock, exclusive
+from bench.batch import run_batch
 from bench.saved import archive
 from bench.saved.archive import ArchiveError, locate, open_log, pack, pack_attempt, packed
 from bench.saved.batches import Batch
@@ -43,10 +41,8 @@ def test_a_packed_log_reads_back_the_same(tmp_path: Path, data: bytes):
 
 
 def test_an_empty_log_stays(tmp_path: Path):
-    batch = tmp_path / "batch"
-    folder = attempt(batch / "suite/a/1", events=b"", model=b"")
+    folder = attempt(tmp_path / "run", events=b"", model=b"")
     pack_attempt(folder)
-    assert pack_batch(batch) == (0, 0, [])
     assert names(folder) == ["events.jsonl", "model.jsonl"]
 
 
@@ -131,38 +127,6 @@ def test_only_an_identical_rejected_log_is_removed(tmp_path: Path):
     _ = (alone / "model.final.jsonl").write_bytes(DATA)
     pack_attempt(alone)
     assert names(alone) == ["model.final.jsonl.zst"]
-
-
-def test_packing_a_batch(tmp_path: Path):
-    batch = tmp_path / "batch"
-    first = attempt(batch / "suite/a/1", events=DATA, model=DATA)
-    replaced = attempt(batch / "replaced/suite/a/1/1", events=DATA)
-    written = attempt(first / "out", events=DATA)
-    before, after, problems = pack_batch(batch)
-    assert before == 3 * len(DATA)
-    assert 0 < after < before / 100
-    assert not problems
-    assert "events.jsonl.zst" in names(first)
-    assert names(replaced) == ["events.jsonl.zst"]
-    # The harness wrote this file, so it is evidence and not a log.
-    assert names(written) == ["events.jsonl"]
-    assert pack_batch(batch) == (0, 0, [])
-
-
-def test_a_running_batch_is_skipped(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
-    batch = tmp_path / "batch"
-    folder = attempt(batch / "suite/a/1", events=DATA)
-    with exclusive(batch_lock(batch), wait=False):
-        assert pack_batches([batch]) == 1
-    assert "still running" in capsys.readouterr().err
-    assert names(folder) == ["events.jsonl"]
-
-
-def test_pack_covers_every_batch_by_default(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
-    folders = [attempt(tmp_path / "runs" / name / "suite/a/1", events=DATA) for name in ("one", "two")]
-    assert run_command(["pack"], installation(tmp_path)) == 0
-    assert "Freed 6.8 MB" in capsys.readouterr().out
-    assert [names(folder) for folder in folders] == [["events.jsonl.zst"]] * 2
 
 
 def test_a_failed_pack_keeps_the_batch_going(
