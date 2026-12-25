@@ -684,6 +684,17 @@ def test_unknown_output_items_are_recorded(tmp_path: Path):
     }
 
 
+def test_openai_unknown_message_part_is_recorded(tmp_path: Path):
+    part = {"type": "output_audio", "data": "AAAA"}
+    with client_for({"output": [MESSAGE | {"content": [part]}]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
+    reply = events_of(tmp_path)[2]
+    assert reply["output"] == []
+    assert reply["details"] == {
+        "status": "completed", "service_tier": None, "unknown_output": ["output_audio in a message"],
+    }  # fmt: skip
+
+
 def test_openai_unknown_phase_is_recorded(tmp_path: Path):
     with client_for({"output": [MESSAGE | {"phase": "draft"}]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR

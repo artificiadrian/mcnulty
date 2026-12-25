@@ -37,6 +37,8 @@ class Watchdog:
         self.armed = False
         """Set and cleared only by the main thread, so the stop never lands after the call has ended."""
         self.expired = False
+        self.expiring = False
+        """Whether the thread is stopping a call's work right now."""
         self.before = Snapshot(frozenset(), frozenset())
         self.message = ""
         self.main = threading.main_thread().ident or 0
@@ -59,12 +61,14 @@ class Watchdog:
     def disarm(self):
         """End the call's watch and return whether it reached its deadline. The call may end on its own
         once its children are stopped, before the stop reaches it, so the caller reports the timeout from
-        this."""
+        this. Waits for a stop in progress, which would otherwise hit the next call's work."""
         while True:
             try:
                 self.armed = False
                 with self.changed:
                     self.deadline = None
+                    while self.expiring:
+                        _ = self.changed.wait()
             except CallTimeout:
                 # Raised before `armed` was cleared. Once it is, no stop follows.
                 continue
@@ -91,7 +95,7 @@ class Watchdog:
                     _ = self.changed.wait(left)
                     continue
                 generation = self.generation
-                self.expired = True
+                self.expired = self.expiring = True
                 before = self.before
                 self.changed.release()
                 try:
@@ -101,6 +105,8 @@ class Watchdog:
                         self.expire(before)
                 finally:
                     _ = self.changed.acquire()
+                    self.expiring = False
+                    self.changed.notify()
                 if self.deadline is not None and self.generation == generation:
                     signal.pthread_kill(self.main, STOP_SIGNAL)
                     _ = self.changed.wait(REPEAT_SECONDS)

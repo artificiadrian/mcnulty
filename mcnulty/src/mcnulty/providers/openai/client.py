@@ -15,7 +15,6 @@ from openai.types.responses import (
     ResponseInputItemParam,
     ResponseOutputMessage,
     ResponseOutputRefusal,
-    ResponseOutputText,
     ResponseReasoningItem,
 )
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
@@ -110,11 +109,14 @@ def outputs(response: Response):
                 if details is None:
                     unknown.append(f"message in phase {item.phase!r}, status {item.status!r}")
                 for part in item.content:
-                    match part:
-                        case ResponseOutputText():
-                            found.append(OutputText(text=part.text, details=details))
-                        case ResponseOutputRefusal():
-                            found.append(Refusal(text=part.refusal))
+                    # The SDK reads a part of an unknown type as one of the two it knows.
+                    kind = str(part.type)
+                    if isinstance(part, ResponseOutputRefusal):
+                        found.append(Refusal(text=part.refusal))
+                    elif kind == "output_text":
+                        found.append(OutputText(text=part.text, details=details))
+                    else:
+                        unknown.append(f"{kind} in a message")
             case _:
                 unknown.append(item.type)
     return tuple(found), tuple(unknown)
