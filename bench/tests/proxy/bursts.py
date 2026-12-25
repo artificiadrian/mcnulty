@@ -24,8 +24,8 @@ from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
 from bench.proxy import server
 from bench.proxy.config import Route, Upstream
+from bench.proxy.ledger import ledger
 from bench.proxy.records import Row
-from bench.results import ledger
 
 
 def resources():
@@ -126,7 +126,7 @@ def test_burst(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, trial
     events = timeline.path.read_text(encoding="utf-8").splitlines() if rows else []
     turns = Counter(json.loads(event)["kind"] for event in events)
     assert turns["asked"] == turns["replied"] == outcomes["200"]
-    assert ledger(rows, projected=project.lines).count == project.lines
+    assert ledger(rows).rows == project.lines
     if case != "slow-client":
         assert outcomes["200"] + outcomes["503"] == count
     print(

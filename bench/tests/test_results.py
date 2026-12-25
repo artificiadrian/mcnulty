@@ -18,7 +18,7 @@ from bench.conditions import conditions, settings_changes
 from bench.dashboard.library import Library
 from bench.delivery import delivery
 from bench.locks import batch_lock, exclusive
-from bench.proxy.records import ROW
+from bench.proxy.ledger import ledger
 from bench.results import (
     BATCH_NAME,
     SETTINGS,
@@ -29,7 +29,6 @@ from bench.results import (
     batch_name,
     describe_difference,
     describe_scores,
-    ledger,
     load_summary,
     plan_attempt,
     points,
@@ -326,8 +325,8 @@ def test_proxy_accounting_requires_complete_matching_pairs():
     request = json.dumps(dict(fields, event="request", request={"model": "m"}))
     response = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
     reply = json.dumps(response)
-    assert ledger([], projected=0).usd == 0
-    assert ledger([request, reply], projected=0).usd == 0
+    assert ledger([]).usd == 0
+    assert ledger([request, reply]).usd == 0
     for reason, rows in (
         ("missing response", [request]),
         ("unmatched model response", [reply]),
@@ -344,10 +343,10 @@ def test_proxy_accounting_requires_complete_matching_pairs():
         ("spending disagrees", [request, json.dumps(dict(response, spent=1))]),
     ):
         with pytest.raises(ValueError, match=reason):
-            _ = ledger(rows, projected=0)
+            _ = ledger(rows)
 
 
-def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
+def test_ledger_matches_out_of_order_replies():
     key = dict(path="/", provider="openai", api="responses", model="m")
     fields = dict(key=key, time="2026-01-01T00:00:00Z")
     request = dict(fields, event="request", request={"model": "m"})
@@ -355,13 +354,9 @@ def test_ledger_matches_out_of_order_replies_across_the_replay_boundary():
     reply = dict(fields, event="response", response={}, status=200, usage=usage, cost=7)
     requests = [json.dumps(dict(request, id=i)) for i in (1, 2)]
     with pytest.raises(ValueError, match="missing response for model request 1"):
-        _ = ledger(requests, projected=0)
+        _ = ledger(requests)
     replies = [json.dumps(dict(reply, id=2, spent=7)), json.dumps(dict(reply, id=1, spent=14))]
-    lines = requests + replies
-    for cut in range(len(lines) + 1):
-        verified = ledger(lines, projected=cut)
-        assert verified.usd == 14e-9
-        assert tuple(verified.suffix(lines)) == tuple(ROW.validate_json(line) for line in lines[cut:])
+    assert ledger(requests + replies).usd == 14e-9
 
 
 def test_ledger_memory_is_independent_of_missed_body_count():
@@ -374,7 +369,7 @@ def test_ledger_memory_is_independent_of_missed_body_count():
     lines = (json.dumps(dict(row, id=i)) for i in range(1, 257) for row in (request, reply))
     tracemalloc.start()
     try:
-        assert ledger(lines, projected=0).count == 512
+        assert ledger(lines).rows == 512
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -390,10 +385,7 @@ def test_unicode_in_proxy_records():
         fields, event="response", response={"text": "c\u2029d"}, status=200, usage=usage, cost=7, spent=7
     )
     log = "\n".join(json.dumps(row, ensure_ascii=False) for row in (request, reply))
-    assert ledger(StringIO(log), projected=0).usd == 7e-9
-    verified = ledger(StringIO(log), projected=1)
-    assert verified.usd == 7e-9
-    assert [row.event for row in verified.suffix(StringIO(log))] == ["response"]
+    assert ledger(StringIO(log)).usd == 7e-9
 
 
 def test_selection_keeps_discovery_order():

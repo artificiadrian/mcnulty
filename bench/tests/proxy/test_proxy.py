@@ -26,6 +26,7 @@ from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
 from bench.proxy import server as proxy_server
 from bench.proxy.config import Route, Upstream, harness_model, harness_variables, read_upstream, routes
+from bench.proxy.ledger import ledger
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
     ROW,
@@ -43,7 +44,6 @@ from bench.proxy.records import (
 )
 from bench.proxy.server import NOTICE, Budget, ProxyServer, main
 from bench.proxy.upstream import Success, highest_charge
-from bench.results import ledger
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
          "output_tokens": 10}  # fmt: skip
@@ -176,7 +176,7 @@ def test_log_boundary_rejects_bad_rows_and_keeps_provider_fields(capsys: pytest.
     with proxy(cents=1) as port:
         assert post(port, metadata=metadata) == (200, RESPONSE)
     log = capsys.readouterr().out
-    assert ledger(StringIO(log), projected=0).usd == RESPONSE_COST / 1e9
+    assert ledger(StringIO(log)).usd == RESPONSE_COST / 1e9
     first, second = log.splitlines()
     request, response = ROW.validate_json(first), ROW.validate_json(second)
     assert isinstance(request, RequestRow)
@@ -205,8 +205,8 @@ def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
         assert post(port) == (200, RESPONSE)
     assert seen == [("/v1/responses", "Bearer openai-key", "gpt-6-luna")]
     lines = capsys.readouterr().out.splitlines()
-    log = ledger(lines, projected=0)
-    request, response = log.suffix(lines)
+    log = ledger(lines)
+    request, response = map(ROW.validate_json, lines)
     assert isinstance(request, RequestRow)
     assert isinstance(response, ResponseRow)
     assert request.id == response.id == 1
@@ -274,7 +274,7 @@ def test_budget_stops_requests(capsys: pytest.CaptureFixture[str]):
     assert [status for status, _ in replies] == [200] * 744 + [429]
     assert replies[-1][1]["error"]["code"] == "insufficient_quota"
     lines = capsys.readouterr().out.splitlines()
-    log = ledger(lines, projected=0)
+    log = ledger(lines)
     assert log.usd == 744 * RESPONSE_COST / 1e9
     last = ROW.validate_json(lines[-1])
     assert isinstance(last, RefusedRow)
@@ -287,8 +287,8 @@ def test_each_model_goes_to_its_provider(capsys: pytest.CaptureFixture[str]):
     assert reply == (200, CHAT_RESPONSE)
     assert seen == [("/v1/openai/chat/completions", "Bearer deepinfra-key", "openai/gpt-oss-120b")]
     lines = capsys.readouterr().out.splitlines()
-    log = ledger(lines, projected=0)
-    request, response = log.suffix(lines)
+    log = ledger(lines)
+    request, response = map(ROW.validate_json, lines)
     assert isinstance(request, RequestRow)
     assert isinstance(response, ResponseRow)
     assert (response.id, response.key) == (request.id, request.key)
@@ -322,7 +322,7 @@ def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
         assert post(port, no_usage=True)[0] == 502
         assert post(port)[0] == 502
     assert len(seen) == 1
-    assert ledger(StringIO(capsys.readouterr().out), projected=0).usd is None
+    assert ledger(StringIO(capsys.readouterr().out)).usd is None
 
 
 def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytest.CaptureFixture[str]):
@@ -337,7 +337,7 @@ def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytes
     assert (failure.id, failure.status, failure.usage) == (first.id, 502, None)
     assert (failure.cost, failure.lost, failure.spent) == (highest, True, highest)
     assert len(seen) == 2
-    verified = ledger(StringIO(log), projected=0)
+    verified = ledger(StringIO(log))
     assert (verified.usd, verified.lost_usd) == ((highest + RESPONSE_COST) / 1e9, highest / 1e9)
 
 
@@ -357,7 +357,7 @@ def test_lost_reply_of_an_unseen_conversation_has_no_known_price(
         assert post(port, disconnect=True, previous_response_id=previous, conversation=conversation)[0] == 502
         assert post(port)[0] == 502
     assert len(seen) == 1
-    assert ledger(StringIO(capsys.readouterr().out), projected=0).usd is None
+    assert ledger(StringIO(capsys.readouterr().out)).usd is None
 
 
 def test_highest_charge_covers_the_stored_conversation_and_every_choice():
@@ -414,8 +414,8 @@ def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
         statuses = [request.result()[0] for request in requests]
     assert statuses == [401, 200, 200, 200] * 20
     lines = path.read_text(encoding="utf-8").splitlines()
-    log = ledger(lines, projected=0)
-    rows = list(log.suffix(lines))
+    log = ledger(lines)
+    rows = list(map(ROW.validate_json, lines))
     assert len(rows) == 140
     assert [row.id for row in rows if isinstance(row, RequestRow)] == list(range(1, 61))
     replies = [row for row in rows if isinstance(row, ResponseRow)]
@@ -450,8 +450,8 @@ def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixt
             release.set()
         assert first.result() == (200, RESPONSE)
     lines = capsys.readouterr().out.splitlines()
-    log = ledger(lines, projected=0)
-    rows = list(log.suffix(lines))
+    log = ledger(lines)
+    rows = list(map(ROW.validate_json, lines))
     ids = list(range(1, burst.parties + 2))
     assert [row.id for row in rows if isinstance(row, RequestRow)] == ids
     replies = [row.id for row in rows if isinstance(row, ResponseRow)]
@@ -716,8 +716,8 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
             assert calls[i].result()[0] == 200
             assert post(port)[0] == 429
     lines = capsys.readouterr().out.splitlines()
-    log = ledger(lines, projected=0)
-    rows = list(log.suffix(lines))
+    log = ledger(lines)
+    rows = list(map(ROW.validate_json, lines))
     assert [row.id for row in rows if isinstance(row, RequestRow)] == [1, 2, 3]
     assert [row.id for row in rows if isinstance(row, ResponseRow)] == [3, 2, 1]
     totals = [10_010_000, 20_020_000, 30_030_000]
@@ -761,7 +761,7 @@ def test_overload_and_client_deadline(
                 dropped = True
         assert post(port)[0] == 200
     assert len(seen) == 1
-    assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == RESPONSE_COST / 1e9
+    assert ledger(StringIO(capsys.readouterr().out)).usd == RESPONSE_COST / 1e9
 
 
 @pytest.mark.parametrize("extra", [0, 1])
@@ -819,7 +819,7 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
             assert server.drain(2)
             assert server.diagnostics == NO_REFUSALS
     # A reply that arrives after its request was recorded as lost adds no second row.
-    verified = ledger(StringIO(capsys.readouterr().out), projected=0)
+    verified = ledger(StringIO(capsys.readouterr().out))
     highest = len(b'{"model":"gpt-6-luna"}') * 125 + 128_000 * 500
     lost = 0 if reply_in_time else highest / 1e9
     assert (verified.usd, verified.lost_usd) == (lost or RESPONSE_COST / 1e9, lost)
@@ -864,7 +864,7 @@ def test_a_proxy_stopped_during_a_model_call_keeps_the_cost():
         assert call.exception() is not None
     assert process.returncode == 0
     assert read_diagnostics(errors) is not None
-    verified = ledger(StringIO(log), projected=0)
+    verified = ledger(StringIO(log))
     assert verified.usd == verified.lost_usd > 0
 
 
@@ -911,7 +911,7 @@ def test_stalled_log_allows_settlement_but_limits_admission(
                 release.set()
             assert [call.result() for call in calls] == [(200, RESPONSE)] * 2
             assert post(port) == (200, RESPONSE)
-    assert ledger(StringIO(capsys.readouterr().out), projected=0).usd == 3 * RESPONSE_COST / 1e9
+    assert ledger(StringIO(capsys.readouterr().out)).usd == 3 * RESPONSE_COST / 1e9
 
 
 @pytest.mark.parametrize(
@@ -942,7 +942,7 @@ def test_broken_log_stops_forwarding(
     text = capsys.readouterr().out
     if fail_on is ResponseRow:
         with pytest.raises(ValueError, match="missing response"):
-            _ = ledger(StringIO(text), projected=0)
+            _ = ledger(StringIO(text))
     else:
         assert not text
 

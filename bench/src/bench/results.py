@@ -4,7 +4,6 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from itertools import islice
 from pathlib import Path
 from statistics import mean, stdev
 from typing import Annotated
@@ -24,7 +23,6 @@ from bench.attempts import (
 )
 from bench.frozen import frozen
 from bench.locks import BusyError, batch_lock, exclusive
-from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow
 from bench.suites.base import Model, Status, suite_of
 from bench.suites.suite import Task
 
@@ -90,60 +88,6 @@ def read_settings(folder: Path):
         return None if path.is_symlink() else SETTINGS.validate_json(path.read_bytes())
     except OSError, ValueError:
         return None
-
-
-@dataclass(frozen=True, slots=True)
-class Ledger:
-    projected: int
-    count: int
-    usd: float | None
-    lost_usd: float
-
-    def suffix(self, lines: Iterable[str]):
-        """Read only after the entire log has passed validation."""
-        for line in islice(lines, self.projected, self.count):
-            yield ROW.validate_json(line)
-
-
-def ledger(lines: Iterable[str], *, projected: int):
-    """Validate all charges without retaining the request or response bodies."""
-    total = 0
-    lost = 0
-    uncertain = False
-    expected = 1
-    pending: dict[int, ModelKey] = {}
-    count = 0
-    for line in lines:
-        count += 1
-        row = ROW.validate_json(line)
-        if isinstance(row, RequestRow):
-            if row.id != expected:
-                message = f"expected model request {expected}, got {row.id}"
-                raise ValueError(message)
-            pending[row.id] = row.key
-            expected += 1
-            continue
-        if isinstance(row, ResponseRow):
-            if pending.pop(row.id, None) != row.key:
-                message = f"unmatched model response {row.id}"
-                raise ValueError(message)
-            if row.cost is None:
-                uncertain = True
-            else:
-                total += row.cost
-                lost += row.cost if row.lost else 0
-        if row.spent != total:
-            message = "proxy spending disagrees with recorded charges"
-            raise ValueError(message)
-    if pending:
-        message = f"missing response for model request {next(iter(pending))}"
-        raise ValueError(message)
-    if not 0 <= projected <= count:
-        message = "projection exceeds verified log"
-        raise ValueError(message)
-    if uncertain:
-        return Ledger(projected, count, None, 0)
-    return Ledger(projected, count, total / 1e9, lost / 1e9)
 
 
 def write_json(path: Path, data: object):

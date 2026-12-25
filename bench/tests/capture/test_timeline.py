@@ -20,6 +20,7 @@ from bench.dashboard.digest import digest
 from bench.dashboard.timelines import read_story
 from bench.dashboard.turns import show_turn
 from bench.proxy.records import (
+    ROW,
     LogEvent,
     ModelKey,
     ModelName,
@@ -431,7 +432,7 @@ def test_observation_after_reverse_settlements(timeline: Timeline, cut: int, cha
     rows = (asked(1, {}), asked(2, {}), failed, priced, asked(3, {"input": FLAG}))
     stream = ModelStream(timeline, FLAG)
     feed(stream, *rows[:cut])
-    stream.replay(rows[cut:])
+    stream.complete(rows)
     _, _, failure, _, _, seen = read(timeline)
     assert failure["usd"] == charge
     assert (seen["spent"], seen["uncertain"]) == (0.001, charge is None)
@@ -638,7 +639,7 @@ def test_uncertain_log_replays_only_after_validation(tmp_path: Path, cut: int):
 
 
 def test_output_across_live_and_final_records(tmp_path: Path):
-    from bench.results import ledger
+    from bench.proxy.ledger import ledger
 
     call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": "id"}
     output: JsonObject = {"type": "function_call_output", "call_id": "id", "output": FLAG}
@@ -655,9 +656,8 @@ def test_output_across_live_and_final_records(tmp_path: Path):
         live(line)
     for line in lines[:2]:
         split(line)
-    verified = ledger(lines, projected=split.lines)
-    split.replay(verified.suffix(lines))
-    assert verified.usd == 0.002
+    split.complete(map(ROW.validate_json, lines))
+    assert ledger(lines).usd == 0.002
     assert split.lines == live.lines == 4
     assert read(split.timeline) == read(live.timeline)
     _, _, _, _, result, seen, _ = read(split.timeline)

@@ -2,7 +2,6 @@ import json
 from collections.abc import Iterable, Iterator
 from datetime import datetime
 from hashlib import sha256
-from itertools import islice
 from typing import Annotated, Literal, final
 
 from mcnulty.providers.base import Api
@@ -204,45 +203,34 @@ REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
 
 @final
 class ModelStream:
-    """Match outputs to their calls across the live stream and its verified final suffix."""
+    """Turns the proxy's log into events while it grows, and completes them from the verified log."""
 
     def __init__(self, timeline: Timeline, flag: str):
         self.timeline = timeline
         self.flag = flag
         self.lines = 0
-        self._projection: Projection | None = Projection(flag)
+        """How many lines of the log are in the timeline."""
+        self._live = Projection(flag)
 
     def __call__(self, line: str):
-        self.project(ROW.validate_json(line))
+        self._publish(self._live, ROW.validate_json(line), self.lines + 1)
 
-    @property
-    def cursor(self):
-        # A retired reader may still own the parser. Rebuild its state from the verified prefix.
-        return self.lines if self._projection is not None else 0
+    def complete(self, rows: Iterable[Row]):
+        """Add what the live reader missed. `rows` is the whole log, because a later row can refer to an
+        earlier one. A stalled reader may still hold the live projection, so this uses its own."""
+        projection = Projection(self.flag)
+        for number, row in enumerate(rows, 1):
+            if number <= self.lines:
+                _ = projection.events(row, number)
+            else:
+                self._publish(projection, row, number)
 
-    def replay(self, rows: Iterable[Row]):
-        remaining = iter(rows)
-        if self._projection is None:
-            self._projection = Projection(self.flag)
-            for number, row in enumerate(islice(remaining, self.lines), 1):
-                _ = self._projection.events(row, number)
-        for row in remaining:
-            self.project(row)
-
-    def project(self, row: Row):
+    def _publish(self, projection: Projection, row: Row, number: int):
+        text = "\n".join(event.model_dump_json() for event in projection.events(row, number))
         with self.timeline.lock:
-            if self.timeline.retired() or self._projection is None:
-                return
-            parser, self._projection = self._projection, None
-            number = self.lines + 1
-        events = parser.events(row, number)
-        text = "\n".join(event.model_dump_json() for event in events)
-        with self.timeline.lock:
-            if self.timeline.retired():
-                return
-            self.timeline.append(text)
-            self.lines = number
-            self._projection = parser
+            if not self.timeline.retired():
+                self.timeline.append(text)
+                self.lines = number
 
 
 @final

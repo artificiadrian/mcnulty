@@ -12,8 +12,8 @@ from bench.capture.model_events import ModelStream
 from bench.docker import DockerError, docker, run_docker
 from bench.execution.names import Names
 from bench.proxy import config as proxy
-from bench.proxy.records import read_diagnostics
-from bench.results import ledger
+from bench.proxy.ledger import ledger
+from bench.proxy.records import ROW, read_diagnostics
 
 TRANSFER_SECONDS = 120
 OUTPUT_BYTES = 1024**3
@@ -52,13 +52,13 @@ def save_proxy_log(final: Path, live: Path, model: ModelStream):
     verify_prefix(live, final)
     try:
         with final.open(encoding="utf-8") as lines:
-            verified = ledger(lines, projected=model.cursor)
+            verified = ledger(lines)
     except ValueError as error:
         message = f"could not validate spending in {final.name}"
         raise RuntimeError(message) from error
-    if verified.count > verified.projected:
+    if verified.rows > model.lines:
         with final.open(encoding="utf-8") as lines:
-            model.replay(verified.suffix(lines))
+            model.complete(map(ROW.validate_json, lines))
     if verified.usd is None:
         message = f"unknown cost in {final.name}"
         raise RuntimeError(message)
