@@ -3,14 +3,15 @@
 from pathlib import Path
 
 import pytest
-from timelines import START, found
+from timelines import START, found, result
 
 from bench.analysis import timelines
 from bench.capture.events import Asked, Call, Language, Request
 from bench.dashboard.library import Library
 from bench.dashboard.turns import bodies, show_turn
 from bench.locks import batch_lock, exclusive
-from bench.saved.batches import write_json
+from bench.saved.batches import save_summary, write_json
+from bench.verdicts import Status
 
 
 def line(event: Asked | Call | Request):
@@ -126,3 +127,23 @@ def test_live_read_failure_is_not_a_success(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(Path, "open", interrupted)
     with pytest.raises(PermissionError):
         _ = timelines.read_live(path, None, None)
+
+
+def test_two_live_runs_do_not_push_each_other_out(tmp_path: Path):
+    """A page asks for a turn as it last saw it, also when another live run was read since."""
+    names = ("20000102-030000-000001", "20000102-030000-000002")
+    logs = [tmp_path / name / "drost/example/1/events.jsonl" for name in names]
+    for name, log in zip(names, logs, strict=True):
+        log.parent.mkdir(parents=True)
+        _ = log.write_bytes(line(Asked(time=START, turn=1)))
+        save_summary(tmp_path / name, [result("drost/example", Status.INCOMPLETE)])
+    with (
+        exclusive(batch_lock(tmp_path / names[0]), wait=True),
+        exclusive(batch_lock(tmp_path / names[1]), wait=True),
+    ):
+        library = Library(tmp_path)
+        shown = found(library.run(names[0], "drost/example", 1)).timeline[0].revision
+        _ = found(library.run(names[1], "drost/example", 1))
+        with logs[0].open("ab") as file:
+            _ = file.write(line(Call(time=START, turn=1, name="run", text="pass", language=Language.PYTHON)))
+        assert found(library.find_turn(names[0], "drost/example", 1, 1, shown)).revision == shown

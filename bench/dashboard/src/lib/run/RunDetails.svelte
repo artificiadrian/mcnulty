@@ -4,10 +4,10 @@
   import TargetDown from "../ui/TargetDown.svelte";
   import Value from "../ui/Value.svelte";
   import { measured } from "../ui/status";
-  import { elapsed, outages } from "./timeline";
+  import { secondsBetween, outages } from "./timeline";
 
   let { run }: { run: RunDetail } = $props();
-  const harness = $derived(elapsed(run.harness_started, run.harness_ended));
+  const harness = $derived(secondsBetween(run.harness_started, run.harness_ended));
   const down = $derived(outages(run));
 </script>
 

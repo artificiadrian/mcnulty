@@ -41,13 +41,17 @@ class RunRow(Record):
     proxy: ProxyDiagnostics | None
 
 
+def shown_status(result: Result, seen: RunFacts, *, live: bool) -> Shown:
+    if live and result.status is Status.INCOMPLETE:
+        # One run at a time has started without a saved result.
+        return Progress.RUNNING if seen.digest.started else Progress.WAITING
+    return result.status
+
+
 def describe_run(result: Result, seen: RunFacts, *, live: bool, settings: Batch | None = None):
     saved = save_result(result)
     facts = seen.digest
-    status: Shown = saved.status
-    if status is Status.INCOMPLETE and live:
-        # One run at a time has started without a saved result.
-        status = Progress.RUNNING if facts.started else Progress.WAITING
+    status = shown_status(result, seen, live=live)
     counted = status is Progress.RUNNING and not facts.coverage and not seen.uncertain
     unfinished = isinstance(status, Progress)
     return RunRow(

@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Literal, final
 
 from bench.analysis.comparison import (
-    Attempt,
     Average,
     Comparison,
     compare,
@@ -19,11 +18,11 @@ from bench.analysis.comparison import (
 from bench.analysis.delivery import Spending, spending
 from bench.analysis.digest import TrafficSlice
 from bench.analysis.scores import Score, TaskScore, scores
-from bench.analysis.timelines import Reading, Timelines
+from bench.analysis.timelines import Reading, Timelines, digest_code
 from bench.capture.events import HarnessEnded
 from bench.contract import StopReason
 from bench.dashboard.answer import SavedAnswer, saved_answer
-from bench.dashboard.runs import RunRow, describe_run
+from bench.dashboard.runs import RunRow, Shown, describe_run, shown_status
 from bench.dashboard.turns import TurnRow, describe_turn
 from bench.records import Record, frozen
 from bench.saved.attempts import Result, SavedAttempt, Unfinished, evidence_of, save_result
@@ -89,6 +88,11 @@ def describe_exit(end: HarnessEnded | SavedAttempt | None):
     return "timeout" if end.timed_out else end.exit_code
 
 
+class AttemptRow(Record):
+    attempt: int
+    status: Shown
+
+
 class RunDetail(Record):
     run: RunRow
     saved_answer: SavedAnswer
@@ -102,7 +106,7 @@ class RunDetail(Record):
     """The harness's exit code, or that Bench's timeout stopped it. None when unknown."""
     timeline: tuple[TurnRow, ...]
     traffic: tuple[TrafficSlice, ...]
-    attempts: tuple[Attempt, ...]
+    attempts: tuple[AttemptRow, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +122,7 @@ class Library:
 
     def __init__(self, root: Path):
         self.root = root
-        self.timelines = Timelines()
+        self.timelines = Timelines(digest_code())
 
     def find(self, name: str):
         folder = self.root / name
@@ -149,8 +153,8 @@ class Library:
         return BatchDetail(
             batch=describe_batch(batch, after.settings, scoring.suites),
             tasks=scoring.tasks,
-            cost=frozen(suite_means(after.cost)),
-            turns=frozen(suite_means(after.turns)),
+            cost=suite_means(after.cost),
+            turns=suite_means(after.turns),
             runs=tuple(
                 describe_run(row, facts, live=batch.live, settings=after.settings)
                 for row, facts in after.runs
@@ -186,11 +190,18 @@ class Library:
             timeline=tuple(describe_turn(turn) for turn in story.turns),
             traffic=found.reading.traffic,
             attempts=tuple(
-                Attempt(attempt=other.planned.attempt, status=other.status)
+                self.describe_attempt(found, other)
                 for other in found.batch.rows
                 if other.planned.task == task
             ),
         )
+
+    def describe_attempt(self, found: SavedRun, other: Result):
+        # A second read of the open run could be newer than the timeline the page gets.
+        opened = other is found.result
+        facts = found.reading.facts if opened else self.timelines.summary(found.batch, other)
+        status = shown_status(other, facts, live=found.batch.live)
+        return AttemptRow(attempt=other.planned.attempt, status=status)
 
     def find_turn(self, name: str, task: str, attempt: int, number: int, revision: str | None = None):
         if not (found := self.attempt(name, task, attempt, revision)):

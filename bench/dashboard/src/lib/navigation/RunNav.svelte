@@ -17,13 +17,7 @@
   });
   const run = $derived(page.data.run);
   const summary = $derived(page.data.batches.find((other) => other.name === batch));
-  const attempts = $derived(
-    run && run.attempts.length > 1
-      ? run.attempts.map((other) =>
-          other.attempt === run.attempt ? { ...other, status: run.status } : other,
-        )
-      : [],
-  );
+  const attempts = $derived(run && run.attempts.length > 1 ? run.attempts : []);
 </script>
 
 <a

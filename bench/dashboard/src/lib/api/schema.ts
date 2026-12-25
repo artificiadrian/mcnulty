@@ -332,7 +332,7 @@ export const runDetail = z
     stop_reason: stopReason.nullable(),
     timeline: z.array(turn),
     traffic: z.array(trafficSlice),
-    attempts,
+    attempts: z.array(z.strictObject({ attempt: count, status })),
   })
   .transform(({ run, ...detail }) => ({ ...run, ...detail }));
 export type RunDetail = z.infer<typeof runDetail>;

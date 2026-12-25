@@ -5,7 +5,7 @@ import {
   binRequests,
   countRequests,
   coverage,
-  elapsed,
+  secondsBetween,
   findOutages,
   findProblems,
   firstTurn,
@@ -77,10 +77,10 @@ describe("coverage", () => {
     expect(coverage(run, 0).end).toBe(6000);
     const late = makeTurn(1, { asked: 2500, replied: 8000, ended: 5000 });
     expect(coverage({ ...run, timeline: [late] }, 0).end).toBe(8000);
-    expect(elapsed(run.harness_started, run.harness_ended)).toBe(3);
-    expect(elapsed(run.harness_started, run.observation?.time ?? null)).toBe(4);
-    expect(elapsed(null, 6000)).toBeNull();
-    expect(elapsed(5000, 2000)).toBeNull();
+    expect(secondsBetween(run.harness_started, run.harness_ended)).toBe(3);
+    expect(secondsBetween(run.harness_started, run.observation?.time ?? null)).toBe(4);
+    expect(secondsBetween(null, 6000)).toBeNull();
+    expect(secondsBetween(5000, 2000)).toBeNull();
   });
 
   test("of a live run stays the same until the time passes a round moment", () => {

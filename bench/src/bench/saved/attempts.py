@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import lru_cache
 from sys import float_info
 from typing import Annotated, ClassVar, Literal
 
@@ -324,6 +325,7 @@ def read_result(data: bytes):
 SAVED_SUMMARY = TypeAdapter(tuple[SavedAttempt, ...])
 
 
+@lru_cache(256)
 def read_summary(data: bytes):
     """Parse a `summary.json`. Raises ValueError for anything that is not a possible batch."""
     return unique_attempts(parse_result(row) for row in SAVED_SUMMARY.validate_json(data))

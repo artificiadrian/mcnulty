@@ -85,12 +85,15 @@ def average(values: list[Average]):
     )
 
 
+type Means = frozendict[str, Average]
+
+
 def task_means(observations: Iterable[tuple[str, bool, float]]):
     """Average attempts first so additional repeats never give a task extra weight."""
     grouped: defaultdict[str, list[Average]] = defaultdict(list)
     for task, passed, value in observations:
         grouped[task].append(Average(value=value, solved=passed, runs=1))
-    return {task: average(group) for task, group in grouped.items()}
+    return frozen({task: average(group) for task, group in grouped.items()})
 
 
 def costs(rows: Iterable[Result]):
@@ -101,14 +104,14 @@ def costs(rows: Iterable[Result]):
     )
 
 
-def suite_means(tasks: dict[str, Average]):
+def suite_means(tasks: Means):
     grouped: defaultdict[str, list[Average]] = defaultdict(list)
     for task, value in tasks.items():
         grouped[suite_of(task)].append(value)
-    return {suite: average(group) for suite, group in grouped.items()}
+    return frozen({suite: average(group) for suite, group in grouped.items()})
 
 
-def paired(old: dict[str, Average], new: dict[str, Average], suite: str | None = None):
+def paired(old: Means, new: Means, suite: str | None = None):
     tasks = [task for task in old.keys() & new.keys() if suite is None or task.startswith(f"{suite}/")]
     if not tasks:
         return None
@@ -162,9 +165,6 @@ def shared_runs(rows: Iterable[Result], scores: Scores):
         and (score := scores.tasks.get(row.planned.task))
         and score.change is not None
     )
-
-
-type Means = dict[str, Average]
 
 
 def suite_changes(

@@ -19,7 +19,7 @@ from bench import paths
 from bench.analysis.comparison import compare, read_side
 from bench.analysis.scores import scores
 from bench.analysis.text import describe_comparison
-from bench.analysis.timelines import Timelines
+from bench.analysis.timelines import Timelines, digest_code
 from bench.arguments import (
     BatchOptions,
     Command,
@@ -267,7 +267,7 @@ def open_batch(folder: Path):
 
 def compare_batches(command: Compare):
     before, after = open_batch(command.before), open_batch(command.after)
-    timelines = Timelines()
+    timelines = Timelines(digest_code())
     side = read_side(after, after.rows, timelines)
     comparison = compare(before, side, scores(after.rows, before.rows), timelines)
     print(*describe_comparison(comparison), sep="\n")

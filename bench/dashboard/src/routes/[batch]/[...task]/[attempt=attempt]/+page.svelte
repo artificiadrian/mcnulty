@@ -106,160 +106,162 @@
 
 <!-- Another run starts with fresh lists, at their own scroll positions. -->
 {#key data.address}
-  <section aria-label="Result" class="flex shrink-0 items-center gap-x-4 border-b border-line px-6">
-    <div class="min-w-0 flex-1 py-3">
-      <h1 class="flex flex-wrap items-center gap-x-4 gap-y-1 text-lg/6 text-ink">
-        <span class="min-w-0 truncate font-mono font-semibold" title={run.task}>
-          {#if name.suite}<span class="font-normal text-dim">{name.suite}/</span>{/if}{name.name}
-        </span>
-        <span class="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
-          <StatusMark status={run.status} quiet class="size-5" />
-          <span class="font-semibold">{statuses[run.status].word}</span>
-          {#if headline}
-            <span class="text-text" title={headline.hint}>{headline.word}</span>
+  <main class="flex min-h-0 flex-1 flex-col">
+    <section aria-label="Result" class="flex shrink-0 items-center gap-x-4 border-b border-line px-6">
+      <div class="min-w-0 flex-1 py-3">
+        <h1 class="flex flex-wrap items-center gap-x-4 gap-y-1 text-lg/6 text-ink">
+          <span class="min-w-0 truncate font-mono font-semibold" title={run.task}>
+            {#if name.suite}<span class="font-normal text-dim">{name.suite}/</span>{/if}{name.name}
+          </span>
+          <span class="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
+            <StatusMark status={run.status} quiet class="size-5" />
+            <span class="font-semibold">{statuses[run.status].word}</span>
+            {#if headline}
+              <span class="text-text" title={headline.hint}>{headline.word}</span>
+            {/if}
+          </span>
+        </h1>
+
+        <div class="flex flex-wrap items-center gap-x-3 text-xs/5 text-dim">
+          {#if gradeNote(run)}<span class="text-ink">{gradeNote(run)}</span>{/if}
+          {#if submission(run)}<span class="text-text">{submission(run)}</span>{/if}
+          {#if run.exit === "timeout"}
+            <span class="text-text">Bench timeout</span>
+          {:else if run.exit !== null}
+            <span>Exit {run.exit}</span>
           {/if}
-        </span>
-      </h1>
-
-      <div class="flex flex-wrap items-center gap-x-3 text-xs/5 text-dim">
-        {#if gradeNote(run)}<span class="text-ink">{gradeNote(run)}</span>{/if}
-        {#if submission(run)}<span class="text-text">{submission(run)}</span>{/if}
-        {#if run.exit === "timeout"}
-          <span class="text-text">Bench timeout</span>
-        {:else if run.exit !== null}
-          <span>Exit {run.exit}</span>
+          {#if run.over_budget}<span class="text-ink">Over budget</span>{/if}
+          {#if run.has_flag && live && run.turns && !run.observation}Flag not observed yet{/if}
+        </div>
+        {#if resultText(run)}
+          <button
+            type="button"
+            disabled={section === "output"}
+            class={[
+              "flex w-full items-center gap-2 text-left text-xs/5 enabled:hover:underline",
+              run.status === "error" ? statuses.error.color : "text-text",
+            ]}
+            onclick={() => void setView({ panel: "output" })}
+          >
+            <span class="truncate">{resultText(run)}</span>
+            {#if section !== "output"}<span class="shrink-0 text-dim">View output →</span>{/if}
+          </button>
         {/if}
-        {#if run.over_budget}<span class="text-ink">Over budget</span>{/if}
-        {#if run.has_flag && live && run.turns && !run.observation}Flag not observed yet{/if}
       </div>
-      {#if resultText(run)}
-        <button
-          type="button"
-          disabled={section === "output"}
-          class={[
-            "flex w-full items-center gap-2 text-left text-xs/5 enabled:hover:underline",
-            run.status === "error" ? statuses.error.color : "text-text",
-          ]}
-          onclick={() => void setView({ panel: "output" })}
-        >
-          <span class="truncate">{resultText(run)}</span>
-          {#if section !== "output"}<span class="shrink-0 text-dim">View output →</span>{/if}
-        </button>
-      {/if}
-    </div>
-    <dl class="flex max-w-1/2 flex-wrap items-center gap-x-4 gap-y-2 py-3 xl:gap-x-6">
-      <Fact label="Total time"><Value text={elapsed(total, live)} /></Fact>
-      <Fact label="Cost"><Value text={runCost(run)} /></Fact>
-      <Fact label="Turns">{measured(run, run.turns)}</Fact>
-      <Fact label="Tokens in" title={measured(run, run.input_tokens)}>
-        <Value text={measured(run, run.input_tokens, compact)} />
-      </Fact>
-      <Fact label="Tokens out" title={measured(run, run.output_tokens)}>
-        <Value text={measured(run, run.output_tokens, compact)} />
-      </Fact>
-      <Fact label="Requests">{measured(run, run.requests)}</Fact>
-    </dl>
-  </section>
-
-  <div class="flex h-10 shrink-0 items-center gap-5 border-b border-line px-6">
-    <div role="group" aria-label="Run sections" class="flex h-full shrink-0 gap-5">
-      {#each panels as item (item)}
-        <button
-          type="button"
-          aria-pressed={section === item}
-          class={[
-            "h-full border-b-2 text-sm",
-            section === item ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink",
-          ]}
-          onclick={() => void setView({ panel: item })}
-        >
-          {item[0]?.toUpperCase()}{item.slice(1)}
-        </button>
-      {/each}
-    </div>
-    <div class="ml-auto flex flex-wrap items-center justify-end gap-x-4 text-xs text-text">
-      {#if refused}
-        <button type="button" class="hover:underline" onclick={() => void setView({ panel: "details" })}>
-          {plural(refused, "proxy refusal")}
-        </button>
-      {/if}
-      {#if last}
-        <button type="button" class="text-failed hover:underline" onclick={() => jump(last.number)}>
-          {plural(run.model_errors, "model error")} · Last on turn {last.number}
-        </button>
-      {/if}
-      {#if origin != null}
-        <button type="button" class="flex items-center gap-1 hover:underline" onclick={() => jump(origin)}>
-          <AnswerMark /> Flag first observed · Turn {origin}
-        </button>
-      {:else if loop && !live}
-        <button type="button" class="hover:underline" onclick={() => jump(loop.first)}>
-          Repeated output · Turns {loop.first} to {loop.last}
-        </button>
-      {/if}
-      {#if reply}
-        <button type="button" class="hover:underline" onclick={() => jump(reply.number)}>
-          Last model reply · Turn {reply.number}
-        </button>
-      {/if}
-    </div>
-  </div>
-  {#if run.coverage.length}
-    <p role="status" class="border-b border-line px-6 py-2 text-xs text-trouble">
-      {run.coverage.join(" · ")}
-    </p>
-  {/if}
-  {#if section === "output"}
-    <RunEvidence {run} />
-  {:else if section === "details"}
-    <RunDetails {run} />
-  {:else if turns.length}
-    <section aria-label="Timeline" class="shrink-0 border-b border-line bg-panel px-6 py-2">
-      <RunTimeline {run} now={clock.now} selected={current} onselect={jump} />
+      <dl class="flex max-w-1/2 flex-wrap items-center gap-x-4 gap-y-2 py-3 xl:gap-x-6">
+        <Fact label="Total time"><Value text={elapsed(total, following !== null)} /></Fact>
+        <Fact label="Cost"><Value text={runCost(run)} /></Fact>
+        <Fact label="Turns">{measured(run, run.turns)}</Fact>
+        <Fact label="Tokens in" title={measured(run, run.input_tokens)}>
+          <Value text={measured(run, run.input_tokens, compact)} />
+        </Fact>
+        <Fact label="Tokens out" title={measured(run, run.output_tokens)}>
+          <Value text={measured(run, run.output_tokens, compact)} />
+        </Fact>
+        <Fact label="Requests">{measured(run, run.requests)}</Fact>
+      </dl>
     </section>
 
-    <div class="flex min-h-0 flex-1">
-      <section aria-label="Turns" class="flex min-h-0 w-md shrink-0 flex-col border-r border-line 2xl:w-xl">
-        <TurnList
-          {run}
-          {groups}
-          now={clock.now}
-          {current}
-          {following}
-          {folds}
-          show={here.view.show}
-          onjump={jump}
-          onfilter={(show: Show) => void setView({ show })}
-          onfollow={(follow: boolean) => {
-            // A place saved from scrolling just before must not turn following off again.
-            clearTimeout(timer);
-            void setView({ turn: follow ? null : current });
-          }}
-        />
-      </section>
-      <section aria-label="Transcript" class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <Transcript
-          bind:this={transcript}
-          {run}
-          {groups}
-          name={params}
-          now={clock.now}
-          {live}
-          {start}
-          {folds}
-          {following}
-          initial={current}
-          onscrolled={scrolled}
-        />
-      </section>
+    <div class="flex h-10 shrink-0 items-center gap-5 border-b border-line px-6">
+      <div role="group" aria-label="Run sections" class="flex h-full shrink-0 gap-5">
+        {#each panels as item (item)}
+          <button
+            type="button"
+            aria-pressed={section === item}
+            class={[
+              "h-full border-b-2 text-sm",
+              section === item ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink",
+            ]}
+            onclick={() => void setView({ panel: item })}
+          >
+            {item[0]?.toUpperCase()}{item.slice(1)}
+          </button>
+        {/each}
+      </div>
+      <div class="ml-auto flex flex-wrap items-center justify-end gap-x-4 text-xs text-text">
+        {#if refused}
+          <button type="button" class="hover:underline" onclick={() => void setView({ panel: "details" })}>
+            {plural(refused, "proxy refusal")}
+          </button>
+        {/if}
+        {#if last}
+          <button type="button" class="text-failed hover:underline" onclick={() => jump(last.number)}>
+            {plural(run.model_errors, "model error")} · Last on turn {last.number}
+          </button>
+        {/if}
+        {#if origin != null}
+          <button type="button" class="flex items-center gap-1 hover:underline" onclick={() => jump(origin)}>
+            <AnswerMark /> Flag first observed · Turn {origin}
+          </button>
+        {:else if loop && !live}
+          <button type="button" class="hover:underline" onclick={() => jump(loop.first)}>
+            Repeated output · Turns {loop.first} to {loop.last}
+          </button>
+        {/if}
+        {#if reply}
+          <button type="button" class="hover:underline" onclick={() => jump(reply.number)}>
+            Last model reply · Turn {reply.number}
+          </button>
+        {/if}
+      </div>
     </div>
-  {:else if run.status === "running"}
-    <Notice title="Starting" />
-  {:else if run.status === "waiting"}
-    <Notice title="Waiting for earlier runs" />
-  {:else if run.started === null}
-    <Notice title="No timeline" />
-  {:else}
-    <Notice title="Ended before the first turn" />
-  {/if}
+    {#if run.coverage.length}
+      <p role="status" class="border-b border-line px-6 py-2 text-xs text-trouble">
+        {run.coverage.join(" · ")}
+      </p>
+    {/if}
+    {#if section === "output"}
+      <RunEvidence {run} />
+    {:else if section === "details"}
+      <RunDetails {run} />
+    {:else if turns.length}
+      <section aria-label="Timeline" class="shrink-0 border-b border-line bg-panel px-6 py-2">
+        <RunTimeline {run} now={clock.now} selected={current} onselect={jump} />
+      </section>
+
+      <div class="flex min-h-0 flex-1">
+        <section aria-label="Turns" class="flex min-h-0 w-md shrink-0 flex-col border-r border-line 2xl:w-xl">
+          <TurnList
+            {run}
+            {groups}
+            now={clock.now}
+            {current}
+            {following}
+            {folds}
+            show={here.view.show}
+            onjump={jump}
+            onfilter={(show: Show) => void setView({ show })}
+            onfollow={(follow: boolean) => {
+              // A place saved from scrolling just before must not turn following off again.
+              clearTimeout(timer);
+              void setView({ turn: follow ? null : current });
+            }}
+          />
+        </section>
+        <section aria-label="Transcript" class="flex min-h-0 min-w-0 flex-1 flex-col">
+          <Transcript
+            bind:this={transcript}
+            {run}
+            {groups}
+            name={params}
+            now={clock.now}
+            {live}
+            {start}
+            {folds}
+            {following}
+            initial={current}
+            onscrolled={scrolled}
+          />
+        </section>
+      </div>
+    {:else if run.status === "running"}
+      <Notice title="Starting" />
+    {:else if run.status === "waiting"}
+      <Notice title="Waiting for earlier runs" />
+    {:else if run.started === null}
+      <Notice title="No timeline" />
+    {:else}
+      <Notice title="Ended before the first turn" />
+    {/if}
+  </main>
 {/key}

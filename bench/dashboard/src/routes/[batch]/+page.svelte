@@ -43,12 +43,10 @@
       live || batch.comparison?.running ? 1000 : missing || askBatch.stale(data.address) ? 2000 : 15_000,
   );
 
-  // The list of batches is asked for less often, so it would lag behind a batch that just ended.
-  let known = untrack(() => batch.state);
+  // The list of batches is asked for less often, so it can lag behind the open batch.
+  const listed = $derived(data.batches.find((other) => other.name === name)?.state);
   $effect(() => {
-    if (batch.state === known) return;
-    known = batch.state;
-    void invalidate(paths.batches);
+    if (listed && listed !== batch.state) void invalidate(paths.batches);
   });
 
   const tasks = $derived(groupTasks(batch));
@@ -115,6 +113,7 @@
 <svelte:head><title>{batchTime(batch.name)}, McNulty Bench</title></svelte:head>
 
 <main class={["[--view-top:calc(var(--header)+(--spacing(10)))]", section !== "errors" && "pb-16"]}>
+  <h1 class="sr-only">{batch.settings?.name || batchTime(name)}</h1>
   <nav
     aria-label="Batch views"
     class="sticky top-(--header) z-30 flex h-10 items-center gap-6 border-b border-line bg-page px-6 text-sm"

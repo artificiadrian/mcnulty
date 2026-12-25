@@ -151,7 +151,7 @@ def test_an_outdated_digest_is_worked_out_again(
             print(asked(9, 3).model_dump_json(), file=file)
         turns = 3
     elif change == "code":
-        monkeypatch.setattr(timelines, "digest_code", lambda: "other")
+        monkeypatch.setattr("bench.dashboard.library.digest_code", lambda: "other")
     elif change == "format":
         older = json.loads(saved)
         older["facts"] |= older["facts"].pop("digest") | {"repeated": 0}
@@ -162,6 +162,17 @@ def test_an_outdated_digest_is_worked_out_again(
     assert batch.runs[0].facts.turns == turns
     if change in ("format", "damage"):
         assert (run_dir / timelines.DIGEST).read_bytes() == saved
+
+
+def test_a_digest_names_the_code_that_worked_it_out(
+    library: Library, reads: list[Path], monkeypatch: pytest.MonkeyPatch
+):
+    """The source can change while `bench watch` runs the older code."""
+    monkeypatch.setattr(timelines, "source_revision", lambda *_: "newer")
+    assert library.batch(BATCH, None)
+    reads.clear()
+    assert Library(library.root).batch(BATCH, None)
+    assert library.root / BATCH / "xbow/a/1" in reads
 
 
 def test_a_live_attempt_saves_no_digest(library: Library):

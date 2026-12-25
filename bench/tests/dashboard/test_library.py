@@ -363,3 +363,13 @@ def test_linked_timeline_does_not_hide_sibling(library: Library, linked: str):
     assert batch.runs[0].facts.turns == 2
     assert batch.runs[1].facts.coverage
     assert library.find_turn(BATCH, "xbow/b", 1, 1) is None
+
+
+def test_attempts_of_a_live_batch_run_or_wait(library: Library):
+    folder = library.root / BATCH
+    save_summary(folder, [result("xbow/a", Status.INCOMPLETE, attempt) for attempt in (1, 2)])
+    with exclusive(batch_lock(folder), wait=True):
+        for attempt in (1, 2):
+            run = found(library.run(BATCH, "xbow/a", attempt))
+            assert [other.status for other in run.attempts] == ["running", "waiting"]
+    assert {other.status for other in found(library.run(BATCH, "xbow/a", 1)).attempts} == {"incomplete"}

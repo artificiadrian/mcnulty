@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Iterator
 from compression.zstd import ZstdError
 from contextlib import suppress
 from dataclasses import dataclass
-from functools import cache, cached_property, lru_cache
+from functools import cached_property, lru_cache, partial
 from pathlib import Path
 from stat import S_ISREG
 from threading import Lock
@@ -87,7 +87,6 @@ class Reading:
 
 @dataclass(frozen=True, slots=True)
 class LiveTimeline:
-    path: Path
     source: Source
     prefix: bytes
     rows: tuple[TimelineEvent | Gap, ...]
@@ -98,7 +97,7 @@ def read_live(path: Path, previous: LiveTimeline | None, revision: str | None):
     """Read up to the size seen at open. The writer may already be appending the next line."""
     for _ in range(2):
         stamp = identity(path)
-        if previous and (previous.path != path or previous.source.inode != stamp.inode):
+        if previous and previous.source.inode != stamp.inode:
             previous = None
         if previous and previous.source == stamp:
             return previous
@@ -119,20 +118,20 @@ def read_live(path: Path, previous: LiveTimeline | None, revision: str | None):
             offset = len(previous.prefix)
         prefix = data[: data.rfind(b"\n") + 1]
         rows += tuple(read_events(prefix[offset:].splitlines(keepends=True), live=True, offset=len(rows)))
-        return LiveTimeline(path, stamp, prefix, rows, Reading(tell(rows)))
+        return LiveTimeline(stamp, prefix, rows, Reading(tell(rows)))
     raise OSError
 
 
 @dataclass(frozen=True, slots=True)
-class Version:
-    """An attempt's saved timeline, as its file was at one moment. A changed file is another version."""
+class SavedTimeline:
+    """An attempt's saved timeline, as its file was at one moment. A changed file is another one."""
 
     run_dir: Path
     source: Source
 
 
 def current(run_dir: Path):
-    return Version(run_dir, identity(locate(run_dir / "events.jsonl")))
+    return SavedTimeline(run_dir, identity(locate(run_dir / "events.jsonl")))
 
 
 DIGEST = "digest.json"
@@ -142,57 +141,57 @@ class SavedDigest(Record):
     """A finished run's facts, so opening a batch does not read every timeline again."""
 
     code: str
-    """The version of the code that worked them out."""
+    """The fingerprint of the code that worked them out."""
     source: Source
     facts: RunFacts
 
 
-@cache
 def digest_code():
+    """Read this at the start. Later the files may differ from the code that runs."""
     return source_revision(paths.PACKAGE / "analysis", paths.PACKAGE / "capture/events.py")
 
 
-def load_digest(version: Version):
-    path = version.run_dir / DIGEST
+def load_digest(code: str, timeline: SavedTimeline):
+    path = timeline.run_dir / DIGEST
     try:
         saved = SavedDigest.model_validate_json(path.read_bytes()) if is_file(path) else None
     except OSError, ValueError:
         return None
-    return saved.facts if saved and (saved.code, saved.source) == (digest_code(), version.source) else None
+    return saved.facts if saved and (saved.code, saved.source) == (code, timeline.source) else None
 
 
-def save_digest(version: Version, facts: RunFacts):
+def save_digest(code: str, timeline: SavedTimeline, facts: RunFacts):
     """Only speeds up the next read, so a folder that cannot be written is no problem."""
-    data = SavedDigest(code=digest_code(), source=version.source, facts=facts).model_dump_json()
+    data = SavedDigest(code=code, source=timeline.source, facts=facts).model_dump_json()
     # Two requests can save at once, so each writes its own file first.
     with (
         suppress(OSError),
         tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", dir=version.run_dir, delete_on_close=False
+            "w", encoding="utf-8", dir=timeline.run_dir, delete_on_close=False
         ) as file,
     ):
         _ = file.write(data)
         file.close()
-        _ = Path(file.name).replace(version.run_dir / DIGEST)
+        _ = Path(file.name).replace(timeline.run_dir / DIGEST)
 
 
 class ChangedError(OSError):
     """The timeline's file changed while it was read."""
 
 
-def read_saved(version: Version):
-    reading = Reading(read_story(version.run_dir))
-    if current(version.run_dir) != version:
+def read_saved(code: str, timeline: SavedTimeline):
+    reading = Reading(read_story(timeline.run_dir))
+    if current(timeline.run_dir) != timeline:
         raise ChangedError
-    save_digest(version, reading.facts)
+    save_digest(code, timeline, reading.facts)
     return reading
 
 
-def read_facts(version: Version):
-    return load_digest(version) or read_saved(version).facts
+def read_facts(code: str, timeline: SavedTimeline):
+    return load_digest(code, timeline) or read_saved(code, timeline).facts
 
 
-def steady[T](run_dir: Path, read: Callable[[Version], T]) -> T:
+def steady[T](run_dir: Path, read: Callable[[SavedTimeline], T]) -> T:
     """Read again once if the file changed meanwhile, as when an attempt that just ended is packed."""
     try:
         return read(current(run_dir))
@@ -201,6 +200,7 @@ def steady[T](run_dir: Path, read: Callable[[Version], T]) -> T:
 
 
 STORIES = 8
+LIVE_STORIES = 4
 UNREADABLE = (ValueError, OSError, EOFError, ZstdError)
 
 
@@ -223,10 +223,13 @@ def growing(run_dir: Path):
 class Timelines:
     """Only detail reads keep a whole story."""
 
-    def __init__(self):
+    def __init__(self, code: str):
+        """`code` is the `digest_code` of the code that runs."""
+        self.facts = partial(read_facts, code)
+        self.saved = lru_cache(STORIES)(partial(read_saved, code))
         self.live_lock = Lock()
-        self.live: LiveTimeline | None = None
-        self.saved = lru_cache(STORIES)(read_saved)
+        self.live: dict[Path, LiveTimeline] = {}
+        """The live timelines read last, the newest at the end. Batches can run side by side."""
 
     def summary(self, batch: Snapshot, row: Result) -> RunFacts:
         live = is_live(batch, row)
@@ -234,7 +237,7 @@ class Timelines:
             run_dir = attempt_folder(batch.folder, row.planned)
             if live and growing(run_dir):
                 return self._follow(run_dir).facts
-            return steady(run_dir, read_facts)
+            return steady(run_dir, self.facts)
         except UNREADABLE as error:
             return unread(error, live=live).facts
 
@@ -249,6 +252,10 @@ class Timelines:
             return unread(error, live=live)
 
     def _follow(self, run_dir: Path, revision: str | None = None):
+        path = run_dir / "events.jsonl"
         with self.live_lock:
-            self.live = read_live(run_dir / "events.jsonl", self.live, revision)
-            return self.live.reading
+            live = read_live(path, self.live.pop(path, None), revision)
+            self.live[path] = live
+            if len(self.live) > LIVE_STORIES:
+                del self.live[next(iter(self.live))]
+            return live.reading

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Version } from "../api/schema";
   import { count } from "../ui/format";
+  import Value from "../ui/Value.svelte";
 
   let { prices }: { prices: Version["prices"] } = $props();
 
@@ -12,7 +13,7 @@
 
 {#snippet cells(rates: Rates)}
   {#each [rates.fresh, rates.cached, rates.written, rates.output] as rate, i (i)}
-    <td class="text-right font-mono text-ink">{dollars(rate)}</td>
+    <td class="text-right text-ink"><Value text={dollars(rate)} /></td>
   {/each}
 {/snippet}
 

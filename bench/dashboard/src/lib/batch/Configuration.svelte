@@ -8,7 +8,7 @@
   const settings = $derived(batch.settings);
 </script>
 
-{#snippet row(label: string, value: string | null | undefined)}
+{#snippet row(label: string, value: string | null)}
   <dt class="text-dim">{label}</dt>
   <dd class="font-mono wrap-anywhere text-ink">{value ?? "Unknown"}</dd>
 {/snippet}
@@ -34,7 +34,7 @@
       <dd>{settings.repeat}</dd>
     {:else}
       <dt class="text-dim">Settings</dt>
-      <dd>Unavailable</dd>
+      <dd>Unknown</dd>
     {/if}
   </dl>
   {#if settings}
@@ -53,13 +53,13 @@
       <dl class="grid grid-cols-[--spacing(40)_minmax(0,1fr)] gap-x-4 gap-y-3">
         {@render row("Commit", version.commit)}
         {#if version.patched}
-          {@render row("Local changes", `bench-${version.digest.slice(0, 8)}.patch in the batch's folder`)}
+          {@render row("Local changes", `bench-${version.digest.slice(0, 8)}.patch`)}
         {/if}
       </dl>
       <Prices prices={version.prices} />
     {:else}
       <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">Bench code and prices</h2>
-      <p class="text-dim">Not recorded. Older batches hold only a checksum of them.</p>
+      <p class="text-dim">Unknown</p>
     {/each}
   {/if}
 </section>

@@ -217,6 +217,7 @@ def test_up_starts_one_task_with_services(tmp_path: Path, here: cli.Installation
 
 def test_unreadable_source_is_reported_without_a_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "broken.py").symlink_to("missing")
+    monkeypatch.setattr(paths, "REPOSITORY", tmp_path)
     monkeypatch.setattr(paths, "PACKAGE", tmp_path)
     with pytest.raises(SystemExit, match=r"broken\.py"):
         _ = read_installation({})

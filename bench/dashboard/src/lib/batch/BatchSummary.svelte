@@ -16,17 +16,17 @@
   const answers = $derived(submissions(batch.runs));
   const comparison = $derived(batch.comparison);
 
+  /** A lower bound when Bench was killed during a run, because that run's time was not saved. */
   function runTime(runs: Run[]) {
-    return elapsed(
-      runs.reduce(
-        (sum, run) =>
-          sum +
-          run.seconds +
-          (run.status === "running" && run.started !== null ? Math.max(0, now - run.started) / 1000 : 0),
-        0,
-      ),
-      batch.state === "running",
+    const seconds = runs.reduce(
+      (sum, run) =>
+        sum +
+        run.seconds +
+        (run.status === "running" && run.started !== null ? Math.max(0, now - run.started) / 1000 : 0),
+      0,
     );
+    const cut = runs.some((run) => run.status === "incomplete" && run.started !== null);
+    return `${cut && seconds ? "≥" : ""}${elapsed(seconds, batch.state === "running")}`;
   }
 </script>
 

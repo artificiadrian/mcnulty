@@ -221,8 +221,8 @@ def harness_image(rows: list[Result]):
 
 
 def with_version(batch: Batch, version: Version):
-    """Adds other code or prices, so the batch shows all its attempts ran on. Returns `batch` itself when there
-    is nothing to add."""
+    """Adds other code or prices, so the batch shows all its attempts ran on. Returns `batch` itself when
+    there is nothing to add."""
     if not batch.versions:
         print("This batch did not record the code and prices it started with.")
         return batch

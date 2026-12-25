@@ -3,14 +3,14 @@
   import { duration, money } from "../ui/format";
   import { resultText, statuses } from "../ui/status";
   import Value from "../ui/Value.svelte";
-  import { elapsed } from "./timeline";
+  import { secondsBetween } from "./timeline";
 
   let { run }: { run: RunDetail } = $props();
   const sources = { answer: "report.md", proxy: "proxy log", output: "other output" };
   const answer = $derived(run.saved_answer);
   const error = $derived(run.status === "error");
   const seen = $derived(run.observation);
-  const discovered = $derived(elapsed(run.harness_started, seen?.time ?? null));
+  const discovered = $derived(secondsBetween(run.harness_started, seen?.time ?? null));
 </script>
 
 <section aria-label="Run evidence" class="min-h-0 flex-1 scroll-stable overflow-y-auto">

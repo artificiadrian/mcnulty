@@ -23,10 +23,11 @@
     cancelled: Square,
     running: LoaderCircle,
     waiting: Ellipsis,
-  } satisfies Partial<Record<Status, unknown>>;
+    incomplete: Minus,
+  } satisfies Record<Status, unknown>;
 
   const { word, color, tint } = $derived(statuses[status]);
-  const Icon = $derived(status in icons ? icons[status as keyof typeof icons] : Minus);
+  const Icon = $derived(icons[status]);
 </script>
 
 <span

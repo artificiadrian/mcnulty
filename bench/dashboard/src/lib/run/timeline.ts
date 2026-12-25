@@ -35,7 +35,7 @@ export function coverage(run: RunDetail, now: number): Span {
   return { start, end: Math.max(end, latest, start + second) };
 }
 
-export function elapsed(start: number | null, end: number | null) {
+export function secondsBetween(start: number | null, end: number | null) {
   return start !== null && end !== null && end >= start ? (end - start) / second : null;
 }
 
