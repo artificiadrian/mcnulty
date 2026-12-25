@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { resolve } from "$app/paths";
-  import { here, search, setView } from "../navigation/here.svelte";
+  import { batchPath, here, runPath, setView } from "../navigation/here.svelte";
   import { count, duration, plural, runCost, totalCost } from "../ui/format";
   import { gradeNote, resultText } from "../ui/status";
   import type { Run } from "../api/schema";
@@ -29,7 +28,7 @@
               !issue && "bg-selected text-ink",
             ]}
             aria-current={!issue ? "page" : undefined}
-            href={resolve(`/[batch]${search({ issue: null })}`, { batch })}
+            href={batchPath(batch, { issue: null })}
           >
             All errors <span class="text-xs">{count(errors.length)}</span>
           </a>
@@ -40,7 +39,7 @@
                 group === selected && "bg-selected text-ink",
               ]}
               aria-current={group === selected ? "page" : undefined}
-              href={resolve(`/[batch]${search({ issue: group.id })}`, { batch })}
+              href={batchPath(batch, { issue: group.id })}
             >
               <span class="line-clamp-2 wrap-anywhere" title={group.label}>{group.label}</span>
               <span class="text-dim">
@@ -66,13 +65,13 @@
           <span class="shrink-0 text-xs">Cost <Value text={totalCost(rows)} /></span>
         </div>
         <table class="w-full table-fixed text-left text-xs" aria-label="Error details">
-          <thead class="sticky top-(--view-top) z-10 bg-page text-dim">
+          <thead class="sticky top-(--view-top) z-20 bg-page text-dim">
             <tr class="h-8 border-b border-line *:font-normal">
-              <th class="w-60 pl-6 xl:w-80">Task</th>
-              <th class="w-14 text-center">Attempt</th>
-              <th class="pl-4">Error detail</th>
-              <th class="w-16 text-right">Time</th>
-              <th class="w-24 pr-6 text-right">Cost</th>
+              <th scope="col" class="w-60 pl-6 xl:w-80">Task</th>
+              <th scope="col" class="w-14 text-center">Attempt</th>
+              <th scope="col" class="pl-4">Error detail</th>
+              <th scope="col" class="w-16 text-right">Time</th>
+              <th scope="col" class="w-24 pr-6 text-right">Cost</th>
             </tr>
           </thead>
           <tbody>
@@ -80,19 +79,15 @@
               <tr class="relative border-b border-line/60 hover:bg-hover">
                 <th scope="row" class="py-2 pl-6 text-left font-normal">
                   <a
-                    class="block font-mono wrap-anywhere text-ink hover:underline"
-                    href={resolve(`/[batch]/[...task]/[attempt=attempt]${search()}`, {
-                      batch,
-                      task: run.task,
-                      attempt: run.attempt,
-                    })}
+                    class="block font-mono wrap-anywhere text-ink after:absolute after:inset-0 hover:underline"
+                    href={runPath(batch, run)}
                   >
                     {run.task}
                   </a>
                 </th>
                 <td class="text-center">{run.attempt}</td>
                 <td class="py-2 pl-4">
-                  <p class="line-clamp-2 wrap-anywhere" title={resultText(run)}>
+                  <p class="relative z-10 line-clamp-2 w-fit wrap-anywhere" title={resultText(run)}>
                     {resultText(run) || "No error detail"}
                   </p>
                   {#if gradeNote(run)}<p class="text-dim">{gradeNote(run)}</p>{/if}

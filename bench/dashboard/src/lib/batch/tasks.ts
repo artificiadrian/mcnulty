@@ -1,4 +1,5 @@
 import { sentence, splitTask } from "../ui/format";
+import { matcher } from "../ui/search";
 import type { BatchDetail, Ending, Run, Status, TaskScore } from "../api/schema";
 import {
   startupError,
@@ -136,12 +137,11 @@ interface RunTest {
 /** The chart, table and row link must agree on which repeat matched. */
 export function runMatch(filter: Filter, query: string) {
   const test: TaskTest | RunTest = filters[filter];
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = matcher(query);
   return (run: Run) => {
     if ("picks" in test && !test.picks(run)) return false;
-    if (!words.length) return true;
-    const text = [run.task, endingOf(run), run.reason, run.detail, ...run.coverage].join(" ").toLowerCase();
-    return words.every((word) => text.includes(word));
+    // Counting every filter asks this of each run many times, so a text is only put together for a search.
+    return !query || matches([run.task, endingOf(run), run.reason, run.detail, ...run.coverage].join(" "));
   };
 }
 
@@ -362,7 +362,6 @@ export function suiteRows({ scores, runs, comparison, cost, turns }: BatchDetail
         score,
         change,
         runs: own,
-        ungraded: own.some((run) => run.status === "ungraded"),
         cost: cost[score.suite],
         turns: turns[score.suite],
       };

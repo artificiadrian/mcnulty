@@ -1,7 +1,6 @@
 <script lang="ts">
   import { clock, plural, runCost, splitTask } from "../ui/format";
-  import { resolve } from "$app/paths";
-  import { search } from "../navigation/here.svelte";
+  import { runPath } from "../navigation/here.svelte";
   import type { Run } from "../api/schema";
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";
@@ -11,14 +10,7 @@
 </script>
 
 {#if run}
-  <a
-    href={resolve(`/[batch]/[...task]/[attempt=attempt]${search()}`, {
-      batch,
-      task: run.task,
-      attempt: run.attempt,
-    })}
-    class="group flex h-9 min-w-0 items-center gap-x-4 text-xs"
-  >
+  <a href={runPath(batch, run)} class="group flex h-9 min-w-0 items-center gap-x-4 text-xs">
     <StatusMark status="running" quiet />
     <span class="-ml-2 truncate">
       <span class="text-accent">Running</span>

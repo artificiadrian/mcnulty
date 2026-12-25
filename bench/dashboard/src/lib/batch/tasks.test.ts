@@ -409,7 +409,6 @@ describe("suiteRows", () => {
       turns: batch.turns.x,
       change: { cost, turns },
     });
-    expect(x?.ungraded).toBe(false);
   });
 
   test("without a baseline, each task's runs count once and unscored runs not at all", () => {
@@ -420,7 +419,6 @@ describe("suiteRows", () => {
       cost: undefined,
       turns: undefined,
       change: undefined,
-      ungraded: true,
     });
   });
 

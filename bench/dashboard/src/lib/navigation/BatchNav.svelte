@@ -1,8 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { here, search, setView } from "./here.svelte";
+  import { batchPath, here, setView } from "./here.svelte";
   import BatchSelect from "./BatchSelect.svelte";
 
   let { batch, baseline = false }: { batch: string; baseline?: boolean } = $props();
@@ -17,12 +16,7 @@
   );
 
   function choose(name: string | null) {
-    if (name)
-      void goto(
-        resolve(`/[batch]${search({ against: name === against ? null : against, issue: null })}`, {
-          batch: name,
-        }),
-      );
+    if (name) void goto(batchPath(name, { against: name === against ? null : against, issue: null }));
   }
 </script>
 

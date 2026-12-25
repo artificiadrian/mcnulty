@@ -4,8 +4,7 @@
   import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { duration, money, percent } from "../ui/format";
-  import { resolve } from "$app/paths";
-  import { here, search, setView } from "../navigation/here.svelte";
+  import { here, runPath, setView } from "../navigation/here.svelte";
   import type { Comparison, Run } from "../api/schema";
   import { endingOf, groupByChange, groups, mainRun, type Sort, sorts, type Task } from "./tasks";
   import RunFacts from "./RunFacts.svelte";
@@ -119,11 +118,7 @@
   {#each task.runs as run (run.attempt)}
     {@const ending = endingOf(run)}
     <a
-      href={resolve(`/[batch]/[...task]/[attempt=attempt]${search()}`, {
-        batch,
-        task: run.task,
-        attempt: run.attempt,
-      })}
+      href={runPath(batch, run)}
       aria-label="{task.name}, attempt {run.attempt}, {statuses[run.status].word.toLowerCase()}{ending
         ? `, ${ending.toLowerCase()}`
         : ''}"
@@ -231,11 +226,7 @@
           <th scope="row" class="py-0 pr-2 pl-6 text-left font-normal">
             {#if main}
               <a
-                href={resolve(`/[batch]/[...task]/[attempt=attempt]${search()}`, {
-                  batch,
-                  task: main.task,
-                  attempt: main.attempt,
-                })}
+                href={runPath(batch, main)}
                 title={task.id}
                 aria-label={task.id}
                 class="group flex scroll-mt-40 font-mono text-xs text-ink after:absolute after:inset-0 focus-visible:block focus-visible:wrap-anywhere"
@@ -253,13 +244,10 @@
                 <div class="flex flex-wrap items-center text-dim">
                   {#each comparison.baseline[task.id] ?? [] as attempt (attempt.attempt)}
                     <a
-                      href={resolve(
-                        `/[batch]/[...task]/[attempt=attempt]${search({ against: null, section: "results" })}`,
-                        {
-                          batch: baseline,
-                          task: task.id,
-                          attempt: attempt.attempt,
-                        },
+                      href={runPath(
+                        baseline,
+                        { task: task.id, attempt: attempt.attempt },
+                        { against: null, section: "results" },
                       )}
                       aria-label="{task.name}, baseline attempt {attempt.attempt}, {statuses[
                         attempt.status

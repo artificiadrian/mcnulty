@@ -10,9 +10,8 @@
   import { Clock } from "#lib/ui/clock.svelte.ts";
   import { batchTime, plural } from "#lib/ui/format.ts";
   import { batchStates } from "#lib/ui/status.ts";
-  import { resolve } from "$app/paths";
   import { sections } from "#lib/navigation/view.ts";
-  import { here, search, setView } from "#lib/navigation/here.svelte.ts";
+  import { batchPath, here, setView } from "#lib/navigation/here.svelte.ts";
   import Errors from "#lib/batch/Errors.svelte";
   import Configuration from "#lib/batch/Configuration.svelte";
   import LiveRun from "#lib/batch/LiveRun.svelte";
@@ -108,7 +107,7 @@
   >
     {#each sections as item (item)}
       <a
-        href={resolve(`/[batch]${search({ section: item })}`, { batch: name })}
+        href={batchPath(name, { section: item })}
         aria-current={section === item ? "page" : undefined}
         class={[
           "flex h-full items-center gap-2 border-b-2 font-medium",
