@@ -27,7 +27,7 @@ MANUAL_PORT = 8000
 """The port for a hand-started machine. An automated run picks a random one."""
 
 
-def start_by_hand(task: Task, runs: Path, salt: str):
+def start_by_hand(task: Task, runs: Path):
     if task.suite.services is None:
         sys.exit(f"{task.id} has no services to start. Use `bench run`.")
     work_dir = runs / "up" / task.id
@@ -37,7 +37,7 @@ def start_by_hand(task: Task, runs: Path, salt: str):
         names = Names(task.project)
         start_clean(names)
         try:
-            challenge = up(task, names, read_blueprint(task, names, salt), work_dir)
+            challenge = up(task, names, read_blueprint(task, names), work_dir)
             prompt = task_prompt(task, challenge.endpoints)
             _ = (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
         except BaseException:

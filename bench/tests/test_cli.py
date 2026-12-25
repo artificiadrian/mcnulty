@@ -76,7 +76,7 @@ def test_main_reads_this_machine(
     here = cli.read_installation({"OPENAI_API_KEY": "fixture"})
     assert here.models.settings == {"OPENAI_API_KEY": "fixture"}
     assert here.suites == SUITES
-    assert (here.checkouts, here.runs, here.salt) == (paths.CHECKOUTS, paths.RUNS, paths.SALT)
+    assert (here.checkouts, here.runs) == (paths.CHECKOUTS, paths.RUNS)
     names = [f"{provider.name}/{model.name}" for provider in PROVIDERS for model in provider.models]
     assert list(here.code.version.prices) == names
     _ = paths.PRIVATE.write_text("{}", encoding="utf-8")

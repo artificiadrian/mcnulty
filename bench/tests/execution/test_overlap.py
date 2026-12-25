@@ -219,4 +219,4 @@ if __name__ == "__main__":
     code = Code(Version(None, patched=False, digest="0" * 64, prices=frozen({})), patch="")
     # A shell may start this with SIGINT ignored, which the handler overrides as in `bench run`.
     with cancellation_handler():
-        sys.exit(run([chosen], settings, models, "salt", here / "runs" / name, code))
+        sys.exit(run([chosen], settings, models, here / "runs" / name, code))

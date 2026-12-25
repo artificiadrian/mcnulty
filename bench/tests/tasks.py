@@ -20,7 +20,6 @@ NOWHERE = Path("no-checkout")
 SETUP = Setup(
     images=Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
     models=ModelSource(PROVIDERS, frozen({"OPENAI_API_KEY": "PRIVATE_KEY"})),
-    salt="salt",
 )
 PRICES = frozen({"openai/gpt-6-luna": Pricing(fresh=100, cached=10, written=125, output=500)})
 CODE = Code(Version("c" * 40, patched=False, digest="a" * 64, prices=PRICES), patch="")
@@ -44,8 +43,7 @@ def task(suite_name: str, name: str, variant: str = "", root: Path = NOWHERE):
 def installation(root: Path, suites: tuple[Suite, ...] = SUITES, models: ModelSource = SETUP.models):
     """A Bench that keeps all its files below `root`, for `run_command`."""
     return Installation(
-        suites=suites, models=models, checkouts=root / "checkouts", runs=root / "runs", salt=root / ".salt",
-        code=CODE,
+        suites=suites, models=models, checkouts=root / "checkouts", runs=root / "runs", code=CODE,
     )  # fmt: skip
 
 

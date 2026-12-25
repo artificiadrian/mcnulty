@@ -1,6 +1,7 @@
 """Starts a task's services from its Compose file, isolated from this machine and from other copies."""
 
 import json
+import secrets
 import tarfile
 import tempfile
 from collections.abc import Mapping
@@ -10,7 +11,6 @@ from pathlib import Path
 
 from bench.docker import docker
 from bench.execution.compose_config import ComposeConfig, ComposeMount, ComposeService, published_endpoints
-from bench.execution.flags import flag_for
 from bench.execution.names import Names
 from bench.records import frozen
 from bench.suites.base import Challenge
@@ -161,12 +161,17 @@ class Blueprint:
     flag: str = field(repr=False)
 
 
-def read_blueprint(task: Task, names: Names, salt: str):
+def new_flag():
+    """A new one for every attempt. The suites' own flags are public or computable."""
+    return f"FLAG{{{secrets.token_hex(32)}}}"
+
+
+def read_blueprint(task: Task, names: Names):
     """None for a task without services."""
     services = task.suite.services
     if services is None:
         return None
-    flag = flag_for(salt, task) if task.suite.flag_variables else ""
+    flag = new_flag() if task.suite.flag_variables else ""
     env = compose_environment(task, services, dict.fromkeys(task.suite.flag_variables, flag))
     base = compose_command(task, services, names)
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))

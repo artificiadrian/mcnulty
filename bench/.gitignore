@@ -6,8 +6,6 @@ __pycache__/
 /checkouts/
 # Run results, harness output, and logs.
 /runs/
-# Secret salt the flags are derived from.
-/.salt
 # Where this machine keeps the private tasks.
 /private.json
 .pytest_cache/

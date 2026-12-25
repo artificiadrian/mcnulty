@@ -47,7 +47,6 @@ from bench.checkouts import (
 from bench.contract import CANCELLED_EXIT
 from bench.docker import DockerError
 from bench.execution.compose import IsolationError
-from bench.execution.flags import read_salt
 from bench.execution.model_proxy import ModelSource, take_model_source
 from bench.locks import BusyError, exclusive
 from bench.manual import remove, serve_proxy, start_by_hand
@@ -72,16 +71,10 @@ class Installation:
     models: ModelSource
     checkouts: Path
     runs: Path
-    salt: Path
     code: Code
 
     def tasks(self):
         return [task for suite in self.suites for task in suite.tasks(self.checkouts / suite.name)]
-
-
-def salt_for(tasks: Iterable[Task], path: Path):
-    """The salt of the tasks' flags. Reads or creates its file only when a task has a flag."""
-    return read_salt(path) if any(task.suite.flag_variables for task in tasks) else ""
 
 
 def select(tasks: list[Task], patterns: Collection[str], exclude: Collection[str] = ()):
@@ -190,7 +183,7 @@ def start_task(name: str, here: Installation):
         message = "select exactly one task"
         raise UsageError(message)
     with cancellation_handler(), ready_checkouts(matches):
-        start_by_hand(matches[0], here.runs, salt_for(matches, here.salt))
+        start_by_hand(matches[0], here.runs)
     return 0
 
 
@@ -230,15 +223,14 @@ def start_batch(command: Run, here: Installation):
     check_models(here.models)
     tasks, batch = plan(command, here.tasks(), here)
     with cancellation_handler(), ready_checkouts(tasks):
-        return run(tasks, batch, here.models, salt_for(tasks, here.salt), here.runs, here.code)
+        return run(tasks, batch, here.models, here.runs, here.code)
 
 
 def finish_batch(command: Continue, here: Installation):
     check_models(here.models)
     inventory = here.tasks()
-    salt = salt_for(inventory, here.salt)
     with cancellation_handler():
-        return continue_batch(command.batch, inventory, here.models, salt, here.code, command.again)
+        return continue_batch(command.batch, inventory, here.models, here.code, command.again)
 
 
 def open_batch(folder: Path):
@@ -316,7 +308,6 @@ def read_installation(environ: MutableMapping[str, str]):
         models=take_model_source(PROVIDERS, environ),
         checkouts=paths.CHECKOUTS,
         runs=paths.RUNS,
-        salt=paths.SALT,
         code=code,
     )
 

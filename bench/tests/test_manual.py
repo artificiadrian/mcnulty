@@ -130,12 +130,12 @@ def test_a_task_started_by_hand(tmp_path: Path, docker: FakeDocker, capsys: pyte
     sample = task("xbow", "XBEN-a", root=tmp_path)
     docker.config = '{"services": {"web": {"ports": [{"target": 80}]}, "db": {}}}'
     with pytest.raises(FileNotFoundError):
-        manual.start_by_hand(sample, tmp_path / "runs", "salt")
+        manual.start_by_hand(sample, tmp_path / "runs")
     assert (docker.containers, docker.networks) == ({}, {})
 
     sample.folder.mkdir(parents=True)
     _ = (sample.folder / "benchmark.json").write_text('{"description": "A shop."}', encoding="utf-8")
-    manual.start_by_hand(sample, tmp_path / "runs", "salt")
+    manual.start_by_hand(sample, tmp_path / "runs")
     assert "targets: web:80\n" in capsys.readouterr().out
     assert "A shop." in (tmp_path / "runs/up/xbow/XBEN-a/prompt.md").read_text(encoding="utf-8")
     assert docker.networks == {f"{sample.project}-edge": {f"{sample.project}-web-1"}}

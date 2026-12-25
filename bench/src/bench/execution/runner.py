@@ -5,7 +5,7 @@ import logging
 import tempfile
 import time
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -65,8 +65,6 @@ class Setup:
 
     images: Images
     models: ModelSource
-    salt: str = field(repr=False)
-    """Makes the flags. Empty when no task needs one."""
 
 
 @contextmanager
@@ -116,8 +114,8 @@ def alone(task: Task):
 
 
 @contextmanager
-def task_resources(task: Task, names: Names, salt: str, run_dir: Path, failures: Failures):
-    blueprint = read_blueprint(task, names, salt)
+def task_resources(task: Task, names: Names, run_dir: Path, failures: Failures):
+    blueprint = read_blueprint(task, names)
     with (
         alone(task) if blueprint and fixed_subnet(blueprint.config) else nullcontext(),
         exclusive(names.project, wait=False),
@@ -267,7 +265,7 @@ def observe(attempt: Attempt, timeline: Timeline, failures: Failures):
     task, names, run_dir = attempt.task, attempt.names, attempt.run_dir
     seen = Observed()
     try:
-        with task_resources(task, names, attempt.setup.salt, run_dir, failures) as challenge:
+        with task_resources(task, names, run_dir, failures) as challenge:
             access = prepare_proxy(names, attempt.batch.cents, attempt.setup)
             timeline.add(write_task(task, challenge, run_dir / "task"))
             with watch_services(names, challenge, timeline):

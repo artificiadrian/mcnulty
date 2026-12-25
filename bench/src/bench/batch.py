@@ -68,7 +68,7 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
         print(f"  {task.id}")
 
 
-def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: Path, code: Code):
+def run(tasks: list[Task], batch: Batch, models: ModelSource, runs: Path, code: Code):
     """Run a new batch in its own folder below `runs`."""
     run_dir = runs / batch_name(datetime.datetime.now(datetime.UTC))
     with exclusive(batch_lock(run_dir), wait=True):
@@ -79,7 +79,7 @@ def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: P
             print(f"logs in {run_dir}", flush=True)
             save_patch(run_dir, code)
             save_settings(run_dir, batch)
-            return run_batch(run_dir, tasks, batch, Setup(images=images, models=models, salt=salt))
+            return run_batch(run_dir, tasks, batch, Setup(images=images, models=models))
 
 
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
@@ -139,7 +139,6 @@ def continue_batch(
     run_dir: Path,
     inventory: list[Task],
     models: ModelSource,
-    salt: str,
     code: Code,
     named: Iterable[str] = (),
 ):
@@ -195,7 +194,7 @@ def continue_batch(
             save_summary(run_dir, results)
             for row in again:
                 set_aside(run_dir, row.planned)
-            setup = Setup(images=images, models=models, salt=salt)
+            setup = Setup(images=images, models=models)
             return run_unfinished(run_dir, results, tasks.values(), batch, setup)
 
 

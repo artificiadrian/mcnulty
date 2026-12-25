@@ -23,7 +23,6 @@ from bench.cli import run_command
 from bench.contract import CANCELLED_EXIT
 from bench.dashboard.library import Library
 from bench.execution import evidence, runner
-from bench.execution.flags import flag_for
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.saved.archive import packed
 from bench.saved.attempts import Completed, Crashed, Ending, TimedOut
@@ -62,7 +61,8 @@ def test_private_failure(
     attempt = folder / product.id / "1"
     tokens = [arg.partition("=")[2] for call in docker.calls for arg in call.args if "PROXY_TOKEN=" in arg]
     assert len(tokens) == (not built)
-    secrets = ("PRIVATE_", flag_for("salt", product), *tokens)
+    secrets = ("PRIVATE_", *flags_given(docker), *tokens)
+    assert len(secrets) == 2
     for text in (
         caplog.text,
         zstd.decompress(packed(attempt / "events.jsonl").read_bytes()).decode(),
@@ -72,6 +72,26 @@ def test_private_failure(
     ):
         assert step.partition(" ")[2 if built else 0] in text
         assert not [secret for secret in secrets if secret in text]
+
+
+def flags_given(docker: FakeDocker):
+    """Every flag that Compose received, in the order of the attempts."""
+    flags = [value for call in docker.calls for value in call.env.values() if value.startswith("FLAG{")]
+    return tuple(dict.fromkeys(flags))
+
+
+def test_every_attempt_has_a_flag_of_its_own(tmp_path: Path, docker: FakeDocker):
+    docker.config = '{"services": {"web": {"ports": [{"target": 80}]}}}'
+    sample = task("xbow", "sample", root=tmp_path)
+    sample.folder.mkdir(parents=True)
+    _ = (sample.folder / "benchmark.json").write_text('{"description": "A shop."}', encoding="utf-8")
+    _ = runner.run_task(sample, planned(sample, 1), SETUP, batch=BATCH, run_dir=tmp_path / "1")
+    [first] = flags_given(docker)
+    docker.output = {"workspace/report.md": first}
+    late = runner.run_task(sample, planned(sample, 2), SETUP, batch=BATCH, run_dir=tmp_path / "2")
+    assert late.status is Status.FAIL
+    assert len(flags_given(docker)) == 2
+    assert len(first) == len("FLAG{}") + 64
 
 
 @pytest.mark.parametrize("valid_ledger", [True, False])
@@ -298,7 +318,6 @@ def test_offline_lifecycle(
     ]  # fmt: skip
     assert run_command(argv, here) == (0 if status is Status.PASS else 1)
     assert sentinel.read_text(encoding="utf-8") == "keep"
-    assert not here.salt.exists()
 
     assert not [*paths.LOCKS.glob("*-run-*")]
     [run_dir] = here.runs.iterdir()
