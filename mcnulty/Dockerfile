@@ -3,7 +3,8 @@ FROM python:3.15-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
 # The environment links to this image's Python, which the final image shares. A downloaded Python would
 # stay behind in this stage.
-ENV UV_PYTHON_DOWNLOADS=never
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_COMPILE_BYTECODE=1
 WORKDIR /opt/mcnulty
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --all-extras --no-editable --no-install-project
@@ -39,7 +40,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # For the agent: the machine offers uv for its own installs.
-COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /bin/uv
+COPY --from=build /bin/uv /bin/uv
 # The controller has its own environment off PATH, so packages the agent installs cannot break it.
 WORKDIR /opt/mcnulty
 COPY --from=build /opt/mcnulty/.venv .venv

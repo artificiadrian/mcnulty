@@ -1,5 +1,6 @@
 import json
 import os
+import resource
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from functools import partial
@@ -14,16 +15,14 @@ from mcnulty import agent
 from mcnulty.agent import (
     Limits,
     StopReason,
+    Worker,
     budget_used,
     correction,
     instructions,
     next_action,
-    run,
 )
 from mcnulty.kernel.capture import OUTPUT_BYTES
 from mcnulty.model import (
-    RUN_HELP,
-    TOOLS,
     Call,
     Failure,
     FunctionCall,
@@ -34,7 +33,6 @@ from mcnulty.model import (
     Request,
     RequestFailed,
     Respond,
-    ToolName,
     Usage,
     decide,
 )
@@ -42,7 +40,9 @@ from mcnulty.providers.base import Tokens
 from mcnulty.providers.deepinfra import client as deepinfra
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.selection import Selection
-from mcnulty.worker import Execution, Script, SessionError, session
+from mcnulty.report import prepare
+from mcnulty.tool import RUN, Script
+from mcnulty.worker import Execution, SessionError, session
 from tests.responses import (
     CALL,
     CHAT_CALL,
@@ -69,6 +69,12 @@ CUT_OFF = {"status": "incomplete", "incomplete_details": {"reason": "max_output_
 REFUSED = dict(type="message", content=[dict(type="refusal", refusal="declined")])
 
 
+def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Limits, worker: Worker):
+    """Prepares the folder first, as the entry point does."""
+    prepare(out)
+    return agent.run(respond, selection, task, out, limits, worker)
+
+
 def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     with (
         client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond,
@@ -81,7 +87,7 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert first.endswith(" s, 110 tokens, $0.00")
     assert second == "turn 2: answered, 220 tokens, $0.00"
     trace = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
-    events: list[dict[str, object]] = [json.loads(line) for line in trace.splitlines()]
+    events = events_of(tmp_path)
     assert [event["turn"] for event in events] == [0, 1, 1, 1, 2, 2, 2]
     assert events[0]["instructions"] == instructions(
         MODEL.model, Limits(turns=2), (tmp_path / "workspace").resolve()
@@ -126,8 +132,7 @@ def test_deepinfra_resends_the_conversation(tmp_path: Path):
     assert first.messages == (system, task)
     used = {"role": "user", "content": "Used 1 of 200 turns."}
     assert second.messages == (system, task, CHAT_CALL, output, used)
-    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    events = events_of(tmp_path)
     assert events[0]["model"] == "deepinfra/openai/gpt-oss-120b"
     # The trace keeps only what is new each turn, and the reply as items like any provider's.
     assert events[4]["input"] == [
@@ -143,7 +148,7 @@ def test_deepinfra_resends_the_conversation(tmp_path: Path):
             "arguments": CHAT_TOOL_CALL_ARGUMENTS,
         },
     ]
-    assert events[2]["details"] == {"finish_reason": "tool_calls"}
+    assert events[2]["details"] == {"finish_reason": "tool_calls", "unknown_output": []}
     assert events[2]["usage"] == {
         "tokens": {"inputs": 100, "cached": 20, "written": 0, "outputs": 10},
         "details": {"reasoning_tokens": None, "estimated_cost": 0.01},
@@ -307,6 +312,24 @@ def test_deepinfra_unknown_error_body_raises(tmp_path: Path):
         _ = run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call)
 
 
+@pytest.mark.parametrize("body", [{}, {"error": {"message": "overloaded"}}], ids=["empty", "error"])
+def test_a_reply_without_output_is_a_failed_request(tmp_path: Path, body: dict[str, object]):
+    """Status 200 with none of the fields a reply needs."""
+    with chat_client_for(httpx2.Response(200, json=body)) as respond, pytest.raises(RequestFailed):
+        _ = run(respond, GPT_OSS, "test", tmp_path / "deepinfra", Limits(), unexpected_call)
+    with client_for(body | {"output": None}) as respond, pytest.raises(RequestFailed):
+        _ = run(respond, MODEL, "test", tmp_path / "openai", Limits(), unexpected_call)
+
+
+@pytest.mark.parametrize("kind", ["custom", "web_search"])
+def test_deepinfra_unknown_calls_are_recorded(tmp_path: Path, kind: str):
+    turn = chat_calls(CHAT_TOOL_CALL, {"id": "other", "type": kind})
+    with chat_client_for(turn) as respond:
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
+    reply = events_of(tmp_path)[2]
+    assert reply["details"] == {"finish_reason": "tool_calls", "unknown_output": [kind]}
+
+
 def test_deepinfra_spent_proxy_budget_is_a_cost_limit(tmp_path: Path):
     error = {"error": {"message": "spent", "type": "insufficient_quota", "code": "insufficient_quota"}}
     transport = httpx2.MockTransport(lambda _request: httpx2.Response(429, json=error))
@@ -347,7 +370,7 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
         model="fake",
         output=(call,),
         usage=usage,
-        result=Call("call_test", ToolName.RUN, script),
+        result=Call("call_test", script),
         details=details,
     )
     refused = Reply(
@@ -374,37 +397,17 @@ def unexpected_call(_request: Script):
     pytest.fail("Unexpected worker call")
 
 
-def test_answer_never_replaces_a_file(tmp_path: Path):
-    target = tmp_path / "elsewhere.txt"
-    (tmp_path / "workspace").mkdir()
-    (tmp_path / "workspace/report.md").symlink_to(target)
-    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
-        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
-    assert not target.exists()
-    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    events: list[dict[str, object]] = [json.loads(line) for line in lines]
-    assert events[-1]["reason"] == "error"
-
-
-def test_report_preserves_existing_file(tmp_path: Path):
+def test_a_report_that_is_already_there_is_refused(tmp_path: Path):
     report = tmp_path / "workspace/report.md"
     report.parent.mkdir()
     _ = report.write_bytes(b"keep")
-    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
-        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    with pytest.raises(FileExistsError):
+        prepare(tmp_path)
     assert report.read_bytes() == b"keep"
-    assert list(report.parent.iterdir()) == [report]
-    assert (tmp_path / "stop_reason.txt").read_bytes() == b"error\n"
-
-
-def test_report_rejects_linked_workspace(tmp_path: Path):
-    other = tmp_path / "other"
-    other.mkdir()
-    (tmp_path / "workspace").symlink_to(other, target_is_directory=True)
-    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(OSError, match="workspace"):
-        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
-    assert not list(other.iterdir())
-    assert events_of(tmp_path)[-1]["reason"] == "error"
+    report.unlink()
+    report.symlink_to(tmp_path / "elsewhere.txt")
+    with pytest.raises(FileExistsError):
+        prepare(tmp_path)
 
 
 def test_interrupted_work_is_preserved_without_a_report(tmp_path: Path):
@@ -525,6 +528,24 @@ def test_a_deleted_trace_is_restored(tmp_path: Path):
     assert (events[0]["event"], events[-1]["reason"]) == ("start", "completed")
 
 
+def test_a_full_disk_does_not_end_the_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """A file size limit refuses the trace's writes, as a full disk does."""
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+
+    def fill(_request: Script):
+        room = (tmp_path / "trace.jsonl").stat().st_size + 100
+        resource.setrlimit(resource.RLIMIT_FSIZE, (room, limits[1]))
+        return Execution(1, "x" * 12_000)
+
+    try:
+        with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
+            reason = run(respond, MODEL, "test", tmp_path, Limits(), fill)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert reason is StopReason.COMPLETED
+    assert capsys.readouterr().out == "42"
+
+
 def test_turn_limit(tmp_path: Path):
     with client_for({"output": [CALL]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(turns=1), unexpected_call) == "turn_limit"
@@ -547,10 +568,7 @@ def test_cost_limit_stops_between_turns(tmp_path: Path):
     with client_for({"output": [CALL]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(usd=0.00001), record) == "cost_limit"
     assert len(calls) == 1
-    events = [
-        json.loads(line) for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
-    assert events[-1]["usd"] == 0.00001345
+    assert events_of(tmp_path)[-1]["usd"] == 0.00001345
 
 
 def test_time_limit_cuts_calls_and_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -587,17 +605,13 @@ def test_spent_quota_is_a_cost_limit(tmp_path: Path):
     with refusing_client(429, "insufficient_quota", requests) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
     assert len(requests) == 1
-    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    events: list[dict[str, object]] = [json.loads(line) for line in lines]
-    assert events[-1]["reason"] == "cost_limit"
+    assert events_of(tmp_path)[-1]["reason"] == "cost_limit"
 
 
 def test_other_rate_limits_are_errors(tmp_path: Path):
     with refusing_client(429, "rate_limit_exceeded", []) as respond, pytest.raises(RequestFailed):
         _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
-    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    events: list[dict[str, object]] = [json.loads(line) for line in lines]
-    assert events[-1]["reason"] == "error"
+    assert events_of(tmp_path)[-1]["reason"] == "error"
 
 
 def test_full_context_is_an_outcome(tmp_path: Path):
@@ -650,8 +664,7 @@ def test_report_excludes_intermediate_messages(tmp_path: Path, capsys: pytest.Ca
 def test_unknown_output_items_are_recorded(tmp_path: Path):
     with client_for({"output": [MESSAGE, SEARCH]}) as respond:
         assert run(respond, MODEL, "calculate", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
-    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    events = events_of(tmp_path)
     [reply] = [event for event in events if event["event"] == "response"]
     assert reply["details"] == {
         "status": "completed", "service_tier": None, "unknown_output": ["web_search_call"],
@@ -659,6 +672,29 @@ def test_unknown_output_items_are_recorded(tmp_path: Path):
     assert reply["usage"] == {
         "tokens": {"inputs": 100, "cached": 20, "written": 10, "outputs": 10},
         "details": {"reasoning_tokens": 2},
+    }
+
+
+def test_openai_unknown_phase_is_recorded(tmp_path: Path):
+    with client_for({"output": [MESSAGE | {"phase": "draft"}]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
+    events = events_of(tmp_path)
+    assert events[2]["output"] == [{"type": "output_text", "text": "42", "details": None}]
+    assert events[2]["details"] == {
+        "status": "completed",
+        "service_tier": None,
+        "unknown_output": ["message in phase 'draft', status 'completed'"],
+    }
+    assert events[-1]["tokens"] == 110
+
+
+def test_openai_usage_without_details(tmp_path: Path):
+    usage = {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}
+    with client_for({"output": [MESSAGE], "usage": usage}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.COMPLETED
+    assert events_of(tmp_path)[2]["usage"] == {
+        "tokens": {"inputs": 100, "cached": 0, "written": 0, "outputs": 10},
+        "details": {"reasoning_tokens": None},
     }
 
 
@@ -690,8 +726,7 @@ def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopRea
         assert run(respond, MODEL, "calculate", tmp_path, Limits(), unexpected_call) is reason
 
     assert not (tmp_path / "workspace/report.md").exists()
-    lines = (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
-    events: list[dict[str, object]] = [json.loads(line) for line in lines]
+    events = events_of(tmp_path)
     assert [event["event"] for event in events].count("finish") == 1
     finish = events[-1]
     assert finish["event"] == "finish"
@@ -732,7 +767,7 @@ def test_prompt_gives_full_paths():
     assert "Your workspace is the folder /out/workspace. " in text
     assert "/out/workspace/calls/0012.out" in text
     assert "Keep your report in /out/workspace/report.md. " in text
-    assert "WORKSPACE" not in text + RUN_HELP
+    assert "WORKSPACE" not in text + RUN.description
 
 
 def test_prompt_states_the_output_cap():
@@ -743,10 +778,6 @@ def test_prompt_lines_end_sentences():
     """A line break inside a sentence is noise to the model."""
     lines = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE).splitlines()
     assert [line for line in lines if not line.endswith(".")] == []
-
-
-def test_every_failure_is_a_stop_reason():
-    assert {failure.value for failure in Failure} <= {reason.value for reason in StopReason}
 
 
 def events_of(tmp_path: Path) -> list[dict[str, object]]:
@@ -779,9 +810,8 @@ def test_sh_runs_a_command(tmp_path: Path):
         assert run(respond, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
     events = events_of(tmp_path)
     # The start event declares the one tool.
-    assert [tool.name for tool in TOOLS] == ["run"]
     assert events[0]["tools"] == [
-        {"name": "run", "description": RUN_HELP, "parameters": Script.model_json_schema()}
+        {"name": "run", "description": RUN.description, "parameters": Script.model_json_schema()}
     ]
     [result] = [event for event in events if event["event"] == "tool_result"]
     assert (result["tool"], result["output"], result["exit_code"]) == ("run", "42\n", 0)

@@ -60,7 +60,7 @@ def openai_client(*turns: dict[str, object], sent: list[OpenAIRequest] | None = 
             sent.append(body)
         assert body.instructions.startswith("Work on the supplied task.")
         assert body.model == MODEL.model.name
-        assert body.tools == openai.TOOL_PARAMS
+        assert body.tools == (openai.TOOL_PARAM,)
         assert not body.parallel_tool_calls
         assert body.reasoning == {"effort": MODEL.effort, "summary": "auto"}
         assert body.max_output_tokens == MODEL.model.max_output_tokens
@@ -125,7 +125,7 @@ def chat_client_for(
             sent.append(body)
         assert body.messages[0]["role"] == "system"
         assert body.model == GPT_OSS.model.name
-        assert body.tools == deepinfra.TOOL_PARAMS
+        assert body.tools == (deepinfra.TOOL_PARAM,)
         assert not body.parallel_tool_calls
         assert body.reasoning_effort == GPT_OSS.effort
         assert body.max_tokens == GPT_OSS.model.max_output_tokens

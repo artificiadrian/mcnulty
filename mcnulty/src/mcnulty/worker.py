@@ -15,10 +15,8 @@ from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, ValidationEr
 
 from mcnulty.kernel.capture import OUTPUT_BYTES, call_file
 from mcnulty.kernel.processes import descendants, kill_all
+from mcnulty.tool import Script
 
-CALL_SECONDS = 300
-# Longer than any run, so a model's timeout cannot overflow the kernel's alarm.
-MAX_CALL_SECONDS = 86_400
 # The kernel stops a call itself. This much later the controller gives up on it.
 GRACE_SECONDS = 30
 # A reply holds at most OUTPUT_BYTES of output, two name lists, reminders and a jobs line. JSON escapes
@@ -28,25 +26,6 @@ REPLY_BYTES = 64 * OUTPUT_BYTES
 # controller's environment, so it imports what the model installs. It runs from its file, so `ps` shows a
 # path instead of its source.
 KERNEL = Path(__file__).with_name("kernel") / "__main__.py"
-
-
-def timeout_help(work: str):
-    return (
-        f"Seconds before the call is stopped; null means {CALL_SECONDS}. Estimate how long the {work} "
-        + "will run and set the timeout well above that for long work such as scans, brute force or "
-        + "large downloads, so the call finishes instead of being cut off."
-    )
-
-
-# A run call. The timeout is required but nullable, the form strict tool schemas use for an optional value.
-# A docstring here would reach the model as the schema's description.
-class Script(BaseModel, frozen=True, extra="forbid", strict=True):
-    code: str
-    timeout: int | None = Field(description=timeout_help("code"))
-
-    @property
-    def seconds(self):
-        return min(max(1, self.timeout or CALL_SECONDS), MAX_CALL_SECONDS)
 
 
 class KernelReply(BaseModel, frozen=True, extra="forbid", strict=True):

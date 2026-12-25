@@ -4,54 +4,16 @@ provider and the trace read."""
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ValidationError
 
-from mcnulty.providers.base import Effort, Pricing, Tokens, cost
-from mcnulty.worker import Script
+from mcnulty.providers.base import Effort, Tokens
+from mcnulty.tool import RUN, Script
 
 SHOWN_PROBLEMS = 3
 NAME_CHARACTERS = 40
 """Shown of a tool name the model made up."""
-
-
-class ToolName(StrEnum):
-    RUN = "run"
-
-
-@dataclass(frozen=True, slots=True)
-class Tool:
-    name: ToolName
-    description: str
-    schema: type[Script]
-    """Pydantic model of the arguments."""
-
-    @property
-    def parameters(self) -> dict[str, object]:
-        """JSON Schema of the arguments."""
-        return self.schema.model_json_schema()
-
-
-RUN_HELP = """\
-Run Python code in the task's persistent interpreter. Imports, variables, functions, the current directory \
-and the environment persist across calls, and one call can run any amount of code. Top-level await works; \
-use it instead of asyncio.run. The reply shows the printed output, the value of a final expression and the \
-names you defined. These helpers are builtins:
-- sh(cmd, timeout=None) runs a fresh bash in the current directory and environment and returns a Result \
-with .stdout, .stderr and .returncode. As the final expression it shows the output. In async code use \
-await ash(cmd, timeout=None). Pass commands as raw strings, r"...", so backslashes reach bash.
-- bg(cmd) or bg(coroutine) starts a job that keeps running after the call, with output in bg/ in your \
-workspace. A job has .done, .read() for new output, .result() and .cancel(), and can be awaited. \
-wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs it waits for all. Each \
-reply lists running jobs and, once, those that finished. In a coroutine job, run commands with \
-await ash(cmd): a call's timeout spares those, but stops processes the job starts in other ways. Run \
-long CPU-bound work with sh or bg as its own process, because it stalls the interpreter.
-- as_json(), find_links() and find_forms() parse text, bytes, a Result or an HTTP response.
-Make HTTP requests with httpx or requests. Targets often use self-signed certificates, so pass \
-verify=False."""
-
-TOOLS = (Tool(ToolName.RUN, RUN_HELP, Script),)
 
 
 class Item(BaseModel, frozen=True, strict=True):
@@ -104,9 +66,9 @@ type Output = Reasoning | FunctionCall | OutputText | Refusal
 @dataclass(frozen=True, slots=True)
 class Call:
     call_id: str
-    tool: ToolName
-    """Which tool the model called, declared here and recorded in the trace, never inferred from arguments."""
     request: Script
+    tool: ClassVar[str] = RUN.name
+    """Read by the contract test at the repository's root."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,9 +99,6 @@ class Usage(BaseModel, frozen=True, strict=True):
     @property
     def total(self):
         return self.tokens.inputs + self.tokens.outputs
-
-    def usd(self, pricing: Pricing):
-        return cost(pricing, self.tokens) / 1e9
 
 
 class Reply(BaseModel, frozen=True):
@@ -176,7 +135,7 @@ class Request:
 
 
 def describe(error: ValidationError):
-    """What is wrong with a call's arguments, one part per field."""
+    """What is wrong with a call's arguments or the options, one part per field."""
     problems = error.errors(include_url=False, include_context=False, include_input=False)
     return "; ".join(
         f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
@@ -204,7 +163,7 @@ def decide(output: tuple[Output, ...]) -> Call | Answer | Malformed | Failure:
     call = calls[0]
     if len(calls) != 1:
         return Malformed(f"Your reply held {len(calls)} tool calls, and only one is allowed.")
-    if call.name != ToolName.RUN:
+    if call.name != RUN.name:
         return Malformed(f"There is no tool named {call.name[:NAME_CHARACTERS]!r}.")
     if not call.call_id:
         return Malformed("Your tool call had no ID.")
@@ -212,7 +171,7 @@ def decide(output: tuple[Output, ...]) -> Call | Answer | Malformed | Failure:
         request = Script.model_validate_json(call.arguments)
     except ValidationError as error:
         return Malformed(f"The arguments of your tool call were invalid. {describe(error)}.")
-    return Call(call.call_id, ToolName.RUN, request)
+    return Call(call.call_id, request)
 
 
 def cut_off(output: tuple[Output, ...]) -> Malformed | Failure:

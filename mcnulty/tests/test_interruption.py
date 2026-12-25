@@ -1,4 +1,5 @@
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -54,3 +55,33 @@ cli.main()
         assert events[-2]["output"] == "interrupted"
         assert events[-1]["reason"] == "cancelled"
     assert (out / "workspace/partial").read_text(encoding="utf-8") == "ok"
+
+
+def test_a_signal_during_cleanup_does_not_interrupt_it(tmp_path: Path):
+    code = """
+import time
+from tests.responses import MESSAGE, openai_client
+from mcnulty import cli, worker
+from mcnulty.providers.openai import client as openai_client_module
+stop_tree = worker.stop_tree
+
+def slow_stop(root):
+    print('cleaning', flush=True)
+    time.sleep(1)
+    stop_tree(root)
+    print('stopped', flush=True)
+
+worker.stop_tree = slow_stop
+openai_client_module.OpenAI = lambda **_kwargs: openai_client({"output": [MESSAGE]})
+cli.main()
+"""
+    args = [sys.executable, "-c", code, "test", "--out", str(tmp_path / "out")]
+    environment = os.environ | {"OPENAI_API_KEY": "fixture"}
+    with subprocess.Popen(args, stdout=subprocess.PIPE, text=True, env=environment) as process:
+        stream: IO[str] | None = process.stdout
+        assert stream is not None
+        # The report ends without a line break.
+        assert stream.readline() == "42cleaning\n"
+        process.send_signal(signal.SIGTERM)
+        assert stream.read() == "stopped\n"
+        assert process.wait(timeout=30) == 0

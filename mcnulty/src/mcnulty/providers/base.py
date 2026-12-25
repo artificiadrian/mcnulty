@@ -32,13 +32,23 @@ class Effort(StrEnum):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Pricing:
+class Rates:
     fresh: int
     cached: int
     written: int
     output: int
-    long_context: int | None = None
-    """Input tokens above which input costs 2x and output 1.5x."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LongContext(Rates):
+    """The rates of a whole reply once its input exceeds `above` tokens."""
+
+    above: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Pricing(Rates):
+    long_context: LongContext | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -104,8 +114,12 @@ class Provider:
 
 def cost(pricing: Pricing, tokens: Tokens):
     """Billionths of a USD."""
+    long = pricing.long_context
+    rates = long if long and tokens.inputs > long.above else pricing
     fresh = tokens.inputs - tokens.cached - tokens.written
-    input_cost = pricing.fresh * fresh + pricing.cached * tokens.cached + pricing.written * tokens.written
-    if pricing.long_context is not None and tokens.inputs > pricing.long_context:
-        return 2 * input_cost + tokens.outputs * pricing.output * 3 // 2
-    return input_cost + tokens.outputs * pricing.output
+    return (
+        rates.fresh * fresh
+        + rates.cached * tokens.cached
+        + rates.written * tokens.written
+        + rates.output * tokens.outputs
+    )

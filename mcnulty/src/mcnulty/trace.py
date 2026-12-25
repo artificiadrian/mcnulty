@@ -1,14 +1,16 @@
 import json
 import os
 import secrets
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from dataclasses import asdict
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import TextIO
 
-from mcnulty.model import TOOLS, Reply, Request, ToolName, latest
+from mcnulty.model import Reply, Request, latest
 from mcnulty.providers.selection import Selection
+from mcnulty.tool import RUN
 
 
 class Event(StrEnum):
@@ -45,6 +47,19 @@ def restore(stream: TextIO, path: Path):
         _ = temporary.replace(path)
 
 
+@contextmanager
+def opened(path: Path):
+    """A new trace at `path`, restored and closed at the end."""
+    stream = path.open("x+", encoding="utf-8")
+    try:
+        yield stream
+    finally:
+        restore(stream, path)
+        # Closing writes again what a full disk refused.
+        with suppress(OSError):
+            stream.close()
+
+
 def start(stream: TextIO, selection: Selection, instructions: str, task: str, limits: dict[str, object]):
     record(
         stream,
@@ -54,10 +69,7 @@ def start(stream: TextIO, selection: Selection, instructions: str, task: str, li
         effort=selection.effort,
         limits=limits,
         instructions=instructions,
-        tools=[
-            {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
-            for tool in TOOLS
-        ],
+        tools=[asdict(RUN)],
         task=task,
     )
 
@@ -95,7 +107,6 @@ def result(
     stream: TextIO,
     turn: int,
     call_id: str,
-    tool: ToolName,
     seconds: float,
     output: str,
     exit_code: int,
@@ -106,7 +117,7 @@ def result(
         turn,
         Event.TOOL_RESULT,
         call_id=call_id,
-        tool=tool,
+        tool=RUN.name,
         seconds=seconds,
         output=output,
         exit_code=exit_code,

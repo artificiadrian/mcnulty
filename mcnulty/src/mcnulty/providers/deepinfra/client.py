@@ -10,7 +10,6 @@ from openai.types.chat import (
     ChatCompletion,
     ChatCompletionAssistantMessageParam,
     ChatCompletionFunctionToolParam,
-    ChatCompletionMessageFunctionToolCall,
     ChatCompletionMessageFunctionToolCallParam,
     ChatCompletionMessageParam,
     ChatCompletionSystemMessageParam,
@@ -20,7 +19,6 @@ from openai.types.chat import (
 from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt
 
 from mcnulty.model import (
-    TOOLS,
     ContextFull,
     Conversation,
     Failure,
@@ -35,22 +33,17 @@ from mcnulty.model import (
     Request,
     RequestFailed,
     Respond,
-    Tool,
     Usage,
     cut_off,
     decide,
 )
 from mcnulty.providers.deepinfra.provider import count_tokens
+from mcnulty.tool import RUN
 
-
-def tool_param(tool: Tool) -> ChatCompletionFunctionToolParam:
-    return {
-        "type": "function",
-        "function": {"name": tool.name, "description": tool.description, "parameters": tool.parameters},
-    }
-
-
-TOOL_PARAMS: tuple[ChatCompletionFunctionToolParam, ...] = tuple(tool_param(tool) for tool in TOOLS)
+TOOL_PARAM: ChatCompletionFunctionToolParam = {
+    "type": "function",
+    "function": {"name": RUN.name, "description": RUN.description, "parameters": RUN.parameters},
+}
 
 
 class CompletionDetails(BaseModel, frozen=True, strict=True):
@@ -70,6 +63,8 @@ class UsageDetails(BaseModel, frozen=True, strict=True):
 
 class ReplyDetails(BaseModel, frozen=True):
     finish_reason: str | None
+    unknown_output: tuple[str, ...] = ()
+    """Types of tool calls McNulty does not read. Any makes the turn an error."""
 
 
 class AssistantMessage(ChatCompletionAssistantMessageParam, total=False):
@@ -113,19 +108,25 @@ def messages(instructions: str, conversation: Conversation) -> Iterator[ChatComp
                 yield assistant_message(entry)
 
 
-def outputs(completion: ChatCompletion) -> Iterator[Output]:
+def outputs(completion: ChatCompletion):
+    """The items McNulty reads, and the types of any other tool calls."""
+    found: list[Output] = []
+    unknown: list[str] = []
     for choice in completion.choices:
         message = choice.message
         # The SDK's message type has no field for reasoning.
-        extra = ReasoningMessage.model_validate(message.model_dump())
+        extra = ReasoningMessage.model_validate(message, from_attributes=True)
         if extra.reasoning_content:
-            yield Reasoning(text=extra.reasoning_content)
+            found.append(Reasoning(text=extra.reasoning_content))
         for call in message.tool_calls or []:
-            if not isinstance(call, ChatCompletionMessageFunctionToolCall):
-                continue
-            yield FunctionCall(call_id=call.id, name=call.function.name, arguments=call.function.arguments)
+            if call.type == "function":
+                function = call.function
+                found.append(FunctionCall(call_id=call.id, name=function.name, arguments=function.arguments))
+            else:
+                unknown.append(str(call.type))
         if message.content:
-            yield OutputText(text=message.content)
+            found.append(OutputText(text=message.content))
+    return tuple(found), tuple(unknown)
 
 
 def usage_of(completion: ChatCompletion):
@@ -151,23 +152,26 @@ def send(client: OpenAI, request: Request):
     completion = client.chat.completions.create(
         model=request.model,
         messages=list(messages(request.instructions, request.conversation)),
-        tools=list(TOOL_PARAMS),
+        tools=[TOOL_PARAM],
         # DeepInfra's docs do not list this parameter, so a reply can still hold several calls.
         parallel_tool_calls=False,
         reasoning_effort=request.effort.value,
         max_tokens=request.max_output_tokens,
     )
+    # The SDK does not validate replies, so fields can be missing and any string can arrive.
+    if completion.choices is None:  # pyright: ignore[reportUnnecessaryComparison]
+        message = f"the reply holds no choices: {completion.model_extra}"
+        raise RequestFailed(message)
     usage = usage_of(completion)
-    output = tuple(outputs(completion))
-    # The SDK does not validate replies, so any string can arrive here.
+    output, unknown = outputs(completion)
     finish: list[str] = [choice.finish_reason for choice in completion.choices]
     match finish:
         case ["length"]:
             # Without valid usage the reply cannot be charged, so the run ends.
-            result = Failure.INCOMPLETE if usage is None else cut_off(output)
+            result = Failure.INCOMPLETE if usage is None or unknown else cut_off(output)
         case ["content_filter"]:
             result = Failure.REFUSAL
-        case ["stop" | "tool_calls"] if usage is not None:
+        case ["stop" | "tool_calls"] if usage is not None and not unknown:
             result = decide(output)
         case _:
             result = Failure.ERROR
@@ -177,7 +181,7 @@ def send(client: OpenAI, request: Request):
         output=output,
         usage=usage,
         result=result,
-        details=ReplyDetails(finish_reason=finish[0] if len(finish) == 1 else None),
+        details=ReplyDetails(finish_reason=finish[0] if len(finish) == 1 else None, unknown_output=unknown),
     )
 
 

@@ -29,10 +29,11 @@ from mcnulty.model import (
     Request,
     Respond,
 )
-from mcnulty.providers.base import Model, Pricing
+from mcnulty.providers.base import Model, Pricing, cost
 from mcnulty.providers.selection import Selection
-from mcnulty.report import check_report_path, finish_report, keep_plain_report, report_stop
-from mcnulty.worker import Execution, Script, SessionError
+from mcnulty.report import finish_report, keep_plain_report, report_stop
+from mcnulty.tool import Script
+from mcnulty.worker import Execution, SessionError
 
 type Worker = Callable[[Script], Execution]
 type Added = tuple[Input | Reply, ...]
@@ -40,6 +41,12 @@ type Added = tuple[Input | Reply, ...]
 
 MISTAKES = 3
 """Malformed replies in a row that end the run."""
+
+
+def listed(parts: list[str]):
+    """The parts as a phrase, such as `a, b and c`."""
+    *first, last = parts
+    return f"{', '.join(first)} and {last}" if first else last
 
 
 class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
@@ -56,7 +63,7 @@ class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
             budget.append(f"{self.minutes} minutes")
         if self.usd:
             budget.append(f"${self.usd:.2f} of model spending")
-        return ", ".join(budget[:-1]) + " and " + budget[-1] if len(budget) > 1 else budget[0]
+        return listed(budget)
 
 
 def instructions(model: Model, limits: Limits, workspace: Path):
@@ -118,7 +125,7 @@ def budget_used(limits: Limits, turn: int, seconds: float, usd: float):
         used.append(f"{seconds / 60:.0f} of {limits.minutes} minutes")
     if limits.usd:
         used.append(f"${usd:.2f} of ${limits.usd:.2f}")
-    return "Used " + (", ".join(used[:-1]) + " and " + used[-1] if len(used) > 1 else used[0]) + "."
+    return f"Used {listed(used)}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +146,7 @@ class Context:
     def deadline(self):
         return self.start + self.limits.minutes * 60 if self.limits.minutes else None
 
-    def budget_used(self, state: State):
+    def spent(self, state: State):
         return budget_used(self.limits, state.turn, monotonic() - self.start, state.usd)
 
 
@@ -150,16 +157,21 @@ class State:
     conversation: Conversation
     turn: int = 0
     tokens: int = 0
-    usd: float = 0.0
+    cost: int = 0
+    """Billionths of a USD."""
     mistakes: int = 0
     """Malformed replies in a row."""
+
+    @property
+    def usd(self):
+        return self.cost / 1e9
 
     def after(self, reply: Reply, pricing: Pricing):
         """The counts with `reply` in them. The conversation grows only once the reply was acted on."""
         return replace(
             self,
             tokens=self.tokens + (reply.usage.total if reply.usage else 0),
-            usd=self.usd + (reply.usage.usd(pricing) if reply.usage else 0),
+            cost=self.cost + (cost(pricing, reply.usage.tokens) if reply.usage else 0),
             mistakes=self.mistakes + 1 if isinstance(reply.result, Malformed) else 0,
         )
 
@@ -197,7 +209,7 @@ def reject(context: Context, state: State, malformed: Malformed):
     message = correction(malformed)
     trace.rejected(context.trace, state.turn, message)
     progress(state, "reply rejected")
-    return (Message(content=f"{message} {context.budget_used(state)}"),)
+    return (Message(content=f"{message} {context.spent(state)}"),)
 
 
 def deliver(context: Context, state: State, answer: Answer):
@@ -224,9 +236,7 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> Added |
 
     def record(output: str, exit_code: int, truncated: bool = False):
         seconds = monotonic() - before
-        trace.result(
-            context.trace, state.turn, call.call_id, call.tool, seconds, output, exit_code, truncated
-        )
+        trace.result(context.trace, state.turn, call.call_id, seconds, output, exit_code, truncated)
         return seconds
 
     try:
@@ -241,7 +251,7 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> Added |
     seconds = record(result.output, result.exit_code, result.truncated)
     progress(state, f"exit {result.exit_code} in {seconds:.1f} s")
     output = FunctionCallOutput(call_id=call.call_id, output=result.message)
-    return (reply, output, Message(content=context.budget_used(state)))
+    return (reply, output, Message(content=context.spent(state)))
 
 
 def act(context: Context, state: State, reply: Reply) -> Added | StopReason:
@@ -259,22 +269,15 @@ def act(context: Context, state: State, reply: Reply) -> Added | StopReason:
 
 
 def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Limits, worker: Worker):
-    out.mkdir(parents=True, exist_ok=True)
-    if out.is_symlink():
-        raise NotADirectoryError(out)
+    """Work on the task in `out`, which `report.prepare` made ready."""
     start = monotonic()
     system = instructions(selection.model, limits, (out / "workspace").resolve())
     state = State((Message(content=task),))
     reason = StopReason.ERROR
-    path = out / "trace.jsonl"
-    began = False
-    with path.open("x+", encoding="utf-8") as stream:
+    with trace.opened(out / "trace.jsonl") as stream:
         context = Context(respond, worker, selection, limits, system, out, stream, start)
         trace.start(stream, selection, system, task, limits.model_dump())
         try:
-            check_report_path(out)
-            # From here on, a file at the report path is the model's.
-            began = True
             while True:
                 if limit := limit_reached(context, state):
                     reason = limit
@@ -294,11 +297,10 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:
-            if began and reason is not StopReason.COMPLETED:
+            if reason is not StopReason.COMPLETED:
                 # The model's draft stays, and the stop reason tells it from a finished report.
                 with suppress(OSError):
                     keep_plain_report(out)
             trace.finish(stream, state.turn, reason, state.tokens, state.usd, monotonic() - start)
-            trace.restore(stream, path)
             report_stop(out, reason)
     return reason

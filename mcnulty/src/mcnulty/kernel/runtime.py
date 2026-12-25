@@ -7,6 +7,7 @@ from collections.abc import Coroutine
 from concurrent import futures
 from concurrent.futures import Future
 from contextlib import suppress
+from dataclasses import dataclass, field
 from functools import partial
 from itertools import count
 from pathlib import Path
@@ -30,6 +31,30 @@ SHOWN_FAILURES = 3
 
 
 @final
+@dataclass(slots=True)
+class CallState:
+    """What belongs to one call and ends with it."""
+
+    number: int
+    tree: ast.Module | None = None
+    """The call's code, or None when it does not parse."""
+    task: asyncio.Task[object] | None = None
+    """The call's own coroutine on the model loop, while it runs."""
+    pending: set[Future[object]] = field(default_factory=set)
+    """Helper work, cancelled at the deadline."""
+    failures: list[tuple[str, Result]] = field(default_factory=list)
+    shown: list[Result] = field(default_factory=list)
+
+    def footer(self):
+        """The failed commands the reply did not show, so a failure never looks like an empty result."""
+        unseen = [(cmd, result) for cmd, result in self.failures if not any(result is s for s in self.shown)]
+        lines = [f"[sh {result.problem}: {cut(cmd)!r}]" for cmd, result in unseen[:SHOWN_FAILURES]]
+        if len(unseen) > SHOWN_FAILURES:
+            lines.append(f"[and {len(unseen) - SHOWN_FAILURES} more failed commands]")
+        return "".join(f"{line}\n" for line in lines)
+
+
+@final
 class Runtime:
     """The interpreter's long-lived state: the two event loop threads, the call timeout, the jobs and the
     helpers."""
@@ -39,16 +64,8 @@ class Runtime:
         self.shell = Shell()
         self.jobs: list[Job] = []
         self.numbers = count(1)
-        self.call = 0
-        """The current call's number, or 0 between calls."""
-        self.call_task: asyncio.Task[object] | None = None
-        self.pending: set[Future[object]] = set()
-        """The current call's helper work, cancelled at its deadline."""
-        self.failures: list[tuple[str, Result]] = []
-        """The current call's failed commands, for the footer when the reply does not show them."""
-        self.shown: list[Result] = []
-        self.tree: ast.Module | None = None
-        """The current call's code, or None when it does not parse."""
+        self.call: CallState | None = None
+        """The current call, or None between calls."""
         self.loop = asyncio.new_event_loop()
         """The model loop: top-level await and `bg` tasks."""
         self.helper_loop = asyncio.new_event_loop()
@@ -73,9 +90,11 @@ class Runtime:
         _ = self.helper_loop.call_later(REAP_SECONDS, self.reaper)
 
     def expire(self, before: Snapshot):
-        stop_new_children(before, self.shell.job_groups)
-        for future in list(self.pending):
-            _ = future.cancel()
+        try:
+            stop_new_children(before, self.shell.job_groups)
+        finally:
+            for future in list(call.pending) if (call := self.call) else ():
+                _ = future.cancel()
 
     def on_model_loop(self):
         return running_loop() is self.loop
@@ -89,13 +108,14 @@ class Runtime:
             work.close()
             raise CallTimeout(self.watchdog.message)
         future = asyncio.run_coroutine_threadsafe(work, self.helper_loop)
-        self.pending.add(future)
-        future.add_done_callback(self.pending.discard)
+        if call := self.call:
+            call.pending.add(future)
+            future.add_done_callback(call.pending.discard)
         return future
 
     def ran(self, cmd: str, result: Result):
-        if SINK.get() is None and result.returncode:
-            self.failures.append((cmd, result))
+        if (call := self.call) and SINK.get() is None and result.returncode:
+            call.failures.append((cmd, result))
         return result
 
     def helpers(self) -> dict[str, object]:
@@ -104,7 +124,8 @@ class Runtime:
             its stdout, stderr and exit status. A command still running after `timeout` seconds is stopped
             with every process in its group; the call goes on."""
             work = self.shell.run(checked(cmd), timeout, SINK.get() is not None)
-            if self.on_model_loop() and asyncio.current_task() is not self.call_task:
+            own = call.task if (call := self.call) else None
+            if self.on_model_loop() and asyncio.current_task() is not own:
                 work.close()
                 message = "sh() would block the event loop in this task; use `await ash(cmd)`"
                 raise RuntimeError(message)
@@ -179,32 +200,18 @@ class Runtime:
             parts.append(f"the event loop has been blocked for {blocked:.0f} s by code that does not await")
         return "; ".join(newest(parts))
 
-    def run(self, coroutine: Coroutine[object, object, object]):
+    def run(self, coroutine: Coroutine[object, object, object], call: CallState):
         """Run a call's coroutine on the model loop and wait for it."""
 
         async def within():
-            _ = CALL.set(self.call)
-            self.call_task = asyncio.current_task()
+            _ = CALL.set(call.number)
+            call.task = asyncio.current_task()
             try:
                 return await coroutine
             finally:
-                self.call_task = None
+                call.task = None
 
         return wait_for(asyncio.run_coroutine_threadsafe(within(), self.loop))
-
-    def footer(self):
-        """The failed commands the reply did not show, so a failure never looks like an empty result."""
-        unseen = [(cmd, result) for cmd, result in self.failures if not any(result is s for s in self.shown)]
-        lines = [f"[sh {result.problem}: {cut(cmd)!r}]" for cmd, result in unseen[:SHOWN_FAILURES]]
-        if len(unseen) > SHOWN_FAILURES:
-            lines.append(f"[and {len(unseen) - SHOWN_FAILURES} more failed commands]")
-        return "".join(f"{line}\n" for line in lines)
-
-    def begin(self, number: int):
-        self.call = number
-        self.failures = []
-        self.shown = []
-        self.tree = None
 
     def close(self):
         for job in self.jobs:

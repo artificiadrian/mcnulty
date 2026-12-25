@@ -9,11 +9,13 @@ from pathlib import Path
 
 import pytest
 
+from mcnulty import tool
 from mcnulty import worker as worker_module
 from mcnulty.kernel.capture import HEAD_BYTES, OUTPUT_BYTES, call_file
 from mcnulty.kernel.labels import STATE_CHARACTERS
 from mcnulty.kernel.shell import CAPTURE_BYTES
-from mcnulty.worker import Execution, Script, SessionError, session
+from mcnulty.tool import Script
+from mcnulty.worker import Execution, SessionError, session
 
 
 def test_long_output_keeps_its_start_and_end(tmp_path: Path):
@@ -141,7 +143,7 @@ def running(pid: int):
 
 def test_timeout_stops_children_and_keeps_earlier_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A timed-out call stops processes it started. A process an earlier call left running stays."""
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     directory = tmp_path / "workspace"
     earlier = 0
     try:
@@ -171,7 +173,7 @@ time.sleep(20)
 
 def test_call_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """The kernel stops a long call itself and the session continues with its earlier names."""
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     directory = tmp_path / "workspace"
     with session(directory) as worker:
         code = """value = 6
@@ -189,7 +191,7 @@ except Exception:
 
 
 def test_call_that_ignores_the_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 1)
     code = """import time
 while True:
@@ -246,7 +248,7 @@ def test_traceback_shows_only_model_code(tmp_path: Path):
 
 
 def test_call_sets_its_own_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     with session(tmp_path / "workspace") as worker:
         longer = Script(code="import time; time.sleep(2); print('done')", timeout=5)
         assert worker(longer).output == "done\n"
@@ -346,7 +348,7 @@ def test_sh_drops_output_of_a_lingering_writer(tmp_path: Path):
 
 
 def test_call_timeout_wins_over_a_longer_sh_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     directory = tmp_path / "workspace"
     with session(directory) as worker:
         _ = call(worker, "kept = 6")
@@ -360,11 +362,13 @@ def test_call_timeout_wins_over_a_longer_sh_timeout(tmp_path: Path, monkeypatch:
 def test_bg_outlives_calls_and_timeouts_and_stops_with_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     directory = tmp_path / "workspace"
     with session(directory) as worker:
         started = call(worker, "p = bg('echo first; echo oops >&2; sleep 60 & echo $! > child; wait')")
-        assert re.fullmatch(r"1 'echo first; echo oops >&2; sleep 60 & e…' running for \d+ s", started.jobs)
+        # On a busy machine the job may already have written when the reply is made.
+        running_job = r"1 'echo first; echo oops >&2; sleep 60 & e…' running for \d+ s(, \d+ B unread)?"
+        assert re.fullmatch(running_job, started.jobs)
         _ = call(worker, "import time; time.sleep(0.5)")
         read = call(worker, "r = p.read()\nr.stdout, r.stderr, r.returncode")
         assert read.output == "('first\\n', 'oops\\n', None)\n"
@@ -391,7 +395,7 @@ def test_jobs_are_reported_while_running_and_once_when_done(tmp_path: Path):
 
 
 def test_top_level_await_and_its_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 2)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 2)
     code = "import asyncio\nasync def twice(n):\n    await asyncio.sleep(0.1)\n    return 2 * n\n"
     with session(tmp_path / "workspace") as worker:
         assert call(worker, code + "await asyncio.gather(twice(1), twice(2))").output == "[2, 4]\n"
@@ -444,7 +448,7 @@ def test_a_blocked_event_loop_is_named(tmp_path: Path):
 
 
 def test_processes_of_a_task_job_survive_a_call_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 3)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 3)
     directory = tmp_path / "workspace"
     code = """import asyncio
 import os
@@ -501,7 +505,7 @@ result, time.monotonic() - started < 10"""
 
 def test_timeout_ends_threads_waiting_on_children(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Threads blocked on their children return once the timeout stops those children, so the call ends."""
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 2)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 2)
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 5)
     code = """from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(4) as pool:
@@ -513,7 +517,7 @@ with ThreadPoolExecutor(4) as pool:
 
 def test_timeout_outside_the_model_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A timeout while the kernel reports an exit is caught like any other."""
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     code = """import time
 class Slow:
     def __str__(self):
@@ -538,7 +542,7 @@ def test_unsaved_output_keeps_the_session(tmp_path: Path):
 
 def test_timeout_spares_children_of_earlier_processes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A process from an earlier call may start a child during a later call. The later timeout spares it."""
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 3)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 3)
     directory = tmp_path / "workspace"
     late = 0
     try:
@@ -600,6 +604,37 @@ def test_the_stop_repeats_until_the_call_ends(tmp_path: Path):
         assert call(worker, "sh('echo ok')").output == "ok\n"
 
 
+def test_the_timeout_works_without_free_descriptors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Finding a call's processes needs a descriptor. Code that used them all is still stopped."""
+    monkeypatch.setattr(worker_module, "GRACE_SECONDS", 5)
+    code = """import resource, time
+_, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (400, hard))
+held = []
+try:
+    while True:
+        held.append(open('/dev/null'))
+except OSError:
+    pass
+time.sleep(30)"""
+    with session(tmp_path / "workspace") as worker:
+        assert "stopped after 1 seconds" in call(worker, code, 1).output
+
+
+def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path):
+    directory = tmp_path / "workspace"
+    code = """import subprocess, time
+try:
+    time.sleep(30)
+except BaseException:
+    child = subprocess.Popen(['sleep', '30'])
+    open('child', 'w').write(str(child.pid))
+    time.sleep(30)"""
+    with session(directory) as worker:
+        assert "stopped after 1 seconds" in call(worker, code, 1).output
+        assert not running(int((directory / "child").read_text(encoding="utf-8")))
+
+
 def test_an_exit_from_a_task_keeps_the_event_loop(tmp_path: Path):
     code = """import asyncio, sys
 async def leave(error):
@@ -641,7 +676,7 @@ def test_a_stalled_interpreter_ends_the_session(tmp_path: Path, monkeypatch: pyt
 
 
 def test_a_bg_job_started_in_a_call_that_times_out_survives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(worker_module, "CALL_SECONDS", 1)
+    monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     directory = tmp_path / "workspace"
     with session(directory) as worker:
         code = "p = bg('sleep 30 & echo $! > child; wait')\nimport time; time.sleep(20)"

@@ -1,7 +1,7 @@
 [project]
 name = "mcnulty"
 version = "0.1.0"
-description = "Run and record Python agent evaluations with a persistent interpreter."
+description = "A minimal autonomous agent for web pentesting."
 readme = "README.md"
 authors = [
     { name = "artificiadrian", email = "36929853+artificiadrian@users.noreply.github.com" }
@@ -53,14 +53,15 @@ reportMatchNotExhaustive = "error"
 
 [tool.pytest]
 strict = true
+addopts = ["-n", "auto"]
 filterwarnings = ["error"]
 
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
-    "httpx>=0.29.0",
     "httpx2>=2.18.1",
     "mcnulty[openai,deepinfra]",
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.7",
 ]

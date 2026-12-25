@@ -31,7 +31,7 @@ from mcnulty.kernel.execution import execute
 from mcnulty.kernel.linux import prepare_linux
 from mcnulty.kernel.names import describe
 from mcnulty.kernel.reminders import Reminders
-from mcnulty.kernel.runtime import Runtime
+from mcnulty.kernel.runtime import CallState, Runtime
 from mcnulty.kernel.streams import Router
 
 PROTOCOL_DESCRIPTORS = 200
@@ -77,7 +77,11 @@ def main():
     # The controller stops the kernel with SIGKILL; a model's `pkill` or `kill` of its own listener must not.
     for number in (signal.SIGTERM, signal.SIGHUP):
         _ = signal.signal(number, ignore)
-    streams = (Router(1, lambda: runtime.call), Router(2, lambda: runtime.call))
+
+    def current_number():
+        return call.number if (call := runtime.call) else None
+
+    streams = (Router(1, current_number), Router(2, current_number))
     # Python's exit() closes stdin before raising, which breaks a later input().
     installed = {**runtime.helpers(), "exit": sys.exit, "quit": sys.exit}
     namespace: dict[str, object] = {"__name__": "__main__"}
@@ -90,21 +94,20 @@ def main():
             for number, request in enumerate(requests, start=1):
                 seconds, encoded = request.split(b" ", 1)
                 code = base64.b64decode(encoded).decode()
-                runtime.begin(number)
+                runtime.call = call = CallState(number)
                 # Each call starts with the kernel's streams and helpers, whatever earlier calls replaced.
                 sys.stdout, sys.stderr = streams
                 for name, value in installed.items():
                     setattr(builtins, name, value)
                 reminders.begin(namespace)
                 captured = capture(
-                    partial(execute, code, namespace, runtime),
+                    partial(execute, code, namespace, runtime, call),
                     int(seconds),
                     call_file(origin, number),
                     runtime.watchdog,
                     null,
                 )
-                tree = runtime.tree
-                runtime.begin(0)
+                runtime.call = None
                 if os.getpid() != owner:
                     os._exit(0)
                 current = describe(namespace)
@@ -116,7 +119,7 @@ def main():
                     "cut": captured.cut,
                     "saved": captured.saved,
                     "names": "" if current == names else current,
-                    "reminders": reminders.end(namespace, tree),
+                    "reminders": reminders.end(namespace, call.tree),
                     "jobs": runtime.notes(),
                 }
                 names = current
