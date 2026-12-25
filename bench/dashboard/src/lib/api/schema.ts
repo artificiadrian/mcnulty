@@ -35,9 +35,12 @@ const score = z.strictObject({
 });
 export type Score = z.infer<typeof score>;
 
+export const batchState = z.enum(["running", "stopped", "completed"]);
+export type BatchState = z.infer<typeof batchState>;
+
 const batchRow = z.strictObject({
   name: z.string(),
-  live: z.boolean(),
+  state: batchState,
   settings: settings.nullable(),
   scores: z.array(score),
 });
@@ -54,7 +57,6 @@ const spending = z.strictObject({
 const batchSummary = z
   .strictObject({
     batch: batchRow,
-    stopped: z.boolean(),
     counts: z.partialRecord(savedStatus, count),
     spending,
     seconds: z.number().nonnegative(),
@@ -103,8 +105,6 @@ const runFacts = z.strictObject({
     .nullable(),
   /** Null while the run goes on, after a cancellation, and without a timeline. */
   ending: ending.nullable(),
-  /** The number of turns that printed only what an earlier turn had printed. */
-  repeated: count,
   /** The longest stretch of turns that printed only what earlier turns had printed. */
   longest_repeat: stretch.nullable(),
   turns: count,
@@ -358,6 +358,7 @@ export type Request = z.infer<typeof request>;
 
 /** The start of each body, empty when it was not saved. */
 export const requestBodies = z.strictObject({ sent: z.string(), received: z.string() });
+export type Bodies = z.infer<typeof requestBodies>;
 
 /** The start of a long text, with the size of all of it. */
 const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });

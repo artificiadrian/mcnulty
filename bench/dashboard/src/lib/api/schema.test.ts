@@ -4,6 +4,7 @@ import fixture from "./api.fixture.json";
 import {
   batchDetail,
   batchList,
+  batchState,
   ending,
   flagSource,
   language,
@@ -36,6 +37,7 @@ test.for(answers)("$name matches the API", ({ schema, data }) => {
 });
 
 test("the enums hold every value the API sends", () => {
+  expect(new Set(batchState.options)).toEqual(new Set(fixture.batchStates));
   expect(new Set(status.options)).toEqual(new Set(fixture.statuses));
   expect(new Set(ending.options)).toEqual(new Set(fixture.endings));
   expect(new Set(matchSource.options)).toEqual(new Set(fixture.matchSources));
@@ -64,7 +66,7 @@ test("a step preserves missing, empty and unpaired outputs", () => {
 
 test("batch summaries and details keep their own fields", () => {
   expect(batchList.safeParse([{ ...fixture.batchList[0], runs: [] }]).success).toBe(false);
-  expect(batchDetail.safeParse({ ...fixture.batchDetail, stopped: false }).success).toBe(false);
+  expect(batchDetail.safeParse({ ...fixture.batchDetail, spending: {} }).success).toBe(false);
 });
 
 test("proxy counts are whole numbers", () => {

@@ -14,9 +14,9 @@ from bench.capture.events import FlagSource, Language
 from bench.comparison import RunningSide
 from bench.dashboard import api as dashboard
 from bench.dashboard import library as batches
-from bench.dashboard.digest import STRIP_COLUMNS, Digest, Ending, digest
-from bench.dashboard.library import Library
-from bench.dashboard.runs import Shown, describe_run
+from bench.dashboard.digest import STRIP_COLUMNS, Ending, RunFacts, digest
+from bench.dashboard.library import BatchState, Library
+from bench.dashboard.runs import Progress, describe_run
 from bench.dashboard.story import tell
 from bench.dashboard.turns import show_turn
 from bench.results import Batch, save_summary
@@ -100,7 +100,7 @@ def test_server_refuses_other_host_names(client: TestClient[Litestar]):
 def test_lazy_details_skip_the_run_row(client: TestClient[Litestar], monkeypatch: pytest.MonkeyPatch):
     projected: list[str] = []
 
-    def counted(saved: Result, facts: Digest, *, live: bool, settings: Batch | None):
+    def counted(saved: Result, facts: RunFacts, *, live: bool, settings: Batch | None):
         projected.append(saved.planned.task)
         return describe_run(saved, facts, live=live, settings=settings)
 
@@ -181,7 +181,8 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
             for number, rev in enumerate(revisions, start=1)
         ],
         "requestBodies": client.get(f"{run}/turns/1/requests/1", params={"revision": revisions[0]}).json(),
-        "statuses": [*sorted(Status), *get_args(get_args(Shown.__value__)[1])],
+        "batchStates": sorted(BatchState),
+        "statuses": [*sorted(Status), *Progress],
         "endings": sorted(Ending),
         "matchSources": sorted(MatchSource),
         "stopReasons": sorted(StopReason),

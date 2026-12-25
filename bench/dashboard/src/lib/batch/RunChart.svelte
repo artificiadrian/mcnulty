@@ -1,7 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { resolve } from "$app/paths";
-  import { search } from "../navigation/here.svelte";
+  import { runPath } from "../navigation/here.svelte";
   import type { Run } from "../api/schema";
   import { loudness } from "../run/timeline";
   import RunFacts from "./RunFacts.svelte";
@@ -59,9 +58,7 @@
   }
 
   function open() {
-    if (!hovered) return;
-    const { task, attempt } = hovered;
-    void goto(resolve(`/[batch]/[...task]/[attempt=attempt]${search()}`, { batch, task, attempt }));
+    if (hovered) void goto(runPath(batch, hovered));
   }
 </script>
 

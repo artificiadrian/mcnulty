@@ -14,6 +14,9 @@ TURN_BARS = 300
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
 
+# The page asks for every row each second while a run is live, and a row shows one line.
+FIRST_LINE_CHARS = 300
+
 
 class RequestMark(Model):
     time: datetime
@@ -36,11 +39,20 @@ class TurnRow(Model):
     statuses: frozendict[str, int]
 
 
+def shorten(text: str):
+    """The start of a long text, with a note of how much there was."""
+    if len(text) <= SHOWN_CHARS:
+        return text
+    return f"{text[:SHOWN_CHARS]}… (first {SHOWN_CHARS:,} of {len(text):,} characters)"
+
+
 def describe_turn(turn: Turn):
+    facts = turn.facts
+    code = next((step.call.text.strip().split("\n")[0] for step in turn.steps if step.call), "")
     return TurnRow(
-        facts=turn.facts,
+        facts=facts.model_copy(update={"thought": shorten(facts.thought), "failure": shorten(facts.failure)}),
         revision=turn.revision,
-        first_line=next((step.call.text.strip().split("\n")[0] for step in turn.steps if step.call), ""),
+        first_line=code if len(code) <= FIRST_LINE_CHARS else f"{code[:FIRST_LINE_CHARS]}…",
         answered=bool(turn.answers),
         output_count=sum(step.output is not None for step in turn.steps),
         statuses=turn.statuses,

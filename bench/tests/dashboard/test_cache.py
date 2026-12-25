@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -16,21 +17,26 @@ from bench.results import attempt_folder, save_summary
 from bench.suites.base import Status
 
 
-def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.MonkeyPatch):
-    paths: list[Path] = []
+@pytest.fixture
+def reads(monkeypatch: pytest.MonkeyPatch):
+    """The attempt folders whose timelines were read in full."""
+    folders: list[Path] = []
     read = timelines.read_story
 
-    def counted(folder: Path, *, live: bool):
-        paths.append(folder)
-        return read(folder, live=live)
+    def counted(folder: Path):
+        folders.append(folder)
+        return read(folder)
 
     monkeypatch.setattr(timelines, "read_story", counted)
-    folder = library.root / BATCH
-    source = folder / "xbow/a/1/events.jsonl"
+    return folders
+
+
+def test_an_unchanged_timeline_is_read_once(library: Library, reads: list[Path]):
+    source = library.root / BATCH / "xbow/a/1/events.jsonl"
     assert library.run(BATCH, "xbow/a", 1)
     assert library.batch(BATCH, None)
     assert library.find_turn(BATCH, "xbow/a", 1, 1)
-    assert paths == [source.parent]
+    assert reads == [source.parent]
     other = source.with_suffix(".tmp")
     _ = other.write_bytes(source.read_bytes().replace(b"oops", b"else"))
     _ = other.replace(source)
@@ -39,25 +45,37 @@ def test_story_cache_reuses_then_replaces(library: Library, monkeypatch: pytest.
     assert first.requests[1].received == "else"
     with source.open("a", encoding="utf-8") as file:
         print(request(8, "/append", 404).model_dump_json(), file=file)
-    assert library.run(BATCH, "xbow/a", 1)
-    assert paths == [source.parent] * 3
-    rows = [result(f"xbow/a{i}", Status.PASS) for i in range(12)]
+    run = library.run(BATCH, "xbow/a", 1)
+    assert run
+    assert run.run.facts.client_errors == 1
+
+
+def test_a_scan_of_many_runs_leaves_the_open_run_in_memory(library: Library, reads: list[Path]):
+    folder = library.root / BATCH
+    source = folder / "xbow/a/1/events.jsonl"
+    rows = [result(f"xbow/a{i}", Status.PASS) for i in range(2 * timelines.STORIES)]
     for row in rows:
         path = attempt_folder(folder, row.planned)
         path.mkdir(parents=True)
         _ = (path / "events.jsonl").write_bytes(source.read_bytes())
-    save_summary(folder, rows)
+    save_summary(folder, [result("xbow/a", Status.PASS), *rows])
+    assert library.run(BATCH, "xbow/a", 1)
     assert library.batch(BATCH, None)
-    assert len(library.timelines.stories) == 1
-    assert len(paths) == 15
-    for row in rows:
-        assert library.run(BATCH, row.planned.task, 1)
-    assert len(library.timelines.stories) == 8
-    reads = len(paths)
+    reads.clear()
+    assert library.run(BATCH, "xbow/a", 1)
     assert library.batch(BATCH, None)
-    assert len(paths) == reads
-    assert library.run(BATCH, rows[0].planned.task, 1)
-    assert len(paths) == reads + 1
+    assert reads == []
+
+
+def test_only_the_versions_used_last_stay_in_memory(tmp_path: Path):
+    source = timelines.Source(inode=1, size=1, modified=1, changed=1)
+    first, second, third = (timelines.Version(tmp_path / name, source) for name in "abc")
+    recent = timelines.Recent[str](2)
+    _ = recent.keep(first, "a")
+    _ = recent.keep(second, "b")
+    assert recent.get(first) == "a"
+    _ = recent.keep(third, "c")
+    assert [recent.get(version) for version in (first, second, third)] == ["a", None, "c"]
 
 
 def test_summary_refresh_invalidates_a_cached_story(library: Library):
@@ -70,28 +88,8 @@ def test_summary_refresh_invalidates_a_cached_story(library: Library):
     assert library.find_turn(BATCH, "xbow/a", 1, 2) is None
 
 
-def test_scan_eviction_preserves_open_stories(library: Library, monkeypatch: pytest.MonkeyPatch):
-    assert timelines.SUMMARY_LIMIT == 4096
-    monkeypatch.setattr(timelines, "SUMMARY_LIMIT", 3)
-    snapshot = library.find(BATCH)
-    assert snapshot
-    row = snapshot.rows[0]
-    cache = library.timelines
-    reading = cache.detail(snapshot, row)
-    for i in range(5):
-        other = result(f"xbow/a{i}", Status.PASS)
-        folder = attempt_folder(snapshot.folder, other.planned)
-        folder.mkdir(parents=True)
-        _ = (folder / "events.jsonl").write_text(asked(1).model_dump_json(), encoding="utf-8")
-        assert cache.summary(snapshot, other).turns == 1
-    assert len(cache.summaries) == 3
-    assert len(cache.stories) == 1
-    assert cache.detail(snapshot, row) is reading
-    assert cache.summary(snapshot, row) is reading.facts
-
-
 @pytest.mark.parametrize("replace", [False, True])
-def test_slow_scan_uses_the_concurrent_detail_digest(
+def test_a_slow_scan_agrees_with_a_detail_read_meanwhile(
     library: Library, monkeypatch: pytest.MonkeyPatch, *, replace: bool
 ):
     snapshot = library.find(BATCH)
@@ -101,8 +99,8 @@ def test_slow_scan_uses_the_concurrent_detail_digest(
     read = timelines.read_story
     parsed, resume = Event(), Event()
 
-    def delayed(folder: Path, *, live: bool):
-        story = read(folder, live=live)
+    def delayed(folder: Path):
+        story = read(folder)
         if not parsed.is_set():
             parsed.set()
             assert resume.wait(5)
@@ -119,9 +117,9 @@ def test_slow_scan_uses_the_concurrent_detail_digest(
             current = cache.detail(snapshot, row)
         finally:
             resume.set()
-        assert scan.result() is current.facts
-    assert len(current.story.turns) == current.facts.turns == (1 if replace else 2)
-    assert cache.summary(snapshot, row) is current.facts
+        assert scan.result() == current.facts
+    assert len(current.story.turns) == current.facts.digest.turns == (1 if replace else 2)
+    assert cache.summary(snapshot, row) == current.facts
 
 
 def test_packed_timelines_read_the_same(library: Library):
@@ -151,7 +149,7 @@ def test_a_damaged_packed_timeline_is_reported(library: Library, damage: bytes |
     assert library.timelines.detail(snapshot, row).story.coverage == ("Timeline unreadable",)
 
 
-def test_a_restart_reads_the_saved_digest(library: Library, monkeypatch: pytest.MonkeyPatch):
+def test_a_restart_reads_the_saved_digest(library: Library, reads: list[Path]):
     before = library.batch(BATCH, None)
     run_dir = library.root / BATCH / "xbow/a/1"
     assert (run_dir / timelines.DIGEST).is_file()
@@ -159,24 +157,16 @@ def test_a_restart_reads_the_saved_digest(library: Library, monkeypatch: pytest.
     snapshot = library.find(BATCH)
     assert snapshot
     facts = library.timelines.summary(snapshot, snapshot.rows[0])
-    # The page's answers leave these out, but a comparison needs them.
     assert facts.models == ("openai/sample",)
 
-    reads: list[Path] = []
-    read = timelines.read_story
-
-    def counted(folder: Path, *, live: bool):
-        reads.append(folder)
-        return read(folder, live=live)
-
-    monkeypatch.setattr(timelines, "read_story", counted)
+    reads.clear()
     restarted = Library(library.root)
     assert restarted.batch(BATCH, None) == before
     assert restarted.timelines.summary(snapshot, snapshot.rows[0]) == facts
     assert run_dir not in reads
 
 
-@pytest.mark.parametrize("change", ["timeline", "code", "damage"])
+@pytest.mark.parametrize("change", ["timeline", "code", "format", "damage"])
 def test_an_outdated_digest_is_worked_out_again(
     library: Library, monkeypatch: pytest.MonkeyPatch, change: str
 ):
@@ -190,12 +180,17 @@ def test_an_outdated_digest_is_worked_out_again(
         turns = 3
     elif change == "code":
         monkeypatch.setattr(timelines, "digest_code", lambda: "other")
+    elif change == "format":
+        older = json.loads(saved)
+        older["facts"] |= older["facts"].pop("digest") | {"repeated": 0}
+        _ = (run_dir / timelines.DIGEST).write_text(json.dumps(older), encoding="utf-8")
     else:
         _ = (run_dir / timelines.DIGEST).write_bytes(saved[:50])
     batch = Library(library.root).batch(BATCH, None)
     assert batch
     assert batch.runs[0].facts.turns == turns
-    assert (run_dir / timelines.DIGEST).read_bytes() != saved[:50]
+    if change in ("format", "damage"):
+        assert (run_dir / timelines.DIGEST).read_bytes() == saved
 
 
 def test_a_live_attempt_saves_no_digest(library: Library):
@@ -212,8 +207,8 @@ def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pyt
     row = snapshot.rows[0]
     read = timelines.read_story
 
-    def changing(folder: Path, *, live: bool):
-        story = read(folder, live=live)
+    def changing(folder: Path):
+        story = read(folder)
         with (folder / "events.jsonl").open("a", encoding="utf-8") as file:
             print(asked(9).model_dump_json(), file=file)
         return story
@@ -221,11 +216,10 @@ def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pyt
     cache = library.timelines
     with monkeypatch.context() as patch:
         patch.setattr(timelines, "read_story", changing)
-        assert cache.summary(snapshot, row).coverage == ("Timeline unreadable",)
-        assert not cache.summaries
-        assert not cache.stories
+        assert cache.summary(snapshot, row).digest.coverage == ("Timeline unreadable",)
+    assert not (snapshot.folder / row.planned.id / timelines.DIGEST).exists()
     reading = cache.detail(snapshot, row)
-    assert len(reading.story.turns) == reading.facts.turns == 4
+    assert len(reading.story.turns) == reading.facts.digest.turns == 4
 
 
 def test_cached_turns_are_immutable(library: Library):
@@ -236,6 +230,6 @@ def test_cached_turns_are_immutable(library: Library):
     turn = story.turns[0]
     assert isinstance(story.turns, tuple)
     assert isinstance(turn.steps, tuple)
-    assert isinstance(reading.facts.coverage, tuple)
+    assert isinstance(reading.facts.digest.coverage, tuple)
     with pytest.raises(ValidationError, match="frozen"):
         turn.steps[0].output = "changed"

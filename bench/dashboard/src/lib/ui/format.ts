@@ -37,35 +37,35 @@ function lowerBound(digits: number) {
 const cents = lowerBound(2);
 const mills = lowerBound(3);
 
-/** Subtract in whole nanodollars, so a rounding error cannot lower a bound. */
-function without(usd: number, lost: number) {
-  return Math.max(0, Math.round(usd * 1e9) - Math.round(lost * 1e9)) / 1e9;
+type Charged = Pick<Run, "usd" | "lost_usd" | "spent">;
+
+/** What runs cost together: exact, at most when replies were lost, or at least when a charge is unknown. */
+export function totalCost(runs: readonly Charged[]) {
+  return charge({
+    usd: sum(runs.map((run) => run.usd ?? run.spent)),
+    lost_usd: sum(runs.map((run) => run.lost_usd)),
+    unknown: runs.filter((run) => run.usd === null).length,
+  });
 }
 
-/** A run's cost, or its upper bound when replies were lost. */
-export function runCost({ usd, lost_usd, spent }: Pick<Run, "usd" | "lost_usd" | "spent">) {
-  if (usd === null) return money(null, without(spent, lost_usd));
+export function runCost(run: Charged) {
+  return totalCost([run]);
+}
+
+export function charge({ usd, lost_usd, unknown }: Omit<BatchSummary["spending"], "runs">) {
+  // Without the lost replies' highest prices, a sum with unknown charges is still a lower bound.
+  if (unknown) return money(null, Math.max(0, sum([usd, -lost_usd])));
   return lost_usd ? atMost(usd) : money(usd);
+}
+
+/** Add in whole nanodollars, so a rounding error cannot lower a bound by a cent. */
+function sum(amounts: number[]) {
+  return amounts.reduce((total, usd) => total + Math.round(usd * 1e9), 0) / 1e9;
 }
 
 export function atMost(usd: number) {
   const step = usd < 1 ? 1000 : 100;
   return `≤$${(Math.ceil(usd * step - 1e-6) / step).toFixed(usd < 1 ? 3 : 2)}`;
-}
-
-export function totalCost(runs: readonly Pick<Run, "usd" | "lost_usd" | "spent">[]) {
-  // Sum whole nanodollars so a rounding error cannot drop a cent from a lower bound.
-  const nanos = runs.reduce((sum, run) => sum + Math.round((run.usd ?? run.spent) * 1e9), 0);
-  const observed = nanos / 1e9;
-  const lost = runs.reduce((sum, run) => sum + Math.round(run.lost_usd * 1e9), 0);
-  // Without the lost replies' highest prices, a sum with unknown charges is still a lower bound.
-  if (runs.some((run) => run.usd === null)) return money(null, Math.max(0, nanos - lost) / 1e9);
-  return lost ? atMost(observed) : money(observed);
-}
-
-export function charge({ usd, lost_usd, unknown }: BatchSummary["spending"]) {
-  if (unknown) return money(null, without(usd, lost_usd));
-  return lost_usd ? atMost(usd) : money(usd);
 }
 
 /** A lower bound must never round up past the settled amount. */

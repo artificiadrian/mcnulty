@@ -113,9 +113,9 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(
         skipped.add(run)
     read = timelines.read_story
 
-    def checked(folder: Path, *, live: bool):
+    def checked(folder: Path):
         assert folder not in skipped
-        return read(folder, live=live)
+        return read(folder)
 
     monkeypatch.setattr(timelines, "read_story", checked)
     batch = library.batch(BATCH, OLDER)

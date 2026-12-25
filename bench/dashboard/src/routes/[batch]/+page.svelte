@@ -9,9 +9,9 @@
   import { askBatch } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
   import { batchTime, plural } from "#lib/ui/format.ts";
-  import { resolve } from "$app/paths";
+  import { batchStates } from "#lib/ui/status.ts";
   import { sections } from "#lib/navigation/view.ts";
-  import { here, search, setView } from "#lib/navigation/here.svelte.ts";
+  import { batchPath, here, setView } from "#lib/navigation/here.svelte.ts";
   import Errors from "#lib/batch/Errors.svelte";
   import Configuration from "#lib/batch/Configuration.svelte";
   import LiveRun from "#lib/batch/LiveRun.svelte";
@@ -32,8 +32,7 @@
   const batch = $derived(data.batch);
   // Each answer is a new object, so whatever must outlast an answer depends on this name alone.
   const name = $derived(batch.name);
-  const live = $derived(batch.live);
-  const summary = $derived(data.batches.find((item) => item.name === name));
+  const live = $derived(batch.state === "running");
   const section = $derived(here.view.section);
   const against = $derived(section === "compare" ? here.view.against : null);
   const missing = $derived(against && !batch.comparison);
@@ -108,7 +107,7 @@
   >
     {#each sections as item (item)}
       <a
-        href={resolve(`/[batch]${search({ section: item })}`, { batch: name })}
+        href={batchPath(name, { section: item })}
         aria-current={section === item ? "page" : undefined}
         class={[
           "flex h-full items-center gap-2 border-b-2 font-medium",
@@ -127,7 +126,7 @@
       </div>
     {/if}
     <span class={["shrink-0 text-xs text-dim", section !== "compare" && "ml-auto"]}>
-      {live ? "Running" : summary?.stopped ? "Stopped early" : summary ? "Completed" : ""}
+      {batchStates[batch.state]}
     </span>
   </nav>
   {#if section === "errors"}

@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { batchTime } from "../ui/format";
-  import { search } from "./here.svelte";
+  import { batchPath, runPath } from "./here.svelte";
   import { noTurn } from "./view";
   import BatchLabel from "./BatchLabel.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
@@ -28,7 +27,7 @@
 </script>
 
 <a
-  href={resolve(`/[batch]${search(noTurn)}`, { batch })}
+  href={batchPath(batch, noTurn)}
   title={["Back to batch", summary?.settings?.name, summary?.settings?.args.join(" ")]
     .filter(Boolean)
     .join("\n")}
@@ -51,11 +50,7 @@
     <span class="mr-1 text-dim">{attempts.length > 4 ? `${attempts.length} attempts` : "Attempt"}</span>
     {#each attempts as other (other.attempt)}
       <a
-        href={resolve(`/[batch]/[...task]/[attempt=attempt]${search(noTurn)}`, {
-          batch,
-          task,
-          attempt: other.attempt,
-        })}
+        href={runPath(batch, { task, attempt: other.attempt }, noTurn)}
         data-attempt={other.attempt}
         aria-current={other.attempt === attempt ? "page" : undefined}
         class={[

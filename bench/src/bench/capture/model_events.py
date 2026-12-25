@@ -262,7 +262,9 @@ class Projection:
                 try:
                     origins = self.outputs(row, events)
                 except ValidationError:
-                    events.append(Loss(text=f"model.jsonl line {number} has unsupported detail"))
+                    events.append(
+                        Loss(time=row.time, text=f"model.jsonl line {number} has unsupported detail")
+                    )
                 else:
                     if origins:
                         source = "output"
@@ -274,7 +276,9 @@ class Projection:
                 try:
                     self.reply(row, events)
                 except ValidationError:
-                    events.append(Loss(text=f"model.jsonl line {number} has unsupported detail"))
+                    events.append(
+                        Loss(time=row.time, text=f"model.jsonl line {number} has unsupported detail")
+                    )
 
         # The grade uses the full proxy record, including fields the timeline cannot display.
         if self.flag and not self.flag_seen and self.flag in row.model_dump_json(exclude_unset=True):

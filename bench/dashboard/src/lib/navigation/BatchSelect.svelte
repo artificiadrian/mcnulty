@@ -1,10 +1,14 @@
 <script lang="ts">
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Search from "@lucide/svelte/icons/search";
-  import { Command, computeCommandScore, Popover } from "bits-ui";
-  import { batchTime, limits, percent } from "../ui/format";
+  import { Command, Popover } from "bits-ui";
+  import { batchTime, limits } from "../ui/format";
   import type { BatchSummary } from "../api/schema";
+  import { batchStates } from "../ui/status";
   import Value from "../ui/Value.svelte";
+  import { matcher } from "../ui/search";
+  import Score from "../batch/Score.svelte";
+  import { batchArgs, batchText, batchTitle, sharedStarts } from "./batches";
   import BatchLabel from "./BatchLabel.svelte";
 
   /** Picks a batch from a list that filters as one types. */
@@ -34,42 +38,23 @@
 
   let open = $state(false);
   const chosen = $derived(batches.find((batch) => batch.name === value));
-  const starts = $derived(Map.groupBy(batches, (batch) => batchTime(batch.name)));
+  const clashes = $derived(sharedStarts(batches));
 
   function pick(name: string | null) {
     open = false;
     if (name !== value) onchange(name);
   }
 
-  function args(batch: BatchSummary) {
-    return batch.settings ? batch.settings.args.join(" ") || "no arguments" : "unknown settings";
-  }
-
-  /** Keep each search term in one field so an image tag cannot match digits in the arguments. */
+  /** Matches stay in the order of the list, newest first. */
   function filter(value: string, search: string, keywords: string[] = []) {
-    const fields = [value, ...keywords];
-    return search
-      .trim()
-      .split(/\s+/)
-      .reduce(
-        (score, term) =>
-          Math.min(score, Math.max(...fields.map((field) => computeCommandScore(field, term)))),
-        1,
-      );
-  }
-
-  function description(batch: BatchSummary) {
-    const { name, settings } = batch;
-    return [name, settings?.name, settings?.image, args(batch), settings && limits(settings)]
-      .filter(Boolean)
-      .join("\n");
+    return Number(matcher(search)([value, ...keywords].join(" ")));
   }
 </script>
 
 <Popover.Root bind:open>
   <Popover.Trigger
     aria-label={label}
-    title={chosen && description(chosen)}
+    title={chosen && batchTitle(chosen)}
     class={[
       "flex min-w-0 items-center gap-2 text-xs whitespace-nowrap hover:bg-selected data-[state=open]:bg-selected",
       none
@@ -87,7 +72,9 @@
     <ChevronDown class="size-3 shrink-0 text-dim" />
   </Popover.Trigger>
   <Popover.Portal>
+    <!-- With the default placement, choosing an item by key or opening the list scrolls the page. -->
     <Popover.Content
+      strategy="fixed"
       sideOffset={4}
       align={none ? "end" : "start"}
       class="z-50 w-3xl max-w-[calc(100vw-(--spacing(8)))] overflow-hidden rounded-md border border-edge bg-raised shadow-xl shadow-black/50 outline-hidden"
@@ -116,17 +103,11 @@
             {#each batches as batch (batch.name)}
               {@const settings = batch.settings}
               {@const time = batchTime(batch.name)}
-              {@const start = starts.get(time)?.length === 1 ? time : batch.name}
+              {@const start = clashes.has(time) ? batch.name : time}
               <Command.Item
                 value={batch.name}
-                title={description(batch)}
-                keywords={[
-                  time,
-                  settings?.name ?? "",
-                  settings?.image ?? "",
-                  args(batch),
-                  ...batch.scores.map((score) => score.suite),
-                ]}
+                title={batchTitle(batch)}
+                keywords={[batchText(batch)]}
                 disabled={batch.name === unavailable}
                 onSelect={() => pick(batch.name)}
                 class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 rounded-sm p-2 aria-disabled:opacity-40 data-selected:bg-hover"
@@ -138,10 +119,12 @@
                       {tags[batch.name]}
                     </span>
                   {/if}
-                  {#if batch.live}
-                    <span class="shrink-0 text-xs text-accent">Running</span>
-                  {:else if batch.stopped}
-                    <span class="shrink-0 text-xs text-dim">Stopped early</span>
+                  {#if batch.state !== "completed"}
+                    <span
+                      class={["shrink-0 text-xs", batch.state === "running" ? "text-accent" : "text-dim"]}
+                    >
+                      {batchStates[batch.state]}
+                    </span>
                   {/if}
                   {#if settings}
                     <span class="truncate font-mono text-xs text-dim">{settings.image}</span>
@@ -153,7 +136,7 @@
                       <span class="max-w-24 truncate text-text">{suite}</span>
                       <span class="flex items-baseline justify-end gap-1">
                         <span class="text-sm font-medium text-ink">
-                          <Value text={solved === null ? "n/a" : `${percent(solved, 1)}%`} />
+                          <Score {solved} />
                         </span>
                         {scored}/{tasks}
                       </span>
@@ -165,7 +148,7 @@
                   {#if settings}
                     <span class="shrink-0">{settings.repeat}× <Value text={limits(settings)} /></span>
                   {/if}
-                  <span class="truncate font-mono">{args(batch)}</span>
+                  <span class="truncate font-mono">{batchArgs(batch)}</span>
                 </span>
               </Command.Item>
             {/each}

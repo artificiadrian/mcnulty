@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { BatchSummary } from "../api/schema";
-  import { count, limits, percent } from "../ui/format";
+  import { count, limits } from "../ui/format";
   import { statuses } from "../ui/status";
   import Value from "../ui/Value.svelte";
+  import Score from "./Score.svelte";
   import type { outcomeSegments } from "./tasks";
 
   let { batch, segments }: { batch: BatchSummary; segments: ReturnType<typeof outcomeSegments> } = $props();
@@ -24,10 +25,7 @@
           <th scope="row" class="text-left font-medium wrap-anywhere text-ink">{score.suite}</th>
           <td class="whitespace-nowrap">{count(score.scored)}/{count(score.tasks)}</td>
           <td class="whitespace-nowrap text-ink">
-            {#if score.solved === null}No score{:else}
-              <Value text={percent(score.solved, 1) + "%"} />
-              {#if score.error !== null}<span class="text-dim"> ± {percent(score.error, 1)}</span>{/if}
-            {/if}
+            <Score solved={score.solved} error={score.error} />
           </td>
         </tr>
       {:else}

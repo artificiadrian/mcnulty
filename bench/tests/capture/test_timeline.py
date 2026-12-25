@@ -1,9 +1,9 @@
 import json
 import sys
-import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import WriteOutput
@@ -12,7 +12,7 @@ from pydantic import JsonValue
 from tasks import SETUP, planned, task
 
 from bench.attempts import read_result
-from bench.capture.events import Asked
+from bench.capture.events import Asked, now
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, HEADER_CHARACTERS, body_text, traffic_events
@@ -549,7 +549,7 @@ def test_body_budget_is_spent_on_arrival(timeline: Timeline, monkeypatch: pytest
     for index in ("2", "1"):
         feed(handle, packet(http_request_in=index, http_response_code="200", http_file_data="62"))
     assert digest(read_story(timeline.path.parent)).requests == 2
-    timeline.add(Asked(turn=1))
+    timeline.add(Asked(time=now(), turn=1))
     second, first = read_story(timeline.path.parent).turns[0].requests
     assert first.sent
     assert second.sent
@@ -569,7 +569,7 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
     story = read_story(timeline.path.parent)
     assert "dropped" in story.coverage[0]
     assert digest(story).server_errors == 1
-    timeline.add(Asked(turn=1))
+    timeline.add(Asked(time=now(), turn=1))
     first, second = read_story(timeline.path.parent).turns[0].requests
     assert first.sent is None
     assert first.received_bytes == 1
@@ -591,9 +591,18 @@ def test_responses_without_a_status_are_reported_once(timeline: Timeline):
 
 
 def test_an_unreadable_line_names_its_source_and_keeps_its_text_private(timeline: Timeline):
-    command = [sys.executable, "-c", "print('PRIVATE_DETAIL')"]
-    with follow("traffic recorder", command, traffic_events(timeline), timeline):
-        time.sleep(0.5)
+    from threading import Event
+
+    arrived = Event()
+    handle = traffic_events(timeline)
+
+    def signalled(line: str):
+        arrived.set()
+        handle(line)
+
+    command = [sys.executable, "-uc", "print('PRIVATE_DETAIL'); import time; time.sleep(10)"]
+    with follow("traffic recorder", command, signalled, timeline):
+        assert arrived.wait(3)
     text = str(read(timeline)[0]["text"])
     assert text == "traffic recorder line 1 unreadable (ValidationError)"
 
@@ -725,9 +734,19 @@ def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.Monkey
         release.set()
 
 
-def test_early_observer_exit(timeline: Timeline):
+def test_early_observer_exit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    import subprocess
+
+    launch = subprocess.Popen[str]
+    launched: list[subprocess.Popen[str]] = []
+
+    def recorded(command: list[str], **options: Any):
+        launched.append(launch(command, **options))
+        return launched[0]
+
+    monkeypatch.setattr("bench.capture.timeline.subprocess.Popen", recorded)
     with follow("test", [sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
-        time.sleep(0.3)
+        assert launched[0].wait(3) == 1
     assert "exited early" in read_story(timeline.path.parent).coverage[0]
 
 

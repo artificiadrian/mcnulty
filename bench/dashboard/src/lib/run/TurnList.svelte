@@ -1,14 +1,14 @@
 <script lang="ts">
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { tick } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
   import { duration } from "../ui/format";
   import type { RunDetail, Turn } from "../api/schema";
-  import { findProblems, groupSeconds, summarize, toggleFold, type TurnGroup, turnSeconds } from "./timeline";
+  import { findProblems, summarize, toggleFold, type TurnGroup, turnSeconds } from "./timeline";
   import type { Show } from "../navigation/view";
   import AnswerMark from "../ui/AnswerMark.svelte";
   import TargetDown from "../ui/TargetDown.svelte";
   import Value from "../ui/Value.svelte";
+  import FoldRow from "./FoldRow.svelte";
 
   /** The outline of the transcript: one row per turn, with the turn at the top of the transcript marked. */
   let {
@@ -141,24 +141,16 @@
         {@const open = !part.loop || folds.has(part.first)}
         {#if part.loop}
           <li>
-            <button
-              type="button"
-              aria-expanded={open}
+            <FoldRow
+              group={part}
+              {open}
+              now={live ? now : null}
               aria-current={!open && current !== null && part.first <= current && current <= part.last
                 ? "true"
                 : undefined}
               onclick={() => toggleFold(folds, part.first)}
-              class="flex h-8 w-full items-center gap-2 bg-repeat/12 px-3 text-left -outline-offset-2 hover:bg-repeat/20"
-            >
-              <ChevronRight class={["ml-2 size-4 shrink-0 text-repeat", open && "rotate-90"]} />
-              <span class="min-w-0 flex-1 truncate">
-                <span class="text-ink">Turns {part.first} to {part.last}</span> repeated output
-              </span>
-              <span class="shrink-0 text-dim">{part.turns.length} turns</span>
-              <span class="min-w-11 shrink-0 text-right whitespace-nowrap text-dim">
-                <Value text={duration(groupSeconds(part, live ? now : null))} />
-              </span>
-            </button>
+              class="h-8 pr-3 pl-5"
+            />
           </li>
         {/if}
         {#if open}

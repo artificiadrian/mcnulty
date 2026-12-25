@@ -5,6 +5,7 @@
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";
   import { runSegments, submissions, suiteRows } from "./tasks";
+  import Score from "./Score.svelte";
   import OutcomeBar from "./OutcomeBar.svelte";
   import ComparisonDetails from "./ComparisonDetails.svelte";
 
@@ -95,7 +96,7 @@
       </tr>
     </thead>
     <tbody class="text-text">
-      {#each rows as { score, change, runs, ungraded, cost, turns } (score.suite)}
+      {#each rows as { score, change, runs, cost, turns } (score.suite)}
         <tr class="h-8 border-t border-line/60">
           <th scope="row" class="max-w-40 truncate text-left font-semibold text-ink" title={score.suite}>
             {score.suite}
@@ -132,12 +133,7 @@
             {/if}
           {:else}
             <td>
-              {#if score.solved === null}{ungraded ? "Not graded" : "No score"}{:else}
-                <strong class="text-sm font-semibold text-ink">
-                  <Value text="{percent(score.solved, 1)}%" />
-                </strong>
-                {#if score.error !== null}<span class="text-dim"> ± {percent(score.error, 1)}</span>{/if}
-              {/if}
+              <Score solved={score.solved} error={score.error} class="text-sm font-semibold text-ink" />
             </td>
             <td><Value text="{score.scored}/{score.tasks}" /></td>
             <td>{count(runs.length)}</td>

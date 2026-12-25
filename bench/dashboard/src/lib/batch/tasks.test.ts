@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { gradeNote, submission } from "../ui/status";
-import type { Run, Status } from "../api/schema";
+import fixture from "../api/api.fixture.json";
+import { batchDetail, type Run, type Status } from "../api/schema";
 import {
   arrange,
   countTasks,
@@ -16,41 +17,28 @@ import {
   suiteRows,
 } from "./tasks";
 
+const [sample] = batchDetail.parse(fixture.batchDetail).runs;
+if (!sample) throw new Error("The fixture holds a run");
+
+/** The fixture fills in the fields that no test here is about. */
+const plain: Run = {
+  ...sample,
+  seconds: 10,
+  usd: 0.1,
+  spent: 0.1,
+  turns: 4,
+  started: 0,
+  requests: 0,
+  server_errors: 0,
+  observation: null,
+  grade: null,
+  ending: null,
+  incidents: [],
+  strip: [],
+};
+
 function makeRun(task: string, attempt: number, status: Status, facts: Partial<Run> = {}): Run {
-  return {
-    task,
-    attempt,
-    status,
-    reason: "",
-    detail: "",
-    seconds: 10,
-    usd: 0.1,
-    lost_usd: 0,
-    has_flag: true,
-    started: 0,
-    observation: null,
-    grade: null,
-    answer_present: null,
-    submitted: null,
-    ending: null,
-    repeated: 0,
-    longest_repeat: null,
-    turns: 4,
-    spent: 0.1,
-    input_tokens: 0,
-    output_tokens: 0,
-    requests: 0,
-    proxy: null,
-    model_errors: 0,
-    client_errors: 0,
-    server_errors: 0,
-    incidents: [],
-    coverage: [],
-    timed_out: false,
-    over_budget: false,
-    strip: [],
-    ...facts,
-  };
+  return { ...plain, task, attempt, status, ...facts };
 }
 
 test("the saved answer determines submission independently of model replies and flag observations", () => {
@@ -357,7 +345,7 @@ describe("suiteRows", () => {
   };
   const batch = {
     name: "b",
-    live: false,
+    state: "completed" as const,
     settings: null,
     scores: [score("x"), score("y")],
     tasks: {},
@@ -410,7 +398,6 @@ describe("suiteRows", () => {
       turns: batch.turns.x,
       change: { cost, turns },
     });
-    expect(x?.ungraded).toBe(false);
   });
 
   test("without a baseline, each task's runs count once and unscored runs not at all", () => {
@@ -421,7 +408,6 @@ describe("suiteRows", () => {
       cost: undefined,
       turns: undefined,
       change: undefined,
-      ungraded: true,
     });
   });
 

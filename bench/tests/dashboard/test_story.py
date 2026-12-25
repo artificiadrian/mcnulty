@@ -11,7 +11,7 @@ from bench.dashboard import timelines
 from bench.dashboard.digest import TRAFFIC_SLICES, Ending, Stretch, digest
 from bench.dashboard.story import tell
 from bench.dashboard.timelines import Reading
-from bench.dashboard.turns import SHOWN_CHARS, TURN_BARS, clip, describe_turn, show_turn
+from bench.dashboard.turns import FIRST_LINE_CHARS, SHOWN_CHARS, TURN_BARS, clip, describe_turn, show_turn
 from bench.suites.base import Status
 
 
@@ -19,6 +19,7 @@ def test_missing_time_and_invalid_tokens_are_coverage_losses():
     seen = event(4, "flag_seen", turn=1, source="response")
     rows = [
         b'{"kind":"harness_started"}',
+        b'{"kind":"harness_started","time":"2026-12-18T07:00:00"}',
         asked(1).model_dump_json().encode(),
         b'{"kind":"flag_seen"}',
         replied(2).model_copy(update={"input_tokens": -1}).model_dump_json().encode(),
@@ -31,7 +32,7 @@ def test_missing_time_and_invalid_tokens_are_coverage_losses():
     assert story.observation
     assert story.observation.time == seen.time
     assert digest(story).input_tokens == 10
-    assert len(story.coverage) == 3
+    assert story.coverage == tuple(f"Invalid events.jsonl line {number}" for number in (1, 2, 4, 5))
 
 
 @pytest.mark.parametrize("field", ["status", "received_bytes", "bytes", "ms"])
@@ -129,6 +130,26 @@ def test_the_page_gets_the_start_of_a_long_output_and_its_size():
     assert dict(clip("a\nb")) == {"text": "a\nb", "lines": 2, "chars": 3}
 
 
+def test_a_row_carries_only_the_start_of_very_long_text():
+    long = "x" * 1_000_000
+    story = tell(
+        [
+            asked(1),
+            event(2, "thought", turn=1, text=long),
+            event(2, "call", turn=1, name="python", text=f"{long}\nsecond", language="python"),
+            event(3, "failed", turn=1, status=502, text=long),
+        ]
+    )
+    [turn] = story.turns
+    row = describe_turn(turn)
+    assert row.first_line == "x" * FIRST_LINE_CHARS + "…"
+    assert row.facts.thought == "x" * SHOWN_CHARS + "… (first 100,000 of 1,000,000 characters)"
+    assert row.facts.failure.startswith("502: xxx")
+    assert row.facts.failure.endswith("… (first 100,000 of 1,000,005 characters)")
+    short = describe_turn(tell(EVENTS).turns[0])
+    assert (short.first_line, short.facts) == ("print(1)", tell(EVENTS).turns[0].facts)
+
+
 def test_a_flag_in_a_question_came_from_the_turn_before():
     story = tell(EVENTS)
     assert story.models == ("openai/sample",)
@@ -204,8 +225,7 @@ def test_turns_that_print_nothing_new():
         events += [event(second, "output", turn=second, text=text), asked(second, second + 1)]
     story = tell(events)
     assert [turn.facts.repeats for turn in story.turns] == [None, None, 1, 2, None, None, None, 1, None]
-    facts = digest(story)
-    assert (facts.repeated, facts.longest_repeat) == (3, Stretch(first=3, last=4))
+    assert digest(story).longest_repeat == Stretch(first=3, last=4)
 
 
 def test_preview_is_explicit():

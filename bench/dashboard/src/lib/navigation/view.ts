@@ -13,7 +13,7 @@ export type Show = "all" | "trouble";
 
 export const panels = ["transcript", "output", "details"] as const;
 export const sections = ["results", "errors", "compare", "configuration"] as const;
-export type Section = (typeof sections)[number];
+type Section = (typeof sections)[number];
 
 function defaultSection(against: string | null) {
   return against ? "compare" : "results";
@@ -44,7 +44,7 @@ function oneOf<T extends string>(names: readonly T[], value: string | null, fall
   return names.find((name) => name === value) ?? fallback;
 }
 
-export function readTurn(text: string | null) {
+function readTurn(text: string | null) {
   return text && /^[1-9]\d*$/.test(text) ? Number(text) : null;
 }
 

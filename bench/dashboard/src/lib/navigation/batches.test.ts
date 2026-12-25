@@ -1,0 +1,51 @@
+import { expect, test } from "vitest";
+import fixture from "../api/api.fixture.json";
+import { batchList } from "../api/schema";
+import { matcher } from "../ui/search";
+import { batchText, batchTitle, sharedStarts } from "./batches";
+
+const [first, second] = batchList.parse(fixture.batchList);
+if (!first || !second) throw new Error("The fixture holds two batches");
+const settings = {
+  image: "mcnulty:local",
+  args: ["--effort", "high"],
+  cents: 50,
+  timeout: 1800,
+  repeat: 2,
+  runtime: null,
+  runner_revision: null,
+  pricing_revision: null,
+  revisions: [],
+  name: "Shorter prompt",
+};
+const named = { ...first, settings };
+
+test("a search finds a batch by its name, image, arguments, suite and start", () => {
+  const finds = (query: string) => matcher(query)(batchText(named));
+  for (const query of ["", "prompt SHORT", "local", "--effort high", "xbow", first.name, "18 dec"])
+    expect(finds(query), query).toBe(true);
+  expect(finds("shorter low")).toBe(false);
+  expect(matcher("unknown settings")(batchText({ ...first, settings: null }))).toBe(true);
+});
+
+test("a batch's tooltip leaves out what is not known", () => {
+  expect(batchTitle(named).split("\n")).toEqual([
+    first.name,
+    "Shorter prompt",
+    "mcnulty:local",
+    "--effort high",
+    "$0.500, 30m",
+    "xbow",
+  ]);
+  expect(batchTitle({ ...first, settings: null }).split("\n")).toEqual([
+    first.name,
+    "unknown settings",
+    "xbow",
+  ]);
+});
+
+test("batches that started in the same minute share a start", () => {
+  const twin = { ...first, name: `${first.name.slice(0, 13)}59-000000` };
+  expect(sharedStarts([first, second]).size).toBe(0);
+  expect(sharedStarts([first, second, twin]).size).toBe(1);
+});

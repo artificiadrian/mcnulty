@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import Annotated, Literal
 
 from mcnulty.providers.base import ProviderName
-from pydantic import Field, NonNegativeInt, PlainSerializer, TypeAdapter
+from pydantic import AwareDatetime, Field, NonNegativeInt, PlainSerializer, TypeAdapter
 
 from bench.proxy.records import RefusalCode
 from bench.suites.base import Model, Status
@@ -40,11 +40,11 @@ def milliseconds(time: datetime):
     return time.astimezone(UTC).isoformat(timespec="milliseconds")
 
 
-type EventTime = Annotated[datetime, PlainSerializer(milliseconds)]
+type EventTime = Annotated[AwareDatetime, PlainSerializer(milliseconds)]
 
 
 class Event(Model):
-    time: EventTime = Field(default_factory=now)
+    time: EventTime
 
 
 class Loss(Event):

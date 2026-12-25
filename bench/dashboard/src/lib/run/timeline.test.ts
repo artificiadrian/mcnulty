@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { RunDetail, Turn } from "../api/schema";
+import fixture from "../api/api.fixture.json";
+import { runDetail, type RunDetail, type Turn } from "../api/schema";
 import {
   binRequests,
   countRequests,
@@ -45,52 +46,21 @@ function makeTurn(number: number, facts: Partial<Turn> = {}): Turn {
   };
 }
 
+/** The fixture fills in the fields that no test here is about. */
+const plain: RunDetail = {
+  ...runDetail.parse(fixture.runDetail),
+  started: 0,
+  harness_started: null,
+  harness_ended: null,
+  observation: null,
+  incidents: [],
+  strip: [],
+  traffic: [],
+  timeline: [],
+};
+
 function makeRun(facts: Partial<RunDetail>): RunDetail {
-  return {
-    task: "s/a",
-    attempt: 1,
-    status: "pass",
-    reason: "",
-    detail: "",
-    seconds: 60,
-    usd: 0,
-    lost_usd: 0,
-    has_flag: true,
-    image: null,
-    started: 0,
-    observation: null,
-    grade: null,
-    answer_present: null,
-    models: [],
-    submitted: null,
-    proxy: null,
-    ending: null,
-    repeated: 0,
-    longest_repeat: null,
-    turns: 0,
-    spent: 0,
-    input_tokens: 0,
-    output_tokens: 0,
-    requests: 0,
-    client_errors: 0,
-    model_errors: 0,
-    server_errors: 0,
-    incidents: [],
-    coverage: [],
-    strip: [],
-    harness_started: null,
-    harness_ended: null,
-    exit_code: null,
-    timed_out: false,
-    over_budget: false,
-    saved_answer: null,
-    match_source: null,
-    stop_reason: null,
-    traffic: [],
-    timeline: [],
-    attempts: [],
-    ...facts,
-  };
+  return { ...plain, ...facts };
 }
 
 describe("coverage", () => {

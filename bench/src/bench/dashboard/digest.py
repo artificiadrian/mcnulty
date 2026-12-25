@@ -5,8 +5,6 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from itertools import groupby
 
-from pydantic import Field
-
 from bench.dashboard.story import Incident, Observation, Story, Turn, count_statuses, errors
 from bench.results import CANCELLED_EXIT
 from bench.suites.base import Model
@@ -119,19 +117,15 @@ def strip(turns: tuple[Turn, ...]):
 
 
 class Digest(Model):
-    """A run's facts from its timeline, without any of its text."""
+    """What the page shows of a run's timeline, without any of its text."""
 
     started: datetime | None
     coverage: tuple[str, ...]
     ending: Ending | None
     observation: Observation | None
-    uncertain: bool = Field(exclude=True)
-    models: tuple[str, ...] = Field(exclude=True)
-    repeated: int
     longest_repeat: Stretch | None
     turns: int
     spent: float
-    lost: float = Field(exclude=True)
     input_tokens: int
     output_tokens: int
     requests: int
@@ -140,6 +134,19 @@ class Digest(Model):
     server_errors: int
     incidents: tuple[Incident, ...]
     strip: tuple[StripPart, ...]
+
+
+class RunFacts(Model):
+    """A digest with what Bench needs beside it to describe and compare the run."""
+
+    digest: Digest
+    uncertain: bool
+    models: tuple[str, ...]
+    lost: float
+
+
+def run_facts(story: Story):
+    return RunFacts(digest=digest(story), uncertain=story.uncertain, models=story.models, lost=story.lost)
 
 
 def digest(story: Story):
@@ -151,13 +158,9 @@ def digest(story: Story):
         coverage=story.coverage,
         ending=ending(story),
         observation=story.observation,
-        uncertain=story.uncertain,
-        models=story.models,
-        repeated=sum(turn.facts.repeats is not None for turn in story.turns),
         longest_repeat=longest_repeat(story.turns),
         turns=len(story.turns),
         spent=story.spent,
-        lost=story.lost,
         input_tokens=sum(turn.facts.input_tokens for turn in story.turns),
         output_tokens=sum(turn.facts.output_tokens for turn in story.turns),
         requests=statuses.total(),

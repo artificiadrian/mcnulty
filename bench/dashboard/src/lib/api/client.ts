@@ -17,6 +17,9 @@ export interface RequestPage {
   errorsOnly: boolean;
 }
 
+/** How many requests a turn shows before the reader asks for more. */
+export const previewRows = 5;
+
 const root = resolve("api/batches");
 
 /** The server's addresses. */

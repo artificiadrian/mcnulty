@@ -5,10 +5,12 @@
   import OutcomeBar from "#lib/batch/OutcomeBar.svelte";
   import ExperimentDetails from "#lib/batch/ExperimentDetails.svelte";
   import { outcomeSegments } from "#lib/batch/tasks.ts";
-  import { statuses } from "#lib/ui/status.ts";
+  import { batchStates, statuses } from "#lib/ui/status.ts";
   import Search from "@lucide/svelte/icons/search";
   import { snapshot } from "$app/navigation";
-  import { resolve } from "$app/paths";
+  import { batchText, batchTitle, sharedStarts } from "#lib/navigation/batches.ts";
+  import { batchPath } from "#lib/navigation/here.svelte.ts";
+  import { matcher } from "#lib/ui/search.ts";
   import { batchTime, charge, count, duration } from "#lib/ui/format.ts";
   import Notice from "#lib/ui/Notice.svelte";
   import Value from "#lib/ui/Value.svelte";
@@ -27,22 +29,10 @@
   const batches = $derived(data.batches);
   const newest = $derived(batches[0]);
   const baseline = $derived(batches.find((batch) => batch.name === against));
-  const starts = $derived(Map.groupBy(batches, (batch) => batchTime(batch.name)));
+  const clashes = $derived(sharedStarts(batches));
   const visible = $derived.by(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) return batches;
-    return batches.filter(({ name, settings, scores }) => {
-      const fields = [
-        name,
-        batchTime(name),
-        settings?.name,
-        settings?.image,
-        ...(settings?.args ?? []),
-        ...scores.map((score) => score.suite),
-      ];
-      const text = fields.join(" ").toLowerCase();
-      return words.every((word) => text.includes(word));
-    });
+    const matches = matcher(query);
+    return batches.filter((batch) => matches(batchText(batch)));
   });
 </script>
 
@@ -67,7 +57,7 @@
           />
         </label>
         <a
-          href={resolve("/[batch]", { batch: newest.name })}
+          href={batchPath(newest.name)}
           class="rounded-md bg-raised px-3 text-xs/8 font-medium text-ink inset-ring inset-ring-selected hover:bg-selected"
         >
           Open latest
@@ -163,17 +153,9 @@
                   <div class="min-w-0">
                     <a
                       class="block truncate text-sm font-medium text-ink after:absolute after:inset-0 hover:underline"
-                      title={[
-                        batch.name,
-                        settings?.name,
-                        settings?.image,
-                        settings?.args.join(" "),
-                        batch.scores.map((score) => score.suite).join(", "),
-                        outcomes,
-                      ]
-                        .filter(Boolean)
-                        .join("\n")}
-                      href={resolve("/[batch]", { batch: batch.name })}
+                      title="{batchTitle(batch)}
+{outcomes}"
+                      href={batchPath(batch.name)}
                     >
                       {label}
                     </a>
@@ -187,22 +169,23 @@
                 </div>
               </th>
               <td class="text-dim">
-                {#if starts.get(time)?.length === 1}{time}{:else}
+                {#if !clashes.has(time)}{time}{:else}
                   <span class="block">{batch.name.slice(0, 9)}</span><span class="block">
                     {batch.name.slice(9)}
                   </span>
                 {/if}
               </td>
               <td>
-                {#if batch.live}
-                  <span class="flex items-center gap-2 text-accent">
-                    <span class="size-2 rounded-full bg-accent"></span>Running
-                  </span>
-                {:else if batch.stopped}
-                  Stopped early
-                {:else}
-                  <span class="text-dim">Completed</span>
-                {/if}
+                <span
+                  class={[
+                    "flex items-center gap-2",
+                    batch.state === "running" && "text-accent",
+                    batch.state === "completed" && "text-dim",
+                  ]}
+                >
+                  {#if batch.state === "running"}<span class="size-2 rounded-full bg-accent"></span>{/if}
+                  {batchStates[batch.state]}
+                </span>
               </td>
               <td class="text-right">{count(batch.scores.reduce((sum, score) => sum + score.tasks, 0))}</td>
               <td class="text-right">{count(batch.spending.runs)}</td>
@@ -225,9 +208,7 @@
                 {#if baseline && !selected}
                   <a
                     class="relative z-10 rounded-md bg-raised px-2 py-1 text-ink hover:bg-selected"
-                    href={resolve(`/[batch]?against=${encodeURIComponent(baseline.name)}`, {
-                      batch: batch.name,
-                    })}
+                    href={batchPath(batch.name, { against: baseline.name, section: "compare" })}
                   >
                     Compare
                   </a>

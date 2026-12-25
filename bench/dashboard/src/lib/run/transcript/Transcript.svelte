@@ -1,12 +1,10 @@
 <script lang="ts">
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { onMount, tick } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
   import { paths } from "../../api/client";
-  import { duration } from "../../ui/format";
   import type { RunDetail } from "../../api/schema";
-  import { groupSeconds, toggleFold, topItem, type TurnGroup } from "../timeline";
-  import Value from "../../ui/Value.svelte";
+  import { toggleFold, topItem, type TurnGroup } from "../timeline";
+  import FoldRow from "../FoldRow.svelte";
   import TurnPanel from "./TurnPanel.svelte";
 
   /** Every turn of a run in one scroll. Stretches of repeated output fold, as in the list beside it. */
@@ -156,22 +154,14 @@
     {#each groups as part (part.first)}
       {@const open = !part.loop || folds.has(part.first)}
       {#if part.loop}
-        <button
-          type="button"
-          aria-expanded={open}
+        <FoldRow
+          group={part}
+          {open}
+          now={live ? now : null}
           data-turn={open ? undefined : part.first}
           onclick={() => toggleFold(folds, part.first)}
-          class="mb-2 flex h-9 w-full items-center gap-2 border-y border-line bg-repeat/12 px-4 text-left text-xs -outline-offset-2 hover:bg-repeat/20"
-        >
-          <ChevronRight class={["size-4 shrink-0 text-repeat", open && "rotate-90"]} />
-          <span class="min-w-0 flex-1 truncate">
-            <span class="text-ink">Turns {part.first} to {part.last}</span> repeated output
-          </span>
-          <span class="shrink-0 text-dim">{part.turns.length} turns</span>
-          <span class="min-w-11 shrink-0 text-right text-dim">
-            <Value text={duration(groupSeconds(part, live ? now : null))} />
-          </span>
-        </button>
+          class="mb-2 h-9 border-y border-line px-4"
+        />
       {/if}
       {#if open}
         {#each part.turns as turn (turn.number)}
