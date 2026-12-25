@@ -78,7 +78,7 @@ def parse_args(argv: list[str], providers: Iterable[Provider]):
 
 
 def cancellation_handler():
-    # A wrapper may forward a signal twice. Leave the handler installed throughout cleanup.
+    # A wrapper may forward a signal twice. The second must not interrupt the run's own ending.
     cancelled = False
 
     def cancel(_signum: int, _frame: FrameType | None):
@@ -145,7 +145,12 @@ def main():
     access = read_access(provider, Path(HARNESS_MODEL_PATH), os.environ)
     try:
         with connect(provider, access) as respond, session(args.out / "workspace") as execute:
-            reason = run(respond, args.selection, task, args.out, args.limits, execute)
+            try:
+                reason = run(respond, args.selection, task, args.out, args.limits, execute)
+            finally:
+                # The run has recorded its end. A signal now would only interrupt the cleanup.
+                _ = signal.signal(signal.SIGINT, signal.SIG_IGN)
+                _ = signal.signal(signal.SIGTERM, signal.SIG_IGN)
     except RequestFailed as error:
         # The run has recorded its end, so a traceback would add nothing.
         message = f"model request failed: {' '.join(str(error).split())}"
