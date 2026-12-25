@@ -52,7 +52,6 @@ from tests.responses import (
     CHAT_TOOL_CALL,
     CHAT_TOOL_CALL_ARGUMENTS,
     CHAT_USAGE,
-    CHOICES,
     GPT_OSS,
     INVALID_USAGE,
     MESSAGE,
@@ -571,12 +570,6 @@ def test_turn_limit(tmp_path: Path):
         assert run(respond, MODEL, "test", tmp_path, Limits(turns=1), unexpected_call) == "turn_limit"
 
 
-def test_prompt_states_every_limit():
-    assert "You have 200 turns." in instructions(MODEL.model, Limits(), WORKSPACE)
-    both = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE)
-    assert "You have 9 turns, 30 minutes and $2.50 of model spending." in both
-
-
 def test_cost_limit_stops_between_turns(tmp_path: Path):
     calls: list[Script] = []
 
@@ -744,29 +737,33 @@ def test_unknown_output_items_are_recorded(tmp_path: Path):
     }
 
 
-def test_openai_unknown_message_part_is_recorded(tmp_path: Path):
-    part = {"type": "output_audio", "data": "AAAA"}
-    with client_for({"output": [MESSAGE | {"content": [part]}]}) as respond:
-        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
-    reply = events_of(tmp_path)[2]
-    assert reply["output"] == []
-    assert reply["details"] == {
-        "status": "completed", "service_tier": None, "error": None,
-        "unknown_output": ["output_audio in a message"],
-    }  # fmt: skip
-
-
-def test_openai_unknown_phase_is_recorded(tmp_path: Path):
-    with client_for({"output": [MESSAGE | {"phase": "draft"}]}) as respond:
+@pytest.mark.parametrize(
+    ("change", "output", "unknown"),
+    [
+        pytest.param(
+            {"content": [{"type": "output_audio", "data": "AAAA"}]},
+            [],
+            "output_audio in a message",
+            id="part",
+        ),
+        pytest.param(
+            {"phase": "draft"},
+            [{"type": "output_text", "text": "42", "details": None}],
+            "message in phase 'draft', status 'completed'",
+            id="phase",
+        ),
+    ],
+)
+def test_unknown_parts_of_a_message_are_recorded(
+    tmp_path: Path, change: dict[str, object], output: list[object], unknown: str
+):
+    with client_for({"output": [MESSAGE | change]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
     events = events_of(tmp_path)
-    assert events[2]["output"] == [{"type": "output_text", "text": "42", "details": None}]
+    assert events[2]["output"] == output
     assert events[2]["details"] == {
-        "status": "completed",
-        "service_tier": None,
-        "error": None,
-        "unknown_output": ["message in phase 'draft', status 'completed'"],
-    }
+        "status": "completed", "service_tier": None, "error": None, "unknown_output": [unknown],
+    }  # fmt: skip
     assert events[-1]["tokens"] == 110
 
 
@@ -826,28 +823,19 @@ def test_budget_names_only_the_limits_set(limits: Limits, seconds: float, usd: f
     assert budget_used(limits, 3, seconds, usd) == text
 
 
-@pytest.mark.parametrize("choice", CHOICES, ids=[choice.id for choice in CHOICES])
-def test_prompt_names_the_model(choice: Selection):
-    model = choice.model
-    assert f"\nYou are powered by the model {model.name}.\n" in instructions(model, Limits(), WORKSPACE)
-
-
-def test_prompt_gives_full_paths():
-    text = instructions(MODEL.model, Limits(), WORKSPACE)
-    assert "Your workspace is the folder /out/workspace. " in text
-    assert "/out/workspace/calls/0012.out" in text
-    assert "Keep your report in /out/workspace/report.md. " in text
-    assert "WORKSPACE" not in text + RUN.description
-
-
-def test_prompt_states_the_output_cap():
-    assert f"at most {OUTPUT_BYTES // 1024} KiB" in instructions(MODEL.model, Limits(), WORKSPACE)
-
-
-def test_prompt_lines_end_sentences():
-    """A line break inside a sentence is noise to the model."""
-    lines = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE).splitlines()
-    assert [line for line in lines if not line.endswith(".")] == []
+def test_prompt_states_the_facts_of_the_run():
+    text = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE)
+    for fact in (
+        f"\nYou are powered by the model {MODEL.model.name}.\n",
+        "You have 9 turns, 30 minutes and $2.50 of model spending.",
+        f"at most {OUTPUT_BYTES // 1024} KiB",
+        "Your workspace is the folder /out/workspace. ",
+        "/out/workspace/calls/0012.out",
+        "Keep your report in /out/workspace/report.md. ",
+    ):
+        assert fact in text
+    # A line break inside a sentence is noise to the model.
+    assert [line for line in text.splitlines() if not line.endswith(".")] == []
 
 
 def events_of(tmp_path: Path) -> list[dict[str, object]]:

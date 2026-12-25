@@ -25,6 +25,20 @@ def responses(name: str):
     return trace.stdout.count('"event": "response"')
 
 
+def run_in_image(script: str, *args: str, python: str = "/opt/mcnulty/.venv/bin/python"):
+    """Runs `script` with the controller's Python, which fails when an assertion in it does."""
+    result = subprocess.run(
+        [
+            "docker", "run", "--rm", "--network", "none", "--init", "--pids-limit", "1024",
+            "--entrypoint", python, IMAGE, "-P", "-c", script, *args,
+        ],
+        check=False,
+        text=True,
+        capture_output=True,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 PROBES = {
     "nmap": "nmap --version",
     "sqlmap": "sqlmap --version",
@@ -56,32 +70,12 @@ with session(Path('/tmp/toolcheck')) as run:
     # The Dockerfile names the lists. Each one it fetched must hold words.
     sizes = [path.stat().st_size for path in Path(WORDLISTS).glob('*.txt')]
     assert sizes and min(sizes) > 0, sizes
-print('tools-ok')
 """
 
 
 def test_declared_tools_run_in_the_image():
     """Every tool and package the prompt names works in the image through run, so the lists cannot drift."""
-    result = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--network",
-            "none",
-            "--entrypoint",
-            "/opt/mcnulty/.venv/bin/python",
-            IMAGE,
-            "-c",
-            DECLARED_TOOLS_PRESENT,
-            json.dumps(PROBES),
-        ],
-        check=False,
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "tools-ok" in result.stdout
+    run_in_image(DECLARED_TOOLS_PRESENT, json.dumps(PROBES))
 
 
 OWNERSHIP_ON_LINUX = """
@@ -119,23 +113,12 @@ with session(Path('/tmp/owner')) as run:
     assert 'stopped after 2 seconds' in run(Script(code="time.sleep(20)", timeout=None)).output
     assert alive(server)
 assert not alive(server)
-print('ownership-ok')
 """
 
 
 def test_process_ownership_on_linux():
     """Linux adopts orphans under the interpreter: it reaps them and a timeout spares those of bg jobs."""
-    result = subprocess.run(
-        [
-            "docker", "run", "--rm", "--network", "none", "--init", "--pids-limit", "1024",
-            "--entrypoint", "/opt/mcnulty/.venv/bin/python", IMAGE, "-c", OWNERSHIP_ON_LINUX,
-        ],
-        check=False,
-        text=True,
-        capture_output=True,
-    )  # fmt: skip
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "ownership-ok" in result.stdout
+    run_in_image(OWNERSHIP_ON_LINUX)
 
 
 @pytest.mark.parametrize(("task", "status"), [("calculate", 0), ("hang", 130), ("crash", 0)])
@@ -182,7 +165,6 @@ harden()
 environment = subprocess.run(['cat', f'/proc/{os.getpid()}/environ'], capture_output=True, check=False)
 assert environment.returncode != 0, environment.stdout
 assert sys.prefix == '/opt/mcnulty/.venv', sys.prefix
-print('sealed-ok')
 """
 
 
@@ -192,14 +174,4 @@ def test_the_entrypoint_hides_the_controller():
     entrypoint = cast("list[str]", json.loads(listed))
     assert not [part for part in entrypoint if "python" in part], entrypoint
     assert "usage:" in docker("run", "--rm", "--network", "none", IMAGE, "--help")
-    result = subprocess.run(
-        [
-            "docker", "run", "--rm", "--network", "none", "--entrypoint", entrypoint[3], IMAGE,
-            "-P", "-c", CONTROLLER_IS_SEALED,
-        ],
-        check=False,
-        text=True,
-        capture_output=True,
-    )  # fmt: skip
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "sealed-ok" in result.stdout
+    run_in_image(CONTROLLER_IS_SEALED, python=entrypoint[3])
