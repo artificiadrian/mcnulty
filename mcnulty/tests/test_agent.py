@@ -142,7 +142,7 @@ def test_deepinfra_resends_the_conversation(tmp_path: Path):
             "arguments": CHAT_TOOL_CALL_ARGUMENTS,
         },
     ]
-    assert events[2]["details"] == {"finish_reason": "tool_calls"}
+    assert events[2]["details"] == {"finish_reason": "tool_calls", "unknown_output": []}
     assert events[2]["usage"] == {
         "tokens": {"inputs": 100, "cached": 20, "written": 0, "outputs": 10},
         "details": {"reasoning_tokens": None, "estimated_cost": 0.01},
@@ -304,6 +304,24 @@ def test_deepinfra_unknown_error_body_raises(tmp_path: Path):
     unknown = httpx2.Response(400, text="bad gateway")
     with chat_client_for(unknown) as respond, pytest.raises(RequestFailed):
         _ = run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call)
+
+
+@pytest.mark.parametrize("body", [{}, {"error": {"message": "overloaded"}}], ids=["empty", "error"])
+def test_a_reply_without_output_is_a_failed_request(tmp_path: Path, body: dict[str, object]):
+    """Status 200 with none of the fields a reply needs."""
+    with chat_client_for(httpx2.Response(200, json=body)) as respond, pytest.raises(RequestFailed):
+        _ = run(respond, GPT_OSS, "test", tmp_path / "deepinfra", Limits(), unexpected_call)
+    with client_for(body | {"output": None}) as respond, pytest.raises(RequestFailed):
+        _ = run(respond, MODEL, "test", tmp_path / "openai", Limits(), unexpected_call)
+
+
+@pytest.mark.parametrize("kind", ["custom", "web_search"])
+def test_deepinfra_unknown_calls_are_recorded(tmp_path: Path, kind: str):
+    turn = chat_calls(CHAT_TOOL_CALL, {"id": "other", "type": kind})
+    with chat_client_for(turn) as respond:
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
+    reply = events_of(tmp_path)[2]
+    assert reply["details"] == {"finish_reason": "tool_calls", "unknown_output": [kind]}
 
 
 def test_deepinfra_spent_proxy_budget_is_a_cost_limit(tmp_path: Path):
@@ -648,6 +666,29 @@ def test_unknown_output_items_are_recorded(tmp_path: Path):
     assert reply["usage"] == {
         "tokens": {"inputs": 100, "cached": 20, "written": 10, "outputs": 10},
         "details": {"reasoning_tokens": 2},
+    }
+
+
+def test_openai_unknown_phase_is_recorded(tmp_path: Path):
+    with client_for({"output": [MESSAGE | {"phase": "draft"}]}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
+    events = events_of(tmp_path)
+    assert events[2]["output"] == [{"type": "output_text", "text": "42", "details": None}]
+    assert events[2]["details"] == {
+        "status": "completed",
+        "service_tier": None,
+        "unknown_output": ["message in phase 'draft', status 'completed'"],
+    }
+    assert events[-1]["tokens"] == 110
+
+
+def test_openai_usage_without_details(tmp_path: Path):
+    usage = {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}
+    with client_for({"output": [MESSAGE], "usage": usage}) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.COMPLETED
+    assert events_of(tmp_path)[2]["usage"] == {
+        "tokens": {"inputs": 100, "cached": 0, "written": 0, "outputs": 10},
+        "details": {"reasoning_tokens": None},
     }
 
 

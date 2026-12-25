@@ -19,7 +19,7 @@ from openai.types.responses import (
     ResponseReasoningItem,
 )
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
-from pydantic import BaseModel, NonNegativeInt
+from pydantic import BaseModel, NonNegativeInt, ValidationError
 
 from mcnulty.model import (
     TOOLS,
@@ -62,7 +62,11 @@ TOOL_PARAMS: tuple[FunctionToolParam, ...] = tuple(tool_param(tool) for tool in 
 
 
 class UsageDetails(BaseModel, frozen=True, strict=True):
-    reasoning_tokens: NonNegativeInt
+    reasoning_tokens: NonNegativeInt | None = None
+
+
+class ReplyUsage(BaseModel, frozen=True, strict=True):
+    output_tokens_details: UsageDetails | None = None
 
 
 class TextDetails(BaseModel, frozen=True, strict=True):
@@ -74,7 +78,7 @@ class ReplyDetails(BaseModel, frozen=True):
     status: str | None
     service_tier: str | None
     unknown_output: tuple[str, ...] = ()
-    """Types of output items McNulty does not read. Any makes the turn an error."""
+    """Output McNulty does not read, such as the type of an item. Any makes the turn an error."""
 
 
 def item_param(item: Input) -> ResponseInputItemParam:
@@ -87,8 +91,16 @@ def item_param(item: Input) -> ResponseInputItemParam:
             )
 
 
+def text_details(message: ResponseOutputMessage):
+    """None for a phase or status McNulty does not know, because the SDK does not validate replies."""
+    try:
+        return TextDetails(phase=message.phase, status=message.status)
+    except ValidationError:
+        return None
+
+
 def outputs(response: Response):
-    """The items McNulty reads, and the types of any others."""
+    """The items McNulty reads, and what it does not read."""
     found: list[Output] = []
     unknown: list[str] = []
     for item in response.output:
@@ -100,10 +112,12 @@ def outputs(response: Response):
             case ResponseFunctionToolCall():
                 found.append(FunctionCall(call_id=item.call_id, name=item.name, arguments=item.arguments))
             case ResponseOutputMessage():
+                details = text_details(item)
+                if details is None:
+                    unknown.append(f"message in phase {item.phase!r}, status {item.status!r}")
                 for part in item.content:
                     match part:
                         case ResponseOutputText():
-                            details = TextDetails(phase=item.phase, status=item.status)
                             found.append(OutputText(text=part.text, details=details))
                         case ResponseOutputRefusal():
                             found.append(Refusal(text=part.refusal))
@@ -112,7 +126,7 @@ def outputs(response: Response):
     return tuple(found), tuple(unknown)
 
 
-def text_details(item: Output):
+def details_of(item: Output):
     """None for an item that is not text."""
     if isinstance(item, OutputText) and isinstance(item.details, TextDetails):
         return item.details
@@ -121,7 +135,7 @@ def text_details(item: Output):
 
 def completed_result(output: tuple[Output, ...]):
     # Keep every part in the trace, but only finished answer text can become the report.
-    items = [(item, text_details(item)) for item in output]
+    items = [(item, details_of(item)) for item in output]
     final = any(text and text.phase == "final_answer" for _, text in items)
     kept = [
         (item, text)
@@ -139,12 +153,10 @@ def completed_result(output: tuple[Output, ...]):
 def usage_of(response: Response):
     if response.usage is None:
         return None
-    usage = response.usage
+    usage = response.usage.model_dump()
     try:
-        return Usage(
-            tokens=count_tokens(usage.model_dump()),
-            details=UsageDetails(reasoning_tokens=usage.output_tokens_details.reasoning_tokens),
-        )
+        details = ReplyUsage.model_validate(usage).output_tokens_details
+        return Usage(tokens=count_tokens(usage), details=details or UsageDetails())
     except ValueError:
         return None
 
@@ -163,6 +175,10 @@ def send(client: OpenAI, request: Request):
         # Flex and priority tiers are priced differently.
         service_tier="default",
     )
+    # The SDK does not validate replies, so fields can be missing.
+    if response.output is None:  # pyright: ignore[reportUnnecessaryComparison]
+        message = f"the reply holds no output: {response.error}"
+        raise RequestFailed(message)
     usage = usage_of(response)
     output, unknown = outputs(response)
     limited = response.incomplete_details and response.incomplete_details.reason == "max_output_tokens"
