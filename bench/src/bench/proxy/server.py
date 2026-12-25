@@ -1,9 +1,9 @@
 """Model proxy: forwards a harness's model calls to the provider with the real key and enforces the run's
 budget.
 
-Routes by path prefix. The harness gets `<PROVIDER>_BASE_URL=http://<proxy>/<provider><base path>`, such as
-`http://model-proxy:8000/deepinfra/v1/openai`, and the proxy forwards `<path>` under it to the provider's
-API base URL. Model names pass through unchanged.
+Accepts one path per provider: its name, base path and API path, such as
+`/deepinfra/v1/openai/chat/completions`. The harness finds the addresses in its model file. A machine started
+by hand gets them as `<PROVIDER>_BASE_URL`. Model names pass through unchanged.
 
 Runs alone in a container built from `proxy.Dockerfile`, with McNulty's provider records for
 addresses, prices and usage counting. The harness holds a per-run token, never the key. Each request is
@@ -125,10 +125,16 @@ FIELDS: Mapping[Api, Set[str]] = {
 """What a request may hold. Anything else is refused until someone has checked that it adds no access to the
 internet and no cost beyond the priced tokens."""
 INPUT_ITEMS = {
-    None, "message", "reasoning", "function_call", "function_call_output", "custom_tool_call",
+    "message", "reasoning", "function_call", "function_call_output", "custom_tool_call",
     "custom_tool_call_output",
 }  # fmt: skip
 """Types of the Responses API's input items. Others can add tools that the provider runs."""
+
+
+def known_item(item: JsonValue):
+    """Only a message may leave out its type. An item with nothing but an ID refers to stored text."""
+    kind = type_of(item)
+    return kind in INPUT_ITEMS or (kind is None and isinstance(item, dict) and "role" in item)
 
 
 def type_of(value: JsonValue):
@@ -164,7 +170,7 @@ def outside_help(request: RequestBody, api: Api):
     if request.service_tier not in (None, "default"):
         return "only the default service tier is supported"
     items: JsonValue = fields.get("input")
-    if isinstance(items, list) and any(type_of(item) not in INPUT_ITEMS for item in items):
+    if not isinstance(items, str | None) and not (isinstance(items, list) and all(map(known_item, items))):
         return "only messages, reasoning and calls to the harness's own tools are supported as input"
     if not (self_contained(items) and self_contained(fields.get("messages"))):
         return "files, images and cache settings beyond the request itself are not supported"
@@ -335,7 +341,7 @@ class Budget:
         )
 
 
-class Refused(StrEnum):
+class Counted(StrEnum):
     """What the proxy counts for its report, by the field that holds it."""
 
     CAPACITY = "capacity"
@@ -365,7 +371,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
     def denied(self, row: RefusedRow):
         if row.code is RefusalCode.BUDGET:
-            self.server.count(Refused.BUDGET)
+            self.server.count(Counted.BUDGET)
         self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
 
     @override
@@ -382,14 +388,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def send_error(self, code: int, message: str | None = None, explain: str | None = None):
         """Answers every method but POST, and requests that are not proper HTTP."""
         if not self.server.expired(self.connection):
-            self.server.count(Refused.PROBE)
+            self.server.count(Counted.PROBE)
             self.reply(404, f"{NOTICE}\n".encode(), "text/plain")
 
     def do_POST(self):
         try:
             self.forward()
         except LogUnavailable as error:
-            self.server.count(Refused.LOG_UNAVAILABLE)
+            self.server.count(Counted.LOG_UNAVAILABLE)
             body = error_body("proxy log unavailable")
             self.reply(503, body.encoded(), retry=error.retry)
 
@@ -408,7 +414,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         except Refusal as refusal:
             # A missing or wrong token is the agent, not the harness's SDK, which always holds it.
             if refusal.status == 401:
-                self.server.count(Refused.PROBE)
+                self.server.count(Counted.PROBE)
             return self.denied(budget.refuse(path, refusal))
         provider = head.route.provider
         key = ModelKey(provider=provider.name, api=provider.api, path=path, model=ModelName(call.model.name))
@@ -443,16 +449,16 @@ class ProxyServer(ThreadingHTTPServer):
         self.active: dict[socket.socket, float] = {}
         """The deadline of each connection."""
         self.changed = Condition()
-        self._counts = Counter[Refused]()
+        self._counts = Counter[Counted]()
 
-    def count(self, kind: Refused):
+    def count(self, kind: Counted):
         with self.changed:
             self._counts[kind] += 1
 
     @property
     def diagnostics(self):
         with self.changed:
-            return ProxyDiagnostics.model_validate({kind: self._counts[kind] for kind in Refused})
+            return ProxyDiagnostics.model_validate({kind: self._counts[kind] for kind in Counted})
 
     @override
     def verify_request(self, request: Connection, client_address: tuple[str, int]):
@@ -463,7 +469,7 @@ class ProxyServer(ThreadingHTTPServer):
                 request.settimeout(CLIENT_SECONDS)
                 self.active[request] = monotonic() + CLIENT_SECONDS
                 return True
-            self._counts[Refused.CAPACITY] += 1
+            self._counts[Counted.CAPACITY] += 1
         # The log may be why workers are full. An unadmitted connection must not wait on it.
         body = error_body("proxy busy").encoded()
         request.settimeout(0.1)

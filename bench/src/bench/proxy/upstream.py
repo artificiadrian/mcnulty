@@ -83,6 +83,7 @@ def highest_charge(model: Model, request: RequestBody, earlier: int):
 
 class ProviderError(BaseModel, frozen=True, strict=True):
     code: str | None = None
+    type: str | None = None
 
 
 def rejection(status: int, data: bytes):
@@ -92,15 +93,14 @@ def rejection(status: int, data: bytes):
     except ValidationError:
         detail = ProviderError()
     code = detail.code
-    if code not in {
-        "insufficient_quota",
-        "context_length_exceeded",
-        "invalid_api_key",
-        "rate_limit_exceeded",
-    }:
+    if code not in {"context_length_exceeded", "invalid_api_key", "rate_limit_exceeded"}:
         code = "bench_proxy"
-    error: dict[str, JsonValue] = {"message": f"provider returned HTTP {status}", "type": code, "code": code}
-    retry = code != "insufficient_quota" and (status in (408, 409, 429) or status >= 500)
+    # The harness must see an empty account as an error, because this code means that the run's own budget is
+    # spent. OpenAI gives it as the type of several codes.
+    empty = "insufficient_quota" in (detail.code, detail.type)
+    message = f"provider returned HTTP {status}" + (", because the account is out of credit" if empty else "")
+    error: dict[str, JsonValue] = {"message": message, "type": code, "code": code}
+    retry = not empty and (status in (408, 409, 429) or status >= 500)
     return Rejection(status, ResponseBody(error=error), retry=retry)
 
 

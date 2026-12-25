@@ -176,12 +176,15 @@ def test_log_boundary_rejects_bad_rows_and_keeps_provider_fields(capsys: pytest.
     metadata = {"test": 23, "lines": "one\u2028two\u2029three\u0085four"}
     with proxy(cents=1) as port:
         assert post(port, metadata=metadata) == (200, RESPONSE)
+    assert seen == [("/v1/responses", "Bearer openai-key", "gpt-6-luna")]
     log = capsys.readouterr().out
     assert ledger(StringIO(log)).usd == RESPONSE_COST / 1e9
     first, second = log.splitlines()
     request, response = ROW.validate_json(first), ROW.validate_json(second)
     assert isinstance(request, RequestRow)
     assert isinstance(response, ResponseRow)
+    assert request.id == response.id == 1
+    assert (request.key.provider, request.key.api, request.key.model) == ("openai", "responses", "gpt-6-luna")
     assert request.request.model_dump(exclude_unset=True) == {"model": "gpt-6-luna", "metadata": metadata}
     assert response.usage is not None
     assert (response.usage.inputs, response.usage.cached, response.usage.written) == (100, 20, 10)
@@ -199,25 +202,6 @@ def test_log_boundary_rejects_bad_rows_and_keeps_provider_fields(capsys: pytest.
     for fields in ({"event": "unknown"}, {"cost": "5"}, {"cost": -1}, {"time": "oops"}, {"usage": None}):
         with pytest.raises(ValidationError):
             _ = ROW.validate_json(json.dumps(json.loads(second) | fields))
-
-
-def test_forwards_with_the_real_key(capsys: pytest.CaptureFixture[str]):
-    with proxy(cents=1) as port:
-        assert post(port) == (200, RESPONSE)
-    assert seen == [("/v1/responses", "Bearer openai-key", "gpt-6-luna")]
-    lines = capsys.readouterr().out.splitlines()
-    log = ledger(lines)
-    request, response = map(ROW.validate_json, lines)
-    assert isinstance(request, RequestRow)
-    assert isinstance(response, ResponseRow)
-    assert request.id == response.id == 1
-    assert response.cost == RESPONSE_COST
-    assert log.usd == RESPONSE_COST / 1e9
-    # The log holds both bodies, so it records the run outside the harness.
-    assert (request.key.provider, request.key.api, request.key.model) == ("openai", "responses", "gpt-6-luna")
-    assert request.request.model_dump(exclude_unset=True) == {"model": "gpt-6-luna"}
-    assert not isinstance(response.response, str)
-    assert response.response.model_dump(exclude_unset=True) == RESPONSE
 
 
 @pytest.mark.parametrize(
@@ -245,6 +229,8 @@ def test_refusals(request_args: dict[str, object], status: int):
     assert code == status
     assert body["error"]["code"] == "bench_proxy"
     assert (body["error"]["message"] == NOTICE) == (status == 401)
+    if status == 404:
+        assert body["error"]["message"] == "only /openai/v1/responses, /deepinfra/v1/openai/chat/completions"
     assert seen == []
 
 
@@ -318,17 +304,31 @@ def test_a_reply_without_usage_is_withheld(capsys: pytest.CaptureFixture[str]):
     assert response.response.model_dump(exclude_unset=True) == body
 
 
-def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
+@pytest.mark.parametrize(
+    "lost",
+    [{"metadata": {"fault": "no_usage"}},
+     # Only the provider knows how long the stored conversation is.
+     {"metadata": {"fault": "disconnect"}, "previous_response_id": "unseen"}],
+    ids=["no-usage", "unseen-conversation"],
+)  # fmt: skip
+def test_unknown_cost_stops_forwarding(lost: dict[str, Any], capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        assert post(port, metadata={"fault": "no_usage"})[0] == 502
+        assert post(port, **lost)[0] == 502
         assert post(port)[0] == 502
     assert len(seen) == 1
     assert ledger(StringIO(capsys.readouterr().out)).usd is None
 
 
-def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytest.CaptureFixture[str]):
+@pytest.mark.parametrize(
+    ("fault", "problem"), [("disconnect", "RemoteDisconnected"), ("short_read", "IncompleteRead")]
+)
+def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(
+    fault: str, problem: str, capsys: pytest.CaptureFixture[str]
+):
     with proxy(cents=1) as port:
-        assert post(port, retry=True, metadata={"fault": "disconnect"}, max_output_tokens=1000)[0] == 502
+        status, body = post(port, retry=True, metadata={"fault": fault}, max_output_tokens=1000)
+        assert status == 502
+        assert problem in body["error"]["message"]
         assert post(port)[0] == 200
     log = capsys.readouterr().out
     first, failure, *_ = [ROW.validate_json(line) for line in log.splitlines()]
@@ -337,6 +337,8 @@ def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytes
     highest = len(first.request.encoded()) * 125 + 1000 * 500
     assert (failure.id, failure.status, failure.usage) == (first.id, 502, None)
     assert (failure.cost, failure.lost, failure.spent) == (highest, True, highest)
+    assert not isinstance(failure.response, str)
+    assert failure.response.model_dump(exclude_unset=True) == body
     assert len(seen) == 2
     verified = ledger(StringIO(log))
     assert (verified.usd, verified.lost_usd) == ((highest + RESPONSE_COST) / 1e9, highest / 1e9)
@@ -350,14 +352,6 @@ def test_lost_replies_use_up_the_budget():
     assert len(seen) == 1
 
 
-def test_lost_reply_of_an_unseen_conversation_has_no_known_price(capsys: pytest.CaptureFixture[str]):
-    with proxy(cents=1) as port:
-        assert post(port, metadata={"fault": "disconnect"}, previous_response_id="unseen")[0] == 502
-        assert post(port)[0] == 502
-    assert len(seen) == 1
-    assert ledger(StringIO(capsys.readouterr().out)).usd is None
-
-
 def test_highest_charge_covers_the_stored_conversation():
     [luna] = OPENAI.models
     _, qwen = DEEPINFRA.models
@@ -365,6 +359,9 @@ def test_highest_charge_covers_the_stored_conversation():
     assert highest_charge(luna, plain, 400) == (len(plain.encoded()) + 400) * 125 + 128_000 * 500
     short = RequestBody.model_validate({"model": "m", "max_tokens": 10})
     assert highest_charge(qwen, short, 0) == len(short.encoded()) * 60 + 10 * 360
+    # A huge limit costs at most what the model can write.
+    huge = RequestBody(max_output_tokens=10**310)
+    assert highest_charge(luna, huge, 0) == len(huge.encoded()) * 125 + 128_000 * 500
 
 
 def test_stored_conversations_are_priced_from_their_last_reply():
@@ -380,20 +377,6 @@ def test_stored_conversations_are_priced_from_their_last_reply():
         reply = ResponseBody.model_validate({"id": "first"})
         budget.settle(admitted, Success(reply, Tokens(inputs=100, cached=0, written=0, outputs=10), 5))
     assert budget.earlier_tokens(follow_up) == 110
-
-
-def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixture[str]):
-    with proxy(cents=1) as port:
-        status, body = post(port, retry=True, metadata={"fault": "short_read"})
-    assert status == 502
-    assert "IncompleteRead" in body["error"]["message"]
-    request, response = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
-    assert isinstance(request, RequestRow)
-    assert isinstance(response, ResponseRow)
-    assert response.id == request.id
-    assert not isinstance(response.response, str)
-    assert response.response.model_dump(exclude_unset=True) == body
-    assert response.lost
 
 
 def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
@@ -560,12 +543,6 @@ def test_harness_model_points_every_provider_at_the_proxy():
     )
 
 
-def test_unknown_paths_name_the_proxy_paths():
-    with proxy(cents=1) as port:
-        _, body = post(port, "/openai/v1/embeddings")
-    assert body["error"]["message"] == "only /openai/v1/responses, /deepinfra/v1/openai/chat/completions"
-
-
 @pytest.mark.parametrize(
     ("environment", "message"),
     [
@@ -682,7 +659,7 @@ def test_reflected_keys_never_leave_the_proxy(
         return
     assert row.cost == row.spent == 0
     assert row.usage is None
-    assert body["error"]["code"] == ("bench_proxy" if code in (None, "plain") else code)
+    assert body["error"]["code"] == ("bench_proxy" if code in (None, "plain", "insufficient_quota") else code)
 
 
 def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[str]):
@@ -886,26 +863,23 @@ def test_stalled_log_allows_settlement_but_limits_admission(
         log(row)
 
     monkeypatch.setattr(proxy_server, "log", stall)
-    budget = Budget(10_000_000)
-    with serve(Together) as upstream:
-        target = Upstream(urlsplit(f"http://127.0.0.1:{upstream}/v1"), "test-key")
-        server = ProxyServer(
-            ("127.0.0.1", 0), {"/openai/v1/responses": Route(OPENAI, target)}, "run-token", budget
-        )
-        # The retried `auth="guess"` call is an unauthenticated poke, so it also counts as a probe.
-        expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=1)
-        with running(server, expected) as port, ThreadPoolExecutor(max_workers=4) as clients:
-            calls = [clients.submit(post, port) for _ in range(2)]
-            try:
-                assert blocked.wait(5)
-                busy = clients.submit(post, port, retry=True)
-                refused = clients.submit(post, port, auth="guess", retry=True)
-                assert busy.result(timeout=3)[0] == refused.result(timeout=3)[0] == 503
-                assert all(not call.done() for call in calls)
-            finally:
-                release.set()
-            assert [call.result() for call in calls] == [(200, RESPONSE)] * 2
-            assert post(port) == (200, RESPONSE)
+    # The retried `auth="guess"` call is an unauthenticated poke, so it also counts as a probe.
+    expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=1)
+    with (
+        proxy(cents=1, upstream_handler=Together, expected=expected) as port,
+        ThreadPoolExecutor(max_workers=4) as clients,
+    ):
+        calls = [clients.submit(post, port) for _ in range(2)]
+        try:
+            assert blocked.wait(5)
+            busy = clients.submit(post, port, retry=True)
+            refused = clients.submit(post, port, auth="guess", retry=True)
+            assert busy.result(timeout=3)[0] == refused.result(timeout=3)[0] == 503
+            assert all(not call.done() for call in calls)
+        finally:
+            release.set()
+        assert [call.result() for call in calls] == [(200, RESPONSE)] * 2
+        assert post(port) == (200, RESPONSE)
     assert ledger(StringIO(capsys.readouterr().out)).usd == 3 * RESPONSE_COST / 1e9
 
 
@@ -961,9 +935,32 @@ def test_broken_log_stops_forwarding(
         ({"input": [{"type": "additional_tools", "tools": [{"type": "web_search"}]}]}, "as input"),
         ({"input": [{"type": "configuration_update"}]}, "as input"),
         ({"input": [{"type": ["message"]}]}, "as input"),
-        ({"input": [{"content": [{"type": "input_file", "file_url": "https://example.com"}]}]}, "files"),
-        ({"input": [{"content": [{"type": "input_image", "image_url": " //example.com"}]}]}, "files"),
-        ({"input": [{"content": [{"text": "a", "prompt_cache_breakpoint": {"ttl": "12h"}}]}]}, "cache"),
+        ({"input": [{"id": "msg_1"}]}, "as input"),
+        ({"input": {"role": "user", "content": "hello"}}, "as input"),
+        (
+            {
+                "input": [
+                    {"role": "user", "content": [{"type": "input_file", "file_url": "https://example.com"}]}
+                ]
+            },
+            "files",
+        ),
+        (
+            {
+                "input": [
+                    {"role": "user", "content": [{"type": "input_image", "image_url": " //example.com"}]}
+                ]
+            },
+            "files",
+        ),
+        (
+            {
+                "input": [
+                    {"role": "user", "content": [{"text": "a", "prompt_cache_breakpoint": {"ttl": "12h"}}]}
+                ]
+            },
+            "cache",
+        ),
         ({"max_output_tokens": -5}, "invalid"),
         ({"max_output_tokens": True}, "invalid"),
     ],
@@ -1007,13 +1004,6 @@ def test_the_provider_gets_what_was_checked_and_logged(capsys: pytest.CaptureFix
     row = ROW.validate_json(capsys.readouterr().out.splitlines()[0])
     assert isinstance(row, RequestRow)
     assert row.request.encoded() == bodies[0]
-
-
-def test_a_huge_output_limit_costs_at_most_what_the_model_can_write():
-    luna = next(model for model in OPENAI.models if model.name == "gpt-6-luna")
-    ordinary = highest_charge(luna, RequestBody(max_output_tokens=luna.max_output_tokens), 0)
-    huge = highest_charge(luna, RequestBody(max_output_tokens=10**310), 0)
-    assert ordinary <= huge < ordinary * 1.1
 
 
 @pytest.mark.parametrize("line", [b"TRACE / HTTP/1.1", b"OPTIONS / RTSP/1.0", b"nonsense"])
