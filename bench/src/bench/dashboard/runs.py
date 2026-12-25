@@ -44,8 +44,6 @@ class RunRow(Record):
 def describe_run(result: Result, seen: RunFacts, *, live: bool, settings: Batch | None = None):
     saved = save_result(result)
     facts = seen.digest
-    if saved.coverage:
-        facts = facts.model_copy(update={"coverage": facts.coverage + saved.coverage})
     status: Shown = saved.status
     if status is Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.

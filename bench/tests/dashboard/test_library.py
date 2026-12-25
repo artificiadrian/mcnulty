@@ -344,16 +344,13 @@ def test_complete_timeline_without_calls_has_zero_turns(library: Library):
 
 def test_recorded_loss_excludes_usage(library: Library):
     folder = library.root / BATCH
-    row = result("xbow/a", Status.PASS, usd=1, coverage=("append failed",))
+    row = result("xbow/a", Status.PASS, usd=1)
     save_summary(folder, [row])
     with (folder / "xbow/a/1/events.jsonl").open("a", encoding="utf-8") as file:
         print(event(8, "loss", text="model line 2").model_dump_json(), file=file)
     batch = library.batch(BATCH, OLDER)
     assert batch
-    assert batch.runs[0].facts.coverage == (
-        "model line 2",
-        "append failed",
-    )
+    assert batch.runs[0].facts.coverage == ("model line 2",)
     assert not batch.turns
     assert batch.cost["xbow"].value == 1
     assert batch.comparison

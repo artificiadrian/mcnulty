@@ -1,14 +1,13 @@
 """The proxy that gives a harness its models, and the harness's access to it."""
 
 import secrets
-from collections.abc import Iterable, Mapping, MutableMapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from time import monotonic, sleep
 
 from mcnulty.providers.base import Provider
 
 from bench.docker import DockerError, DockerTimeout, docker
-from bench.proxy import config as proxy
 from bench.records import frozen
 
 PROXY_HOST = "model-proxy"
@@ -49,30 +48,16 @@ def hidden_access():
     return ProxyAccess(secrets.choice(PROXY_PORTS))
 
 
-def harness_model(providers: Iterable[Provider], access: ProxyAccess):
-    """The harness's model access, delivered as a file so it stays out of the environment."""
-    return proxy.harness_model(providers, access.url, access.token)
-
-
-def create_proxy(
-    name: str,
-    cents: int,
-    access: ProxyAccess,
-    settings: Mapping[str, str],
-    *,
-    image: str,
-    label: str | None = None,
-):
-    return docker(
+def create_proxy(name: str, cents: int, access: ProxyAccess, settings: Mapping[str, str], *, image: str):
+    _ = docker(
         "create", "--name", name, "--init", "--memory", "2g",
         "--add-host", "host.docker.internal:host-gateway",
-        *(("--label", label) if label else ()),
         # `-e NAME` copies the variable from docker's environment, which keeps keys off the command line.
         *(arg for variable in settings for arg in ("-e", variable)),
         "-e", f"PROXY_TOKEN={access.token}",
         "-e", f"PROXY_PORT={access.port}",
         "-e", f"CENTS={cents}", image, env=settings,
-    ).strip()  # fmt: skip
+    )  # fmt: skip
 
 
 def start_proxy(name: str, network: str, port: int):

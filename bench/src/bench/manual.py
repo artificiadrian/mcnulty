@@ -5,13 +5,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bench.docker import CLEANUP_SECONDS, DockerError, check_engine, docker
+from bench.docker import DockerError, check_engine
 from bench.execution.cleanup import down, start_clean, sweep
 from bench.execution.compose import read_blueprint, up
+from bench.execution.evidence import Failures
 from bench.execution.images import build_proxy
 from bench.execution.model_proxy import ModelSource, ProxyAccess, create_proxy, start_proxy
 from bench.execution.names import Names
-from bench.execution.runner import task_prompt
+from bench.execution.runner import clean_up, task_prompt
 from bench.locks import BusyError, exclusive
 from bench.proxy.config import MANUAL_PORT, harness_variables
 from bench.suites.suite import Task
@@ -69,41 +70,26 @@ def remove(tasks: list[Task]):
     return clean
 
 
-def remove_manual_proxy(container: str | None, label: str):
-    try:
-        # An interrupted create can leave a container without returning its ID. Names can predate us.
-        if not container:
-            container = docker(
-                "ps", "-aq", "--no-trunc", "--filter", f"label={label}", timeout=CLEANUP_SECONDS
-            ).strip()
-        if container:
-            _ = docker("rm", "-f", container, timeout=CLEANUP_SECONDS)
-    except KeyboardInterrupt:
-        message = "manual proxy cleanup interrupted"
-        raise DockerError(message) from None
-
-
 def serve_proxy(network: str, cents: int, models: ModelSource):
     """Run a model proxy on `network` for a machine started by hand, until Ctrl-C.
 
     The settings go to stderr and the proxy's record to stdout, so the record can be redirected to a file.
     """
-    name = f"bench-proxy-{network}"
     access = ProxyAccess(MANUAL_PORT)
-    with exclusive(name, wait=False):
+    # Named like a run, so `sweep` finds what a killed proxy left.
+    names = Names(f"bench-proxy-run-{secrets.token_hex(4)}")
+    with exclusive(f"bench-proxy-{network}", wait=False), exclusive(names.project, wait=False):
         image = build_proxy()
-        label = f"bench.proxy-owner={secrets.token_hex(16)}"
-        container = None
         try:
-            container = create_proxy(name, cents, access, models.settings, image=image, label=label)
-            if not container:
-                message = "docker create returned no proxy ID"
-                raise RuntimeError(message)
-            start_proxy(container, network, access.port)
+            create_proxy(names.proxy, cents, access, models.settings, image=image)
+            start_proxy(names.proxy, network, access.port)
             print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
             settings = harness_variables(models.providers, access.url, access.token)
             print("  " + " ".join(f"-e {key}={value}" for key, value in settings.items()), file=sys.stderr)
             print("Ctrl-C stops the proxy.", file=sys.stderr, flush=True)
-            return subprocess.run(["docker", "logs", "-f", container], check=False).returncode
+            return subprocess.run(["docker", "logs", "-f", names.proxy], check=False).returncode
         finally:
-            remove_manual_proxy(container, label)
+            failures = Failures()
+            clean_up(names, failures)
+            if failures.details:
+                raise DockerError("; ".join(failures.details))

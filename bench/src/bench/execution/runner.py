@@ -26,12 +26,12 @@ from bench.execution.model_proxy import (
     ModelSource,
     ProxyAccess,
     create_proxy,
-    harness_model,
     hidden_access,
     start_proxy,
 )
 from bench.execution.names import Names, run_names
 from bench.locks import BusyError, exclusive, is_locked, lock_path
+from bench.proxy.config import harness_model
 from bench.proxy.records import ProxyDiagnostics
 from bench.saved.attempts import (
     Cancelled,
@@ -129,7 +129,7 @@ def task_resources(task: Task, names: Names, salt: str, run_dir: Path, failures:
 def prepare_proxy(names: Names, cents: int, setup: Setup):
     access = hidden_access()
     create_network(names.model)
-    _ = create_proxy(names.proxy, cents, access, setup.models.settings, image=setup.images.proxy)
+    create_proxy(names.proxy, cents, access, setup.models.settings, image=setup.images.proxy)
     start_proxy(names.proxy, names.model, access.port)
     return access
 
@@ -187,7 +187,9 @@ def start_harness(attempt: Attempt, network: str, access: ProxyAccess):
     _ = docker("network", "connect", attempt.names.model, name)
     _ = docker("cp", f"{attempt.run_dir / 'task'}/.", f"{name}:{TASK_FOLDER}", timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
-        deliver_model_access(name, harness_model(attempt.setup.models.providers, access), Path(work))
+        deliver_model_access(
+            name, harness_model(attempt.setup.models.providers, access.url, access.token), Path(work)
+        )
     _ = docker("start", name)
 
 
@@ -330,7 +332,5 @@ def run_task(task: Task, planned: Planned, setup: Setup, *, batch: Batch, run_di
     )
     result = conclude(planned, seen, evidence, cancelled=failures.cancelled)
     timeline.add(Finished(time=now(), status=result.status, text=evidence.summary))
-    # Read the gaps last, because saving the final event can fail too.
-    result = replace(result, evidence=replace(evidence, coverage=timeline.coverage))
     write_json(run_dir / "result.json", result_json(result))
     return result

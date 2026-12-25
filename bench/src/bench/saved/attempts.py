@@ -88,7 +88,6 @@ class Evidence:
     proxy: ProxyDiagnostics | None = None
     stop_reason: StopReason | None = None
     """Harness self-report. Never used for grading or billing."""
-    coverage: tuple[str, ...] = ()
 
     @property
     def summary(self):
@@ -182,7 +181,6 @@ class SavedAttempt(Record):
     lost_usd: float = Field(default=0, strict=True, ge=0, allow_inf_nan=False)
     proxy: ProxyDiagnostics | None = None
     image: str | None = None
-    coverage: tuple[str, ...] = ()
     timed_out: StrictBool = False
 
     @property
@@ -255,7 +253,6 @@ def read_outcome(saved: SavedAttempt) -> Result:
         charges=None if saved.usd is None else Charges(saved.usd, saved.lost_usd),
         proxy=saved.proxy,
         stop_reason=saved.stop_reason,
-        coverage=saved.coverage,
     )
     ending = read_ending(saved.exit_code, timed_out=saved.timed_out)
     if saved.status is Status.CANCELLED:
@@ -304,7 +301,6 @@ def save_result(result: Result) -> SavedAttempt:
         lost_usd=charges.lost_usd if charges else 0,
         proxy=evidence.proxy,
         image=planned.image,
-        coverage=evidence.coverage,
         timed_out=isinstance(ending, TimedOut),
     )
 

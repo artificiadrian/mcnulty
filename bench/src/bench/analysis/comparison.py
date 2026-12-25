@@ -12,7 +12,7 @@ from bench.analysis.scores import Difference, Exclusions, Scores, by_suite, scor
 from bench.analysis.timelines import Timelines
 from bench.contract import Answer
 from bench.records import Record, frozen
-from bench.saved.attempts import Result, charges_of, evidence_of, solved, verdict_of
+from bench.saved.attempts import Result, charges_of, solved, verdict_of
 from bench.saved.batches import Batch, Snapshot, read_settings
 from bench.suites.base import suite_of
 from bench.verdicts import Status, Submission
@@ -233,14 +233,13 @@ def turn_counts(runs: Runs):
     return task_means(
         (row.planned.task, solved(row), facts.digest.turns)
         for row, facts in runs
-        if scored(row.status) and charges_of(row) and complete(row, facts)
+        if scored(row.status) and charges_of(row) and complete(facts)
     )
 
 
-def complete(row: Result, facts: RunFacts):
+def complete(facts: RunFacts):
     """Whether a run's timeline is there without a gap."""
-    evidence = evidence_of(row)
-    return bool(facts.digest.started and not facts.digest.coverage and not (evidence and evidence.coverage))
+    return bool(facts.digest.started and not facts.digest.coverage)
 
 
 @dataclass(frozen=True, slots=True)

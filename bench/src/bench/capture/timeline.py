@@ -27,7 +27,8 @@ class Timeline:
         self.path = path
         self.lock = RLock()
         self._retired: set[Thread] = set()
-        self.coverage: tuple[str, ...] = ()
+        self.broken = False
+        """Set by the first failed write. Nothing follows it, so the file itself shows that it is cut."""
         self.first_incident: str | None = None
 
     def retire(self, reader: Thread):
@@ -48,13 +49,14 @@ class Timeline:
 
     def append(self, line: str):
         with self.lock:
-            if self.retired():
+            if self.broken or self.retired():
                 return
             try:
                 with self.path.open("a", encoding="utf-8") as file:
                     print(line, file=file)
             except OSError:
-                self.coverage = ("events.jsonl append failed",)
+                self.broken = True
+                logger.warning("%s could not be written", self.path)
 
     def loss(self, text: str):
         logger.warning("%s", text)

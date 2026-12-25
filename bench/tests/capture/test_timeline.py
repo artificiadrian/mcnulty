@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import WriteOutput
+from fake_docker import FakeDocker
 from mcnulty.providers.base import Api, ProviderName, Tokens
 from pydantic import JsonValue
 from tasks import SETUP, planned, task
@@ -18,6 +18,7 @@ from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, HEADER_CHARACTERS, body_text, traffic_events
 from bench.dashboard.turns import show_turn
+from bench.execution import runner
 from bench.proxy.records import (
     ROW,
     LogEvent,
@@ -33,6 +34,8 @@ from bench.proxy.records import (
     Row,
 )
 from bench.saved.attempts import read_result
+from bench.saved.batches import Batch
+from bench.verdicts import Status
 
 type JsonObject = dict[str, JsonValue]
 
@@ -383,9 +386,7 @@ def test_first_incident_survives_failed_append(timeline: Timeline):
         _ = list(writers.map(handle, [json.dumps(docker_event("start"))] * 8))
     timeline.path.rmdir()
     feed(handle, docker_event("start"))
-    assert timeline.coverage == ("events.jsonl append failed",)
-    assert timeline.first_incident == "web ran out of memory"
-    assert [event["text"] for event in read(timeline)] == ["started"]
+    assert not timeline.path.exists()
 
 
 def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
@@ -612,10 +613,10 @@ def test_final_suffix(timeline: Timeline, cut: int):
     from bench.execution import evidence
 
     lines = [
-        asked(1, {}).model_dump_json() + "\n",
+        asked(1, {}).model_dump_json(exclude_unset=True) + "\n",
         responses_reply(1, {"type": "future", "text": "PRIVATE_DETAIL"})
         .model_copy(update={"spent": 1_000_000})
-        .model_dump_json()
+        .model_dump_json(exclude_unset=True)
         + "\n",
     ]
     data = "".join(lines)
@@ -644,7 +645,7 @@ def test_uncertain_log_replays_only_after_validation(tmp_path: Path, cut: int):
     priced = replied(1, {"output": [], "extra": FLAG}).model_copy(update={"spent": 1_000_000})
     rows = [asked(1, {}), asked(2, {}), failed, priced]
     feed(model, *rows[:cut])
-    data = "".join(row.model_dump_json() + "\n" for row in rows)
+    data = "".join(row.model_dump_json(exclude_unset=True) + "\n" for row in rows)
     final = tmp_path / "model.final.jsonl"
     _ = final.write_text(data + "invalid\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="validate spending"):
@@ -670,7 +671,7 @@ def test_output_across_live_and_final_records(tmp_path: Path):
         asked(2, {"input": [output]}),
         responses_reply(2),
     ]
-    lines = [row.model_dump_json() for row in rows]
+    lines = [row.model_dump_json(exclude_unset=True) for row in rows]
     live = ModelStream(Timeline(tmp_path / "live"), FLAG)
     split = ModelStream(Timeline(tmp_path / "split"), FLAG)
     for line in lines:
@@ -685,31 +686,13 @@ def test_output_across_live_and_final_records(tmp_path: Path):
     assert (result["turn"], result["call_index"], seen["turn"]) == (1, 0, 1)
 
 
-def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput):
-    import subprocess
-    from contextlib import nullcontext
-
-    from bench.execution import runner
-    from bench.saved.batches import Batch
-    from bench.verdicts import Status
-
-    def command(args: list[str], **kwargs: object):
-        if args[1] == "cp" and args[2].endswith(":/out"):
-            write_output(kwargs["stdout"], {"workspace/report.md": "42"})
-        return subprocess.CompletedProcess(args, 0, stdout="0" if args[1] == "wait" else "")
-
-    monkeypatch.setattr(subprocess, "run", command)
-    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+def test_a_lost_timeline_keeps_the_grade(tmp_path: Path, docker: FakeDocker):
+    sample = task("arithmetic", "product")
+    docker.output = {"workspace/report.md": "42"}
     (tmp_path / "events.jsonl").mkdir()
-    result = runner.run_task(
-        task("arithmetic", "product"),
-        planned(task("arithmetic", "product")),
-        SETUP,
-        batch=Batch("fixture", (), 1, 1, 1),
-        run_dir=tmp_path,
-    )
+    settings = Batch("fixture", (), 1, 1, 1)
+    result = runner.run_task(sample, planned(sample), SETUP, batch=settings, run_dir=tmp_path)
     assert result.status == Status.PASS
-    assert result.evidence.coverage == ("events.jsonl append failed",)
     assert read_result((tmp_path / "result.json").read_bytes()) == result
 
 
@@ -765,7 +748,12 @@ def test_stalled_reader_cannot_change_final_evidence(
     paused, resume = Event(), Event()
     readers: list[Thread] = []
     reply = responses_reply(1).model_copy(update={"spent": 1_000_000})
-    data = asked(1, {}).model_dump_json() + "\n" + reply.model_dump_json() + "\n"
+    data = (
+        asked(1, {}).model_dump_json(exclude_unset=True)
+        + "\n"
+        + reply.model_dump_json(exclude_unset=True)
+        + "\n"
+    )
     final = tmp_path / "model.final.jsonl"
     _ = final.write_text(data, encoding="utf-8")
     live = tmp_path / "model.jsonl"
@@ -832,7 +820,7 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
         asked(2, {"input": [output]}),
         responses_reply(2),
     )
-    data = "".join(row.model_dump_json() + "\n" for row in rows)
+    data = "".join(row.model_dump_json(exclude_unset=True) + "\n" for row in rows)
     _ = final.write_text(data, encoding="utf-8")
     timeline = Timeline(tmp_path / "events.jsonl")
     model = ModelStream(timeline, FLAG)

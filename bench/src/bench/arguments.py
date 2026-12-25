@@ -1,7 +1,7 @@
 """What can be typed after `bench`: one record per command, beside the flags that fill it."""
 
 import argparse
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -100,39 +100,20 @@ type Command = Annotated[
 COMMAND = TypeAdapter[Command](Command)
 
 
-def option[T: (int, float)](adapter: TypeAdapter[T], convert: Callable[[str], T]):
-    """An argparse type that applies the limits a saved batch declares for the field."""
-
-    def parse(text: str):
-        try:
-            return adapter.validate_python(convert(text))
-        except ValidationError as error:
-            raise argparse.ArgumentTypeError(error.errors()[0]["msg"]) from None
-        except ValueError:
-            message = f"invalid number: {text!r}"
-            raise argparse.ArgumentTypeError(message) from None
-
-    return parse
-
-
-count = option(TypeAdapter[int](PositiveCount), int)
-seconds = option(TypeAdapter[float](Seconds), float)
-
-
 def plan_options():
     options = argparse.ArgumentParser(add_help=False)
     _ = options.add_argument("patterns", nargs="+", help="task ids, suite names, or globs")
     _ = options.add_argument(
         "--exclude", action="append", default=[], metavar="PATTERN", help="leave these tasks out; repeatable"
     )
-    _ = options.add_argument("--repeat", type=count, default=settings.REPEAT, help="runs per task")
+    _ = options.add_argument("--repeat", type=int, default=settings.REPEAT, help="runs per task")
     _ = options.add_argument("--image", required=True, help="harness Docker image")
     _ = options.add_argument(
-        "--timeout", type=seconds, default=settings.TIMEOUT_SECONDS, help="harness seconds per task"
+        "--timeout", type=float, default=settings.TIMEOUT_SECONDS, help="harness seconds per task"
     )
     _ = options.add_argument(
         "--cents",
-        type=count,
+        type=int,
         default=settings.CENTS,
         help="model spending soft limit per attempt (default %(default)s)",
     )
@@ -215,7 +196,7 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
     )
     _ = proxy.add_argument("--network", required=True, help="existing Docker network of the machine")
     _ = proxy.add_argument(
-        "--cents", type=count, default=settings.CENTS, help="model spending cap (default %(default)s)"
+        "--cents", type=int, default=settings.CENTS, help="model spending cap (default %(default)s)"
     )
     return {
         "fetch": fetch, "list": listing, "up": up, "down": down, "run": run, "preview": preview,
@@ -232,5 +213,9 @@ def read_command(argv: list[str], suites: Iterable[Suite], providers: Iterable[P
     values: dict[str, object] = vars(parser.parse_args(argv[:split]))
     if planned:
         values["image_args"] = argv[split + 1 :]
-    command = COMMAND.validate_python(values)
-    return command, parsers[command.command]
+    chosen = parsers[str(values["command"])]
+    try:
+        return COMMAND.validate_python(values), chosen
+    except ValidationError as error:
+        problem = error.errors()[0]
+        chosen.error(f"argument --{problem['loc'][-1]}: {problem['msg']}")

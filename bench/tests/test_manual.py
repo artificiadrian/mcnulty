@@ -5,19 +5,19 @@ from subprocess import TimeoutExpired
 from types import SimpleNamespace
 
 import pytest
-from fake_docker import Container, FakeDocker, Problem
+from fake_docker import FakeDocker, Problem
 from mcnulty.providers.registry import PROVIDERS
 from tasks import SETUP, installation, task
 
 from bench import manual
 from bench.cli import run_command
-from bench.docker import CLEANUP_SECONDS
+from bench.execution.cleanup import sweep
 from bench.execution.images import PROXY_IMAGE
 from bench.execution.model_proxy import ModelSource
 from bench.locks import BusyError
 from bench.records import frozen
 
-NAME = "bench-proxy-scope"
+NAME = re.compile(r"bench-proxy-run-[0-9a-f]{8}-proxy")
 SETTINGS = {
     "OPENAI_API_KEY": "openai-key",
     "OPENAI_BASE_URL": "https://example.test/v1",
@@ -30,8 +30,8 @@ def test_proxy_command(tmp_path: Path, docker: FakeDocker, capsys: pytest.Captur
     """`bench proxy` starts the run's proxy on a network of the caller's and removes it on Ctrl-C."""
     docker.networks["scope"] = set()
     # The proxy needs a moment until it answers.
-    docker.fail("exec scope", 1)
-    docker.fail("logs scope", KeyboardInterrupt)
+    docker.fail("exec proxy", 1)
+    docker.fail("logs proxy", KeyboardInterrupt)
     here = installation(tmp_path, models=ModelSource(PROVIDERS, frozen(SETTINGS)))
     before = signal.getsignal(signal.SIGINT)
     assert run_command(["proxy", "--network", "scope", "--cents", "300"], here) == 0
@@ -42,13 +42,14 @@ def test_proxy_command(tmp_path: Path, docker: FakeDocker, capsys: pytest.Captur
     assert match
     assert "-e DEEPINFRA_BASE_URL=http://model-proxy:8000/deepinfra/v1/openai -e DEEPINFRA_API_KEY=" in err
     [proxy] = docker.created
-    assert (proxy.name, proxy.image) == (NAME, f"sha256:{PROXY_IMAGE}:latest")
+    assert NAME.fullmatch(proxy.name)
+    assert proxy.image == f"sha256:{PROXY_IMAGE}:latest"
     assert {f"PROXY_TOKEN={match[1]}", "CENTS=300", "PROXY_PORT=8000"} <= set(proxy.options)
     # The keys go to this command alone, and never onto its command line.
     assert [arg for arg in proxy.options if arg in SETTINGS] == list(SETTINGS)
-    assert {call.step: dict(call.env) for call in docker.calls if call.env} == {"create scope": SETTINGS}
+    assert {call.step: dict(call.env) for call in docker.calls if call.env} == {"create proxy": SETTINGS}
     assert not [arg for call in docker.calls for arg in call.args if arg in SETTINGS.values()]
-    [connect] = docker.called("network connect scope")
+    [connect] = docker.called("network connect proxy")
     assert "model-proxy" in connect.args
     assert [call.timeout for call in docker.called("build")] == [None]
     assert (docker.containers, docker.networks) == ({}, {"scope": set()})
@@ -57,13 +58,13 @@ def test_proxy_command(tmp_path: Path, docker: FakeDocker, capsys: pytest.Captur
 @pytest.mark.parametrize(
     ("problems", "outcome"),
     [
-        ({"create scope": KeyboardInterrupt}, 0),
-        ({"start scope": KeyboardInterrupt}, 0),
-        ({"exec scope": TimeoutExpired}, "did not start"),
-        ({"logs scope": 1}, 1),
-        ({"rm scope": 1}, "docker rm failed"),
-        ({"logs scope": KeyboardInterrupt, "rm scope": 1}, "docker rm failed"),
-        ({"rm scope": KeyboardInterrupt}, "cleanup interrupted"),
+        ({"create proxy": KeyboardInterrupt}, 0),
+        ({"start proxy": KeyboardInterrupt}, 0),
+        ({"exec proxy": TimeoutExpired}, "did not start"),
+        ({"logs proxy": 1}, 1),
+        ({"rm proxy": 1}, "cleanup left container"),
+        ({"logs proxy": KeyboardInterrupt, "rm proxy": 1}, "cleanup left container"),
+        ({"rm proxy": KeyboardInterrupt}, 0),
     ],
 )
 def test_proxy_always_cleans_up(
@@ -79,37 +80,29 @@ def test_proxy_always_cleans_up(
         with pytest.raises(SystemExit, match=outcome) as error:
             _ = run_command(argv, installation(tmp_path))
         assert "PRIVATE" not in str(error.value)
-    [removal] = docker.called("rm scope")
-    assert removal.timeout
-    assert removal.timeout <= CLEANUP_SECONDS
-    assert list(docker.containers) == ([NAME] if problems.get("rm scope") == 1 else [])
-
-
-def test_another_container_with_the_proxys_name_stays(tmp_path: Path, docker: FakeDocker):
-    docker.networks["scope"] = set()
-    docker.containers[NAME] = Container(NAME)
-    with pytest.raises(SystemExit, match="docker create failed"):
-        _ = run_command(["proxy", "--network", "scope"], installation(tmp_path))
-    assert list(docker.containers) == [NAME]
+    assert bool(docker.containers) == (problems.get("rm proxy") == 1)
+    # The next batch removes what stayed.
+    sweep()
+    assert not docker.containers
 
 
 def test_a_network_has_one_proxy_at_a_time(docker: FakeDocker, monkeypatch: pytest.MonkeyPatch):
     docker.networks |= {"first": set(), "other": set()}
-    running: list[list[str]] = []
+    running: list[int] = []
 
     def serve(_command: list[str], **_kwargs: object):
-        running.append(list(docker.containers))
+        running.append(len(docker.containers))
         if len(running) == 1:
             with pytest.raises(BusyError):
                 _ = manual.serve_proxy("first", 10, SETUP.models)
             assert manual.serve_proxy("other", 10, SETUP.models) == 0
-            assert list(docker.containers) == ["bench-proxy-first"]
+            assert len(docker.containers) == 1
         return SimpleNamespace(returncode=0)
 
     # The fake returns at once, so this one acts while the first proxy still runs.
     monkeypatch.setattr(manual, "subprocess", SimpleNamespace(run=serve))
     assert manual.serve_proxy("first", 10, SETUP.models) == 0
-    assert running == [["bench-proxy-first"], ["bench-proxy-first", "bench-proxy-other"]]
+    assert running == [1, 2]
     assert not docker.containers
 
 

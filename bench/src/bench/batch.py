@@ -4,7 +4,7 @@ import datetime
 import logging
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from itertools import product
 from pathlib import Path
 
@@ -37,23 +37,7 @@ from bench.verdicts import Status
 logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
-class Plan:
-    """Store one round, so previewing a large repeat count stays cheap."""
-
-    tasks: tuple[Task, ...]
-    repeat: int
-
-    def __iter__(self):
-        return product(range(1, self.repeat + 1), self.tasks)
-
-    @property
-    def attempts(self):
-        return len(self.tasks) * self.repeat
-
-
 def preview(tasks: list[Task], batch: Batch, against: Path | None):
-    plan = Plan(tuple(tasks), batch.repeat)
     changes: list[str] = []
     if against is not None:
         # The saved summary already contains the entire plan. Recovery would create a lock file.
@@ -64,22 +48,22 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
             raise ValueError(message) from None
         changes.append(f"Baseline attempts  {len(rows)}")
         old = {row.planned.task for row in rows}
-        new = {task.id for task in plan.tasks}
+        new = {task.id for task in tasks}
         changes.extend(f"Added {task}" for task in sorted(new - old))
         changes.extend(f"Removed {task}" for task in sorted(old - new))
         changes.extend(settings_changes(read_settings(against), batch))
 
-    count = plan.attempts
-    print(f"Attempts  {count}   Tasks  {len(plan.tasks)}   Rounds  {plan.repeat}")
-    for suite, total in Counter(task.suite.name for task in plan.tasks).items():
-        print(f"Attempts in {suite}  {total * plan.repeat}")
+    count = len(tasks) * batch.repeat
+    print(f"Attempts  {count}   Tasks  {len(tasks)}   Rounds  {batch.repeat}")
+    for suite, total in Counter(task.suite.name for task in tasks).items():
+        print(f"Attempts in {suite}  {total * batch.repeat}")
     dollars, cents = divmod(count * batch.cents, 100)
     print(f"Combined soft limit ${dollars}.{cents:02} (in-flight calls can exceed it)")
     print(f"Combined harness timeouts {count * batch.timeout:g}s")
     for line in changes:
         print(line if line.isprintable() else ascii(line))
     print("Order per round")
-    for task in plan.tasks:
+    for task in tasks:
         print(f"  {task.id}")
 
 
@@ -97,9 +81,9 @@ def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: P
 
 
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
-    attempts = Plan(tuple(tasks), batch.repeat)
     results: list[Result] = [
-        Unfinished(plan_attempt(task, attempt, image=setup.images.harness)) for attempt, task in attempts
+        Unfinished(plan_attempt(task, attempt, image=setup.images.harness))
+        for attempt, task in product(range(1, batch.repeat + 1), tasks)
     ]
     save_summary(run_dir, results)
     return run_unfinished(run_dir, results, tasks, batch, setup)

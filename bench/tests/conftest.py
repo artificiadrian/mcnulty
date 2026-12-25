@@ -3,7 +3,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
-from fake_docker import FakeDocker, WriteOutput, write_output
+from fake_docker import FakeDocker
 from litestar import Litestar
 from litestar.testing import TestClient
 from timelines import BATCH, EVENTS, OLDER, finished, result
@@ -50,11 +50,6 @@ def no_docker(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(batches, "sweep", lambda: None)
     monkeypatch.setattr(batches, "batch_images", images)
     monkeypatch.setattr(batches, "release_harness", lambda _batch: None)
-
-
-@pytest.fixture(name="write_output")
-def write_output_fixture() -> WriteOutput:
-    return write_output
 
 
 @pytest.fixture

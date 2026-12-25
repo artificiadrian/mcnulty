@@ -7,7 +7,6 @@ import pytest
 from tasks import SETUP, add_checkouts, installation, suite, task
 
 from bench import cli, paths
-from bench.batch import Plan
 from bench.cli import run_command, select
 from bench.saved.attempts import Unfinished
 from bench.saved.batches import Batch, plan_attempt, save_summary, write_json
@@ -185,9 +184,7 @@ def test_preview_matches_run_order(here: cli.Installation, capsys: pytest.Captur
     assert not err
     order = [line.strip() for line in out.splitlines() if line.startswith("  ")]
     assert order == [XBEN.id, APEX.id]
-    plan = Plan((XBEN, APEX), repeat)
-    assert f"Attempts  {len(tuple(plan))} " in out
-    assert [task.id for _, task in plan] == order * repeat
+    assert f"Attempts  {2 * repeat} " in out
 
 
 @pytest.mark.parametrize("command", ["preview", "run"])
