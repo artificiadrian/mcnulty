@@ -306,7 +306,7 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
             if reason is not StopReason.COMPLETED:
                 # The model's draft stays, and the stop reason tells it from a finished report.
                 with suppress(OSError):
-                    keep_plain_report(out)
+                    _ = keep_plain_report(out)
             trace.finish(stream, state.turn, reason, state.tokens, state.usd, monotonic() - start)
             report_stop(out, reason)
     return reason

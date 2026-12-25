@@ -520,6 +520,23 @@ def test_a_stopped_run_leaves_only_a_plain_draft(tmp_path: Path, kind: str):
     assert (tmp_path / "workspace/report.md.model").exists(follow_symlinks=False)
 
 
+def test_a_workspace_replaced_with_a_link_gets_no_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    out, other = tmp_path / "out", tmp_path / "other"
+    other.mkdir()
+
+    def replace(_request: Script):
+        (out / "workspace").rmdir()
+        (out / "workspace").symlink_to(other)
+        return Execution(1, "")
+
+    with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
+        assert run(respond, MODEL, "test", out, Limits(), replace) is StopReason.COMPLETED
+    printed = capsys.readouterr()
+    assert printed.out == "42"
+    assert "could not save the report" in printed.err
+    assert not list(other.iterdir())
+
+
 def test_a_deleted_trace_is_restored(tmp_path: Path):
     def delete(_request: Script):
         (tmp_path / "trace.jsonl").unlink()
