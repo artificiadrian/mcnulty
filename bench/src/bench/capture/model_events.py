@@ -4,18 +4,18 @@ from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal, final
 
-from mcnulty.providers.base import Api
+from mcnulty.providers.base import Api, in_usd
 from pydantic import Field, JsonValue, ValidationError
 
 from bench.capture.events import (
-    Answer,
     Asked,
     Call,
-    Failed,
     FlagSeen,
     FlagSource,
     Language,
     Loss,
+    ModelFailed,
+    ModelText,
     Output,
     Refused,
     Replied,
@@ -136,7 +136,7 @@ class MessageItem(Model):
     content: tuple[Annotated[OutputText | OutputRefusal, Field(discriminator="type")], ...]
 
 
-type ReplyPart = Thought | Call | Answer
+type ReplyPart = Thought | Call | ModelText
 
 
 class ResponsesReply(Model):
@@ -156,7 +156,7 @@ class ResponsesReply(Model):
                     text = "\n".join(
                         part.text if isinstance(part, OutputText) else part.refusal for part in item.content
                     )
-                    yield Answer(time=time, turn=turn, text=text)
+                    yield ModelText(time=time, turn=turn, text=text)
 
 
 class ChatFunction(Model):
@@ -194,7 +194,7 @@ class ChatReply(Model):
                 function = tool_call.function
                 yield call(time, turn, tool_call.id, function.name, function.arguments, choice)
             if message.content is not None:
-                yield Answer(time=time, turn=turn, text=message.content, choice=choice)
+                yield ModelText(time=time, turn=turn, text=message.content, choice=choice)
 
 
 REQUESTS = {Api.RESPONSES: ResponsesRequest, Api.CHAT: ChatRequest}
@@ -288,7 +288,7 @@ class Projection:
                     time=row.time,
                     turn=origin,
                     source=source,
-                    spent=self.spent / 1e9,
+                    spent=in_usd(self.spent),
                     uncertain=self.uncertain,
                 )
             )
@@ -324,13 +324,13 @@ class Projection:
         if row.usage is None or row.cost is None:
             body = row.response
             text = body if isinstance(body, str) else body.model_dump_json(exclude_unset=True)
-            usd = None if row.cost is None else row.cost / 1e9
-            events.append(Failed(time=row.time, turn=row.id, status=row.status, text=text, usd=usd))
+            charge = None if row.cost is None else in_usd(row.cost)
+            events.append(ModelFailed(time=row.time, turn=row.id, status=row.status, text=text, usd=charge))
             return
 
         events.append(
             Replied(
-                time=row.time, turn=row.id, usd=row.cost / 1e9, total_usd=row.spent / 1e9,
+                time=row.time, turn=row.id, usd=in_usd(row.cost), total_usd=in_usd(row.spent),
                 input_tokens=row.usage.inputs, output_tokens=row.usage.outputs,
             )
         )  # fmt: skip

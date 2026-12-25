@@ -123,3 +123,7 @@ def cost(pricing: Pricing, tokens: Tokens):
         + rates.written * tokens.written
         + rates.output * tokens.outputs
     )
+
+
+def in_usd(billionths: int):
+    return billionths / 1_000_000_000

@@ -17,6 +17,7 @@ from mcnulty.providers.registry import PROVIDERS
 
 from bench import paths
 from bench.arguments import (
+    BatchOptions,
     Command,
     Compare,
     Continue,
@@ -24,7 +25,6 @@ from bench.arguments import (
     Fetch,
     List,
     Pack,
-    Planned,
     Preview,
     Proxy,
     Run,
@@ -215,7 +215,7 @@ def start_task(name: str, here: Installation):
     return 0
 
 
-def plan(command: Planned, inventory: list[Task], here: Installation):
+def plan(command: BatchOptions, inventory: list[Task], here: Installation):
     """The tasks and settings of the batch a command describes."""
     tasks = selected(inventory, command.patterns, command.exclude)
     try:

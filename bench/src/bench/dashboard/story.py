@@ -76,7 +76,7 @@ class _Turn:
     asked: datetime
     ended: datetime | None = None
     reply: events.Replied | None = None
-    failure: events.Failed | None = None
+    failure: events.ModelFailed | None = None
     thoughts: list[str] = field(default_factory=list)
     answers: list[str] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
@@ -229,10 +229,10 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             case events.Thought():
                 if turn:
                     turn.thoughts.append(labelled(event.text, event.choice))
-            case events.Answer():
+            case events.ModelText():
                 if turn:
                     turn.answers.append(labelled(event.text, event.choice))
-            case events.Failed():
+            case events.ModelFailed():
                 uncertain |= event.usd is None
                 spent += event.usd or 0
                 lost += event.usd or 0

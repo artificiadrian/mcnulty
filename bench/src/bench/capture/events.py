@@ -116,13 +116,13 @@ class Thought(TurnEvent):
     text: str
 
 
-class Answer(TurnEvent):
+class ModelText(TurnEvent):
     choice: int | None = None
     kind: Literal[Kind.ANSWER] = Kind.ANSWER
     text: str
 
 
-class Failed(TurnEvent):
+class ModelFailed(TurnEvent):
     kind: Literal[Kind.FAILED] = Kind.FAILED
     usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     """The highest possible charge for a lost reply. None when unknown."""
@@ -212,8 +212,8 @@ type TimelineEvent = Annotated[
     | Asked
     | Replied
     | Thought
-    | Answer
-    | Failed
+    | ModelText
+    | ModelFailed
     | Refused
     | Call
     | Output

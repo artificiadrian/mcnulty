@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Iterable
+from math import fsum
 
 from pydantic import computed_field
 
@@ -32,10 +33,9 @@ class Spending(Model):
 def spending(rows: Iterable[Result]):
     charges = [charges_of(row) for row in rows]
     known = [item for item in charges if item is not None]
-    nanos = 1_000_000_000
     return Spending(
-        usd=sum(round(item.usd * nanos) for item in known) / nanos,
-        lost_usd=sum(round(item.lost_usd * nanos) for item in known) / nanos,
+        usd=fsum(item.usd for item in known),
+        lost_usd=fsum(item.lost_usd for item in known),
         unknown=len(charges) - len(known),
         runs=len(charges),
     )

@@ -3,6 +3,8 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from mcnulty.providers.base import in_usd
+
 from bench.proxy.records import ROW, ModelKey, RequestRow, ResponseRow
 
 
@@ -48,4 +50,4 @@ def ledger(lines: Iterable[str]):
         raise ValueError(message)
     if uncertain:
         return Ledger(rows, None, 0)
-    return Ledger(rows, total / 1e9, lost / 1e9)
+    return Ledger(rows, in_usd(total), in_usd(lost))

@@ -38,7 +38,7 @@ class Down(Record, frozen=True):
     patterns: tuple[str, ...]
 
 
-class Planned(Record, frozen=True):
+class BatchOptions(Record, frozen=True):
     """The batch that `run` starts and `preview` describes."""
 
     patterns: tuple[str, ...]
@@ -54,11 +54,11 @@ class Planned(Record, frozen=True):
     name: str
 
 
-class Run(Planned, frozen=True):
+class Run(BatchOptions, frozen=True):
     command: Literal["run"]
 
 
-class Preview(Planned, frozen=True):
+class Preview(BatchOptions, frozen=True):
     command: Literal["preview"]
     against: Path | None
 

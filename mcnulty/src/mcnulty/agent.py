@@ -29,7 +29,7 @@ from mcnulty.model import (
     Request,
     Respond,
 )
-from mcnulty.providers.base import Model, Pricing, cost
+from mcnulty.providers.base import Model, Pricing, cost, in_usd
 from mcnulty.providers.selection import Selection
 from mcnulty.report import finish_report, keep_plain_report, report_stop
 from mcnulty.tool import Script
@@ -164,7 +164,7 @@ class State:
 
     @property
     def usd(self):
-        return self.cost / 1e9
+        return in_usd(self.cost)
 
     def after(self, reply: Reply, pricing: Pricing):
         """The counts with `reply` in them. The conversation grows only once the reply was acted on."""
