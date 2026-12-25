@@ -8,7 +8,7 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ValidationError
 
-from mcnulty.providers.base import Effort, Pricing, Tokens, cost
+from mcnulty.providers.base import Effort, Tokens
 from mcnulty.tool import RUN, Script
 
 SHOWN_PROBLEMS = 3
@@ -100,9 +100,6 @@ class Usage(BaseModel, frozen=True, strict=True):
     def total(self):
         return self.tokens.inputs + self.tokens.outputs
 
-    def usd(self, pricing: Pricing):
-        return cost(pricing, self.tokens) / 1e9
-
 
 class Reply(BaseModel, frozen=True):
     id: str
@@ -138,7 +135,7 @@ class Request:
 
 
 def describe(error: ValidationError):
-    """What is wrong with a call's arguments, one part per field."""
+    """What is wrong with a call's arguments or the options, one part per field."""
     problems = error.errors(include_url=False, include_context=False, include_input=False)
     return "; ".join(
         f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
