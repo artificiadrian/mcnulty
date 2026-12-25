@@ -431,6 +431,12 @@ def test_top_level_await_and_its_timeout(worker: Worker, monkeypatch: pytest.Mon
     assert "use `await ash(cmd)`" in gathered.output
 
 
+def test_a_final_await_reaches_a_task_made_in_the_lines_before(worker: Worker):
+    code = "import asyncio\nt = asyncio.create_task(asyncio.sleep(0, 'slept'))\nawait t"
+    result = call(worker, code)
+    assert (result.output, result.state) == ("'slept'\n", "defined: t (Task); imported: asyncio")
+
+
 def test_task_jobs_keep_their_output_and_results(worker: Worker):
     code = """import asyncio
 async def tick(n):
