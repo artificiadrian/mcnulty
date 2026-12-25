@@ -88,8 +88,8 @@ test("lost replies turn a cost into an upper bound", () => {
   const lost = { usd: 1.001, lost_usd: 0.03, spent: 0 };
   expect(totalCost([lost])).toBe("≤$1.01");
   expect(totalCost([lost, { usd: null, lost_usd: 0, spent: 0 }])).toBe("≥$0.971");
-  expect(charge({ usd: 0.5, lost_usd: 0.1, unknown: 0, runs: 2 })).toBe("≤$0.500");
-  expect(charge({ usd: 0.5, lost_usd: 0.1, unknown: 1, runs: 2 })).toBe("≥$0.400");
+  expect(charge({ usd: 0.5, lost_usd: 0.1, unknown: 0 })).toBe("≤$0.500");
+  expect(charge({ usd: 0.5, lost_usd: 0.1, unknown: 1 })).toBe("≥$0.400");
 });
 
 test("limits leave out empty minutes", () => {
