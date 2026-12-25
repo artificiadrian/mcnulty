@@ -690,12 +690,16 @@ time.sleep(30)"""
     assert "stopped after 1 seconds" in call(worker, code, 1).output
 
 
-@pytest.mark.parametrize("then", ["time.sleep(30)", "pass"], ids=["goes-on", "ends"])
-def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path, then: str):
+@pytest.mark.parametrize(
+    ("wait", "then"),
+    [("time.sleep(30)", "time.sleep(30)"), ("time.sleep(30)", "pass"), ("await asyncio.sleep(30)", "pass")],
+    ids=["goes-on", "ends", "async"],
+)
+def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path, wait: str, then: str):
     directory = tmp_path / "workspace"
-    code = f"""import subprocess, time
+    code = f"""import asyncio, subprocess, time
 try:
-    time.sleep(30)
+    {wait}
 except BaseException:
     child = subprocess.Popen(['sleep', '30'])
     open('child', 'w').write(str(child.pid))

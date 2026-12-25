@@ -7,7 +7,7 @@ from concurrent.futures import Future
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from threading import Thread
+from threading import Event, Thread
 from time import monotonic
 from typing import final
 
@@ -15,7 +15,7 @@ from mcnulty.kernel.jobs import running_loop
 from mcnulty.kernel.labels import cut
 from mcnulty.kernel.processes import Snapshot, processes, reap, stop_new_children
 from mcnulty.kernel.shell import Result, Shell
-from mcnulty.kernel.streams import SINK
+from mcnulty.kernel.streams import LINGER_SECONDS, SINK
 from mcnulty.kernel.watchdog import CallTimeout, Watchdog
 
 REAP_SECONDS = 1
@@ -120,7 +120,9 @@ class Runtime:
         return result
 
     def run(self, coroutine: Coroutine[object, object, object], call: CallState):
-        """Run a call's coroutine on the model loop and wait for it."""
+        """Run a call's coroutine on the model loop and wait for it. Interrupted, wait up to LINGER_SECONDS
+        for its cleanup, so that what it still starts is there when the timeout stops the call's processes."""
+        ended = Event()
 
         async def within():
             _ = CALL.set(call.number)
@@ -129,8 +131,13 @@ class Runtime:
                 return await coroutine
             finally:
                 call.task = None
+                ended.set()
 
-        return wait_for(asyncio.run_coroutine_threadsafe(within(), self.loop))
+        try:
+            return wait_for(asyncio.run_coroutine_threadsafe(within(), self.loop))
+        except BaseException:
+            _ = ended.wait(LINGER_SECONDS)
+            raise
 
 
 def spin(loop: asyncio.AbstractEventLoop):
