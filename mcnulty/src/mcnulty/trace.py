@@ -22,13 +22,9 @@ class Event(StrEnum):
     FINISH = "finish"
 
 
-def format_event(time: datetime, turn: int, event: Event, **data: object):
-    row = dict(time=time.isoformat(), turn=turn, event=event, **data)
-    return json.dumps(row, ensure_ascii=False)
-
-
 def record(stream: TextIO, turn: int, event: Event, **data: object):
-    line = format_event(datetime.now(UTC), turn, event, **data)
+    row = dict(time=datetime.now(UTC).isoformat(), turn=turn, event=event, **data)
+    line = json.dumps(row, ensure_ascii=False)
     # A full disk loses the line, not the run.
     with suppress(OSError):
         print(line, file=stream, flush=True)

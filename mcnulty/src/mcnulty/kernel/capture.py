@@ -145,7 +145,6 @@ def capture(run: Callable[[], int], seconds: int, transcript: Path, watchdog: Wa
     _ = os.dup2(writer, 2)
     os.close(writer)
     status = 1
-    expired = False
     watchdog.arm(seconds, before)
     try:
         try:

@@ -7,9 +7,7 @@ from pydantic import BaseModel
 from mcnulty.providers.base import ProviderName
 
 HARNESS_MODEL_PATH = "/run/mcnulty/model.json"
-"""Read once at startup in place of environment variables, so the agent's own shell cannot read the proxy
-address or token. McNulty deletes it after reading and falls back to the environment when the file is absent,
-as in local or hand-started use."""
+"""Read once at startup, in place of environment variables."""
 
 
 class Access(BaseModel, frozen=True, strict=True):
