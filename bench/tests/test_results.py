@@ -5,9 +5,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mcnulty.providers.base import LongContext, Pricing
 from pydantic import ValidationError
 from saved import changed, results, saved
-from tasks import installation, task
+from tasks import CODE, installation, task
 from timelines import found
 
 from bench.analysis.conditions import conditions, settings_changes
@@ -16,6 +17,7 @@ from bench.analysis.text import describe_difference, describe_scores, points
 from bench.cli import run_command
 from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
+from bench.records import frozen
 from bench.saved.attempts import (
     Crashed,
     TimedOut,
@@ -30,6 +32,7 @@ from bench.saved.batches import (
     SETTINGS,
     Batch,
     Revision,
+    Version,
     batch_name,
     plan_attempt,
     read_settings,
@@ -187,18 +190,31 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
         "Budget in cents 50 → 100",
         "Timeout in seconds 20.0 → 30.0",
         "Repeats 1 → 2",
-        "Runner source unknown → unknown",
-        "Provider prices unknown → unknown",
+        "Bench code and prices unknown → unknown",
         "Runtime Docker default → runsc",
         "Harness arguments differ",
         f"s commit {'a' * 40} → {'b' * 40}",
         "Image IDs old → mixed new, newer",
         "Model comparison covers 0/1 paired tasks",
     )
-    known = replace(right, runner_revision="a" * 64, pricing_revision="c" * 64)
+    known = replace(right, versions=(CODE.version,))
     assert list(conditions(after, after, known, known)) == ["Image IDs mixed new, newer → mixed new, newer"]
-    different = replace(known, runner_revision="a" * 63 + "b", pricing_revision="d" * 64)
-    assert list(settings_changes(known, different)) == ["Runner source differs", "Provider prices differs"]
+    dearer = LongContext(above=272_000, fresh=200, cached=20, written=250, output=750)
+    prices = {
+        "openai/gpt-6-luna": Pricing(fresh=100, cached=10, written=125, output=600, long_context=dearer),
+        "openai/new": Pricing(fresh=1, cached=1, written=1, output=1),
+    }
+    newer = Version("d" * 40, patched=True, digest="b" * 64, prices=frozen(prices))
+    different = replace(known, versions=(CODE.version, newer))
+    assert list(settings_changes(known, different)) == [
+        "Batch ran on 2 versions of Bench",
+        f"Bench code {'c' * 40} → {'d' * 40} with local changes",
+        "Price of openai/gpt-6-luna output $0.50 → $0.60 per 1M tokens",
+        "Price of openai/gpt-6-luna input above 272,000 input tokens none → $0.20 per 1M tokens",
+        "Price of openai/gpt-6-luna cached input above 272,000 input tokens none → $0.02 per 1M tokens",
+        "Price of openai/gpt-6-luna cache writes above 272,000 input tokens none → $0.25 per 1M tokens",
+        "Price of openai/gpt-6-luna output above 272,000 input tokens none → $0.75 per 1M tokens",
+    ]
 
 
 def test_stopped_batch_recovery(tmp_path: Path):
@@ -298,16 +314,16 @@ def test_saved_zero_and_unknown(tmp_path: Path, exit_code: int | None, usd: floa
         {"timeout": "1"},
         {"cents": 10**400},
         {"repeat": 2**53},
-        {"runner_revision": "x" * 64},
-        {"pricing_revision": "x" * 64},
+        {"versions": [{"commit": None, "patched": False, "digest": "x" * 64, "prices": {}}]},
     ],
 )
 def test_unusable_settings_are_unknown(tmp_path: Path, bad: dict[str, object]):
     settings: dict[str, object] = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
-    write_json(tmp_path / "batch.json", settings)
+    # Older batches hold a digest where newer ones hold the prices.
+    write_json(tmp_path / "batch.json", settings | {"pricing_revision": "a" * 64})
     batch = read_settings(tmp_path)
     assert batch
-    assert (batch.runner_revision, batch.pricing_revision) == (None, None)
+    assert batch.versions == ()
     write_json(tmp_path / "batch.json", settings | bad)
     assert read_settings(tmp_path) is None
 

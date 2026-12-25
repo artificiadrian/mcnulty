@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+from mcnulty.providers.base import Pricing
 from mcnulty.providers.registry import PROVIDERS
 
 from bench.cli import Installation
@@ -10,8 +11,8 @@ from bench.execution.images import Images
 from bench.execution.model_proxy import ModelSource
 from bench.execution.runner import Setup
 from bench.records import frozen
-from bench.revisions import CodeRevisions
-from bench.saved.batches import plan_attempt
+from bench.revisions import Code
+from bench.saved.batches import Version, plan_attempt
 from bench.suites.registry import SUITES
 from bench.suites.suite import Suite, Task
 
@@ -21,7 +22,8 @@ SETUP = Setup(
     models=ModelSource(PROVIDERS, frozen({"OPENAI_API_KEY": "PRIVATE_KEY"})),
     salt="salt",
 )
-CODE = CodeRevisions(runner="a" * 64, pricing="b" * 64)
+PRICES = frozen({"openai/gpt-6-luna": Pricing(fresh=100, cached=10, written=125, output=500)})
+CODE = Code(Version("c" * 40, patched=False, digest="a" * 64, prices=PRICES), patch="")
 
 
 def suite(name: str) -> Suite:

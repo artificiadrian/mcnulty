@@ -2,6 +2,7 @@
   import type { BatchDetail } from "../api/schema";
   import { duration, money } from "../ui/format";
   import Value from "../ui/Value.svelte";
+  import Prices from "./Prices.svelte";
 
   let { batch }: { batch: BatchDetail } = $props();
   const settings = $derived(batch.settings);
@@ -37,13 +38,28 @@
     {/if}
   </dl>
   {#if settings}
-    <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">Source revisions</h2>
-    <dl class="grid grid-cols-[--spacing(40)_minmax(0,1fr)] gap-x-4 gap-y-3">
-      {@render row("Runner", settings.runner_revision)}
-      {@render row("Provider prices", settings.pricing_revision)}
-      {#each settings.revisions as revision, i (i)}
-        {@render row(revision.suite, revision.commit)}
-      {/each}
-    </dl>
+    {#if settings.revisions.length}
+      <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">Suite commits</h2>
+      <dl class="grid grid-cols-[--spacing(40)_minmax(0,1fr)] gap-x-4 gap-y-3">
+        {#each settings.revisions as revision, i (i)}
+          {@render row(revision.suite, revision.commit)}
+        {/each}
+      </dl>
+    {/if}
+    {#each settings.versions as version, i (i)}
+      <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">
+        {i ? "Continued with other Bench code" : "Bench code"}
+      </h2>
+      <dl class="grid grid-cols-[--spacing(40)_minmax(0,1fr)] gap-x-4 gap-y-3">
+        {@render row("Commit", version.commit)}
+        {#if version.patched}
+          {@render row("Local changes", `bench-${version.digest.slice(0, 8)}.patch in the batch's folder`)}
+        {/if}
+      </dl>
+      <Prices prices={version.prices} />
+    {:else}
+      <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">Bench code and prices</h2>
+      <p class="text-dim">Not recorded. Older batches hold only a checksum of them.</p>
+    {/each}
   {/if}
 </section>

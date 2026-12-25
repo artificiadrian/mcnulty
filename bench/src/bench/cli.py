@@ -51,7 +51,7 @@ from bench.execution.model_proxy import ModelSource, take_model_source
 from bench.locks import BusyError, exclusive
 from bench.manual import remove, serve_proxy, start_by_hand
 from bench.proxy.config import routes
-from bench.revisions import CodeRevisions, code_revisions
+from bench.revisions import Code, read_code
 from bench.saved.attempts import Unfinished, save_result, unique_attempts
 from bench.saved.batches import Batch, Revision, plan_attempt, snapshot
 from bench.suites.private import private_suites
@@ -72,7 +72,7 @@ class Installation:
     checkouts: Path
     runs: Path
     salt: Path
-    code: CodeRevisions
+    code: Code
 
     def tasks(self):
         return [task for suite in self.suites for task in suite.tasks(self.checkouts / suite.name)]
@@ -216,8 +216,7 @@ def plan(command: BatchOptions, inventory: list[Task], here: Installation):
         command.name,
         runtime=command.runtime,
         revisions=tuple(Revision(name, checkout_revision(root)) for name, root in sorted(checkouts.items())),
-        runner_revision=here.code.runner,
-        pricing_revision=here.code.pricing,
+        versions=(here.code.version,),
     )
 
 
@@ -236,7 +235,7 @@ def start_batch(command: Run, here: Installation):
     tasks, batch = plan(command, here.tasks(), here)
     try:
         with cancellation_handler(), ready_checkouts(tasks):
-            return run(tasks, batch, here.models, salt_for(tasks, here.salt), here.runs)
+            return run(tasks, batch, here.models, salt_for(tasks, here.salt), here.runs, here.code)
     except (CheckoutError, DockerError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:
@@ -329,7 +328,7 @@ def read_installation(environ: MutableMapping[str, str]):
         checkouts=paths.CHECKOUTS,
         runs=paths.RUNS,
         salt=paths.SALT,
-        code=code_revisions(paths.PACKAGE, paths.PROXY_DOCKERFILE, paths.PROVIDERS),
+        code=read_code(paths.REPOSITORY, paths.PACKAGE, paths.PROXY_DOCKERFILE, paths.PROVIDERS, PROVIDERS),
     )
 
 

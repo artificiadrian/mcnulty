@@ -6,8 +6,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
+from mcnulty.providers.base import Pricing
 from pydantic import Field, TypeAdapter
 from pydantic.dataclasses import dataclass as checked_dataclass
 
@@ -32,7 +33,26 @@ class Revision:
     commit: str | None
 
 
-type SourceRevision = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+type Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+@dataclass(frozen=True, slots=True)
+class Version:
+    """Bench's code and prices while a batch ran."""
+
+    commit: str | None
+    """None when Bench's folder is no Git checkout."""
+    patched: bool
+    """Whether the code differed from the commit. The batch's folder then holds the patch `patch_name`."""
+    digest: Digest
+    """Of the code that shapes a run. Most commits change other files, so the commit alone cannot tell whether
+    two batches ran alike."""
+    prices: frozendict[str, Pricing]
+    """In billionths of a USD per token, by the model's full name, such as `openai/gpt-6-luna`."""
+
+    @property
+    def patch_name(self):
+        return f"bench-{self.digest[:8]}.patch"
 
 
 BATCH_NAME = re.compile(r"\d{8}-\d{6}-\d{6}")
@@ -57,9 +77,8 @@ class Batch:
     runtime: str | None = None
     """Empty for Docker's default. None when the runtime was not recorded."""
     revisions: tuple[Revision, ...] = ()
-    runner_revision: SourceRevision | None = None
-    """None when unknown, or when the batch was continued with other code."""
-    pricing_revision: SourceRevision | None = None
+    versions: tuple[Version, ...] = ()
+    """What the batch started with, then each change it was continued with. Older batches have none."""
 
     def __post_init__(self):
         if len({row.suite for row in self.revisions}) != len(self.revisions):
@@ -88,6 +107,10 @@ def write_json(path: Path, data: object):
     temporary = path.with_suffix(".tmp")
     _ = temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
     _ = temporary.replace(path)
+
+
+def save_settings(run_dir: Path, batch: Batch):
+    write_json(run_dir / "batch.json", cast("object", SETTINGS.dump_python(batch, mode="json")))
 
 
 def save_summary(run_dir: Path, results: Iterable[Result]):

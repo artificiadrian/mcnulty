@@ -18,7 +18,8 @@ from bench.checkouts import fetch
 from bench.cli import cancellation_handler
 from bench.execution.model_proxy import ModelSource
 from bench.records import frozen
-from bench.saved.batches import Batch
+from bench.revisions import Code
+from bench.saved.batches import Batch, Version
 from bench.suites.base import Pin
 from bench.suites.grading import Flag
 from bench.suites.prompts import manifest_prompt
@@ -215,6 +216,7 @@ if __name__ == "__main__":
     chosen = overlap_task(here, pinned)
     models = ModelSource(PROVIDERS, frozen({"OPENAI_API_KEY": "made-up"}))
     settings = Batch(HARNESS, (), 1, 120, 1)
+    code = Code(Version(None, patched=False, digest="0" * 64, prices=frozen({})), patch="")
     # A shell may start this with SIGINT ignored, which the handler overrides as in `bench run`.
     with cancellation_handler():
-        sys.exit(run([chosen], settings, models, "salt", here / "runs" / name))
+        sys.exit(run([chosen], settings, models, "salt", here / "runs" / name, code))

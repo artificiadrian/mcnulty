@@ -1,7 +1,8 @@
 """The suites' git checkouts: fetching them, naming their commit, and applying Bench's fixes to them."""
 
+import os
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import ExitStack, contextmanager
 from fnmatch import fnmatchcase
 from hashlib import sha256
@@ -12,6 +13,7 @@ from bench.suites.base import Fix, Pin
 from bench.suites.suite import Checkout, Task
 
 GIT_SECONDS = 60
+NO_VARIABLES: Mapping[str, str] = frozendict()
 DOWNLOAD_SECONDS = 1800
 
 
@@ -19,16 +21,18 @@ class CheckoutError(RuntimeError):
     """A suite's files are not as `bench fetch` leaves them, or Git could not change them."""
 
 
-def git(root: Path, *args: str, seconds: float = GIT_SECONDS):
+def git(root: Path, *args: str, seconds: float = GIT_SECONDS, env: Mapping[str, str] = NO_VARIABLES):
     """Run Git on the checkout in `root`. Naming its folder keeps Git from using the Bench repository, which
     lies around it."""
     try:
         result = subprocess.run(
             ["git", "--git-dir=.git", *args],
             cwd=root,
+            env=os.environ | env,
             timeout=seconds,
             capture_output=True,
             encoding="utf-8",
+            errors="surrogateescape",
             check=False,
             start_new_session=True,
         )

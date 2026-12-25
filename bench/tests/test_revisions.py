@@ -1,29 +1,54 @@
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 
-from bench.revisions import code_revisions
+from bench.revisions import read_code
 
 
-def test_revisions_track_evaluation_and_price_sources(tmp_path: Path):
-    package, providers, dockerfile = (tmp_path / name for name in ("bench", "providers", "proxy.Dockerfile"))
+def git(root: Path, *args: str):
+    author = ["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false"]
+    result = subprocess.run(["git", *author, *args], cwd=root, check=True, text=True, capture_output=True)
+    return result.stdout
+
+
+def test_the_recorded_code_can_be_rebuilt(tmp_path: Path):
+    package, pricing, dockerfile = (tmp_path / name for name in ("bench", "providers", "proxy.Dockerfile"))
+
+    def read():
+        return read_code(tmp_path, package, dockerfile, pricing, ())
 
     def after(path: Path, text: str):
         path.parent.mkdir(exist_ok=True)
         _ = path.write_text(text, encoding="utf-8")
-        return code_revisions(package, dockerfile, providers)
+        return read()
 
-    for path in (package / "__init__.py", providers / "__init__.py", dockerfile):
+    for path in (package / "grade.py", pricing / "provider.py", dockerfile, tmp_path / "README.md"):
         path.parent.mkdir(exist_ok=True)
         path.touch()
-    initial = after(package / "suites/grade.py", "pass")
-    assert after(package / "dashboard/api.py", "pass") == initial
-    assert after(package / "analysis/scores.py", "pass") == initial
-    graded = after(package / "suites/grade.py", "return_value = 1")
-    assert graded.runner != initial.runner
-    assert graded.pricing == initial.pricing
-    assert after(providers / "openai/client.py", "pass") == graded
-    priced = after(providers / "openai/provider.py", "price = 2")
-    assert priced.runner == graded.runner
-    assert priced.pricing != graded.pricing
-    composed = after(package / "suites/compose.yml", "services: {}")
-    proxied = after(dockerfile, "FROM b")
-    assert len({revisions.runner for revisions in (priced, composed, proxied)}) == 3
+    unversioned = read()
+    assert (unversioned.version.commit, unversioned.patch) == (None, "")
+    _ = git(tmp_path, "init", "-q")
+    _ = git(tmp_path, "add", ".")
+    _ = git(tmp_path, "commit", "-qm", "first")
+    first = after(tmp_path / "README.md", "words")
+    assert first.version == replace(unversioned.version, commit=git(tmp_path, "rev-parse", "HEAD").strip())
+
+    digests = {first.version.digest}
+    for path in (package / "grade.py", package / "new.py", pricing / "provider.py", dockerfile):
+        digests.add(after(path, "changed").version.digest)
+    assert len(digests) == 5
+    # Neither can change a run or its price.
+    digest = read().version.digest
+    assert after(package / "dashboard/api.py", "pass").version.digest == digest
+    assert after(pricing / "client.py", "pass").version.digest == digest
+    assert "new.py" in git(tmp_path, "status", "--porcelain", "--untracked-files=all"), (
+        "the index is untouched"
+    )
+
+    clone = tmp_path.with_name(f"{tmp_path.name}-clone")
+    _ = git(tmp_path, "clone", "-q", ".", str(clone))
+    patch = tmp_path / "bench.patch"
+    _ = patch.write_text(read().patch, encoding="utf-8")
+    _ = git(clone, "apply", str(patch))
+    for name in ("bench/grade.py", "bench/new.py", "providers/provider.py", "proxy.Dockerfile"):
+        assert (clone / name).read_text(encoding="utf-8") == "changed"

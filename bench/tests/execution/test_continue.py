@@ -1,9 +1,9 @@
 import json
-from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 from fake_docker import FakeDocker
+from mcnulty.providers.base import Pricing
 from saved import changed, saved
 from tasks import CODE, SETUP, installation, task
 
@@ -13,8 +13,19 @@ from bench.contract import CANCELLED_EXIT
 from bench.execution.images import HARNESS_IMAGE
 from bench.execution.runner import Setup
 from bench.locks import batch_lock, exclusive
+from bench.records import frozen
+from bench.revisions import Code
 from bench.saved.attempts import Planned, read_result, result_json
-from bench.saved.batches import Batch, Revision, plan_attempt, read_settings, save_summary, snapshot
+from bench.saved.batches import (
+    Batch,
+    Revision,
+    Version,
+    plan_attempt,
+    read_settings,
+    save_settings,
+    save_summary,
+    snapshot,
+)
 from bench.verdicts import Status
 
 PRODUCT = task("arithmetic", "product")
@@ -39,10 +50,7 @@ def stopped(tmp_path: Path):
         path.mkdir(parents=True)
         _ = (path / "result.json").write_text(json.dumps(result_json(done)), encoding="utf-8")
     save_summary(folder, rows)
-    settings = Batch(
-        "tag", (), 50, 1, 5, runtime="", runner_revision=CODE.runner, pricing_revision=CODE.pricing
-    )
-    _ = (folder / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
+    save_settings(folder, Batch("tag", (), 50, 1, 5, runtime="", versions=(CODE.version,)))
     return folder
 
 
@@ -82,7 +90,7 @@ def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int])
     assert sorted(path.name for path in replaced.iterdir()) == ["2", "4"]
     settings = read_settings(stopped)
     assert settings
-    assert (settings.runner_revision, settings.pricing_revision) == (CODE.runner, CODE.pricing)
+    assert settings.versions == (CODE.version,)
 
 
 def test_a_finished_batch_has_nothing_to_continue(
@@ -125,16 +133,21 @@ def test_a_result_saved_before_a_hard_kill_is_kept(stopped: Path, ran: list[int]
     assert ran == [2, 4]
 
 
-def test_changed_code_leaves_the_revision_unknown(
+def test_changed_code_is_recorded_beside_the_old(
     stopped: Path, ran: list[int], capsys: pytest.CaptureFixture[str]
 ):
-    changed = replace(CODE, runner="c" * 64)
+    prices = {"openai/gpt-6-luna": Pricing(fresh=200, cached=10, written=125, output=500)}
+    version = Version("d" * 40, patched=True, digest="b" * 64, prices=frozen(prices))
+    changed = Code(version, patch="diff --git a b\n")
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", changed)
     assert ran
     settings = read_settings(stopped)
     assert settings
-    assert (settings.runner_revision, settings.pricing_revision) == (None, CODE.pricing)
-    assert "code changed" in capsys.readouterr().out
+    assert settings.versions == (CODE.version, version)
+    assert (stopped / version.patch_name).read_text(encoding="utf-8") == changed.patch
+    printed = capsys.readouterr().out
+    assert "code changed" in printed
+    assert "Price of openai/gpt-6-luna input $0.10 → $0.20 per 1M tokens\n" in printed
 
 
 def test_the_agents_own_errors_stay(stopped: Path, ran: list[int]):
@@ -158,7 +171,7 @@ def test_a_refused_batch_stays_untouched(stopped: Path, ran: list[int], problem:
     if problem == "commit":
         # There is no checkout here at all.
         settings = Batch("tag", (), 50, 1, 5, revisions=(Revision(PRODUCT.suite.name, "c0"),))
-        _ = (stopped / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
+        save_settings(stopped, settings)
     elif problem == "image":
         save_summary(stopped, [row(1, Status.ERROR), row(2, Status.ERROR, image=None)])
     elif problem == "settings":

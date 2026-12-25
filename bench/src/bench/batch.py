@@ -4,11 +4,11 @@ import datetime
 import logging
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import asdict, replace
+from dataclasses import replace
 from itertools import product
 from pathlib import Path
 
-from bench.analysis.conditions import settings_changes
+from bench.analysis.conditions import price_changes, settings_changes
 from bench.analysis.text import describe_scores
 from bench.checkouts import checkout_revision, ready_checkouts
 from bench.contract import CANCELLED_EXIT
@@ -18,18 +18,19 @@ from bench.execution.images import batch_images, release_harness
 from bench.execution.model_proxy import ModelSource
 from bench.execution.runner import Setup, run_task
 from bench.locks import batch_lock, claim, exclusive
-from bench.revisions import CodeRevisions
+from bench.revisions import Code, save_patch
 from bench.saved.archive import ArchiveError, pack_attempt
 from bench.saved.attempts import Cancelled, Errored, Graded, Planned, Result, Unfinished, read_summary
 from bench.saved.batches import (
     Batch,
+    Version,
     attempt_folder,
     batch_name,
     plan_attempt,
     read_settings,
     recover,
+    save_settings,
     save_summary,
-    write_json,
 )
 from bench.suites.suite import Task
 from bench.verdicts import Status
@@ -67,7 +68,7 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
         print(f"  {task.id}")
 
 
-def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: Path):
+def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: Path, code: Code):
     """Run a new batch in its own folder below `runs`."""
     run_dir = runs / batch_name(datetime.datetime.now(datetime.UTC))
     with exclusive(batch_lock(run_dir), wait=True):
@@ -76,7 +77,8 @@ def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: P
         with batch_images(batch.image, run_dir.name) as images:
             run_dir.mkdir(parents=True)
             print(f"logs in {run_dir}", flush=True)
-            write_json(run_dir / "batch.json", asdict(batch))
+            save_settings(run_dir, batch)
+            save_patch(run_dir, code)
             return run_batch(run_dir, tasks, batch, Setup(images=images, models=models, salt=salt))
 
 
@@ -137,7 +139,7 @@ def continue_batch(
     inventory: list[Task],
     models: ModelSource,
     salt: str,
-    code: CodeRevisions,
+    code: Code,
     named: Iterable[str] = (),
 ):
     """Finish a stopped batch in its own folder, with its saved settings and harness image.
@@ -183,7 +185,8 @@ def continue_batch(
             print(f"Combined soft limit ${len(again) * batch.cents / 100:.2f}", flush=True)
             for row in again:
                 print(f"  {row.planned.id}  was {row.status}")
-            write_json(run_dir / "batch.json", asdict(with_code(batch, code)))
+            save_settings(run_dir, with_version(batch, code.version))
+            save_patch(run_dir, code)
             results = [Unfinished(row.planned) if row in again else row for row in rows]
             # A result still in its folder is found again if Bench is killed between these two steps.
             save_summary(run_dir, results)
@@ -215,16 +218,18 @@ def harness_image(rows: list[Result]):
     return image
 
 
-def with_code(batch: Batch, code: CodeRevisions):
-    """The settings to save, without a revision that no longer describes every attempt."""
-    runner, pricing = batch.runner_revision, batch.pricing_revision
-    if runner != code.runner:
-        print("Bench's code changed since this batch started, so its attempts ran on different versions.")
-        runner = None
-    if pricing != code.pricing:
-        print("The models or prices changed since this batch started.")
-        pricing = None
-    return replace(batch, runner_revision=runner, pricing_revision=pricing)
+def with_version(batch: Batch, version: Version):
+    """The settings to save. Other code or prices are added, so the batch shows all its attempts ran on."""
+    if not batch.versions:
+        print("This batch did not record the code and prices it started with.")
+        return batch
+    last = batch.versions[-1]
+    if (last.digest, last.prices) == (version.digest, version.prices):
+        return batch
+    print("Bench's code changed since this batch started, so its attempts ran on different versions.")
+    for line in price_changes(last.prices, version.prices):
+        print(line)
+    return replace(batch, versions=(*batch.versions, version))
 
 
 def set_aside(run_dir: Path, planned: Planned):

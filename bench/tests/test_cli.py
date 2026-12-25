@@ -4,6 +4,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
+from mcnulty.providers.registry import PROVIDERS
 from tasks import SETUP, add_checkouts, installation, suite, task
 
 from bench import cli, paths
@@ -75,9 +76,8 @@ def test_main_reads_this_machine(
     assert here.models.settings == {"OPENAI_API_KEY": "fixture"}
     assert here.suites == SUITES
     assert (here.checkouts, here.runs, here.salt) == (paths.CHECKOUTS, paths.RUNS, paths.SALT)
-    assert here.code.runner
-    assert here.code.pricing
-    assert here.code.runner != here.code.pricing
+    names = [f"{provider.name}/{model.name}" for provider in PROVIDERS for model in provider.models]
+    assert list(here.code.version.prices) == names
     _ = paths.PRIVATE.write_text("{}", encoding="utf-8")
     with pytest.raises(SystemExit, match="is unusable"):
         _ = cli.main()

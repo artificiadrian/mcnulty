@@ -1,15 +1,22 @@
-"""Fingerprints of the code that shapes a run, so two batches can tell whether it changed."""
+"""Bench's own code and prices as a batch records them, so a later reader sees what changed."""
 
 import hashlib
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from mcnulty.providers.base import Provider
+
+from bench.checkouts import checkout_revision, git
+from bench.records import frozen
+from bench.saved.batches import Version
 
 # These only read finished runs. `page` is the built dashboard.
 READERS = ("analysis", "dashboard", "page")
 
-# McNulty's own side of its providers. It changes neither prices nor how usage is counted.
+# McNulty's own side of its providers. The proxy uses the rest, to price replies.
 CLIENTS = ("access.py", "client.py", "clients.py", "selection.py")
 
 
@@ -34,15 +41,36 @@ def source_revision(package: Path, *extra: Path, exclude: tuple[str, ...] = ()):
 
 
 @dataclass(frozen=True, slots=True)
-class CodeRevisions:
-    """Fingerprints of the code that runs a batch."""
+class Code:
+    version: Version
+    patch: str
+    """The uncommitted changes as a Git patch, or empty."""
 
-    runner: str
-    pricing: str
+
+def uncommitted(repository: Path, folders: Iterable[Path]):
+    """Changes and new files since the commit. Git compares through an index of its own, so the real one,
+    which may hold a commit in progress, stays as it is."""
+    names = [str(folder.relative_to(repository)) for folder in folders]
+    with TemporaryDirectory() as scratch:
+        index = {"GIT_INDEX_FILE": f"{scratch}/index"}
+        _ = git(repository, "read-tree", "HEAD", env=index)
+        _ = git(repository, "add", "--intent-to-add", "--", *names, env=index)
+        return git(repository, "diff", "--binary", "HEAD", "--", *names, env=index)
 
 
-def code_revisions(package: Path, proxy_dockerfile: Path, providers: Path):
-    return CodeRevisions(
-        runner=source_revision(package, proxy_dockerfile, exclude=READERS),
-        pricing=source_revision(providers, exclude=CLIENTS),
-    )
+def read_code(
+    repository: Path, package: Path, dockerfile: Path, pricing: Path, providers: Iterable[Provider]
+):
+    commit = checkout_revision(repository)
+    patch = uncommitted(repository, (package, dockerfile, pricing)) if commit else ""
+    prices = {
+        f"{provider.name}/{model.name}": model.pricing for provider in providers for model in provider.models
+    }
+    digest = source_revision(package, dockerfile, *iter_files(pricing, CLIENTS), exclude=READERS)
+    return Code(Version(commit, bool(patch), digest, frozen(prices)), patch)
+
+
+def save_patch(run_dir: Path, code: Code):
+    if code.patch:
+        path = run_dir / code.version.patch_name
+        _ = path.write_text(code.patch, encoding="utf-8", errors="surrogateescape")

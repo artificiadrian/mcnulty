@@ -1,10 +1,12 @@
 """What else differed between two batches, besides the results."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Literal
 
+from mcnulty.providers.base import Pricing, Rates
+
 from bench.saved.attempts import Unfinished
-from bench.saved.batches import Batch, Snapshot
+from bench.saved.batches import Batch, Snapshot, Version
 
 
 def identities(ids: set[str | None]):
@@ -15,7 +17,59 @@ def identities(ids: set[str | None]):
     return label + ", ".join(known) + (", unknown" if None in ids else "")
 
 
-def settings_changes(baseline: Batch | None, current: Batch | None):
+def in_dollars(rate: int):
+    """Billionths of a USD per token as the price of a million tokens."""
+    return f"${rate / 1000:.3f}".removesuffix("0")
+
+
+def rates(pricing: Pricing):
+    """Each price with its name, and what a million tokens cost."""
+    tiers: list[tuple[str, Rates]] = [("", pricing)]
+    if long := pricing.long_context:
+        tiers.append((f" above {long.above:,} input tokens", long))
+    return {
+        f"{name}{tier}": in_dollars(rate)
+        for tier, row in tiers
+        for name, rate in (
+            ("input", row.fresh),
+            ("cached input", row.cached),
+            ("cache writes", row.written),
+            ("output", row.output),
+        )
+    }
+
+
+def price_changes(before: Mapping[str, Pricing], after: Mapping[str, Pricing]) -> Iterator[str]:
+    """Each price that differs, for the models both sides know."""
+    for model in sorted(before.keys() & after.keys()):
+        old, new = rates(before[model]), rates(after[model])
+        for name in dict.fromkeys((*old, *new)):
+            left, right = old.get(name, "none"), new.get(name, "none")
+            if left != right:
+                yield f"Price of {model} {name} {left} → {right} per 1M tokens"
+
+
+def named(version: Version):
+    return (version.commit or "unknown commit") + (" with local changes" if version.patched else "")
+
+
+def version_changes(before: tuple[Version, ...], after: tuple[Version, ...]) -> Iterator[str]:
+    """Compares what each batch ran on last."""
+    if not before or not after:
+        old = "recorded" if before else "unknown"
+        new = "recorded" if after else "unknown"
+        yield f"Bench code and prices {old} → {new}"
+        return
+    for label, versions in (("Baseline", before), ("Batch", after)):
+        if len(versions) > 1:
+            yield f"{label} ran on {len(versions)} versions of Bench"
+    old, new = before[-1], after[-1]
+    if old.digest != new.digest:
+        yield f"Bench code {named(old)} → {named(new)}"
+    yield from price_changes(old.prices, new.prices)
+
+
+def settings_changes(baseline: Batch | None, current: Batch | None) -> Iterator[str]:
     """Report differences and gaps without printing arbitrary harness arguments."""
     if baseline is None or current is None:
         old = "unknown" if baseline is None else "recorded"
@@ -30,16 +84,7 @@ def settings_changes(baseline: Batch | None, current: Batch | None):
     ):
         if left != right:
             yield f"{label} {left} → {right}"
-    for label, old_revision, new_revision in (
-        ("Runner source", baseline.runner_revision, current.runner_revision),
-        ("Provider prices", baseline.pricing_revision, current.pricing_revision),
-    ):
-        if old_revision is None or new_revision is None:
-            old = "recorded" if old_revision else "unknown"
-            new = "recorded" if new_revision else "unknown"
-            yield f"{label} {old} → {new}"
-        elif old_revision != new_revision:
-            yield f"{label} differs"
+    yield from version_changes(baseline.versions, current.versions)
     if baseline.runtime != current.runtime or baseline.runtime is None:
         old = "unknown" if baseline.runtime is None else baseline.runtime or "Docker default"
         new = "unknown" if current.runtime is None else current.runtime or "Docker default"

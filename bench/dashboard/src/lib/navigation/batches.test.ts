@@ -13,8 +13,7 @@ const settings = {
   timeout: 1800,
   repeat: 2,
   runtime: null,
-  runner_revision: null,
-  pricing_revision: null,
+  versions: [],
   revisions: [],
   name: "Shorter prompt",
 };

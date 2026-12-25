@@ -12,7 +12,7 @@ from fake_docker import FakeDocker, Problem
 from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from saved import facts
-from tasks import CODE, SETUP, installation, planned, suite, task
+from tasks import SETUP, installation, planned, suite, task
 from timelines import found
 
 from bench.analysis.scores import scores
@@ -300,8 +300,22 @@ def test_offline_lifecycle(
         "name": "offline",
         "runtime": "runsc",
         "revisions": [],
-        "runner_revision": CODE.runner,
-        "pricing_revision": CODE.pricing,
+        "versions": [
+            {
+                "commit": "c" * 40,
+                "patched": False,
+                "digest": "a" * 64,
+                "prices": {
+                    "openai/gpt-6-luna": {
+                        "fresh": 100,
+                        "cached": 10,
+                        "written": 125,
+                        "output": 500,
+                        "long_context": None,
+                    }
+                },
+            }
+        ],
     }
     attempt = run_dir / PRODUCT.id / "1"
     prompt = (attempt / "task/prompt.md").read_text(encoding="utf-8")

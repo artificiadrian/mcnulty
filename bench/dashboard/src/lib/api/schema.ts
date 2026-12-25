@@ -10,6 +10,20 @@ const revision = z
   .string()
   .regex(/^[a-f0-9]{64}$/)
   .nullable();
+const rates = { fresh: count, cached: count, written: count, output: count };
+/** In billionths of a USD per token. */
+const pricing = z.strictObject({
+  ...rates,
+  long_context: z.strictObject({ ...rates, above: count }).nullable(),
+});
+/** Bench's code and prices while a batch ran. */
+const version = z.strictObject({
+  commit: z.string().nullable(),
+  patched: z.boolean(),
+  digest: z.string(),
+  prices: z.record(z.string(), pricing),
+});
+export type Version = z.infer<typeof version>;
 const settings = z.strictObject({
   image: z.string(),
   args: z.array(z.string()),
@@ -17,8 +31,7 @@ const settings = z.strictObject({
   timeout: z.number(),
   repeat: count,
   runtime: z.string().nullable(),
-  runner_revision: revision,
-  pricing_revision: revision,
+  versions: z.array(version),
   revisions: z.array(z.strictObject({ suite: z.string(), commit: z.string().nullable() })),
   /** What the batch tries, from `bench run --name`. Empty when not given. */
   name: z.string(),
