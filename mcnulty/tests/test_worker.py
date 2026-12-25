@@ -709,16 +709,18 @@ except BaseException:
 def test_a_task_of_an_earlier_call_prints_into_the_current_one(worker: Worker, first: str):
     """Libraries such as Playwright call the model's handlers in such tasks. A command that fails there is
     not reported as the current call's."""
-    code = f"""import asyncio, time
+    code = f"""import asyncio, os, time
 async def late():
-    await asyncio.sleep(2)
+    while not os.path.exists('go'):
+        await asyncio.sleep(0.05)
     print('late print')
     await ash('exit 3')
 task = asyncio.create_task(late())
 await asyncio.sleep(0)
 {first}"""
     _ = call(worker, code, 1)
-    assert call(worker, "import time; time.sleep(3); task.done()").output == "late print\nTrue\n"
+    second = "open('go', 'w').close()\nwhile not task.done():\n    time.sleep(0.05)"
+    assert call(worker, second, 10).output == "late print\n"
     own = call(worker, "async def two():\n    await ash('exit 4')\nawait asyncio.gather(two())\npass")
     assert own.output == "[sh exit 4: 'exit 4']\n"
 
