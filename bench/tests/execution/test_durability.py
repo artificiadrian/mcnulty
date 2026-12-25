@@ -3,84 +3,9 @@ import os
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
-from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
-from conftest import WriteOutput
-from saved import facts
-from tasks import SETUP, planned, task
-
-from bench.execution import compose, runner
-from bench.results import Batch
-from bench.suites.base import Challenge, Endpoint, Status
-
-TASK = task("arithmetic", "product")
-CHALLENGE = Challenge("edge", ("compose",), endpoints=(Endpoint("fixture", 80),))
-STOPPED = json.dumps(
-    {
-        "Action": "die",
-        "Actor": {"Attributes": {"com.docker.compose.service": "fixture", "exitCode": "137"}},
-        "timeNano": 1_800_000_000_000_000_000,
-    }
-)
-
-
-def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput):
-    def docker(args: list[str], **kwargs: object):
-        if args[1] == "cp" and args[2].endswith(":/out"):
-            write_output(kwargs["stdout"], {"workspace/report.md": "42", "stop_reason.txt": "error\n"})
-        stdout = "0\n" if args[1] == "wait" else ""
-        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
-
-    monkeypatch.setattr(subprocess, "run", docker)
-    monkeypatch.setattr(compose, "create_edge", lambda _task: CHALLENGE)
-
-    def follow(
-        _source: str,
-        command: list[str],
-        handle: Callable[[str], None],
-        _timeline: object,
-        _copy: Path | None = None,
-    ):
-        if command[1] == "events":
-            handle(STOPPED)
-            handle(STOPPED.replace('"die"', '"oom"'))
-        return nullcontext()
-
-    monkeypatch.setattr(runner, "follow", follow)
-    done = runner.run_task(
-        TASK,
-        planned(TASK),
-        SETUP,
-        batch=Batch("fixture", (), 1, 3, 1),
-        run_dir=tmp_path / "run",
-    )
-    result = facts(done)
-    assert result.stop_reason == "error"
-    assert result.grade == Status.PASS
-    assert result.status == Status.PASS
-    assert "fixture stopped with exit code 137" in done.evidence.summary
-    assert "ran out of memory" not in done.evidence.summary
-
-
-@pytest.mark.parametrize("data", [b"", b"future", b"\xff", b"completed\nprivate", b"error" + b"\n" * 100])
-def test_invalid_stop_report(tmp_path: Path, data: bytes):
-    _ = (tmp_path / "stop_reason.txt").write_bytes(data)
-    assert runner.reported_stop(tmp_path) is None
-
-
-def test_stop_report_ignores_links(tmp_path: Path):
-    outside = tmp_path / "other"
-    outside.mkdir()
-    name = "stop_reason.txt"
-    _ = (outside / name).write_text("refusal", encoding="utf-8")
-    (tmp_path / name).symlink_to(outside / name)
-    assert runner.reported_stop(tmp_path) is None
-    (tmp_path / "out").symlink_to(outside)
-    assert runner.reported_stop(tmp_path / "out") is None
-
 
 # Stands in for the docker command. The second run signals Bench, once the first result is durable.
 FAKE_DOCKER = """

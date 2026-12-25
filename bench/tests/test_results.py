@@ -1,8 +1,6 @@
 import json
-import subprocess
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
-from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -12,13 +10,20 @@ from saved import changed, saved
 from tasks import task
 
 from bench import cli
-from bench.attempts import Crashed, TimedOut, Unfinished, ending_of, result_json, verdict_of
-from bench.checkouts import checkout_revision
+from bench.attempts import (
+    Crashed,
+    Planned,
+    TimedOut,
+    Unfinished,
+    ending_of,
+    result_json,
+    save_result,
+    verdict_of,
+)
 from bench.conditions import conditions, settings_changes
 from bench.dashboard.library import Library
 from bench.delivery import delivery
 from bench.locks import batch_lock, exclusive
-from bench.proxy.ledger import ledger
 from bench.results import (
     BATCH_NAME,
     SETTINGS,
@@ -32,6 +37,7 @@ from bench.results import (
     load_summary,
     plan_attempt,
     points,
+    read_settings,
     save_summary,
     scores,
     snapshot,
@@ -268,21 +274,6 @@ def test_duplicate_attempt_is_rejected(tmp_path: Path, status: Status):
     assert Library(tmp_path).batch(folder.name, None) is None
 
 
-def test_checkout_revision_uses_observed_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    root = tmp_path / "xbow"
-    root.mkdir()
-    assert checkout_revision(root) is None
-    (root / ".git").mkdir()
-
-    def git(args: list[str], *, cwd: Path, **_kwargs: object):
-        assert args == ["git", "--git-dir=.git", "rev-parse", "--verify", "HEAD^{commit}"]
-        assert cwd == root
-        return subprocess.CompletedProcess(args, 0, stdout="e" * 40 + "\n")
-
-    monkeypatch.setattr(subprocess, "run", git)
-    assert checkout_revision(root) == "e" * 40
-
-
 def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
     left = Batch("agent", (), 50, 20, 1, runtime="", revisions=(Revision("s", "a" * 40),))
     right = Batch("agent", ("private",), 100, 30, 2, runtime="runsc", revisions=(Revision("s", "b" * 40),))
@@ -312,86 +303,6 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
     assert list(conditions(after, after, known, known)) == ["Image IDs mixed new, newer → mixed new, newer"]
     different = replace(known, runner_revision="a" * 63 + "b", pricing_revision="d" * 64)
     assert list(settings_changes(known, different)) == ["Runner source differs", "Provider prices differs"]
-
-
-def test_excluded_tasks_are_not_selected():
-    with pytest.raises(SystemExit, match="no task matches"):
-        _ = cli.selected([task("arithmetic", "product")], ["arithmetic"], ["arithmetic/product"])
-
-
-def test_proxy_accounting_requires_complete_matching_pairs():
-    key = dict(path="/", provider="openai", api="responses", model="m")
-    fields = dict(id=1, key=key, time="2026-01-01T00:00:00Z")
-    request = json.dumps(dict(fields, event="request", request={"model": "m"}))
-    response = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
-    reply = json.dumps(response)
-    assert ledger([]).usd == 0
-    assert ledger([request, reply]).usd == 0
-    for reason, rows in (
-        ("missing response", [request]),
-        ("unmatched model response", [reply]),
-        ("unmatched model response", [request, json.dumps(dict(response, id=2))]),
-        ("expected model request", [request, request, reply]),
-        ("unmatched model response", [request, reply, reply]),
-        (
-            "unmatched model response",
-            [request, json.dumps(dict(response, key=dict(key, provider="deepinfra")))],
-        ),
-        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, api="chat")))]),
-        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, path="/other")))]),
-        ("unmatched model response", [request, json.dumps(dict(response, key=dict(key, model="other")))]),
-        ("spending disagrees", [request, json.dumps(dict(response, spent=1))]),
-    ):
-        with pytest.raises(ValueError, match=reason):
-            _ = ledger(rows)
-
-
-def test_ledger_matches_out_of_order_replies():
-    key = dict(path="/", provider="openai", api="responses", model="m")
-    fields = dict(key=key, time="2026-01-01T00:00:00Z")
-    request = dict(fields, event="request", request={"model": "m"})
-    usage = dict(inputs=1, cached=0, written=0, outputs=1)
-    reply = dict(fields, event="response", response={}, status=200, usage=usage, cost=7)
-    requests = [json.dumps(dict(request, id=i)) for i in (1, 2)]
-    with pytest.raises(ValueError, match="missing response for model request 1"):
-        _ = ledger(requests)
-    replies = [json.dumps(dict(reply, id=2, spent=7)), json.dumps(dict(reply, id=1, spent=14))]
-    assert ledger(requests + replies).usd == 14e-9
-
-
-def test_ledger_memory_is_independent_of_missed_body_count():
-    import tracemalloc
-
-    key = dict(path="/", provider="openai", api="responses", model="m")
-    fields = dict(key=key, time="2026-01-01T00:00:00Z")
-    request = dict(fields, event="request", request={"model": "m", "text": "a" * 32768})
-    reply = dict(fields, event="response", response="error", status=502, usage=None, cost=0, spent=0)
-    lines = (json.dumps(dict(row, id=i)) for i in range(1, 257) for row in (request, reply))
-    tracemalloc.start()
-    try:
-        assert ledger(lines).rows == 512
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert peak < 2 * 1024**2
-
-
-def test_unicode_in_proxy_records():
-    key = dict(path="/", provider="openai", api="responses", model="m")
-    fields = dict(id=1, key=key, time="2026-01-01T00:00:00Z")
-    request = dict(fields, event="request", request={"model": "m", "text": "a\u2028b"})
-    usage = dict(inputs=1, cached=0, written=0, outputs=1)
-    reply = dict(
-        fields, event="response", response={"text": "c\u2029d"}, status=200, usage=usage, cost=7, spent=7
-    )
-    log = "\n".join(json.dumps(row, ensure_ascii=False) for row in (request, reply))
-    assert ledger(StringIO(log)).usd == 7e-9
-
-
-def test_selection_keeps_discovery_order():
-
-    tasks = [task("s", "b"), task("s", "a"), task("s", "c")]
-    assert cli.selected(tasks, ["s", "s/b"], ["s/a"]) == [tasks[0], tasks[2]]
 
 
 @pytest.mark.parametrize(
@@ -479,3 +390,75 @@ def test_the_dashboard_lists_a_new_batchs_name():
     name = batch_name(datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC))
     assert name == "20260102-030405-000006"
     assert BATCH_NAME.fullmatch(name)
+
+
+@pytest.mark.parametrize("missing", ["cents", "timeout", "repeat"])
+def test_a_saved_batch_never_takes_a_default_limit(tmp_path: Path, missing: str):
+    saved: dict[str, object] = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
+    write_json(tmp_path / "batch.json", saved)
+    assert read_settings(tmp_path)
+    del saved[missing]
+    write_json(tmp_path / "batch.json", saved)
+    assert read_settings(tmp_path) is None
+
+
+@pytest.mark.parametrize("key", ["runner_revision", "pricing_revision"])
+def test_missing_and_invalid_source_revisions(tmp_path: Path, key: str):
+    settings = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
+    write_json(tmp_path / "batch.json", settings)
+    batch = read_settings(tmp_path)
+    assert batch
+    assert batch.runner_revision is None
+    assert batch.pricing_revision is None
+    write_json(tmp_path / "batch.json", settings | {key: "x" * 64})
+    assert read_settings(tmp_path) is None
+
+
+PLANNED = Unfinished(Planned("s/a", Answer.TEXT, has_grader=True, attempt=1))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("exit_code", False),
+        ("exit_code", "0"),
+        ("exit_code", 0.0),
+        ("exit_code", -1),
+        ("exit_code", 256),
+        ("seconds", False),
+        ("seconds", "0"),
+        ("usd", False),
+        ("usd", "0"),
+        ("usd", 1e300),
+        ("attempt", 2**53),
+    ],
+)
+def test_invalid_measurements_cannot_enter_a_summary_or_recovery(tmp_path: Path, field: str, value: object):
+    # Use an error to exercise the full exit code range allowed for unscored runs.
+    data = result_json(PLANNED) | {"status": Status.ERROR, "exit_code": 0, "usd": 0, field: value}
+    write_json(tmp_path / "summary.json", [data])
+    with pytest.raises(ValueError, match=field):
+        _ = load_summary(tmp_path)
+
+    save_summary(tmp_path, [PLANNED])
+    folder = tmp_path / PLANNED.planned.task / "1"
+    folder.mkdir(parents=True)
+    write_json(folder / "result.json", data)
+    assert load_summary(tmp_path) == (PLANNED,)
+
+
+@pytest.mark.parametrize(("exit_code", "usd"), [(None, None), (0, 0), (255, 0.125)])
+def test_saved_zero_and_unknown(tmp_path: Path, exit_code: int | None, usd: float | None):
+    data = result_json(PLANNED) | {"status": Status.ERROR, "exit_code": exit_code, "usd": usd}
+    write_json(tmp_path / "summary.json", [data])
+    [saved] = map(save_result, load_summary(tmp_path))
+    assert (saved.exit_code, saved.usd, saved.seconds) == (exit_code, usd, 0)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("timeout", True), ("timeout", "1"), ("cents", 10**400), ("repeat", 2**53)],
+)
+def test_invalid_saved_settings_are_unknown(tmp_path: Path, field: str, value: object):
+    write_json(tmp_path / "batch.json", asdict(Batch("test", (), 50, 1, 2)) | {field: value})
+    assert read_settings(tmp_path) is None

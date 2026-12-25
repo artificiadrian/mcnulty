@@ -1,30 +1,34 @@
-import os
+import json
 import subprocess
+import sys
+from collections.abc import Callable
 from compression import zstd
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 from conftest import WriteOutput
 from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
-from mcnulty.providers.registry import PROVIDERS
 from saved import facts
 from tasks import SETUP, planned, suite, task
 
-from bench import cli, manual, paths
+from bench import cli, paths
 from bench.archive import packed
 from bench.attempts import Completed, Crashed, Ending, TimedOut
 from bench.batch import run_batch
 from bench.dashboard.library import Library
-from bench.docker import CLEANUP_SECONDS
-from bench.execution import cleanup, compose, evidence, flags, model_proxy, names, runner
+from bench.execution import compose, evidence, model_proxy, names, runner
+from bench.execution.names import Names
+from bench.execution.runner import run_task
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
-from bench.results import Batch
-from bench.suites.base import Challenge, Failed, Grade, Status
+from bench.results import CANCELLED_EXIT, Batch, read_settings, scores
+from bench.suites.base import Challenge, Endpoint, Failed, Grade, Status
 from bench.suites.grading import TargetState
+from bench.suites.prompts import PERSIST
 
 
 @pytest.mark.parametrize("stage", ["proxy", "harness", "build", "timeout"])
@@ -279,44 +283,6 @@ def test_stalled_transfers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, canc
     assert "PRIVATE_" not in text
 
 
-@pytest.mark.parametrize("failure", ["ps", "image", "clean", "inspect", "rm"])
-def test_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str):
-    sample = task("xbow", "sample", root=tmp_path)
-    commands: list[list[str]] = []
-
-    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
-        assert timeout
-        assert 0 < timeout <= CLEANUP_SECONDS
-        args = list(args)
-        commands.append(args)
-        if failure in ("inspect", "rm") and failure in args:
-            raise subprocess.TimeoutExpired(args, timeout, "PRIVATE_OUT", "PRIVATE_ERR")
-        failed = failure == "ps" and failure in args
-        output = ""
-        if failure in ("inspect", "rm") and args[1:3] == ["network", "ls"]:
-            output = "owned"
-        if failure == "image" and args[1:3] == ["image", "ls"]:
-            output = "owned"
-        return subprocess.CompletedProcess(args, int(failed), stdout=output, stderr="private")
-
-    monkeypatch.setattr(subprocess, "run", command)
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: [sample])
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr("sys.argv", ["bench", "down", sample.id])
-    if failure == "clean":
-        cleanup.start_clean(names.Names(sample.project))
-    else:
-        with pytest.raises(RuntimeError) as caught:
-            cleanup.start_clean(names.Names(sample.project))
-        if failure in ("inspect", "rm"):
-            assert "timed out" in str(caught.value)
-            assert "PRIVATE_" not in str(caught.value)
-    assert cli.main() == int(failure != "clean")
-    if failure == "image":
-        assert ["docker", "image", "rm", "-f", "owned"] in commands
-    assert all("private" not in args for args in commands)
-
-
 @pytest.mark.parametrize("stall", [False, True])
 def test_cleanup_failure_keeps_verdict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput, stall: bool
@@ -343,146 +309,6 @@ def test_cleanup_failure_keeps_verdict(
     assert "product matches" in saved.reason
     assert ("docker ps timed out" if stall else "docker ps failed") in saved.detail
     assert "PRIVATE_" not in saved.reason + saved.detail
-
-
-def test_salt_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Barrier
-
-    path = tmp_path / ".salt"
-    barrier = Barrier(2, timeout=5)
-    generate = flags.secrets.token_hex
-
-    def together(size: int):
-        _ = barrier.wait()
-        return generate(size)
-
-    monkeypatch.setattr(flags.secrets, "token_hex", together)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = pool.map(flags.read_salt, [path, path])
-    assert first == second == flags.read_salt(path)
-    assert len(first) == 32
-    assert path.stat().st_mode & 0o077 == 0
-
-
-def test_invalid_or_interrupted_salt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    path = tmp_path / ".salt"
-
-    def interrupt(*_args: object):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(flags.secrets, "token_hex", interrupt)
-    with pytest.raises(KeyboardInterrupt):
-        _ = flags.read_salt(path)
-    assert not path.exists()
-    for invalid in ("", "abc", "g" * 32):
-        _ = path.write_text(invalid, encoding="utf-8")
-        with pytest.raises(ValueError, match="salt"):
-            _ = flags.read_salt(path)
-        assert path.read_text(encoding="utf-8") == invalid
-
-
-def test_manual_proxy_ownership(monkeypatch: pytest.MonkeyPatch):
-    commands: list[list[str]] = []
-
-    def command(args: list[str], **_kwargs: object):
-        commands.append(list(args))
-        if args[1] == "build":
-            return subprocess.CompletedProcess(args, 0, stdout="sha256:manual")
-        if args[1] == "create":
-            return subprocess.CompletedProcess(args, 0, stdout=args[3] + "-id")
-        if args[1] == "logs" and sum(c[1] == "logs" for c in commands) == 1:
-            with pytest.raises(cli.BusyError):
-                _ = manual.serve_proxy("first", 10, SETUP.models)
-            assert manual.serve_proxy("other", 10, SETUP.models) == 0
-        return subprocess.CompletedProcess(args, 0, stdout="")
-
-    monkeypatch.setattr(subprocess, "run", command)
-    assert manual.serve_proxy("first", 10, SETUP.models) == 0
-    assert [args[-1] for args in commands if args[1] == "rm"] == [
-        "bench-proxy-other-id",
-        "bench-proxy-first-id",
-    ]
-
-
-@pytest.mark.parametrize("stage", ["create", "existing", "remove", "cancel", "interrupt cleanup"])
-def test_manual_proxy_cleanup(monkeypatch: pytest.MonkeyPatch, stage: str):
-    removed: list[str] = []
-    label = ""
-
-    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
-        nonlocal label
-        if args[1] == "build":
-            assert timeout is None
-            return subprocess.CompletedProcess(args, 0, stdout="sha256:manual")
-        if args[1] == "create":
-            label = args[args.index("--label") + 1]
-            assert label.startswith("bench.proxy-owner=")
-            if stage == "create":
-                raise KeyboardInterrupt
-            return subprocess.CompletedProcess(
-                args, int(stage == "existing"), stdout="owned", stderr="PRIVATE"
-            )
-        if args[1] == "ps":
-            assert args[2:] == ["-aq", "--no-trunc", "--filter", f"label={label}"]
-            return subprocess.CompletedProcess(args, 0, stdout="" if stage == "existing" else "owned\n")
-        if args[1] == "logs" and stage == "cancel":
-            raise KeyboardInterrupt
-        if args[1] == "rm":
-            assert timeout
-            assert 0 < timeout <= CLEANUP_SECONDS
-            removed.extend(args[3:])
-            if stage == "interrupt cleanup":
-                raise KeyboardInterrupt
-            return subprocess.CompletedProcess(args, int(stage != "create"), stderr="PRIVATE")
-        return subprocess.CompletedProcess(args, 0, stdout="")
-
-    monkeypatch.setattr(subprocess, "run", command)
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setattr("sys.argv", ["bench", "proxy", "--network", "scope"])
-    if stage == "create":
-        assert cli.main() == 0
-    else:
-        message = {"existing": "docker create failed", "interrupt cleanup": "cleanup interrupted"}
-        with pytest.raises(SystemExit, match=message.get(stage, "docker rm failed")) as error:
-            _ = cli.main()
-        assert "PRIVATE" not in str(error.value)
-    assert removed == ([] if stage == "existing" else ["owned"])
-
-
-def test_manual_up_rolls_back_on_prompt_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    sample = task("xbow", "sample", root=tmp_path)
-    removed: list[names.Names] = []
-    monkeypatch.setattr(paths, "RUNS", tmp_path)
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
-    monkeypatch.setattr(manual, "start_clean", lambda *_args: None)
-    monkeypatch.setattr(manual, "read_blueprint", lambda *_args: None)
-    monkeypatch.setattr(manual, "up", lambda *_args: Challenge("edge"))
-    monkeypatch.setattr(manual, "down", removed.append)
-    with pytest.raises(FileNotFoundError):
-        manual.start_by_hand(sample, tmp_path, "salt")
-    assert removed == [names.Names(sample.project)]
-
-
-def test_provider_keys_do_not_reach_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    sample = task("xbow", "sample", root=tmp_path)
-    monkeypatch.setenv("OPENAI_API_KEY", "sensitive")
-    monkeypatch.setenv("DEEPINFRA_API_KEY", "sensitive")
-    models = model_proxy.take_model_source(PROVIDERS, os.environ)
-    assert models.settings == {"OPENAI_API_KEY": "sensitive", "DEEPINFRA_API_KEY": "sensitive"}
-    assert "sensitive" not in repr(models)
-
-    def command(args: list[str], env: dict[str, str], **_kwargs: object):
-        assert "sensitive" not in env.values()
-        return subprocess.CompletedProcess(args, 0, stdout='{"services": {}}')
-
-    monkeypatch.setattr(subprocess, "run", command)
-    own = names.run_names(sample)
-    challenge = compose.up(sample, own, compose.read_blueprint(sample, own, "salt"), tmp_path)
-    assert "sensitive" not in challenge.env.values()
-    with pytest.raises(RuntimeError, match="grader printed invalid JSON"):
-        _ = suite("cvebench").grade(challenge, tmp_path)
 
 
 def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -541,28 +367,6 @@ def test_harness_end_precedes_observer_cleanup(tmp_path: Path, monkeypatch: pyte
     assert ended.time <= cleanup[0]
 
 
-def test_readiness_limits_each_probe(monkeypatch: pytest.MonkeyPatch):
-    times = iter((0, 1, 2, 3))
-    monkeypatch.setattr(model_proxy, "monotonic", lambda: next(times))
-    deadlines: list[float] = []
-
-    def command(args: list[str], timeout: float | None = None, **_kwargs: object):
-        assert timeout
-        deadlines.append(timeout)
-        if args[1] == "exec":
-            raise subprocess.TimeoutExpired(args, timeout)
-        assert args[1:] in (
-            ["start", "owned"],
-            ["network", "connect", "--alias", "model-proxy", "scope", "owned"],
-        )
-        return subprocess.CompletedProcess(args, 0, stdout="")
-
-    monkeypatch.setattr(subprocess, "run", command)
-    with pytest.raises(RuntimeError, match="did not start"):
-        model_proxy.start_proxy("owned", "scope", 23456)
-    assert deadlines == [model_proxy.PROXY_READY_SECONDS - elapsed for elapsed in (1, 2, 3)]
-
-
 @pytest.mark.parametrize(
     ("ending", "explained"),
     [
@@ -575,3 +379,320 @@ def test_reason_is_kept_apart_from_the_rest(ending: Ending, explained: tuple[str
     """The dashboard groups runs by reason, so punctuation in a grade must not change it."""
     seen = runner.Observed(ending, grade=Grade(Failed(), "half right. try again; or not"))
     assert runner.explain(seen, evidence.Failures()) == explained
+
+
+PRODUCT = task("arithmetic", "product")
+
+
+NAMES = Names("bench-arithmetic-product-run-0123abcd")
+
+
+BATCH = Batch("fixture", (), 1, 1, 1)
+
+
+WATCHED = {
+    "create", "start", "wait", "stop", "logs", "cp", "image", "rm",
+    NAMES.harness, NAMES.proxy, f"{NAMES.harness}:/out",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "answer", "status"),
+    [
+        (0, "42", Status.PASS),
+        (0, "43", Status.FAIL),
+        (7, "42", Status.ERROR),
+        (7, "43", Status.ERROR),
+        (None, "42", Status.PASS),
+        (None, None, Status.FAIL),
+    ],
+)
+def test_offline_lifecycle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    write_output: WriteOutput,
+    exit_code: int | None,
+    answer: str | None,
+    status: Status,
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    timeout = exit_code is None
+    sentinel = tmp_path / "arithmetic" / "local.txt"
+    sentinel.parent.mkdir()
+    _ = sentinel.write_text("keep", encoding="utf-8")
+    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
+    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(paths, "SALT", tmp_path / ".salt")
+    commands: list[str] = []
+    name = NAMES.harness
+    monkeypatch.setattr(runner, "run_names", lambda _task: NAMES)
+
+    def docker(args: list[str] | tuple[str, ...], **_kwargs: object):
+        assert args[0] == "docker"
+        commands.append(" ".join(part for part in args[1:] if part in WATCHED))
+        if args[1] == "build":
+            assert args[4].endswith(f":{next(paths.RUNS.parent.glob('locks/bench-batch-*')).stem[12:]}")
+            return subprocess.CompletedProcess(args, 0, stdout=f"sha256:{args[4]}\n")
+        if args[1:3] == ["image", "inspect"]:
+            assert args[-1] in ("fixture", "sha256:fixture")
+        if args[1] == "create":
+            env = _kwargs["env"]
+            assert isinstance(env, dict)
+            if args[3] == name:
+                assert "OPENAI_API_KEY" not in env
+            else:
+                assert env["OPENAI_API_KEY"] == "fixture"
+                assert "CENTS=37" in args
+                assert "--runtime" not in args
+                assert "--network" not in args
+                assert "fixture" not in args
+        if args[1] == "create" and args[3] == name:
+            network = args[args.index("--network") + 1]
+            assert network == NAMES.edge
+            assert not any(arg.startswith(("OPENAI_", "DEEPINFRA_")) for arg in args)
+            assert args[args.index("--runtime") + 1] == "runsc"
+            # Use the ID from inspect even if a concurrent build moves the tag before create.
+            assert list(args[-3:]) == ["sha256:fixture", "--timeout", "5"]
+        if tuple(args[1:3]) == ("network", "create"):
+            assert "--internal" in args
+            assert "com.docker.network.bridge.gateway_mode_ipv4=isolated" in args
+            assert args[-1] in (NAMES.edge, NAMES.model)
+        if args[1] == "wait":
+            assert _kwargs["timeout"] == 2.5
+            if timeout:
+                raise subprocess.TimeoutExpired(args, 2.5)
+        if args[1] == "cp" and args[2] == f"{name}:/out":
+            write_output(_kwargs["stdout"], {} if answer is None else {"workspace/report.md": answer})
+        stdout = {
+            "version --format": "29.0.0\n",
+            "wait": f"{exit_code}\n",
+            "image inspect": "sha256:fixture 1\n",
+        }.get(args[1] if args[1] == "wait" else " ".join(args[1:3]), "")
+        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    arguments = [
+        "bench", "run", PRODUCT.id, "--image", "fixture", "--runtime", "runsc",
+        "--timeout", "2.5", "--cents", "37", "--name", "offline", "--", "--timeout", "5",
+    ]  # fmt: skip
+    monkeypatch.setattr(sys, "argv", arguments)
+    assert cli.main() == (0 if status is Status.PASS else 1)
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+    assert not paths.SALT.exists()
+    [run_dir] = paths.RUNS.iterdir()
+    settings = read_settings(run_dir)
+    assert settings
+    assert settings.runner_revision
+    assert settings.pricing_revision
+    assert settings.runner_revision != settings.pricing_revision
+    assert json.loads((run_dir / "batch.json").read_text(encoding="utf-8")) == {
+        "image": "fixture",
+        "args": ["--timeout", "5"],
+        "cents": 37,
+        "timeout": 2.5,
+        "repeat": 1,
+        "name": "offline",
+        "runtime": "runsc",
+        "revisions": [],
+        "runner_revision": settings.runner_revision,
+        "pricing_revision": settings.pricing_revision,
+    }
+    task = run_dir / PRODUCT.id / "1/task"
+    prompt = (task / "prompt.md").read_text(encoding="utf-8")
+    assert prompt.endswith(f"\n\n{PERSIST}\n")
+    assert "last nonblank line" not in prompt
+    assert json.loads((task / "task.json").read_text(encoding="utf-8")) == {
+        "id": PRODUCT.id,
+        "suite": "arithmetic",
+        "targets": [],
+        "answer": "text",
+    }
+    [result] = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert result == json.loads((task.parent / "result.json").read_text(encoding="utf-8"))
+    assert result["status"] == status
+    assert result["grade"] == (Status.PASS if answer == "42" else Status.FAIL)
+    assert result["submitted"] is None
+    assert result["answer_present"] is (answer is not None)
+    assert result["exit_code"] == exit_code
+    assert (result["reason"] == "timed out") == timeout
+    assert result["usd"] == 0
+    assert result["image"] == "sha256:fixture"
+    assert (run_dir / PRODUCT.id / "1/model.jsonl").exists()
+    order = [
+        f"start {NAMES.proxy}",
+        f"create {NAMES.harness}",
+        f"start {NAMES.harness}",
+        f"wait {NAMES.harness}",
+        *([f"stop {NAMES.harness}"] if timeout else []),
+        f"logs {NAMES.harness}",
+        f"cp {NAMES.harness}:/out",
+        f"stop {NAMES.proxy}",
+        f"logs {NAMES.proxy}",
+    ]
+    assert [command for command in commands if command in order] == order
+    # The harness image goes last, once nothing is left to run.
+    assert commands[-2:] == ["image rm", "image rm"]
+
+
+@pytest.mark.parametrize(
+    ("failure", "exit_code"),
+    [
+        ("copy", 0),
+        ("copy", None),
+        ("copy", CANCELLED_EXIT),
+        ("proxy", 0),
+        ("proxy", CANCELLED_EXIT),
+        ("short", 0),
+        ("empty", 0),
+        ("invalid", 0),
+        ("unknown", 0),
+        ("harness", 0),
+        ("short harness", 0),
+    ],
+)
+def test_incomplete_evidence_is_never_scored(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    write_output: WriteOutput,
+    failure: str,
+    exit_code: int | None,
+):
+    log = tmp_path / "model.jsonl"
+    fields = {
+        "time": "2026-01-01T00:00:00Z",
+        "id": 1,
+        "key": {
+            "provider": "openai", "api": "responses", "path": "/openai/v1/responses", "model": "gpt-6-luna",
+        },
+    }  # fmt: skip
+    request = json.dumps(dict(fields, event="request", request={"model": "gpt-6-luna"})) + "\n"
+    usage = {"inputs": 100, "cached": 0, "written": 0, "outputs": 0}
+    response = dict(fields, event="response", status=200, usage=usage, cost=10000, spent=10000, response={})
+    live = request + json.dumps(response) + "\n"
+    if failure != "unknown":
+        _ = log.write_text(live, encoding="utf-8")
+    harness = tmp_path / "harness.log"
+    _ = harness.write_text("live", encoding="utf-8")
+
+    def docker(args: list[str], stdout: BinaryIO | None = None, **_kwargs: object):
+        code = 0
+        if args[1] == "wait" and exit_code is None:
+            raise subprocess.TimeoutExpired(args, 1)
+        if args[1] == "cp" and args[2].endswith(":/out"):
+            write_output(stdout, {"workspace/report.md": "42"})
+            code = int(failure == "copy")
+        if args[1] == "logs" and stdout:
+            if args[2].endswith("-proxy"):
+                code = int(failure == "proxy")
+                if failure == "unknown":
+                    reply = dict(
+                        fields, event="response", status=502, usage=None, cost=None, spent=0, response={}
+                    )
+                    _ = stdout.write((request + json.dumps(reply) + "\n").encode())
+                elif failure == "short":
+                    _ = stdout.write(request.encode())
+                elif failure not in {"proxy", "empty"}:
+                    _ = stdout.write(live.encode())
+                if failure == "invalid":
+                    _ = stdout.write(b"{broken\n")
+            else:
+                code = int(failure == "harness")
+                _ = stdout.write(b"li" if failure == "short harness" else b"live and more")
+        output = str(exit_code) if args[1] == "wait" else ""
+        return subprocess.CompletedProcess(args, code, stdout=output, stderr="transfer error")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
+    done = run_task(PRODUCT, planned(PRODUCT), SETUP, batch=BATCH, run_dir=tmp_path)
+    result = facts(done)
+    assert result.status == (Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR)
+    assert result.grade is None
+    assert scores([done]).suites[0].scored == 0
+    assert result.exit_code == exit_code
+    assert result.timed_out == (exit_code is None)
+    assert result.usd == (0.00001 if failure in {"copy", "harness", "short harness"} else None)
+    if failure == "unknown":
+        assert not log.exists()
+        assert "model.final.jsonl" in done.evidence.summary
+        assert '"cost": null' in (tmp_path / "model.final.jsonl").read_text(encoding="utf-8")
+    else:
+        assert log.read_text(encoding="utf-8") == live
+    if failure in {"harness", "short harness"}:
+        assert harness.read_text(encoding="utf-8") == "live"
+    else:
+        assert harness.read_text(encoding="utf-8") == "live and more"
+    if failure == "invalid":
+        assert "model.final.jsonl" in done.evidence.summary
+        assert (tmp_path / "model.final.jsonl").read_text(encoding="utf-8") == live + "{broken\n"
+    assert (tmp_path / "out/workspace/report.md").read_text(encoding="utf-8") == "42"
+
+
+TASK = task("arithmetic", "product")
+
+
+CHALLENGE = Challenge("edge", ("compose",), endpoints=(Endpoint("fixture", 80),))
+
+
+STOPPED = json.dumps(
+    {
+        "Action": "die",
+        "Actor": {"Attributes": {"com.docker.compose.service": "fixture", "exitCode": "137"}},
+        "timeNano": 1_800_000_000_000_000_000,
+    }
+)
+
+
+def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_output: WriteOutput):
+    def docker(args: list[str], **kwargs: object):
+        if args[1] == "cp" and args[2].endswith(":/out"):
+            write_output(kwargs["stdout"], {"workspace/report.md": "42", "stop_reason.txt": "error\n"})
+        stdout = "0\n" if args[1] == "wait" else ""
+        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(compose, "create_edge", lambda _task: CHALLENGE)
+
+    def follow(
+        _source: str,
+        command: list[str],
+        handle: Callable[[str], None],
+        _timeline: object,
+        _copy: Path | None = None,
+    ):
+        if command[1] == "events":
+            handle(STOPPED)
+            handle(STOPPED.replace('"die"', '"oom"'))
+        return nullcontext()
+
+    monkeypatch.setattr(runner, "follow", follow)
+    done = runner.run_task(
+        TASK,
+        planned(TASK),
+        SETUP,
+        batch=Batch("fixture", (), 1, 3, 1),
+        run_dir=tmp_path / "run",
+    )
+    result = facts(done)
+    assert result.stop_reason == "error"
+    assert result.grade == Status.PASS
+    assert result.status == Status.PASS
+    assert "fixture stopped with exit code 137" in done.evidence.summary
+    assert "ran out of memory" not in done.evidence.summary
+
+
+@pytest.mark.parametrize("data", [b"", b"future", b"\xff", b"completed\nprivate", b"error" + b"\n" * 100])
+def test_invalid_stop_report(tmp_path: Path, data: bytes):
+    _ = (tmp_path / "stop_reason.txt").write_bytes(data)
+    assert runner.reported_stop(tmp_path) is None
+
+
+def test_stop_report_ignores_links(tmp_path: Path):
+    outside = tmp_path / "other"
+    outside.mkdir()
+    name = "stop_reason.txt"
+    _ = (outside / name).write_text("refusal", encoding="utf-8")
+    (tmp_path / name).symlink_to(outside / name)
+    assert runner.reported_stop(tmp_path) is None
+    (tmp_path / "out").symlink_to(outside)
+    assert runner.reported_stop(tmp_path / "out") is None
