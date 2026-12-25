@@ -3,11 +3,12 @@
 import os
 import secrets
 from contextlib import contextmanager, suppress
-from enum import StrEnum
 from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
 from typing import BinaryIO
+
+from mcnulty.model import StopReason
 
 
 @contextmanager
@@ -96,7 +97,7 @@ def save_report(out: Path, data: bytes):
             os.unlink(name, dir_fd=directory)
 
 
-def report_stop(out: Path, reason: StrEnum):
+def report_stop(out: Path, reason: StopReason):
     # This optional report must never overwrite a file or change the exit status.
     if out.is_symlink():
         return

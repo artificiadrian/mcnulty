@@ -16,26 +16,23 @@ from pydantic import BaseModel
 from mcnulty import agent
 from mcnulty.agent import (
     Limits,
-    StopReason,
     Worker,
     budget_used,
     correction,
     instructions,
-    next_action,
 )
 from mcnulty.kernel.capture import OUTPUT_BYTES
 from mcnulty.model import (
     Call,
-    Failure,
     FunctionCall,
     FunctionCallOutput,
     Malformed,
     Message,
-    QuotaExhausted,
     Reply,
     Request,
     RequestFailed,
     Respond,
+    StopReason,
     Usage,
     decide,
 )
@@ -391,7 +388,7 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
         details=details,
     )
     refused = Reply(
-        id="second", model="fake", output=(), usage=usage, result=Failure.REFUSAL, details=details
+        id="second", model="fake", output=(), usage=usage, result=StopReason.REFUSAL, details=details
     )
     replies = iter([called, refused])
 
@@ -665,8 +662,8 @@ def failing(monkeypatch: pytest.MonkeyPatch, choice: Selection, *replies: httpx2
 def test_a_short_outage_does_not_end_the_run(monkeypatch: pytest.MonkeyPatch, choice: Selection):
     request = Request(choice.model.name, choice.effort, 100, "", (Message(content="test"),))
     outage = httpx2.Response(503, headers={"retry-after-ms": "1"})
-    with failing(monkeypatch, choice, *[outage] * 6) as respond, pytest.raises(QuotaExhausted):
-        _ = respond(request)
+    with failing(monkeypatch, choice, *[outage] * 6) as respond:
+        assert respond(request) is StopReason.COST_LIMIT
     # The run's time limit still ends the waits between the tries.
     outage = httpx2.Response(503, headers={"retry-after": "30"})
     started = time.monotonic()
@@ -793,11 +790,6 @@ def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopRea
     assert finish["event"] == "finish"
     assert finish["reason"] == reason
     assert finish["tokens"] == (0 if "usage" in changes else 110)
-
-
-@pytest.mark.parametrize("failure", list(Failure))
-def test_every_model_failure_stops_the_run(failure: Failure):
-    assert next_action(failure, 1, Limits(), 0) is StopReason(failure.value)
 
 
 @pytest.mark.parametrize(

@@ -36,7 +36,7 @@ MCNULTY = """
 import json, os, sys
 from pathlib import Path
 from mcnulty.cli import read_access
-from mcnulty.model import Message, QuotaExhausted, Request
+from mcnulty.model import Message, Request, StopReason
 from mcnulty.providers.base import cost
 from mcnulty.providers.clients import connect
 from mcnulty.providers.registry import PROVIDERS
@@ -46,11 +46,10 @@ def ask(choice):
     model = choice.model
     access = read_access(choice.provider, Path("absent.json"), os.environ)
     request = Request(model.name, choice.effort, model.max_output_tokens, "test", (Message(content="hi"),))
-    try:
-        with connect(choice.provider, access) as respond:
-            reply = respond(request)
-    except QuotaExhausted:
-        return {"result": "quota", "cost": None}
+    with connect(choice.provider, access) as respond:
+        reply = respond(request)
+    if isinstance(reply, StopReason):
+        return {"result": reply, "cost": None}
     result = type(reply.result).__name__
     return {"result": result, "cost": cost(model.pricing, reply.usage.tokens) if reply.usage else None}
 
@@ -171,7 +170,8 @@ def test_stop_categories_round_trip(tmp_path: Path):
     script = """
 import sys
 from pathlib import Path
-from mcnulty.agent import StopReason, report_stop
+from mcnulty.model import StopReason
+from mcnulty.report import report_stop
 
 for reason in StopReason:
     out = Path(sys.argv[1]) / reason.value
@@ -207,7 +207,9 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
 def test_a_spent_budget_stops_mcnulty(capsys: pytest.CaptureFixture[str]):
     with proxied(cents=0) as port:
         results = ask_every_model(port)
-    assert {model: result["result"] for model, result in results.items()} == dict.fromkeys(MODEL_IDS, "quota")
+    assert {model: result["result"] for model, result in results.items()} == dict.fromkeys(
+        MODEL_IDS, "cost_limit"
+    )
     assert not Upstream.seen
     rows = logged(capsys)
     assert all(isinstance(row, RefusedRow) and row.code is RefusalCode.BUDGET for row in rows)

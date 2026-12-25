@@ -21,21 +21,19 @@ from openai.types.responses.response_input_param import FunctionCallOutput as Fu
 from pydantic import AliasPath, BaseModel, Field, NonNegativeInt, ValidationError
 
 from mcnulty.model import (
-    ContextFull,
-    Failure,
     FunctionCall,
     FunctionCallOutput,
     Input,
     Message,
     Output,
     OutputText,
-    QuotaExhausted,
     Reasoning,
     Refusal,
     Reply,
     Request,
     RequestFailed,
     Respond,
+    StopReason,
     Usage,
     cut_off,
     decide,
@@ -184,9 +182,9 @@ def send(client: OpenAI, request: Request):
         case "incomplete" if readable and cut == "max_output_tokens":
             result = cut_off(output)
         case "incomplete":
-            result = Failure.INCOMPLETE
+            result = StopReason.INCOMPLETE
         case _:
-            result = Failure.ERROR
+            result = StopReason.ERROR
     return Reply(
         id=response.id,
         model=response.model,
@@ -208,9 +206,9 @@ def respond(client: OpenAI, request: Request):
     except OpenAIError as error:
         match error:
             case RateLimitError(code="insufficient_quota"):
-                raise QuotaExhausted from error
+                return StopReason.COST_LIMIT
             case BadRequestError(code="context_length_exceeded"):
-                raise ContextFull from error
+                return StopReason.CONTEXT_LIMIT
             case _:
                 raise RequestFailed(str(error)) from error
     except (AttributeError, TypeError, ValueError) as error:

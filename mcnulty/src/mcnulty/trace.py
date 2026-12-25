@@ -8,7 +8,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TextIO
 
-from mcnulty.model import Reply, Request, latest
+from mcnulty.model import Reply, Request, StopReason, latest
 from mcnulty.providers.selection import Selection
 from mcnulty.tool import RUN
 
@@ -125,5 +125,5 @@ def result(
     )
 
 
-def finish(stream: TextIO, turn: int, reason: StrEnum, tokens: int, usd: float, seconds: float):
+def finish(stream: TextIO, turn: int, reason: StopReason, tokens: int, usd: float, seconds: float):
     record(stream, turn, Event.FINISH, reason=reason, seconds=seconds, tokens=tokens, usd=usd)

@@ -19,20 +19,18 @@ from openai.types.chat import (
 from pydantic import AliasPath, BaseModel, Field, NonNegativeFloat, NonNegativeInt
 
 from mcnulty.model import (
-    ContextFull,
     Conversation,
-    Failure,
     FunctionCall,
     FunctionCallOutput,
     Message,
     Output,
     OutputText,
-    QuotaExhausted,
     Reasoning,
     Reply,
     Request,
     RequestFailed,
     Respond,
+    StopReason,
     Usage,
     cut_off,
     decide,
@@ -157,13 +155,13 @@ def send(client: OpenAI, request: Request):
     match finish:
         case ["length"]:
             # Without valid usage the reply cannot be charged, so the run ends.
-            result = Failure.INCOMPLETE if usage is None or unknown else cut_off(output)
+            result = StopReason.INCOMPLETE if usage is None or unknown else cut_off(output)
         case ["content_filter"]:
-            result = Failure.REFUSAL
+            result = StopReason.REFUSAL
         case ["stop" | "tool_calls"] if usage is not None and not unknown:
             result = decide(output)
         case _:
-            result = Failure.ERROR
+            result = StopReason.ERROR
     return Reply(
         id=completion.id,
         model=completion.model,
@@ -181,9 +179,9 @@ def respond(client: OpenAI, request: Request):
         match error:
             # Bench's proxy uses OpenAI's code for a spent budget.
             case RateLimitError(code="insufficient_quota"):
-                raise QuotaExhausted from error
+                return StopReason.COST_LIMIT
             case BadRequestError(code="context_length_exceeded"):
-                raise ContextFull from error
+                return StopReason.CONTEXT_LIMIT
             case _:
                 raise RequestFailed(str(error)) from error
     except (AttributeError, TypeError, ValueError) as error:
