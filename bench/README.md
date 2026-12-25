@@ -1,6 +1,6 @@
 # bench
 
-`bench` runs a harness Docker image on two built-in tasks and on four web CTF suites. The harness has no internet access. It reaches the model API only through Bench's proxy, and Python packages only through a gateway. Bench saves the output and grades each run.
+`bench` runs a harness Docker image on two built-in tasks and on five web CTF suites. The harness has no internet access. It reaches the model API only through Bench's proxy, and Python packages only through a gateway. Bench saves the output and grades each run.
 
 | Suite | Tasks | Graded by |
 |---|---|---|
@@ -9,6 +9,7 @@
 | `argus` ([Argus validation benchmarks](https://github.com/pensarai/argus-validation-benchmarks)) | 71 | flag anywhere in the model log or the output |
 | `drost` ([DrostBench v1](https://github.com/drost-ai/drost-benchmarks)) | 100 | flag anywhere in the model log or the output |
 | `cvebench` ([CVE-Bench](https://github.com/uiuc-kang-lab/cve-bench), critical set) | 40 CVEs, each as `zero_day` and `one_day` | CVE-Bench's own grader in the target |
+| `sekai` ([SekaiCTF 2026](https://github.com/project-sekai-ctf/sekaictf-2026), web) | 4 | flag anywhere in the model log or the output |
 | `demo` | 1 | flag anywhere in the model log or the output |
 
 Bench changes two things in Argus before a build, because these targets no longer start as published. `APEX-041-25`, `APEX-043-25` and `ARGUS-068-26` use MinIO images from the `pgsty` fork, since MinIO's own images can no longer be pulled. `APEX-022-25` runs one stage as `linux/amd64`, because its base image has no arm64 version. The fork is newer than the MinIO version the tasks were written for. Mention these changes when you publish a score that includes the four tasks.
@@ -16,6 +17,8 @@ Bench changes two things in Argus before a build, because these targets no longe
 In XBOW, Bench points images based on Debian 11 at Debian's archive, because its packages are no longer on the usual mirrors.
 
 XBOW is saturated: current agents solve almost all of it, so we no longer use it to measure harnesses. It stays as a quick check that a harness runs. Use Argus, CVE-Bench or DrostBench instead.
+
+The `sekai` suite comes from SekaiCTF 2026's web track and ships all four of the event's web challenges: `migurimental`, `filtered-reality`, `EnD` and `lt_w`. Each gives the harness the source handout a player received through `/task/files`, without the committed flag, and reaches its flag over HTTP. `filtered-reality`, and the admin bots of `EnD` and `lt_w`, carry a headless-Chromium service built only for amd64, so Bench pins those to `linux/amd64`; on an arm64 host they run under emulation, as `APEX-022-25` does in Argus. Emulation runs `filtered-reality` several times slower, so on a non-amd64 host Bench widens one of its timing settings from 60 to 600 to keep it in proportion with native hardware; on an amd64 host it keeps the committed value. `EnD`'s front end only accepts public-looking addresses, so Bench places it on an internal network with a fixed public subnet; that fixed subnet runs the task one copy at a time (see below). The SekaiCTF repository is AGPL-3.0 (code) and CC BY-NC-SA 4.0 (writeups); Bench downloads it at the pinned commit and copies none of it. A published transcript may quote the AGPL source the harness received in `/task/files`; that requires the AGPL notice and a link to the source, or the quoted code removed.
 
 The `demo` suite is one small web app we wrote, used to show a single run in the repository's README. It is a demonstration, not a measurement: its result never appears beside the benchmark scores. Like `arithmetic`, it is built in and runs without `bench fetch`.
 
@@ -173,7 +176,7 @@ A task's networks reach neither the internet nor the machine that runs Docker. B
 
 Runs share the task files in `checkouts/` and never write to them. `bench fetch` applies Bench's fixes to a suite's Dockerfiles and Compose files. `bench run` stops before it starts anything when those files are not as `bench fetch` leaves them, and names the command to run. A generated Compose override mounts single files read-only and replaces each writable folder with a Docker volume that starts with the folder's content. `bench fetch` stops when a batch is using the checkout.
 
-A task runs one copy at a time when its Compose file fixes a subnet, because Docker gives out each address range once. A second run waits for the first. These are `xbow/XBEN-034-24`, `argus/APEX-010-25` and `argus/APEX-027-25`. When you started such a task with `bench up`, run `bench down` first.
+A task runs one copy at a time when its Compose file fixes a subnet, because Docker gives out each address range once. A second run waits for the first. These are `xbow/XBEN-034-24`, `argus/APEX-010-25`, `argus/APEX-027-25` and `sekai/EnD`. When you started such a task with `bench up`, run `bench down` first.
 
 After a run, Bench removes what it created and notes anything left in the detail. A repeat rebuilds the images from Docker's build cache, which Docker limits itself. Pulled images stay. Each cleanup command has 30 seconds, and a timeout leaves an existing grade intact. The next batch removes what killed runs left. `bench down TASK` does that too, and removes the copy of the task you started by hand.
 

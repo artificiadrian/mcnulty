@@ -1,0 +1,16 @@
+# Hand the boot script the per-attempt flag and the cycle length, and drop the fixed image name two runs
+# would share. The app installs WordPress on first boot before Apache serves, which takes a couple of
+# minutes under emulation, so a health check holds `up --wait` until port 1337 answers; the challenge is
+# unchanged and the check is not reachable by the harness.
+services:
+  challenge:
+    image: !reset null
+    environment:
+      - FLAG=${FLAG}
+      - KEEPER_CYCLE=${KEEPER_CYCLE:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:1337/ || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 300s

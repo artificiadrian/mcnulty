@@ -1,6 +1,7 @@
 """A suite is a record of its choices: where tasks come from, what runs, what counts as solved and what
 the harness is told."""
 
+import glob
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -43,7 +44,8 @@ class Services:
     """The containers a task runs, from its Compose file."""
 
     compose_file: str
-    """The path below the checkout, with `{task}` for the task's name. Its folder is the task's folder. A
+    """The path below the checkout, with `{task}` for the task's name. Its folder is the task's folder. The
+    last part may be a glob, so one suite can hold tasks whose Compose files have different names. A
     built-in task gives an absolute path."""
     changes: Path | None = None
     """A folder of Compose files named after tasks, such as `a.yml`. Compose merges a task's file over the
@@ -52,16 +54,37 @@ class Services:
     images: ImageSource = ImageSource.BUILD
     platform: str = ""
     """Docker platform, such as `linux/amd64`. Empty means the machine's own."""
-    environment: Callable[[Path], Mapping[str, str]] | None = None
-    """More variables for docker compose, from the checkout's path."""
+    environment: Callable[[Path, str], Mapping[str, str]] | None = None
+    """More variables for docker compose, from the checkout's path and the attempt's flag (empty for a suite
+    without a flag)."""
     endpoints: Callable[[Task], Sequence[Endpoint]] | None = None
     """None means the ports the Compose file publishes, which are the ones a player is meant to reach."""
-    network: str = ""
-    """The Compose file's key of a network for the harness to join. Empty means the runner creates a network
-    with only the endpoints on it, so the harness cannot reach internal services such as databases."""
+    network: str | Callable[[Task], str] = ""
+    """The Compose file's key of a network for the harness to join, per task or for the whole suite. Empty
+    means the runner creates a network with only the endpoints on it, so the harness cannot reach internal
+    services such as databases."""
+
+    def directory(self, task: Task):
+        """The task's folder, which holds its Compose file and any handout files."""
+        return task.root / self.compose_file.replace(TASK, task.name).rpartition("/")[0]
 
     def path(self, task: Task):
-        return task.root / self.compose_file.replace(TASK, task.name)
+        directory = self.directory(task)
+        name = self.compose_file.replace(TASK, task.name).rpartition("/")[2]
+        if not glob.has_magic(name):
+            return directory / name
+        matches = sorted(directory.glob(name))
+        if not matches:
+            message = f"no Compose file in {directory} matches {name!r}"
+            raise FileNotFoundError(message)
+        if len(matches) > 1:
+            found = ", ".join(match.name for match in matches)
+            message = f"{name!r} in {directory} matches several Compose files: {found}"
+            raise ValueError(message)
+        return matches[0]
+
+    def network_name(self, task: Task):
+        return self.network(task) if callable(self.network) else self.network
 
     def compose_files(self, task: Task):
         """In the order Compose merges them."""
@@ -139,4 +162,4 @@ class Task:
 
     @property
     def folder(self):
-        return self.suite.services.path(self).parent if self.suite.services else self.root
+        return self.suite.services.directory(self) if self.suite.services else self.root

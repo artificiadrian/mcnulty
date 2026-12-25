@@ -1,0 +1,15 @@
+# EnD's services require the addresses on their network to be in a public range. Put the whole network in
+# such a range; the harness joins it (Services.network) and gets a public-range address too. The range is
+# reachable only inside the isolated network: the runner's own options keep it off this machine and the
+# internet, and the fixed subnet makes the task run one attempt at a time.
+services:
+  # The bot carries a headless Chromium whose Linux build is amd64 only, like filtered-reality's. Build and
+  # run just this service for amd64; on an arm64 host it runs under emulation. The other services stay on the
+  # host's own architecture.
+  bot:
+    platform: linux/amd64
+networks:
+  frontnet:
+    ipam:
+      config:
+        - subnet: 51.15.77.0/24

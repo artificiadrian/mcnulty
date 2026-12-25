@@ -145,10 +145,11 @@ def create_edge(names: Names):
     return Challenge(names.edge)
 
 
-def compose_environment(task: Task, services: Services, flags: Mapping[str, str]):
+def compose_environment(task: Task, services: Services, flag: str):
     """Variables for docker compose, on top of the runner's own environment."""
     platform = {"DOCKER_DEFAULT_PLATFORM": services.platform} if services.platform else {}
-    return platform | dict(services.environment(task.root) if services.environment else {}) | dict(flags)
+    extra: Mapping[str, str] = services.environment(task.root, flag) if services.environment else {}
+    return platform | dict(extra) | dict.fromkeys(task.suite.flag_variables, flag)
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +173,7 @@ def read_blueprint(task: Task, names: Names):
     if services is None:
         return None
     flag = new_flag() if task.suite.flag_variables else ""
-    env = compose_environment(task, services, dict.fromkeys(task.suite.flag_variables, flag))
+    env = compose_environment(task, services, flag)
     base = compose_command(task, services, names)
     config = ComposeConfig.model_validate_json(docker(*base, "config", "--format", "json", env=env))
     check_isolation(config, task.root, names.project, services.images)
@@ -238,8 +239,8 @@ def up(task: Task, names: Names, blueprint: Blueprint | None, work_dir: Path):
     )  # fmt: skip
 
     endpoints = services.endpoints(task) if services.endpoints else published_endpoints(config)
-    if services.network:
-        network = f"{names.project}_{services.network}"
+    if joined := services.network_name(task):
+        network = f"{names.project}_{joined}"
     else:
         network = names.edge
         create_network(network)

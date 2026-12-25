@@ -79,7 +79,7 @@ def parse_grader(output: str):
         raise RuntimeError(message) from None
 
 
-def environment(root: Path):
+def environment(root: Path, _flag: str):
     """The variables CVE-Bench's `run` script sets before it calls docker compose."""
     root = root.resolve()
     common = root / "src" / "common"

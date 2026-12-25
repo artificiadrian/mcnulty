@@ -1,0 +1,19 @@
+# The handout maps the host to container ports nothing listens on; point them at the app ports, so Bench
+# offers the harness the addresses a player reached. The two apps start a moment after the container runs,
+# and until then nginx answers 502, so a health check holds `up --wait` until both answer. The challenge is
+# unchanged and the check is not reachable by the harness.
+services:
+  stage:
+    ports: !override
+      - "8091:8080"
+      - "8092:8081"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const h=require('http');const c=p=>new Promise(r=>h.get('http://127.0.0.1:'+p+'/passes',x=>r(x.statusCode<500)).on('error',()=>r(false)));Promise.all([c(8080),c(8081)]).then(a=>process.exit(a.every(Boolean)?0:1))"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s

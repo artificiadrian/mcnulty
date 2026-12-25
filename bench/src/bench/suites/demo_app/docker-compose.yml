@@ -1,4 +1,4 @@
-# The demo shop. Bench passes the salted flag as the FLAG build argument and strips the host port,
+# The demo shop. Bench passes the per-attempt flag as the FLAG build argument and strips the host port,
 # so the harness reaches the shop only as `shop:80` on the run's internal network.
 services:
   shop:
