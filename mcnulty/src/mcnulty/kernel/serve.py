@@ -104,6 +104,8 @@ def main():
         runtime.start_loops()
 
     os.register_at_fork(after_in_child=in_worker)
+    # As in a script, `import` finds the files model code writes. Last, so none can hide a library.
+    sys.path.append(str(origin))
     # Python's default starts workers that load the program from its file, and there is none.
     multiprocessing.set_start_method("fork")
     module = sys.modules["__main__"] = ModuleType("__main__")

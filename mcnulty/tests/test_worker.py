@@ -231,6 +231,16 @@ with multiprocessing.get_context('spawn').Pool(1) as pool:
         assert call(worker, pickled).output == "'kept\\n'\n"
 
 
+def test_import_finds_files_in_the_workspace_after_everything_installed(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    for name in ("helper_mod", "json"):
+        _ = (workspace / f"{name}.py").write_text("OWNER = 'model'", encoding="utf-8")
+    with session(workspace) as worker:
+        code = "import os; os.chdir('/')\nimport helper_mod, json\nhelper_mod.OWNER, json.loads('[1]')"
+        assert call(worker, code).output == "('model', [1])\n"
+
+
 def test_model_code_can_use_worker_processes(tmp_path: Path):
     """Pickle and multiprocessing look up the model's own functions, as they do in a script."""
     code = """
