@@ -67,11 +67,13 @@ LOG_WAIT_SECONDS = 1
 MAX_BODY_BYTES = 16 * 1024 * 1024
 
 
-@dataclass(frozen=True, slots=True)
-class Refusal:
-    status: int
-    message: str
-    model: JsonValue = None
+@final
+class Refusal(Exception):
+    def __init__(self, status: int, message: str, model: JsonValue = None):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.model = model
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,16 +91,16 @@ class Authorized:
 
 def check_headers(routes: Mapping[str, Route], path: ProxyPath, given: bytes, expected: bytes, length: str):
     if not hmac.compare_digest(given, expected):
-        return Refusal(401, NOTICE)
+        raise Refusal(401, NOTICE)
     route = routes.get(path)
     if route is None:
-        return Refusal(404, f"only {', '.join(routes)}")
+        raise Refusal(404, f"only {', '.join(routes)}")
     length = length.strip().lstrip("0")
     if not length.isascii() or not length.isdecimal() or len(length) > len(str(MAX_BODY_BYTES)):
-        return Refusal(400, "invalid or missing Content-Length")
+        raise Refusal(400, "invalid or missing Content-Length")
     size = int(length)
     if size > MAX_BODY_BYTES:
-        return Refusal(400, "oversized body")
+        raise Refusal(400, "oversized body")
     return RequestHead(route, size)
 
 
@@ -171,22 +173,22 @@ def outside_help(request: RequestBody, api: Api):
 
 def parse_request(head: RequestHead, body: bytes):
     if len(body) != head.size:
-        return Refusal(400, "incomplete request body")
+        raise Refusal(400, "incomplete request body")
     try:
         request = RequestBody.model_validate_json(body)
     except ValidationError:
-        return Refusal(400, "invalid request body")
+        raise Refusal(400, "invalid request body") from None
     provider, upstream = head.route.provider, head.route.upstream
     model = next((model for model in provider.models if model.name == request.model), None)
     if model is None:
         names = ", ".join(model.name for model in provider.models)
-        return Refusal(403, f"model must be one of {names}", request.model)
+        raise Refusal(403, f"model must be one of {names}", request.model)
     if upstream is None:
-        return Refusal(403, f"{provider.key_variable} is not set for the proxy", model.name)
+        raise Refusal(403, f"{provider.key_variable} is not set for the proxy", model.name)
     if request.stream:
-        return Refusal(400, "streaming is not supported", model.name)
+        raise Refusal(400, "streaming is not supported", model.name)
     if problem := outside_help(request, provider.api):
-        return Refusal(400, problem, model.name)
+        raise Refusal(400, problem, model.name)
     return Authorized(model, request, upstream)
 
 
@@ -394,22 +396,20 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def forward(self):
         budget = self.server.budget
         path = ProxyPath(self.path)
-        head = check_headers(
-            self.server.routes,
-            path,
-            self.headers.get("Authorization", "").encode(),
-            f"Bearer {self.server.token}".encode(),
-            self.headers.get("Content-Length", ""),
-        )
-        if isinstance(head, Refusal):
+        try:
+            head = check_headers(
+                self.server.routes,
+                path,
+                self.headers.get("Authorization", "").encode(),
+                f"Bearer {self.server.token}".encode(),
+                self.headers.get("Content-Length", ""),
+            )
+            call = parse_request(head, self.rfile.read(head.size))
+        except Refusal as refusal:
             # A missing or wrong token is the agent, not the harness's SDK, which always holds it.
-            if head.status == 401:
+            if refusal.status == 401:
                 self.server.count(Refused.PROBE)
-            return self.denied(budget.refuse(path, head))
-        body = self.rfile.read(head.size)
-        call = parse_request(head, body)
-        if isinstance(call, Refusal):
-            return self.denied(budget.refuse(path, call))
+            return self.denied(budget.refuse(path, refusal))
         provider = head.route.provider
         key = ModelKey(provider=provider.name, api=provider.api, path=path, model=ModelName(call.model.name))
         earlier = budget.earlier_tokens(call.request)

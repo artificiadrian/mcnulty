@@ -163,9 +163,7 @@ def load_digest(version: Version):
 
 def save_digest(version: Version, facts: RunFacts):
     """Only speeds up the next read, so a folder that cannot be written is no problem."""
-    if (code := digest_code()) is None:
-        return
-    data = SavedDigest(code=code, source=version.source, facts=facts).model_dump_json()
+    data = SavedDigest(code=digest_code(), source=version.source, facts=facts).model_dump_json()
     # Two requests can save at once, so each writes its own file first.
     with (
         suppress(OSError),

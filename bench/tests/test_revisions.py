@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from bench.revisions import code_revisions, source_revision
+from bench.revisions import code_revisions
 
 
 def test_revisions_track_evaluation_and_price_sources(tmp_path: Path):
@@ -12,7 +12,8 @@ def test_revisions_track_evaluation_and_price_sources(tmp_path: Path):
         return code_revisions(package, dockerfile, providers)
 
     for path in (package / "__init__.py", providers / "__init__.py", dockerfile):
-        _ = after(path, "")
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
     initial = after(package / "suites/grade.py", "pass")
     assert after(package / "dashboard/api.py", "pass") == initial
     assert after(package / "analysis/scores.py", "pass") == initial
@@ -26,6 +27,3 @@ def test_revisions_track_evaluation_and_price_sources(tmp_path: Path):
     composed = after(package / "suites/compose.yml", "services: {}")
     proxied = after(dockerfile, "FROM b")
     assert len({revisions.runner for revisions in (priced, composed, proxied)}) == 3
-    (providers / "unavailable.py").symlink_to(tmp_path / "missing")
-    assert source_revision(providers) is None
-    assert source_revision(tmp_path / "missing") is None

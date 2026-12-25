@@ -22,8 +22,9 @@ OUTPUT_BYTES = 1024**3
 """The most harness output copied. Each file counts its declared size, so a sparse file counts in full."""
 
 
-def fetch_log(name: str, live: Path, *, include_stderr: bool):
-    """Keep the live log in place until the final read succeeds."""
+def fetch_log(name: str, live: Path, *, merge: bool):
+    """Keep the live log in place until the final read succeeds. Returns the final log and what the container
+    wrote to stderr, which `merge` puts into the log."""
     final = live.with_suffix(f".final{live.suffix}")
     with final.open("wb") as file:
         result = run_docker(
@@ -31,12 +32,12 @@ def fetch_log(name: str, live: Path, *, include_stderr: bool):
             name,
             timeout=TRANSFER_SECONDS,
             stdout=file,
-            stderr=subprocess.STDOUT if include_stderr else subprocess.PIPE,
+            stderr=subprocess.STDOUT if merge else subprocess.PIPE,
         )
     if result.returncode:
         message = f"docker logs failed with exit code {result.returncode} for {final.name}"
         raise DockerError(message)
-    return final, read_diagnostics(result.stderr or "") if not include_stderr else None
+    return final, result.stderr or ""
 
 
 def verify_prefix(live: Path, final: Path):
@@ -175,7 +176,7 @@ def collect_evidence(names: Names, run_dir: Path, model: ModelStream, failures: 
     name = names.harness
     live = run_dir / "harness.log"
     with failures.collect("save harness log"):
-        final, _ = fetch_log(name, live, include_stderr=True)
+        final, _ = fetch_log(name, live, merge=True)
         verify_prefix(live, final)
         _ = final.replace(live)
     with failures.collect("copy harness output"):
@@ -186,7 +187,8 @@ def collect_evidence(names: Names, run_dir: Path, model: ModelStream, failures: 
         drained = True
     with failures.collect("save proxy log"):
         live = run_dir / "model.jsonl"
-        final, diagnostics = fetch_log(names.proxy, live, include_stderr=False)
+        final, stderr = fetch_log(names.proxy, live, merge=False)
+        diagnostics = read_diagnostics(stderr)
         verified = save_proxy_log(final, live, model)
         if drained:
             charges = verified

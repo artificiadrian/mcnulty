@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-  import { askBatch } from "#lib/api/client.ts";
+  import { askBatch, paths } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
   import { batchTime, plural } from "#lib/ui/format.ts";
   import { batchStates } from "#lib/ui/status.ts";
@@ -23,7 +23,7 @@
   import TaskTable from "#lib/batch/TaskTable.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
   import { arrange, countTasks, groupTasks, runMatch, stableOrder } from "#lib/batch/tasks.ts";
-  import { afterNavigate, beforeNavigate } from "$app/navigation";
+  import { afterNavigate, beforeNavigate, invalidate } from "$app/navigation";
   import { untrack } from "svelte";
   import type { PageProps } from "./$types";
 
@@ -42,6 +42,14 @@
     () =>
       live || batch.comparison?.running ? 1000 : missing || askBatch.stale(data.address) ? 2000 : 15_000,
   );
+
+  // The list of batches is asked for less often, so it would lag behind a batch that just ended.
+  let known = untrack(() => batch.state);
+  $effect(() => {
+    if (batch.state === known) return;
+    known = batch.state;
+    void invalidate(paths.batches);
+  });
 
   const tasks = $derived(groupTasks(batch));
   const byId = $derived(new Map(tasks.map((task) => [task.id, task])));

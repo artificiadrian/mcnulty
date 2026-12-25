@@ -24,29 +24,21 @@ def iter_files(folder: Path, exclude: tuple[str, ...] = ()) -> Iterator[Path]:
 
 
 def source_revision(package: Path, *extra: Path, exclude: tuple[str, ...] = ()):
-    """Fingerprint every file of a package and any `extra` files, local edits included. Never publish a
-    partial fingerprint for an unreadable package."""
-    if not (package / "__init__.py").is_file(follow_symlinks=False):
-        return None
+    """Fingerprint every file of a package and any `extra` files, local edits included."""
     digest = hashlib.sha256()
-    try:
-        files = [(path.relative_to(package), path) for path in iter_files(package, exclude)]
-        for name, path in (*files, *((Path(path.name), path) for path in extra)):
-            if not path.is_file(follow_symlinks=False):
-                return None
-            digest.update(os.fsencode(name) + b"\0")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
-    except OSError:
-        return None
+    files = [(path.relative_to(package), path) for path in iter_files(package, exclude)]
+    for name, path in (*files, *((Path(path.name), path) for path in extra)):
+        digest.update(os.fsencode(name) + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
 class CodeRevisions:
-    """Fingerprints of the code that runs a batch. None means a file was unreadable."""
+    """Fingerprints of the code that runs a batch."""
 
-    runner: str | None
-    pricing: str | None
+    runner: str
+    pricing: str
 
 
 def code_revisions(package: Path, proxy_dockerfile: Path, providers: Path):
