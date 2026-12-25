@@ -1,7 +1,7 @@
 import json
 import os
 import secrets
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -43,6 +43,19 @@ def restore(stream: TextIO, path: Path):
         with temporary.open("x", encoding="utf-8") as copy:
             _ = copy.write(stream.read())
         _ = temporary.replace(path)
+
+
+@contextmanager
+def opened(path: Path):
+    """A new trace at `path`, restored and closed at the end."""
+    stream = path.open("x+", encoding="utf-8")
+    try:
+        yield stream
+    finally:
+        restore(stream, path)
+        # Closing writes again what a full disk refused.
+        with suppress(OSError):
+            stream.close()
 
 
 def start(stream: TextIO, selection: Selection, instructions: str, task: str, limits: dict[str, object]):

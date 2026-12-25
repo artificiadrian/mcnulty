@@ -266,9 +266,8 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
     system = instructions(selection.model, limits, (out / "workspace").resolve())
     state = State((Message(content=task),))
     reason = StopReason.ERROR
-    path = out / "trace.jsonl"
     began = False
-    with path.open("x+", encoding="utf-8") as stream:
+    with trace.opened(out / "trace.jsonl") as stream:
         context = Context(respond, worker, selection, limits, system, out, stream, start)
         trace.start(stream, selection, system, task, limits.model_dump())
         try:
@@ -299,6 +298,5 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
                 with suppress(OSError):
                     keep_plain_report(out)
             trace.finish(stream, state.turn, reason, state.tokens, state.usd, monotonic() - start)
-            trace.restore(stream, path)
             report_stop(out, reason)
     return reason

@@ -1,5 +1,6 @@
 import json
 import os
+import resource
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from functools import partial
@@ -538,6 +539,24 @@ def test_a_deleted_trace_is_restored(tmp_path: Path):
         assert run(respond, MODEL, "test", tmp_path, Limits(), delete) is StopReason.COMPLETED
     events = events_of(tmp_path)
     assert (events[0]["event"], events[-1]["reason"]) == ("start", "completed")
+
+
+def test_a_full_disk_does_not_end_the_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """A file size limit refuses the trace's writes, as a full disk does."""
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+
+    def fill(_request: Script):
+        room = (tmp_path / "trace.jsonl").stat().st_size + 100
+        resource.setrlimit(resource.RLIMIT_FSIZE, (room, limits[1]))
+        return Execution(1, "x" * 12_000)
+
+    try:
+        with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
+            reason = run(respond, MODEL, "test", tmp_path, Limits(), fill)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert reason is StopReason.COMPLETED
+    assert capsys.readouterr().out == "42"
 
 
 def test_turn_limit(tmp_path: Path):
