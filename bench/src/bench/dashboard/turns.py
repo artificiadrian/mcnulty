@@ -18,16 +18,6 @@ SHOWN_CHARS = 100_000
 FIRST_LINE_CHARS = 300
 
 
-class RequestMark(Record):
-    time: datetime
-    status: int
-    ms: float | None
-
-    @classmethod
-    def of(cls, request: events.Request):
-        return cls(time=request.time, status=request.status, ms=request.ms)
-
-
 class TurnRow(Record):
     """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
 
@@ -104,7 +94,9 @@ def preview_revision(text: str):
 class RequestPreview(Record):
     index: int
     """The request's position in its turn, which stays the same in a filtered list."""
-    mark: RequestMark
+    time: datetime
+    status: int
+    ms: float | None
     sent: SentPreview | None
     type: str
     received_omitted: events.Omission | None
@@ -116,7 +108,9 @@ class RequestPreview(Record):
     def of(cls, index: int, request: events.Request):
         return cls(
             index=index,
-            mark=RequestMark.of(request),
+            time=request.time,
+            status=request.status,
+            ms=request.ms,
             sent=SentPreview.model_validate(request.sent, from_attributes=True) if request.sent else None,
             type=request.type,
             received_omitted=request.received_omitted,

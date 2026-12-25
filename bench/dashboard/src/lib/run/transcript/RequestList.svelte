@@ -30,6 +30,7 @@
   } = $props();
 
   const portion = 100;
+  const whole: RequestPage = { first: 0, limit: portion, errorsOnly: false };
   const barHeight = 28;
 
   /** While a run is live, a late request can shift the others. The row tells whether an index still means the same one. */
@@ -85,17 +86,28 @@
     if (!chart.bars[bar]) return;
     const index = bar * chart.size;
     if (page.errorsOnly || index < page.first || index >= page.first + page.limit)
-      onpage({ first: index < portion ? 0 : index, limit: portion, errorsOnly: false });
+      onpage({ ...whole, first: index < portion ? 0 : index });
     select(index);
   }
-
-  const tab = "h-6 rounded-sm px-2";
 
   /** Bring a request that was opened from the bars into view. */
   function reveal(element: HTMLElement) {
     element.scrollIntoView({ block: "nearest" });
   }
 </script>
+
+{#snippet turnTo(next: RequestPage, label: string)}
+  <li class="border-line not-first:border-t">
+    <button
+      type="button"
+      onclick={() => onpage(next)}
+      disabled={loading}
+      class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
+    >
+      {label}
+    </button>
+  </li>
+{/snippet}
 
 <section aria-label="Requests">
   <header class="flex h-7 items-center gap-2 text-xs">
@@ -110,11 +122,10 @@
       <button
         type="button"
         aria-pressed={page.errorsOnly}
-        onclick={() => onpage({ first: 0, limit: portion, errorsOnly: !page.errorsOnly })}
+        onclick={() => onpage({ ...whole, errorsOnly: !page.errorsOnly })}
         disabled={loading}
         class={[
-          tab,
-          "ml-auto",
+          "ml-auto h-6 rounded-sm px-2",
           page.errorsOnly ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
         ]}
       >
@@ -156,16 +167,7 @@
 
   <ol class="overflow-hidden rounded-md border border-line bg-page text-xs">
     {#if page.first}
-      <li>
-        <button
-          type="button"
-          onclick={() => onpage({ first: 0, limit: portion, errorsOnly: false })}
-          disabled={loading}
-          class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
-        >
-          Back to the first request
-        </button>
-      </li>
+      {@render turnTo(whole, "Back to the first request")}
     {/if}
     {#each requests as request (request.index)}
       {@const index = request.index}
@@ -225,28 +227,12 @@
       </li>
     {/each}
     {#if cut}
-      <li class="border-t border-line">
-        <button
-          type="button"
-          onclick={() => onpage({ first: 0, limit: portion, errorsOnly: false })}
-          disabled={loading}
-          class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
-        >
-          {loading ? "Loading" : "Show all"}
-          {count(total)}
-        </button>
-      </li>
+      {@render turnTo(whole, `${loading ? "Loading" : "Show all"} ${count(total)}`)}
     {:else if rest > 0}
-      <li class="border-t border-line">
-        <button
-          type="button"
-          onclick={() => onpage({ ...page, limit: page.limit + portion })}
-          disabled={loading}
-          class="h-7 w-full px-3 text-left text-accent -outline-offset-2 hover:bg-hover"
-        >
-          Show {count(Math.min(portion, rest))} more of {count(page.errorsOnly ? errors : total)}
-        </button>
-      </li>
+      {@render turnTo(
+        { ...page, limit: page.limit + portion },
+        `Show ${count(Math.min(portion, rest))} more of ${count(page.errorsOnly ? errors : total)}`,
+      )}
     {/if}
   </ol>
 </section>

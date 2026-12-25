@@ -354,6 +354,7 @@
     "harness",
     "model",
     "reply",
+    "startup",
     "stopped",
     "time"
   ],
@@ -564,11 +565,7 @@
       "requests": [
         {
           "index": 0,
-          "mark": {
-            "ms": 1.0,
-            "status": 200,
-            "time": "2026-12-18T07:00:01Z"
-          },
+          "ms": 1.0,
           "received_bytes": 0,
           "received_omitted": null,
           "received_preview": null,
@@ -580,15 +577,13 @@
             "url": "/early"
           },
           "sent_preview": null,
+          "status": 200,
+          "time": "2026-12-18T07:00:01Z",
           "type": "text/plain"
         },
         {
           "index": 1,
-          "mark": {
-            "ms": 1.0,
-            "status": 500,
-            "time": "2026-12-18T07:00:04Z"
-          },
+          "ms": 1.0,
           "received_bytes": 4,
           "received_omitted": null,
           "received_preview": "d13f2eadd4ed5b027fa773a29520cc0d65ce374365d641112de786f8a029c2fe",
@@ -600,6 +595,8 @@
             "url": "/"
           },
           "sent_preview": "02f5e6e36c0369d5dbc9195fb0cf6d5eb415a620d0b80b8bc080039186e26925",
+          "status": 500,
+          "time": "2026-12-18T07:00:04Z",
           "type": "text/plain"
         }
       ],
@@ -636,16 +633,14 @@
       "requests": [
         {
           "index": 0,
-          "mark": {
-            "ms": null,
-            "status": 302,
-            "time": "2026-12-18T07:00:05.500000Z"
-          },
+          "ms": null,
           "received_bytes": 0,
           "received_omitted": null,
           "received_preview": null,
           "sent": null,
           "sent_preview": null,
+          "status": 302,
+          "time": "2026-12-18T07:00:05.500000Z",
           "type": ""
         }
       ],

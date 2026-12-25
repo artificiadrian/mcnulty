@@ -67,17 +67,6 @@ def test_a_scan_of_many_runs_leaves_the_open_run_in_memory(library: Library, rea
     assert reads == []
 
 
-def test_only_the_versions_used_last_stay_in_memory(tmp_path: Path):
-    source = timelines.Source(inode=1, size=1, modified=1, changed=1)
-    first, second, third = (timelines.Version(tmp_path / name, source) for name in "abc")
-    recent = timelines.Recent[str](2)
-    _ = recent.keep(first, "a")
-    _ = recent.keep(second, "b")
-    assert recent.get(first) == "a"
-    _ = recent.keep(third, "c")
-    assert [recent.get(version) for version in (first, second, third)] == ["a", None, "c"]
-
-
 def test_summary_refresh_invalidates_a_cached_story(library: Library):
     path = library.root / BATCH / "xbow/a/1/events.jsonl"
     assert library.find_turn(BATCH, "xbow/a", 1, 2)

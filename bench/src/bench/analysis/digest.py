@@ -25,8 +25,10 @@ class Ending(StrEnum):
     BUDGET = "budget"
     MODEL = "model"
     """The last model call failed."""
+    STARTUP = "startup"
+    """The harness exited with an error before any model call, such as for a bad argument."""
     HARNESS = "harness"
-    """The harness exited with an error."""
+    """The harness exited with an error later."""
     STOPPED = "stopped"
     """The harness exited normally after a tool call or without a model reply."""
 
@@ -58,7 +60,7 @@ def ending(story: Story):
     if last and last.facts.failure:
         return Ending.MODEL
     if story.exit_code:
-        return Ending.HARNESS
+        return Ending.HARNESS if last else Ending.STARTUP
     if last and last.answers and not any(step.call for step in last.steps):
         return Ending.REPLY
     return Ending.STOPPED

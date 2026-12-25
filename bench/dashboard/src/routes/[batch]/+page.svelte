@@ -75,6 +75,12 @@
     return new Set(rows.flatMap((task) => task.runs.filter(match)));
   });
 
+  /** Open at first while a batch runs. Its end must not close the timeline under the reader. */
+  let timeline = $derived.by(() => {
+    void name;
+    return untrack(() => live);
+  });
+
   let pointed = $state<string | null>(null);
 
   beforeNavigate(({ from, to }) => {
@@ -159,7 +165,7 @@
     {/if}
     <BatchSummary {batch} now={clock.now} />
     {#if !missing}
-      <details open={live} class="border-b border-line bg-panel px-6">
+      <details bind:open={timeline} class="border-b border-line bg-panel px-6">
         <summary class="cursor-pointer py-2 text-xs">Run timeline</summary>
         <div class="pb-2">
           {#if live}<LiveRun batch={name} run={running} now={clock.now} />{/if}

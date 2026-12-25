@@ -236,8 +236,8 @@ test("an errored run contributes to its ending and repeated output", () => {
 
 test("a harness exit with no model call reads as a startup error, apart from an agent-time crash", () => {
   const reason = "harness exited with code 1";
-  const startup = makeRun("s/boot", 1, "error", { ending: "harness", requests: 0, turns: 0, reason });
-  const crash = makeRun("s/crash", 1, "error", { ending: "harness", requests: 0, turns: 3, reason });
+  const startup = makeRun("s/boot", 1, "error", { ending: "startup", reason });
+  const crash = makeRun("s/crash", 1, "error", { ending: "harness", reason });
   expect(endingOf(startup)).toBe("Startup error");
   expect(endingOf(crash)).toBe("Harness exited with code 1");
   const labels = errorGroups([startup, crash])
@@ -321,6 +321,7 @@ test("countTasks counts each filter", () => {
     model: 0,
     calls: 0,
     proxy: 0,
+    startup: 0,
     harness: 0,
     unsubmitted: 1,
     mixed: 1,

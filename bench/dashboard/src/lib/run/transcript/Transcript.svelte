@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
   import { paths } from "../../api/client";
   import type { RunDetail } from "../../api/schema";
@@ -141,10 +141,14 @@
     };
   });
 
-  // While following, each new turn and request brings the end into view.
+  let followed = false;
+
+  // While following, each new turn and request brings the end into view, and so does the end of the run.
   $effect(() => {
     void [run.timeline.length, run.requests];
     if (following) void tick().then(() => toEnd(true));
+    else if (followed && following === null) void jump(untrack(() => run.turns));
+    followed = following === true;
   });
 </script>
 

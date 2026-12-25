@@ -37,15 +37,6 @@ export function measured(run: Pick<Run, "started">, value: number, format = coun
   return run.started === null && !value ? "Unknown" : format(value);
 }
 
-/** One term for a run that exited before the first model call; see `GLOSSARY.md`. */
-export const startupError = "Startup error";
-
-/** A run that exited non-zero before it ever called the model: a startup or config failure (a stale image,
- * missing credentials, a bad argument), not model behaviour. */
-export function startupFailure(run: Pick<Run, "status" | "ending" | "turns">) {
-  return errored(run) && run.ending === "harness" && run.turns === 0;
-}
-
 /** What decided the status, then whatever else happened. */
 export function resultText(run: Pick<Run, "reason" | "detail">) {
   return [run.reason, run.detail].filter(Boolean).join("; ");
@@ -67,20 +58,12 @@ export function submission(run: Run) {
   return run.answer_present === false ? "Not submitted · No report" : "Not submitted";
 }
 
-/** `word` names an ending in lists, `sentence` beside a run's status. An empty hint means the word says it all. */
 export const endings = {
-  reply: {
-    word: "Model reply",
-    sentence: "Model reply",
-    hint: "Last model turn contains text without a tool call",
-  },
-  stopped: {
-    word: "Stopped",
-    sentence: "Harness stopped",
-    hint: "Exit 0 after a tool call or without a model reply",
-  },
-  time: { word: "Out of time", sentence: "Out of time", hint: "--timeout ended the run" },
-  budget: { word: "Out of budget", sentence: "Out of budget", hint: "--cents ended the run" },
-  model: { word: "Model error", sentence: "Model error", hint: "Last model call errored" },
-  harness: { word: "Harness error", sentence: "Harness error", hint: "Non-zero exit" },
-} satisfies Record<Ending, { word: string; sentence: string; hint: string }>;
+  reply: { word: "Model reply", hint: "Last model turn contains text without a tool call" },
+  stopped: { word: "Stopped", hint: "Exit 0 after a tool call or without a model reply" },
+  time: { word: "Out of time", hint: "--timeout ended the run" },
+  budget: { word: "Out of budget", hint: "--cents ended the run" },
+  model: { word: "Model error", hint: "Last model call errored" },
+  startup: { word: "Startup error", hint: "Exited before the first model call" },
+  harness: { word: "Harness error", hint: "Non-zero exit" },
+} satisfies Record<Ending, { word: string; hint: string }>;

@@ -1,17 +1,7 @@
 import { sentence, splitTask } from "../ui/format";
 import { matcher } from "../ui/search";
 import type { BatchDetail, Ending, Run, Status, TaskScore } from "../api/schema";
-import {
-  startupError,
-  endings,
-  errored,
-  failed,
-  lost,
-  refusals,
-  startupFailure,
-  statuses,
-  statusOrder,
-} from "../ui/status";
+import { endings, errored, failed, lost, refusals, statuses, statusOrder } from "../ui/status";
 import { loopLength, outages } from "../run/timeline";
 
 export interface Task extends TaskScore {
@@ -36,7 +26,7 @@ function mean(values: (number | null)[]) {
 }
 
 function errorLabel(run: Run) {
-  if (startupFailure(run)) return startupError;
+  if (run.ending === "startup") return endings.startup.word;
   return (
     sentence(run.reason) ||
     (run.ending === "model" || run.ending === "harness" ? endings[run.ending].word : "No error detail")
@@ -215,6 +205,7 @@ export const filters = {
     hint: "At capacity, logging unavailable or budget exhausted",
     picks: (run) => Boolean(refusals(run)),
   },
+  startup: endedBy("startup"),
   harness: endedBy("harness"),
   unsubmitted: {
     label: "Not submitted",

@@ -144,7 +144,7 @@ def test_a_page_of_requests_keeps_their_positions(client: TestClient[Litestar]):
 
     def shown(*, first: int = 0, limit: int | None = None, only_errors: bool = False):
         detail = show_turn(turn, first=first, limit=limit, only_errors=only_errors)
-        return [(row.index, row.mark.status) for row in detail.requests]
+        return [(row.index, row.status) for row in detail.requests]
 
     assert shown() == list(enumerate(codes))
     assert shown(first=2, limit=2) == [(2, 200), (3, 399)]

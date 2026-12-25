@@ -72,6 +72,7 @@
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
+            strategy="fixed"
             align="start"
             sideOffset={4}
             class="z-50 max-h-96 w-56 scroll-stable overflow-y-auto rounded-md border border-edge bg-raised shadow-lg"

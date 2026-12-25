@@ -2,14 +2,13 @@
   import { isHttpError } from "@sveltejs/kit";
   import { untrack } from "svelte";
   import { askTurn, paths, type RequestPage, previewRows } from "../../api/client";
-  import { clock, compact, duration } from "../../ui/format";
+  import { clock, compact, count, duration, lineCount } from "../../ui/format";
   import type { Turn, TurnDetail } from "../../api/schema";
   import { missingReply, seconds, turnCost, turnSpans } from "../timeline";
   import AnswerMark from "../../ui/AnswerMark.svelte";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
   import RequestList from "./RequestList.svelte";
-  import TextBlock from "./TextBlock.svelte";
 
   /** One turn of the transcript. Its calls, outputs and requests load once it comes near the view. */
   let {
@@ -213,7 +212,18 @@
         </div>
       </section>
     {/each}
-    {#if detail && turn.answered}<TextBlock label="Model reply" text={detail.answer} strong />{/if}
+    {#if detail && turn.answered}
+      {@const lines = lineCount(detail.answer)}
+      <section aria-label="Model reply">
+        <header class="flex h-6 items-center gap-2 text-xs">
+          <h3 class="font-medium text-ink">Model reply</h3>
+          {#if lines > 1}<span class="text-dim">{count(lines)} lines</span>{/if}
+        </header>
+        <div class="overflow-clip rounded-md border border-line bg-page">
+          <LongText text={detail.answer} strong />
+        </div>
+      </section>
+    {/if}
     {#if current && current.value.chart.bars.length}
       <RequestList
         requests={current.value.requests}

@@ -79,7 +79,7 @@ const incident = z.strictObject({
 export type Incident = z.infer<typeof incident>;
 
 /** What ended a run, as Bench saw it. `reply` describes model text alone. */
-export const ending = z.enum(["reply", "stopped", "time", "budget", "model", "harness"]);
+export const ending = z.enum(["reply", "stopped", "time", "budget", "model", "startup", "harness"]);
 export type Ending = z.infer<typeof ending>;
 
 /** Which record held the flag first. */
@@ -266,7 +266,6 @@ const turnFacts = z.strictObject({
   repeats: count.nullable(),
 });
 
-const requestMark = z.strictObject({ time, status: count, ms: z.number().nullable() });
 /** Requests by the first digit of their status, such as `4xx`. */
 const statusCounts = z.record(z.string().regex(/^\dxx$/), count);
 export type StatusCounts = z.infer<typeof statusCounts>;
@@ -329,31 +328,31 @@ export type RunDetail = z.infer<typeof runDetail>;
 const omission = z.enum(["binary", "limit"]);
 export type Omission = z.infer<typeof omission>;
 
-const request = z
-  .strictObject({
-    /** The position in the turn, which stays the same in a filtered list. */
-    index: count,
-    mark: requestMark,
-    /** Null when the response could not be matched to a request. */
-    sent: z
-      .strictObject({
-        method: z.string(),
-        host: z.string(),
-        url: z.string(),
-        omitted: omission.nullable(),
-        /** The size of the whole body. Its start loads apart, from the request's own address. */
-        bytes: count,
-      })
-      .nullable(),
-    /** The response's content type, or empty. */
-    type: z.string(),
-    received_omitted: omission.nullable(),
-    received_bytes: count,
-    /** Content revisions let an open preview survive unrelated traffic. Null means no text was saved. */
-    sent_preview: revision,
-    received_preview: revision,
-  })
-  .transform(({ mark, ...preview }) => ({ ...mark, ...preview }));
+const request = z.strictObject({
+  /** The position in the turn, which stays the same in a filtered list. */
+  index: count,
+  time,
+  status: count,
+  ms: z.number().nullable(),
+  /** Null when the response could not be matched to a request. */
+  sent: z
+    .strictObject({
+      method: z.string(),
+      host: z.string(),
+      url: z.string(),
+      omitted: omission.nullable(),
+      /** The size of the whole body. Its start loads apart, from the request's own address. */
+      bytes: count,
+    })
+    .nullable(),
+  /** The response's content type, or empty. */
+  type: z.string(),
+  received_omitted: omission.nullable(),
+  received_bytes: count,
+  /** Content revisions let an open preview survive unrelated traffic. Null means no text was saved. */
+  sent_preview: revision,
+  received_preview: revision,
+});
 export type Request = z.infer<typeof request>;
 
 /** The start of each body, empty when it was not saved. */

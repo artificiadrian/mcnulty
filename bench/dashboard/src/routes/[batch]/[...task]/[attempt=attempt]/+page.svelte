@@ -15,12 +15,10 @@
   import Value from "#lib/ui/Value.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
   import {
-    startupError,
     endings,
     gradeNote,
     measured,
     refusals,
-    startupFailure,
     resultText,
     statuses,
     submission,
@@ -70,17 +68,12 @@
   const origin = $derived(run.observation?.turn);
   const refused = $derived(refusals(run));
   const loop = $derived(loopLength(run.longest_repeat) ? run.longest_repeat : null);
-  const startup = $derived(startupFailure(run));
+  /** What ended the run, unless its status already says enough. */
   const headline = $derived(
-    startup
-      ? startupError
-      : run.status !== "pass" &&
-          run.ending &&
-          (run.status !== "error" || (run.ending !== "reply" && run.ending !== "stopped")) &&
-          endings[run.ending].sentence,
-  );
-  const headlineHint = $derived(
-    startup ? "Exited before the first model call" : (run.ending && endings[run.ending].hint) || undefined,
+    run.ending &&
+      run.status !== "pass" &&
+      (run.status !== "error" || (run.ending !== "reply" && run.ending !== "stopped")) &&
+      endings[run.ending],
   );
   const total = $derived(live ? Math.max(0, clock.now - start) / 1000 : run.seconds);
 
@@ -123,9 +116,7 @@
           <StatusMark status={run.status} quiet class="size-5" />
           <span class="font-semibold">{statuses[run.status].word}</span>
           {#if headline}
-            <span class="text-text" title={headlineHint}>
-              {headline}
-            </span>
+            <span class="text-text" title={headline.hint}>{headline.word}</span>
           {/if}
         </span>
       </h1>

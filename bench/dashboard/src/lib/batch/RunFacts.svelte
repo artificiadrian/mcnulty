@@ -1,15 +1,7 @@
 <script lang="ts">
   import { count, duration, plural, runCost, sentence } from "../ui/format";
   import type { Run } from "../api/schema";
-  import {
-    startupError,
-    endings,
-    gradeNote,
-    refusals,
-    startupFailure,
-    statuses,
-    submission,
-  } from "../ui/status";
+  import { endings, gradeNote, refusals, statuses, submission } from "../ui/status";
   import { loopLength, outages } from "../run/timeline";
   import AnswerMark from "../ui/AnswerMark.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
@@ -28,8 +20,7 @@
   <span class="wrap-anywhere">{run.task}</span>
 </p>
 <p class="text-dim">
-  Attempt {run.attempt}, {statuses[run.status].word.toLowerCase()}{#if run.timed_out}, out of time{:else if startupFailure(run)},
-    {startupError.toLowerCase()}{:else if run.ending && run.status !== "pass"},
+  Attempt {run.attempt}, {statuses[run.status].word.toLowerCase()}{#if run.timed_out}, out of time{:else if run.ending && run.status !== "pass"},
     {endings[run.ending].word.toLowerCase()}{/if}
 </p>
 {#if run.model_errors}<p class="text-failed">{plural(run.model_errors, "failed model call")}</p>{/if}

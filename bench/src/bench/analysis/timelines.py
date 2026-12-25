@@ -2,12 +2,11 @@
 
 import logging
 import tempfile
-from collections import OrderedDict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from compression.zstd import ZstdError
 from contextlib import suppress
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cache, cached_property, lru_cache
 from pathlib import Path
 from stat import S_ISREG
 from threading import Lock
@@ -136,16 +135,6 @@ def current(run_dir: Path):
     return Version(run_dir, identity(locate(run_dir / "events.jsonl")))
 
 
-def read_saved(run_dir: Path):
-    """Read again once if the file changed meanwhile."""
-    for _ in range(2):
-        version = current(run_dir)
-        reading = Reading(read_story(run_dir))
-        if current(run_dir) == version:
-            return version, reading
-    raise OSError
-
-
 DIGEST = "digest.json"
 
 
@@ -189,31 +178,30 @@ def save_digest(version: Version, facts: RunFacts):
         _ = Path(file.name).replace(version.run_dir / DIGEST)
 
 
-@final
-class Recent[T]:
-    """What was worked out for the versions used last. Requests run in threads, so it locks itself."""
-
-    def __init__(self, limit: int):
-        self.limit = limit
-        self.lock = Lock()
-        self.items: OrderedDict[Version, T] = OrderedDict()
-
-    def get(self, version: Version):
-        with self.lock:
-            if version in self.items:
-                self.items.move_to_end(version)
-            return self.items.get(version)
-
-    def keep(self, version: Version, item: T):
-        with self.lock:
-            self.items[version] = item
-            self.items.move_to_end(version)
-            if len(self.items) > self.limit:
-                _ = self.items.popitem(last=False)
-        return item
+class ChangedError(OSError):
+    """The timeline's file changed while it was read."""
 
 
-SUMMARIES = 4096
+def read_saved(version: Version):
+    reading = Reading(read_story(version.run_dir))
+    if current(version.run_dir) != version:
+        raise ChangedError
+    save_digest(version, reading.facts)
+    return reading
+
+
+def read_facts(version: Version):
+    return load_digest(version) or read_saved(version).facts
+
+
+def steady[T](run_dir: Path, read: Callable[[Version], T]) -> T:
+    """Read again once if the file changed meanwhile, as when an attempt that just ended is packed."""
+    try:
+        return read(current(run_dir))
+    except ChangedError:
+        return read(current(run_dir))
+
+
 STORIES = 8
 UNREADABLE = (ValueError, OSError, EOFError, ZstdError)
 
@@ -240,8 +228,7 @@ class Timelines:
     def __init__(self):
         self.live_lock = Lock()
         self.live: LiveTimeline | None = None
-        self.summaries = Recent[RunFacts](SUMMARIES)
-        self.stories = Recent[Reading](STORIES)
+        self.saved = lru_cache(STORIES)(read_saved)
 
     def summary(self, batch: Snapshot, row: Result) -> RunFacts:
         live = is_live(batch, row)
@@ -249,12 +236,7 @@ class Timelines:
             run_dir = attempt_folder(batch.folder, row.planned)
             if live and growing(run_dir):
                 return self._follow(run_dir).facts
-            version = current(run_dir)
-            if facts := self.summaries.get(version):
-                return facts
-            if facts := load_digest(version):
-                return self.summaries.keep(version, facts)
-            return self._summarize(*read_saved(run_dir))
+            return steady(run_dir, read_facts)
         except UNREADABLE as error:
             return unread(error, live=live).facts
 
@@ -264,11 +246,7 @@ class Timelines:
             run_dir = attempt_folder(batch.folder, row.planned)
             if live and growing(run_dir):
                 return self._follow(run_dir, revision)
-            if reading := self.stories.get(current(run_dir)):
-                return reading
-            version, reading = read_saved(run_dir)
-            _ = self._summarize(version, reading)
-            return self.stories.keep(version, reading)
+            return steady(run_dir, self.saved)
         except UNREADABLE as error:
             return unread(error, live=live)
 
@@ -276,7 +254,3 @@ class Timelines:
         with self.live_lock:
             self.live = read_live(run_dir / "events.jsonl", self.live, revision)
             return self.live.reading
-
-    def _summarize(self, version: Version, reading: Reading):
-        save_digest(version, reading.facts)
-        return self.summaries.keep(version, reading.facts)
