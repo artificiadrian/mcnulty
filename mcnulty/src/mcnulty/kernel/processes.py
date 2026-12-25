@@ -88,9 +88,10 @@ def kill_group(pid: int):
 
 
 def reap(table: dict[int, Process]):
-    """Collect exited orphans this process adopted. A group leader is a child this process started, which
-    its Popen waits for, and the interpreter's own group holds the model's Popen children, so both are left.
-    Every other member was adopted, and unreaped it holds a slot of the container's pid limit."""
+    """Collect exited orphans this process adopted, because unreaped they hold slots of the container's pid
+    limit. A group leader may be a child whose Popen waits for its exit status, and the interpreter's own
+    group holds the model's Popen children, so both are left. That also leaves an orphan that led its own
+    group, such as a program started with `setsid`."""
     me, own = os.getpid(), os.getpgid(0)
     for pid, process in table.items():
         if process.zombie and process.parent == me and process.group not in (pid, own):

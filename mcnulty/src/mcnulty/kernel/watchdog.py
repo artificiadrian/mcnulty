@@ -3,6 +3,7 @@
 import signal
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from threading import Condition, Lock, Thread
 from time import monotonic
 from types import FrameType
@@ -24,9 +25,9 @@ class CallTimeout(BaseException):
 @final
 class Watchdog:
     """Owns the call timeout. At the deadline its thread stops the processes the call started, cancels the
-    call's helper work and signals the main thread, then signals again every REPEAT_SECONDS until the call
-    ends, so code that swallows one stop or blocks while unwinding is stopped again. Model code cannot
-    cancel it with `signal.alarm`."""
+    call's helper work and signals the main thread. It repeats this every REPEAT_SECONDS until the call ends,
+    so code that swallows one stop or blocks while unwinding is stopped again. Model code cannot cancel it
+    with `signal.alarm`."""
 
     def __init__(self, expire: Callable[[Snapshot], None]):
         self.expire = expire
@@ -90,15 +91,16 @@ class Watchdog:
                     _ = self.changed.wait(left)
                     continue
                 generation = self.generation
-                if not self.expired:
-                    self.expired = True
-                    before = self.before
-                    self.changed.release()
-                    try:
-                        # Stop children first, so threads blocked on them return and the call can end.
+                self.expired = True
+                before = self.before
+                self.changed.release()
+                try:
+                    # Stop children first, so threads blocked on them return and the call can end. Whatever
+                    # fails here, such as a scan without free descriptors, the signal must follow.
+                    with suppress(Exception):
                         self.expire(before)
-                    finally:
-                        _ = self.changed.acquire()
+                finally:
+                    _ = self.changed.acquire()
                 if self.deadline is not None and self.generation == generation:
                     signal.pthread_kill(self.main, STOP_SIGNAL)
                     _ = self.changed.wait(REPEAT_SECONDS)

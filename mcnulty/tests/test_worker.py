@@ -600,6 +600,37 @@ def test_the_stop_repeats_until_the_call_ends(tmp_path: Path):
         assert call(worker, "sh('echo ok')").output == "ok\n"
 
 
+def test_the_timeout_works_without_free_descriptors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Finding a call's processes needs a descriptor. Code that used them all is still stopped."""
+    monkeypatch.setattr(worker_module, "GRACE_SECONDS", 5)
+    code = """import resource, time
+_, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (400, hard))
+held = []
+try:
+    while True:
+        held.append(open('/dev/null'))
+except OSError:
+    pass
+time.sleep(30)"""
+    with session(tmp_path / "workspace") as worker:
+        assert "stopped after 1 seconds" in call(worker, code, 1).output
+
+
+def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path):
+    directory = tmp_path / "workspace"
+    code = """import subprocess, time
+try:
+    time.sleep(30)
+except BaseException:
+    child = subprocess.Popen(['sleep', '30'])
+    open('child', 'w').write(str(child.pid))
+    time.sleep(30)"""
+    with session(directory) as worker:
+        assert "stopped after 1 seconds" in call(worker, code, 1).output
+        assert not running(int((directory / "child").read_text(encoding="utf-8")))
+
+
 def test_an_exit_from_a_task_keeps_the_event_loop(tmp_path: Path):
     code = """import asyncio, sys
 async def leave(error):

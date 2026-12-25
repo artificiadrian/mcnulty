@@ -73,9 +73,11 @@ class Runtime:
         _ = self.helper_loop.call_later(REAP_SECONDS, self.reaper)
 
     def expire(self, before: Snapshot):
-        stop_new_children(before, self.shell.job_groups)
-        for future in list(self.pending):
-            _ = future.cancel()
+        try:
+            stop_new_children(before, self.shell.job_groups)
+        finally:
+            for future in list(self.pending):
+                _ = future.cancel()
 
     def on_model_loop(self):
         return running_loop() is self.loop
