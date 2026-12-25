@@ -65,6 +65,7 @@ class Counted(StrEnum):
     CAPACITY = "capacity"
     LOG_UNAVAILABLE = "log_unavailable"
     BUDGET = "budget"
+    RESERVED = "reserved"
     PROBE = "probes"
     """A request that was not an authenticated model call, so the agent is poking at the proxy."""
 
@@ -88,9 +89,15 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 _ = self.wfile.write(body)
 
     def denied(self, row: RefusedRow):
-        if row.code is RefusalCode.BUDGET:
-            self.server.count(Counted.BUDGET)
-        self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
+        match row.code:
+            case RefusalCode.BUDGET:
+                self.server.count(Counted.BUDGET)
+            case RefusalCode.RESERVED:
+                self.server.count(Counted.RESERVED)
+            case RefusalCode.PROXY:
+                pass
+        body = error_body(row.refused, row.code)
+        self.reply(row.status, body.encoded(), retry=row.code is RefusalCode.RESERVED)
 
     @override
     def version_string(self):

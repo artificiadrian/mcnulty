@@ -286,7 +286,7 @@ test("failed calls and proxy refusals remain visible after a successful reply", 
   const recovered = makeRun("s/solved", 2, "pass", {
     ending: "reply",
     model_errors: 2,
-    proxy: { capacity: 1, log_unavailable: 0, budget: 0, probes: 0 },
+    proxy: { capacity: 1, log_unavailable: 0, budget: 0, reserved: 0, probes: 0 },
   });
   const task = { ...find("solved"), runs: [makeRun("s/solved", 1, "pass"), recovered] };
   expect(countTasks([task])).toMatchObject({ model: 0, calls: 1, proxy: 1, error: 0 });

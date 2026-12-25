@@ -59,7 +59,7 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
     for suite, total in Counter(task.suite.name for task in tasks).items():
         print(f"Attempts in {suite}  {total * batch.repeat}")
     dollars, cents = divmod(count * batch.cents, 100)
-    print(f"Combined soft limit ${dollars}.{cents:02} (in-flight calls can exceed it)")
+    print(f"Combined spending limit ${dollars}.{cents:02} (one call per attempt can pass it)")
     print(f"Combined harness timeouts {count * batch.timeout:g}s")
     for line in changes:
         print(line if line.isprintable() else ascii(line))
@@ -182,7 +182,7 @@ def continue_batch(
         ):
             print(f"continuing {run_dir}")
             print(f"Kept attempts  {len(rows) - len(again)}   Attempts to run  {len(again)}")
-            print(f"Combined soft limit ${len(again) * batch.cents / 100:.2f}", flush=True)
+            print(f"Combined spending limit ${len(again) * batch.cents / 100:.2f}", flush=True)
             for row in again:
                 print(f"  {row.planned.id}  was {row.status}")
             versioned = with_version(batch, code.version)

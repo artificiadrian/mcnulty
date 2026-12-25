@@ -176,7 +176,7 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert (sent["method"], sent["host"], sent["url"]) == ("GET", "127.0.0.1:9090", "/partial")
     assert (web["status"], web["received"]) == (200, "42")
     assert result["image"].startswith("sha256:")
-    assert result["proxy"] == {"capacity": 0, "log_unavailable": 0, "budget": 0, "probes": 1}
+    assert result["proxy"] == {"capacity": 0, "log_unavailable": 0, "budget": 0, "reserved": 0, "probes": 1}
     assert KEY.encode() not in read_log(run / "model.jsonl")
     project = "name=bench-arithmetic-product"
     assert listed("ps", "-aq", "--filter", project) == []

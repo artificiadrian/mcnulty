@@ -114,7 +114,7 @@ def plan_options():
         "--cents",
         type=int,
         default=settings.CENTS,
-        help="model spending soft limit per attempt (default %(default)s)",
+        help="model spending limit per attempt, which one call can pass (default %(default)s)",
     )
     _ = options.add_argument(
         "--runtime", default="", help="Docker runtime for the harness container, such as runsc"

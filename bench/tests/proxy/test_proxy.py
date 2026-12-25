@@ -10,7 +10,7 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
-from threading import Barrier, Event, Thread
+from threading import Barrier, Event, Semaphore, Thread
 from typing import Any, final, override
 from urllib.parse import urlsplit
 
@@ -59,7 +59,7 @@ NO_REFUSALS = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=0
 
 
 def test_diagnostics_need_one_complete_marked_record():
-    report = ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3, probes=4)
+    report = ProxyDiagnostics(capacity=1, log_unavailable=2, budget=3, reserved=5, probes=4)
     line = f"{DIAGNOSTICS_PREFIX}{report.model_dump_json()}\n"
     assert read_diagnostics(f"private\n{line}other\n") == report
     invalid = DIAGNOSTICS_PREFIX + "bad\n"
@@ -69,6 +69,11 @@ def test_diagnostics_need_one_complete_marked_record():
     for fields in ({"capacity": -1}, {"log_unavailable": "1"}, {"budget": True}, {"other": 1}):
         body = json.dumps(report.model_dump() | fields)
         assert read_diagnostics(f"{DIAGNOSTICS_PREFIX}{body}\n") is None
+
+
+def test_older_reports_have_no_reserved_count():
+    older = ProxyDiagnostics.model_validate_json('{"capacity":1,"log_unavailable":2,"budget":3,"probes":4}')
+    assert older.reserved == 0
 
 
 @pytest.mark.parametrize("broken", [True, False])
@@ -387,7 +392,9 @@ def test_concurrent_requests_keep_complete_ordered_records(tmp_path: Path):
         path.open("wb", buffering=0) as raw,
         TextIOWrapper(raw, encoding="utf-8", write_through=True) as stream,
         redirect_stdout(stream),
-        proxy(cents=1, expected=ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=20)) as port,
+        proxy(
+            cents=200, expected=ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=20)
+        ) as port,
         ThreadPoolExecutor(max_workers=8) as clients,
     ):
         requests = [
@@ -422,7 +429,7 @@ def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixt
         _ = burst.wait()
         return post(port)
 
-    with proxy(cents=1, upstream_handler=Delayed) as port, ThreadPoolExecutor(max_workers=17) as clients:
+    with proxy(cents=200, upstream_handler=Delayed) as port, ThreadPoolExecutor(max_workers=17) as clients:
         first = clients.submit(post, port)
         try:
             assert arrived.wait(5)
@@ -588,45 +595,54 @@ def test_reflected_keys_never_leave_the_proxy(
     assert body["error"]["code"] == (code if code in passed_on else "bench_proxy")
 
 
-def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[str]):
-    arrived = [Event() for _ in range(3)]
-    release = [Event() for _ in range(3)]
+@pytest.mark.parametrize(
+    ("cents", "statuses", "left"),
+    [
+        # Two calls can cost 12.8 cents, so a third has no room until one ends at one cent.
+        (15, [200, 200, 429], 200),
+        # A call that starts alone may pass the limit. It ends at one cent, and nothing is left.
+        (1, [200, 429, 429], 429),
+    ],
+)
+def test_overlapping_calls_share_the_limit(
+    cents: int, statuses: list[int], left: int, capsys: pytest.CaptureFixture[str]
+):
+    arrived = Semaphore(0)
+    release = Event()
 
     class Expensive(FakeUpstream):
         @override
         def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            index = int(request["metadata"]["index"])
-            arrived[index].set()
-            _ = release[index].wait(5)
+            _ = self.rfile.read(int(self.headers["Content-Length"]))
+            arrived.release()
+            _ = release.wait(5)
             self.send_response(200)
             self.end_headers()
             _ = self.wfile.write(b'{"usage":{"input_tokens":100,"output_tokens":20000}}')
 
-    expected = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=3, probes=0)
+    reserved, spent = statuses.count(429), int(left == 429)
+    expected = NO_REFUSALS.model_copy(update={"reserved": reserved, "budget": spent})
     with (
-        proxy(cents=1, upstream_handler=Expensive, expected=expected) as port,
+        proxy(cents=cents, upstream_handler=Expensive, expected=expected) as port,
         ThreadPoolExecutor(max_workers=3) as clients,
     ):
-        calls: list[Future[tuple[int, object]]] = []
-        for i in range(3):
-            calls.append(clients.submit(post, port, metadata={"index": i}))
-            assert arrived[i].wait(5)
-        for i in reversed(range(3)):
-            release[i].set()
-            assert calls[i].result()[0] == 200
-            assert post(port)[0] == 429
+        calls: list[Future[tuple[int, Any]]] = []
+        for status in statuses:
+            if status == 200:
+                calls.append(clients.submit(post, port))
+                assert arrived.acquire(timeout=5)
+            else:
+                # The SDKs may retry this refusal, because room returns when a call ends.
+                refused, body = post(port, retry=True)
+                assert (refused, body["error"]["code"]) == (429, "rate_limit_exceeded")
+        release.set()
+        assert all(call.result()[0] == 200 for call in calls)
+        assert post(port)[0] == left
     lines = capsys.readouterr().out.splitlines()
-    log = ledger(lines)
-    rows = list(map(ROW.validate_json, lines))
-    assert [row.id for row in rows if isinstance(row, RequestRow)] == [1, 2, 3]
-    assert [row.id for row in rows if isinstance(row, ResponseRow)] == [3, 2, 1]
-    totals = [10_010_000, 20_020_000, 30_030_000]
-    assert [row.spent for row in rows if isinstance(row, ResponseRow)] == totals
-    assert [(row.spent, row.code) for row in rows if isinstance(row, RefusedRow)] == [
-        (total, "insufficient_quota") for total in totals
-    ]
-    assert log.usd == 0.03003
+    codes = [row.code for row in map(ROW.validate_json, lines) if isinstance(row, RefusedRow)]
+    assert codes == ["rate_limit_exceeded"] * reserved + ["insufficient_quota"] * spent
+    answered = statuses.count(200) + int(left == 200)
+    assert ledger(lines).usd == answered * 10_010_000 / 1e9
 
 
 @pytest.mark.parametrize("trickle", [False, True])
@@ -792,7 +808,7 @@ def test_stalled_log_allows_settlement_but_limits_admission(
     # The retried `auth="guess"` call is an unauthenticated poke, so it also counts as a probe.
     expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=1)
     with (
-        proxy(cents=1, upstream_handler=Together, expected=expected) as port,
+        proxy(cents=200, upstream_handler=Together, expected=expected) as port,
         ThreadPoolExecutor(max_workers=4) as clients,
     ):
         calls = [clients.submit(post, port) for _ in range(2)]

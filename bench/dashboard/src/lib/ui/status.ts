@@ -42,7 +42,7 @@ export function resultText(run: Pick<Run, "reason" | "detail">) {
 }
 
 export function refusals({ proxy }: Run) {
-  return proxy && proxy.capacity + proxy.log_unavailable + proxy.budget;
+  return proxy && proxy.capacity + proxy.log_unavailable + proxy.budget + proxy.reserved;
 }
 
 export function gradeNote(run: Run) {

@@ -97,7 +97,7 @@ def test_option_defaults(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert run_command(["preview", "arithmetic", "--image", "agent"], installation(tmp_path)) == 0
     out = capsys.readouterr().out
     assert "Attempts  1 " in out
-    assert "soft limit $0.50" in out
+    assert "spending limit $0.50" in out
     assert "timeouts 3600s" in out
 
 
@@ -150,7 +150,7 @@ def test_preview_is_read_only(tmp_path: Path, here: cli.Installation, capsys: py
     assert "Attempts  6" in out
     assert "$3.00" in out
     assert "15s" in out
-    assert "soft" in out
+    assert "one call per attempt can pass it" in out
     assert "Attempts in cvebench  3" in out
     assert "Attempts in argus  3" in out
     assert f"Added {CVE_ONE.id}" in out

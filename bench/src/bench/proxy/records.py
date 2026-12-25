@@ -27,6 +27,8 @@ class ProxyDiagnostics(BaseModel, frozen=True, strict=True, extra="forbid"):
     capacity: NonNegativeInt
     log_unavailable: NonNegativeInt
     budget: NonNegativeInt
+    reserved: NonNegativeInt = 0
+    """Calls that had to wait for the cost of open ones. Older reports lack it."""
     probes: NonNegativeInt
     """HTTP requests outside authenticated model calls."""
 
@@ -79,6 +81,8 @@ class RefusalCode(StrEnum):
     PROXY = "bench_proxy"
     BUDGET = "insufficient_quota"
     """OpenAI's code for spent credit, used for a spent budget only."""
+    RESERVED = "rate_limit_exceeded"
+    """OpenAI's code for a call to repeat later, used when open calls could use up the rest of the budget."""
 
 
 def error_body(message: str, code: RefusalCode = RefusalCode.PROXY):

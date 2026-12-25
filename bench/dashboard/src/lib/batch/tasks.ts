@@ -196,7 +196,7 @@ export const filters = {
   },
   proxy: {
     label: "Proxy refusals",
-    hint: "At capacity, logging unavailable or budget exhausted",
+    hint: "At capacity, logging unavailable, budget exhausted or budget reserved",
     picks: (run) => Boolean(refusals(run)),
   },
   startup: endedBy("startup"),

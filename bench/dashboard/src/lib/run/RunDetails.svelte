@@ -57,6 +57,8 @@
           <dd class="text-right">{count(run.proxy.log_unavailable)}</dd>
           <dt class="text-dim">Budget exhausted</dt>
           <dd class="text-right">{count(run.proxy.budget)}</dd>
+          <dt class="text-dim">Budget reserved</dt>
+          <dd class="text-right">{count(run.proxy.reserved)}</dd>
           <dt class="text-dim">Probed</dt>
           <dd class="text-right">{count(run.proxy.probes)}</dd>
         </dl>

@@ -147,7 +147,13 @@ const run = z
     timed_out: z.boolean(),
     over_budget: z.boolean().nullable(),
     proxy: z
-      .strictObject({ capacity: count, log_unavailable: count, budget: count, probes: count })
+      .strictObject({
+        capacity: count,
+        log_unavailable: count,
+        budget: count,
+        reserved: count,
+        probes: count,
+      })
       .nullable(),
     grade: z.enum(["pass", "fail"]).nullable(),
     /** What the report of a flag task holds. Null when unavailable or inapplicable. */

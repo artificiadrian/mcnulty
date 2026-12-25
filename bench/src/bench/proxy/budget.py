@@ -90,7 +90,7 @@ class Budget:
 
     def admit(self, key: ModelKey, request: RequestBody, highest: int | None):
         with self._turn():
-            row = self._decide(key, request)
+            row = self._decide(key, request, highest)
             if isinstance(row, RequestRow):
                 self._open[row.id] = row, highest
             self._write(row)
@@ -142,13 +142,28 @@ class Budget:
             status=status, code=code, refused=message, spent=self._spent,
         )  # fmt: skip
 
-    def _decide(self, key: ModelKey, request: RequestBody):
+    def _fits(self, highest: int | None):
+        """Whether a call can run beside the open ones. A call alone may pass the limit, so the total does so
+        by at most one call."""
+        if not self._open:
+            return True
+        total = self._spent
+        for cost in (highest, *(cost for _, cost in self._open.values())):
+            if cost is None:
+                return False
+            total += cost
+        return total <= self._limit
+
+    def _decide(self, key: ModelKey, request: RequestBody, highest: int | None):
         if self.stopping:
             return self._refusal(key.path, key.model, 503, "the proxy is stopping")
         if self._unpriced:
             return self._refusal(key.path, key.model, 502, "the cost of an earlier reply is unknown")
         if self._spent >= self._limit:
             return self._refusal(key.path, key.model, 429, "the run's budget is spent", RefusalCode.BUDGET)
+        if not self._fits(highest):
+            message = "open calls could use up the rest of the run's budget, so try again when one has ended"
+            return self._refusal(key.path, key.model, 429, message, RefusalCode.RESERVED)
         self._requests += 1
         return RequestRow(
             time=datetime.now(UTC), event=LogEvent.REQUEST, id=self._requests, key=key, request=request
