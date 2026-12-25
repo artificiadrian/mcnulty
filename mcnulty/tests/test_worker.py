@@ -366,7 +366,9 @@ def test_bg_outlives_calls_and_timeouts_and_stops_with_the_session(
     directory = tmp_path / "workspace"
     with session(directory) as worker:
         started = call(worker, "p = bg('echo first; echo oops >&2; sleep 60 & echo $! > child; wait')")
-        assert re.fullmatch(r"1 'echo first; echo oops >&2; sleep 60 & e…' running for \d+ s", started.jobs)
+        # On a busy machine the job may already have written when the reply is made.
+        running_job = r"1 'echo first; echo oops >&2; sleep 60 & e…' running for \d+ s(, \d+ B unread)?"
+        assert re.fullmatch(running_job, started.jobs)
         _ = call(worker, "import time; time.sleep(0.5)")
         read = call(worker, "r = p.read()\nr.stdout, r.stderr, r.returncode")
         assert read.output == "('first\\n', 'oops\\n', None)\n"
