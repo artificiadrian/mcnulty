@@ -32,6 +32,10 @@ def report(text: str):
 SINK: ContextVar[tuple[BinaryIO, BinaryIO] | None] = ContextVar("sink", default=None)
 """A `bg` job's log files, set inside its task. Its prints go there instead of into whichever call is current,
 and its commands are spared by call timeouts like the job."""
+SILENCE = (io.BytesIO(), io.BytesIO())
+"""The sink of a stopped call's coroutine that goes on. Closed, so it loses the text."""
+for closed in SILENCE:
+    closed.close()
 
 
 @final

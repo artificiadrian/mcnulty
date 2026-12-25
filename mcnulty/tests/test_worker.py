@@ -460,6 +460,40 @@ def test_a_final_await_reaches_a_task_made_in_the_lines_before(worker: Worker):
     assert (result.output, result.state) == ("'slept'\n", "defined: t (Task); imported: asyncio")
 
 
+@pytest.mark.parametrize("task", ["asyncio.sleep(0)", "asyncio.create_task(asyncio.sleep(0))"])
+def test_lines_before_a_final_await_stay_where_the_timeout_reaches_them(worker: Worker, task: str):
+    code = f"""import asyncio, threading
+async def nothing(): pass
+wait(bg(nothing()))
+here = threading.current_thread() is threading.main_thread()
+work = {task}
+await work"""
+    assert call(worker, code).state.startswith("defined: ")
+    assert call(worker, "here").output == "True\n"
+
+
+def test_a_coroutine_that_swallows_the_stop_is_silent_afterwards(worker: Worker):
+    code = """import asyncio
+async def tick():
+    while True:
+        await asyncio.sleep(.01)
+        print('from a task')
+async def poll():
+    global ticking
+    ticking = asyncio.create_task(tick())
+    while True:
+        try:
+            await asyncio.sleep(.01)
+        except:
+            pass
+        print('again')
+await poll()"""
+    assert "again" in call(worker, code, timeout=1).output
+    later = call(worker, "import time; time.sleep(.5)").output
+    assert "from a task" in later
+    assert "again" not in later
+
+
 def test_task_jobs_keep_their_output_and_results(worker: Worker):
     code = """import asyncio
 async def tick(n):

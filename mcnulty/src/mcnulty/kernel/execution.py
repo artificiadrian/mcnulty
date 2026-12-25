@@ -15,6 +15,9 @@ from mcnulty.kernel.streams import report
 from mcnulty.kernel.tracebacks import format_error
 from mcnulty.kernel.watchdog import CallTimeout
 
+LOOP_CALLS = {"create_task", "ensure_future", "gather", "shield", "current_task", "get_running_loop"}
+"""What asyncio offers only while its loop runs."""
+
 
 def compiled(code: ast.Module | ast.Expression):
     mode = "exec" if isinstance(code, ast.Module) else "eval"
@@ -39,21 +42,38 @@ async def run_on_loop(parts: list[CodeType], namespace: dict[str, object]):
     return value
 
 
+def needs_loop(statement: ast.stmt):
+    """Whether a line starts work on the running event loop. A definition does so only when it is called."""
+    if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return False
+    names = {getattr(node, "attr", getattr(node, "id", None)) for node in ast.walk(statement)}
+    return bool(names & LOOP_CALLS)
+
+
+def stages(tree: ast.Module):
+    """The code in the pieces that run one after another, each on the loop if its last part awaits."""
+    match tree.body:
+        case [*before, ast.Expr(value=last)]:
+            final = compiled(ast.Expression(last))
+            # Only what a final await may need goes to the loop with it. The timeout cannot interrupt code
+            # there, and libraries refuse to block it.
+            loop_lines = (index for index, line in enumerate(before) if awaits(final) and needs_loop(line))
+            start = next(loop_lines, len(before))
+            first, rest = (compiled(ast.Module(part, [])) for part in (before[:start], before[start:]))
+            return [first], [rest, final]
+        case _:
+            return ([compiled(tree)],)
+
+
 def evaluate(tree: ast.Module, namespace: dict[str, object], runtime: Runtime, call: CallState):
     """Run the code and return the value of a final expression, or None."""
-    match tree.body:
-        case [*before, ast.Expr(value=final)]:
-            parts = [compiled(ast.Module(before, type_ignores=[])), compiled(ast.Expression(final))]
-        case _:
-            parts = [compiled(tree)]
-    # A final await takes the lines before it to the loop, where they can create the task it waits for.
-    # Other code stays on the main thread, where the timeout can interrupt it.
     value = None
-    for group in [parts] if awaits(parts[-1]) else [[part] for part in parts]:
-        if awaits(group[-1]):
-            value = runtime.run(run_on_loop(group, namespace), call)
+    for parts in stages(tree):
+        if awaits(parts[-1]):
+            value = runtime.run(run_on_loop(parts, namespace), call)
         else:
-            value = run_part(group[-1], namespace)
+            for part in parts:
+                value = run_part(part, namespace)
     return value
 
 

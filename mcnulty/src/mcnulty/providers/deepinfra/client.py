@@ -44,7 +44,9 @@ TOOL_PARAM: ChatCompletionFunctionToolParam = {
 }
 
 RETRIES = 8
-"""With the SDK's growing waits 30 to 40 seconds, so a short outage does not end a long run."""
+"""So a short outage does not end a long run: refused at once each time, a request fails after 30 to 40
+seconds. A provider that never answers takes the SDK's 10 minutes each time, unless `--minutes` ends the
+run."""
 
 
 class UsageDetails(BaseModel, frozen=True, strict=True):

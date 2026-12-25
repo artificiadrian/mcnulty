@@ -15,7 +15,7 @@ from mcnulty.kernel.jobs import running_loop
 from mcnulty.kernel.labels import cut
 from mcnulty.kernel.processes import Snapshot, processes, reap, stop_new_children
 from mcnulty.kernel.shell import Result, Shell
-from mcnulty.kernel.streams import LINGER_SECONDS, SINK
+from mcnulty.kernel.streams import LINGER_SECONDS, SILENCE, SINK
 from mcnulty.kernel.watchdog import CallTimeout, Watchdog
 
 REAP_SECONDS = 1
@@ -136,7 +136,10 @@ class Runtime:
         try:
             return wait_for(asyncio.run_coroutine_threadsafe(within(), self.loop))
         except BaseException:
-            _ = ended.wait(LINGER_SECONDS)
+            if not ended.wait(LINGER_SECONDS) and (task := call.task):
+                # A bare `except:` in a loop swallows every cancellation. Its prints would fill the replies of
+                # all later calls. Tasks it started have a context of their own and still print.
+                _ = self.loop.call_soon_threadsafe(SINK.set, SILENCE, context=task.get_context())
             raise
 
 
