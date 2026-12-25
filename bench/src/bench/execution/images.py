@@ -11,6 +11,9 @@ from bench.locks import batch_lock, is_locked
 PROXY_IMAGE = "bench-proxy"
 RECORDER_IMAGE = "bench-recorder"
 RECORDER_FOLDER = paths.PACKAGE / "recorder"
+GATEWAY_IMAGE = "bench-gateway"
+GATEWAY_FOLDER = paths.PACKAGE / "gateway"
+OWN_IMAGES = (PROXY_IMAGE, RECORDER_IMAGE, GATEWAY_IMAGE)
 HARNESS_IMAGE = "bench-harness"
 
 
@@ -21,6 +24,7 @@ class Images:
     harness: str
     recorder: str
     proxy: str
+    gateway: str
 
 
 def build_image(tag: str, *args: str):
@@ -51,13 +55,14 @@ def batch_images(harness: str, batch: str):
             harness=image,
             recorder=build_image(f"{RECORDER_IMAGE}:{batch}", str(RECORDER_FOLDER)),
             proxy=build_proxy(batch),
+            gateway=build_image(f"{GATEWAY_IMAGE}:{batch}", str(GATEWAY_FOLDER)),
         )
         # A rebuild cannot delete an image without a tag, and removing its only tag would delete it.
         if tags != "0":
             _ = docker("tag", image, f"{HARNESS_IMAGE}:{batch}")
         yield images
     finally:
-        quiet("image", "rm", f"{PROXY_IMAGE}:{batch}", f"{RECORDER_IMAGE}:{batch}")
+        quiet("image", "rm", *(f"{name}:{batch}" for name in OWN_IMAGES))
 
 
 def release_harness(batch: str):
@@ -66,8 +71,8 @@ def release_harness(batch: str):
 
 
 def release_dead_tags():
-    """Remove the proxy and recorder tags of batches that were killed."""
-    for repository in (PROXY_IMAGE, RECORDER_IMAGE):
+    """Remove the tags of Bench's own images from batches that were killed."""
+    for repository in OWN_IMAGES:
         for tag in docker("image", "ls", "--format", "{{.Tag}}", repository, timeout=CLEANUP_SECONDS).split():
             if tag != "latest" and not is_locked(batch_lock(Path(tag))):
                 quiet("image", "rm", f"{repository}:{tag}")

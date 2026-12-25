@@ -76,7 +76,12 @@ class Call:
 @final
 class FakeDocker:
     def __init__(self):
-        self.images = {"fixture": "harness-id", "proxy": "proxy-id", "recorder": "recorder-id"}
+        self.images = {
+            "fixture": "harness-id",
+            "proxy": "proxy-id",
+            "recorder": "recorder-id",
+            "gateway": "gateway-id",
+        }
         """The ID behind each tag. The tests' `SETUP` uses these IDs."""
         self.containers: dict[str, Container] = {}
         self.networks: dict[str, set[str]] = {}

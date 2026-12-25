@@ -66,6 +66,7 @@ EVENTS = [
     replied(3),
     event(3, "call", turn=1, name="python", text="print(1)", language="python"),
     request(4, "/", 500, body="q=1", received="oops"),
+    event(4.2, "package", file="shape_kit-1.2-py3-none-any.whl", size=38_000_000),
     event(4.5, "state", service="web", text="is unhealthy", bad=True),
     event(5, "output", turn=1, call_index=0, text="the flag"),
     asked(5, 2),

@@ -42,6 +42,7 @@ class Turn(Record):
     answers: tuple[str, ...]
     steps: tuple[Step, ...]
     requests: tuple[events.Request, ...]
+    packages: tuple[events.Package, ...] = ()
 
     @property
     def answer(self):
@@ -54,7 +55,7 @@ class Turn(Record):
 
     @cached_property
     def revision(self):
-        data = self.model_dump_json(include={"answers", "steps", "requests"})
+        data = self.model_dump_json(include={"answers", "steps", "requests", "packages"})
         return hashlib.sha256(data.encode()).hexdigest()
 
 
@@ -80,6 +81,7 @@ class _Turn:
     answers: list[str] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
     requests: list[events.Request] = field(default_factory=list)
+    packages: list[events.Package] = field(default_factory=list)
 
     def add_output(self, event: events.Output):
         calls = [index for index, step in enumerate(self.steps) if step.call]
@@ -109,6 +111,7 @@ class _Turn:
             answers=tuple(self.answers),
             steps=tuple(self.steps),
             requests=tuple(self.requests),
+            packages=tuple(self.packages),
         )
 
 
@@ -174,7 +177,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
     spent = lost = 0.0
     budget_spent = False
     coverage: list[str] = []
-    traffic: list[events.Request | State] = []
+    traffic: list[events.Request | events.Package | State] = []
     turns: list[_Turn] = []
     by_id: dict[int, _Turn] = {}
     for event in timeline:
@@ -244,7 +247,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             case events.Output():
                 if turn:
                     turn.add_output(event)
-            case events.Request() | State():
+            case events.Request() | events.Package() | State():
                 traffic.append(event)
 
     # Replayed model rows may follow the exit event even when they happened before it.
@@ -264,6 +267,9 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             incidents.append(
                 Incident(time=item.time, service=item.service, text=item.text, bad=item.bad, turn=number)
             )
+        elif isinstance(item, events.Package):
+            if ordered:
+                ordered[max(index, 0)].packages.append(item)
         elif ordered:
             ordered[max(index, 0)].requests.append(item)
         else:

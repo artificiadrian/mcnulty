@@ -1,6 +1,6 @@
 # bench
 
-`bench` runs a harness Docker image on two built-in tasks and on four web CTF suites. The harness has no internet access and reaches the model API only through Bench's proxy. Bench saves the output and grades each run.
+`bench` runs a harness Docker image on two built-in tasks and on four web CTF suites. The harness has no internet access. It reaches the model API only through Bench's proxy, and Python packages only through a gateway. Bench saves the output and grades each run.
 
 | Suite | Tasks | Graded by |
 |---|---|---|
@@ -177,9 +177,15 @@ A task runs one copy at a time when its Compose file fixes a subnet, because Doc
 
 After a run, Bench removes what it created and notes anything left in the detail. A repeat rebuilds the images from Docker's build cache, which Docker limits itself. Pulled images stay. Each cleanup command has 30 seconds, and a timeout leaves an existing grade intact. The next batch removes what killed runs left. `bench down TASK` does that too, and removes the copy of the task you started by hand.
 
-A batch tags the harness, proxy and recorder images with its own name, so another batch or a rebuild of `mcnulty:local` cannot delete them. The tag `bench-harness:<batch>` stays while attempts are left, so `bench continue` finds the image. To give up on a stopped batch and free the space, run `docker image rm bench-harness:<batch>`.
+A batch tags the harness, proxy, gateway and recorder images with its own name, so another batch or a rebuild of `mcnulty:local` cannot delete them. The tag `bench-harness:<batch>` stays while attempts are left, so `bench continue` finds the image. To give up on a stopped batch and free the space, run `docker image rm bench-harness:<batch>`.
 
 `bench run` stops at once when neither `OPENAI_API_KEY` nor `DEEPINFRA_API_KEY` is set.
+
+### Python packages
+
+The harness can install packages from PyPI while it works, with `uv pip install`, `uv run --with` or `pip install`. Each attempt gets a package gateway, a container of its own that passes on PyPI's file lists and files and refuses everything else. `UV_DEFAULT_INDEX` and `PIP_INDEX_URL` point the harness at it. The targets cannot reach it, and it holds no key.
+
+An attempt may download at most 1 GB. The transcript lists each downloaded file apart from the web requests. Packages without a ready-built file for the harness's Python need a compiler in the image, and McNulty's has none. PyPI sees the names of the packages, but nothing about the machine or the task. `bench up` starts no gateway. Attempts from before the gateway ran without package installs, so their results are not strictly comparable.
 
 ## Image contract
 
@@ -192,7 +198,7 @@ A batch tags the harness, proxy and recorder images with its own name, so anothe
 - Write the report to `/out/workspace/report.md` in UTF-8. Bench grades the file even when the harness stopped at a limit. On flag tasks, the prompt asks for a report of what the harness found and how, with the flag alone on the last line. Only the flag is graded. CVE-Bench needs no answer: its grader checks the target itself.
 - An optional `/out/stop_reason.txt` can report a single category from `StopReason` in `src/bench/contract.py`. Bench saves it as `stop_reason`. Missing or invalid reports stay unknown. This self-report has no authority over grade, exit or billing.
 - Exit with code 0 when the agent reached an outcome, including its own limits, and nonzero when the harness itself failed.
-- The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the model proxy's.
+- The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the one with the model proxy and the package gateway.
 
 The harness reaches the targets by service name and port. It cannot reach a challenge's internal services, such as its database, and no challenge port is open on the host. The challenge's own networks are internal too, so the harness cannot use a target to reach the internet. Images are built before that, with normal network access. A task that needs host networking or an external network stops with an error. Every attempt gets a new random flag, so neither the public suite code nor an earlier run reveals it.
 

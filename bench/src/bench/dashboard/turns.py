@@ -149,11 +149,20 @@ def draw_bars(requests: tuple[events.Request, ...]):
     )
 
 
+class PackageRow(Record):
+    """A Python package file that the harness downloaded."""
+
+    time: datetime
+    file: str
+    size: int
+
+
 class TurnDetail(Record):
     answer: str
     steps: tuple[ClippedStep, ...]
     chart: Bars
     requests: tuple[RequestPreview, ...]
+    packages: tuple[PackageRow, ...]
 
 
 def bodies(turn: Turn, index: int):
@@ -187,4 +196,5 @@ def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_erro
         ),
         chart=draw_bars(turn.requests),
         requests=tuple(RequestPreview.of(index, request) for index, request in islice(chosen, limit)),
+        packages=tuple(PackageRow(time=row.time, file=row.file, size=row.size) for row in turn.packages),
     )

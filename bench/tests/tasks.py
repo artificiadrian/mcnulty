@@ -18,7 +18,7 @@ from bench.suites.suite import Suite, Task
 
 NOWHERE = Path("no-checkout")
 SETUP = Setup(
-    images=Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
+    images=Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id", gateway="gateway-id"),
     models=ModelSource(PROVIDERS, frozen({"OPENAI_API_KEY": "PRIVATE_KEY"})),
 )
 PRICES = frozen({"openai/gpt-6-luna": Pricing(fresh=100, cached=10, written=125, output=500)})

@@ -90,10 +90,10 @@ def test_the_next_batch_removes_only_what_dead_ones_left(
 ):
     leave(docker, RUN)
     docker.containers["unrelated"] = Container("unrelated")
-    for image in (images.PROXY_IMAGE, images.RECORDER_IMAGE):
+    for image in images.OWN_IMAGES:
         docker.images |= {f"{image}:{tag}": f"{image}-{tag}" for tag in ("latest", "live", "dead")}
     before = left(docker, "")
-    dead = {f"{image}:dead" for image in (images.PROXY_IMAGE, images.RECORDER_IMAGE)}
+    dead = {f"{image}:dead" for image in images.OWN_IMAGES}
     with exclusive(batch_lock(Path("live")), wait=False):
         with exclusive(RUN, wait=False):
             cleanup.sweep()

@@ -59,7 +59,7 @@ test("a step preserves missing, empty and unpaired outputs", () => {
     { call, output: empty },
     { call: null, output: { text: "ok", lines: 1, chars: 2 } },
   ];
-  const turn = { answer: "", chart: { size: 1, bars: [] }, requests: [], steps };
+  const turn = { answer: "", chart: { size: 1, bars: [] }, requests: [], packages: [], steps };
   expect(turnDetail.parse(turn)).toEqual(turn);
   expect(turnDetail.safeParse({ ...turn, steps: [{ call: null, output: null }] }).success).toBe(false);
 });

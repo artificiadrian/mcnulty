@@ -4,6 +4,7 @@ from compression import zstd
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from subprocess import TimeoutExpired
 
@@ -23,6 +24,7 @@ from bench.cli import run_command
 from bench.contract import CANCELLED_EXIT
 from bench.dashboard.library import Library
 from bench.execution import evidence, runner
+from bench.execution.package_gateway import INSTALLER_VARIABLES
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.saved.archive import packed
 from bench.saved.attempts import Completed, Crashed, Ending, TimedOut
@@ -241,13 +243,14 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, docke
     """The proxy address and token reach the harness only as a file, never as environment variables its own
     shell could read."""
     _ = runner.run_task(PRODUCT, planned(PRODUCT), SETUP, batch=BATCH, run_dir=tmp_path)
-    proxy, harness = docker.created
+    proxy, _, harness = docker.created
     text = harness.files[access.HARNESS_MODEL_PATH]
     given = access.HarnessModel.model_validate_json(text).providers[ProviderName.OPENAI]
     [port] = [option.partition("=")[2] for option in proxy.options if option.startswith("PROXY_PORT=")]
     assert given.base_url == f"http://model-proxy:{port}/openai/v1"
     assert f"PROXY_TOKEN={given.key}" in proxy.options
-    assert "-e" not in harness.options
+    variables = {value.partition("=")[0] for flag, value in pairwise(harness.options) if flag == "-e"}
+    assert variables == set(INSTALLER_VARIABLES)
     assert not [arg for arg in (*harness.options, *harness.command) if given.key in arg]
 
 
@@ -363,12 +366,14 @@ def test_offline_lifecycle(
     assert result["image"] == "harness-id"
     assert (attempt / "model.jsonl").exists()
 
-    proxy, harness = docker.created
+    proxy, gateway, harness = docker.created
     # The batch builds its images under tags of its own.
-    assert len(docker.called("build")) == 2
+    assert len(docker.called("build")) == 3
     assert all(f":{run_dir.name}" in " ".join(call.args) for call in docker.called("build"))
     assert proxy.image.endswith(f":{run_dir.name}")
     assert "CENTS=37" in proxy.options
+    assert gateway.image.endswith(f":{run_dir.name}")
+    assert "-e" not in gateway.options
     assert not {"--runtime", "--network"} & set(proxy.options)
     # The ID from inspect, even if a concurrent build moves the tag before create.
     assert (harness.image, harness.command) == ("harness-id", ("--timeout", "5"))

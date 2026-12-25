@@ -68,6 +68,15 @@ def test_events_become_turns():
     assert story.incidents[0].turn == 1
 
 
+def test_a_package_download_is_no_request_to_the_target():
+    package = event(2, "package", file="shape_kit-1.2-py3-none-any.whl", size=9)
+    [first, second] = tell([asked(1), request(1.5, "/", 200), package, asked(3, 2)]).turns
+    assert first.packages == (package,)
+    assert first.statuses == {"2xx": 1}
+    assert not second.packages
+    assert digest(tell([asked(1), package])).requests == 0
+
+
 def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():
     story = tell(
         [

@@ -15,15 +15,16 @@ from bench.execution.compose import read_blueprint, up
 from bench.execution.evidence import Failures
 from bench.execution.images import build_proxy
 from bench.execution.model_proxy import (
+    PROXY_HOST,
     ModelSource,
     ProxyAccess,
     create_proxy,
     harness_variables,
-    start_proxy,
     stop_proxy,
 )
 from bench.execution.names import Names, run_names
 from bench.execution.runner import clean_up
+from bench.execution.servers import start_server
 from bench.locks import BusyError, exclusive
 from bench.suites.files import pack
 from bench.suites.prompts import task_prompt
@@ -107,7 +108,7 @@ def serve_proxy(network: str, cents: int, models: ModelSource):
         image = build_proxy()
         try:
             create_proxy(names.proxy, cents, access, models.settings, image=image)
-            start_proxy(names.proxy, network, access.port)
+            start_server(names.proxy, network, PROXY_HOST, access.port)
             print(f"Give the machine these settings and put it on {network}:", file=sys.stderr)
             settings = harness_variables(models.providers, access.url, access.token)
             print("  " + " ".join(f"-e {key}={value}" for key, value in settings.items()), file=sys.stderr)

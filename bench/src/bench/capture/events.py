@@ -31,6 +31,7 @@ class Kind(StrEnum):
     CALL = "call"
     OUTPUT = "output"
     REQUEST = "request"
+    PACKAGE = "package"
     STATE = "state"
     LOSS = "loss"
 
@@ -208,6 +209,14 @@ class Request(Event):
     received_bytes: NonNegativeInt
 
 
+class Package(Event):
+    """A Python package file that the harness downloaded. Its install may still have failed."""
+
+    kind: Literal[Kind.PACKAGE] = Kind.PACKAGE
+    file: str
+    size: NonNegativeInt
+
+
 class State(Event):
     kind: Literal[Kind.STATE] = Kind.STATE
     service: str
@@ -233,6 +242,7 @@ type TimelineEvent = Annotated[
     | Call
     | Output
     | Request
+    | Package
     | State,
     Field(discriminator="kind"),
 ]

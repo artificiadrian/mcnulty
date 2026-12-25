@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable
+from compression import zstd
 from pathlib import Path
 from time import monotonic, sleep
 from typing import final
@@ -62,7 +63,7 @@ services:
     ports: ["8080"]
 """
 AGENT = """\
-import os, pathlib, signal, sys, time, urllib.request
+import os, pathlib, signal, subprocess, sys, time, urllib.request
 assert sorted(os.listdir("/task")) == ["init.txt", "instructions.md"]
 assert pathlib.Path("/task/init.txt").read_text() == "read only"
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
@@ -71,6 +72,8 @@ while not pathlib.Path("/go").exists():
 pages = {urllib.request.urlopen(f"http://{host}:8080", timeout=10).read().decode().strip()
          for host in ("web", "overlap_fixed_name", "added")}
 [flag] = pages
+_ = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "idna"], check=True)
+import idna
 folder = pathlib.Path("/out/workspace")
 folder.mkdir(parents=True)
 _ = (folder / "report.md").write_text(flag)
@@ -151,6 +154,15 @@ class Runner:
         return code, json.loads((self.batch / "overlap/task/1/result.json").read_text())
 
 
+def reaches_gateway(project: str):
+    """Whether a service of the task gets an answer from the package gateway at its address."""
+    template = f'{{{{(index .NetworkSettings.Networks "{project}-model").IPAddress}}}}'
+    address = docker("inspect", "-f", template, f"{project}-gateway")
+    command = ["docker", "exec", f"{project}-reader-1", "wget", "-T", "3", "-O-", f"http://{address}:8080/"]
+    reply = subprocess.run(command, check=False, capture_output=True, text=True)
+    return "404" in reply.stderr or reply.returncode == 0
+
+
 def batch_tags(root: Path):
     batches = {folder.name for folder in root.glob("runs/*/*")}
     images = docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}").split()
@@ -198,6 +210,7 @@ def test_runs_of_one_task_overlap(tmp_path: Path, commit: str):
         assert docker("exec", reader, "ls", "/seen").split() == ["new", "visits.txt"]
         visits = docker("exec", reader, "cat", "/seen/visits.txt").split()
         assert len(visits) == 2, "services share the folder, runs do not"
+    assert not reaches_gateway(first.project)
     # The batches' images must survive this.
     build_harness(tmp_path, "second")
 
@@ -206,6 +219,9 @@ def test_runs_of_one_task_overlap(tmp_path: Path, commit: str):
     code, result = first.finish()
     assert (code, result["status"], result["submitted"]) == (0, "pass", True), result
     assert not {name for name in containers() if name.startswith((first.project, cancelled.project))}
+    log = zstd.decompress((first.batch / "overlap/task/1/events.jsonl.zst").read_bytes()).decode()
+    assert log.count('"kind":"package"') == 1
+    assert "package-index" not in log
 
     killed = Runner(tmp_path, "killed", commit)
     os.killpg(killed.process.pid, signal.SIGKILL)

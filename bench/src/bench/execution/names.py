@@ -22,8 +22,8 @@ class Names:
 
     @property
     def model(self):
-        """The harness-only network the proxy joins, kept off the task network so a scan of the targets'
-        subnet does not turn up the proxy as a stray internal service to chase."""
+        """The harness-only network that Bench's own servers join. A scan of the targets' subnet does not find
+        them there, so the agent does not chase them as stray internal services."""
         return f"{self.project}-model"
 
     @property
@@ -33,6 +33,10 @@ class Names:
     @property
     def proxy(self):
         return f"{self.project}-proxy"
+
+    @property
+    def gateway(self):
+        return f"{self.project}-gateway"
 
     @property
     def recorder(self):

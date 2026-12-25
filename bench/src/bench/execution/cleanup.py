@@ -23,7 +23,7 @@ def inventory(names: Names):
         return [part for name in own for part in ("--filter", f"name=^{re.escape(name)}$")]
 
     label = ("--filter", f"label=com.docker.compose.project={names.project}")
-    containers = matching("ps", "-aq", *named(names.recorder, names.harness, names.proxy))
+    containers = matching("ps", "-aq", *named(names.recorder, names.harness, names.proxy, names.gateway))
     networks = matching("network", "ls", "-q", *named(names.edge, names.model))
     return {
         "container": [*containers, *matching("ps", "-aq", *label)],

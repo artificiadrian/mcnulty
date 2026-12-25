@@ -21,7 +21,7 @@ from bench.capture.events import (
     now,
 )
 from bench.capture.model_events import ModelStream
-from bench.capture.timeline import Timeline, follow, target_command, target_events
+from bench.capture.timeline import Timeline, follow, package_events, target_command, target_events
 from bench.capture.traffic import missed_traffic, traffic_command, traffic_events
 from bench.contract import CANCELLED_EXIT, INSTRUCTIONS, STOP_REASON, TASK_FOLDER, StopReason
 from bench.docker import DockerError, DockerTimeout, docker
@@ -30,14 +30,17 @@ from bench.execution.compose import create_network, fixed_subnet, read_blueprint
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.images import Images
 from bench.execution.model_proxy import (
+    PROXY_HOST,
     ModelSource,
     ProxyAccess,
     create_proxy,
     harness_model,
     hidden_access,
-    start_proxy,
 )
 from bench.execution.names import Names, run_names
+from bench.execution.package_gateway import GATEWAY_HOST, INSTALLER_VARIABLES, create_gateway
+from bench.execution.servers import start_server
+from bench.gateway.server import PORT
 from bench.locks import BusyError, exclusive, is_locked
 from bench.proxy.records import ProxyDiagnostics
 from bench.saved.attempts import (
@@ -78,15 +81,15 @@ class Setup:
 
 @contextmanager
 def record_traffic(names: Names, timeline: Timeline, recorder: str):
-    """Record the running harness's web requests. Model calls are left out: the proxy records those."""
+    """Record the running harness's web requests. Bench's own servers record what reaches them."""
     address = f"{{{{(index .NetworkSettings.Networks {json.dumps(names.model)}).IPAddress}}}}"
     try:
-        proxy_address = docker("inspect", "-f", address, names.proxy, timeout=5).strip()
+        own = docker("inspect", "-f", address, names.proxy, names.gateway, timeout=5).split()
     except DockerError:
-        timeline.loss("traffic recorder could not inspect the proxy")
+        timeline.loss("traffic recorder could not inspect Bench's own servers")
         yield
         return
-    command = traffic_command(names.recorder, names.harness, recorder, proxy_address)
+    command = traffic_command(names.recorder, names.harness, recorder, own)
     with tempfile.TemporaryFile() as errors:
         try:
             with follow("traffic recorder", command, traffic_events(timeline), timeline, errors=errors):
@@ -139,8 +142,13 @@ def prepare_proxy(names: Names, cents: int, setup: Setup):
     access = hidden_access()
     create_network(names.model)
     create_proxy(names.proxy, cents, access, setup.models.settings, image=setup.images.proxy)
-    start_proxy(names.proxy, names.model, access.port)
+    start_server(names.proxy, names.model, PROXY_HOST, access.port)
     return access
+
+
+def prepare_gateway(names: Names, setup: Setup):
+    create_gateway(names.gateway, image=setup.images.gateway)
+    start_server(names.gateway, names.model, GATEWAY_HOST, PORT)
 
 
 def write_task(task: Task, challenge: Challenge, folder: Path):
@@ -184,6 +192,7 @@ def start_harness(attempt: Attempt, network: str, access: ProxyAccess):
     _ = docker(
         "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *LOG_OPTIONS, *runtime_args,
         "--network", network,
+        *(part for name, value in INSTALLER_VARIABLES.items() for part in ("-e", f"{name}={value}")),
         attempt.setup.images.harness, *attempt.batch.args,
     )  # fmt: skip
     # Keep the proxy off the task network where the agent scans for targets.
@@ -234,7 +243,12 @@ def run_harness(attempt: Attempt, network: str, access: ProxyAccess, model: Mode
     command = ["docker", "logs", "-f", attempt.names.proxy]
     ending = None
     log = attempt.run_dir / "model.jsonl"
-    with failures.collect("run harness"), follow(log.name, command, model, timeline, log):
+    packages = ["docker", "logs", "-f", attempt.names.gateway]
+    with (
+        failures.collect("run harness"),
+        follow(log.name, command, model, timeline, log),
+        follow("package gateway", packages, package_events(timeline), timeline),
+    ):
         start_harness(attempt, network, access)
         timeline.add(HarnessStarted(time=now()))
         ended = wait_for_harness(attempt, timeline, failures)
@@ -273,6 +287,7 @@ def observe(attempt: Attempt, timeline: Timeline, failures: Failures):
     try:
         with task_resources(task, names, run_dir, failures) as challenge:
             access = prepare_proxy(names, attempt.batch.cents, attempt.setup)
+            prepare_gateway(names, attempt.setup)
             timeline.add(write_task(task, challenge, run_dir / "task"))
             if files := task.files:
                 timeline.add(FilesGiven(time=now(), files=list_files(files, challenge.flag)))

@@ -3,18 +3,16 @@
 import secrets
 from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
-from time import monotonic, sleep
 
 from mcnulty.providers.access import Access, HarnessModel
 from mcnulty.providers.base import Provider
 
-from bench.docker import DockerError, DockerTimeout, docker
+from bench.docker import docker
 from bench.proxy.config import DRAIN_SECONDS, proxy_path
 from bench.records import frozen
 from bench.settings import LOG_OPTIONS
 
 PROXY_HOST = "model-proxy"
-PROXY_READY_SECONDS = 30
 # Above the usual service ports, and below the range Linux uses for outgoing connections.
 PROXY_PORTS = range(10_000, 32_768)
 
@@ -87,27 +85,3 @@ def stop_proxy(name: str):
     """Let the proxy finish or give up its open calls, so its log holds every reply."""
     grace = DRAIN_SECONDS + 2
     _ = docker("stop", "--timeout", str(grace), name, timeout=grace + 5)
-
-
-def start_proxy(name: str, network: str, port: int):
-    deadline = monotonic() + PROXY_READY_SECONDS
-    message = "the model proxy did not start"
-
-    def remaining():
-        seconds = deadline - monotonic()
-        if seconds <= 0:
-            raise DockerTimeout(message)
-        return seconds
-
-    _ = docker("network", "connect", "--alias", PROXY_HOST, network, name, timeout=remaining())
-    _ = docker("start", name, timeout=remaining())
-    probe = f"import socket; socket.create_connection(('127.0.0.1', {port}), timeout=1)"
-    while True:
-        try:
-            _ = docker("exec", name, "python", "-c", probe, timeout=remaining())
-        except DockerTimeout:
-            raise DockerTimeout(message) from None
-        except DockerError:
-            sleep(min(0.2, remaining()))
-        else:
-            return

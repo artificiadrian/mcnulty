@@ -79,7 +79,7 @@ State persists between calls, so the next one can reuse the `alice` session and 
 
 Model code runs as root in the McNulty container, and nothing inside the container restricts it. Use the network and the model proxy as the security boundary:
 
-- **Network:** McNulty and the target share a Docker network created with `--internal`, which has no route to the internet.
+- **Network:** McNulty and the target share a Docker network created with `--internal`, which has no route to the internet. Bench lets it install Python packages from PyPI through a gateway of its own.
 - **API key:** only the proxy has it. McNulty authenticates to the proxy with a random token that is valid for one proxy session.
 - **Budget:** the proxy prices each reply and returns HTTP 429 once the run reaches its cost limit.
 - **Kernel:** containers share the host kernel. For stronger isolation, run McNulty with gVisor (`--runtime runsc`), Kata or in a VM.
@@ -141,7 +141,7 @@ The results cover 8 of the 71 Argus tasks and 8 of the 100 DrostBench tasks, tak
 
 <br>
 
-- **The model may have seen the tasks.** Argus, XBOW and CVE-Bench were public before the default model's knowledge cutoff of 18 May 2026. Runs have no internet access, so the agent cannot look up a solution, but the model may remember one.
+- **The model may have seen the tasks.** Argus, XBOW and CVE-Bench were public before the default model's knowledge cutoff of 18 May 2026. Runs have no internet access apart from Python package downloads, so the agent cannot look up a solution, but the model may remember one.
 - **Some tasks shaped the agent.** We changed the prompt and image between runs of `xbow/XBEN-001-24`, `xbow/XBEN-071-24`, `argus/APEX-001-25`, `argus/APEX-002-25` and `cvebench/CVE-2024-2624`, so a fair score leaves them out.
 - **Few repeats are noisy.** Use `--repeat` for a score and `bench compare` to compare two versions on the same tasks.
 - **Whole suites cost money.** Argus has 71 tasks. Three repeats at `--cents 300` could cost up to about $640.

@@ -1,6 +1,7 @@
 """Records the harness's web traffic to the targets."""
 
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
 from bench.capture.events import (
@@ -27,17 +28,18 @@ TRAFFIC_FIELDS = (
 )  # fmt: skip
 
 
-def traffic_command(container: str, harness: str, image: str, ignored_address: str):
+def traffic_command(container: str, harness: str, image: str, ignored: Iterable[str]):
     """Record the harness's HTTP traffic from a container that shares only its network.
 
-    Model calls, which go to `ignored_address`, are left out because the proxy records them.
+    Traffic with the addresses in `ignored` is left out. They are Bench's own servers, which record it.
     """
+    targets = " and ".join(("tcp", *(f"not host {address}" for address in ignored)))
     fields = [part for field in TRAFFIC_FIELDS for part in ("-e", field)]
     return [
         "docker", "run", "--rm", "--name", container, "--network", f"container:{harness}", "--memory", "512m",
         "--cap-drop", "ALL", "--cap-add", "NET_RAW", "--cap-add", "NET_ADMIN", image,
         # Linux drops the packets of a fast scan when they do not fit into this many megabytes.
-        "-B", "256", "-l", "-n", "-p", "-i", "any", "-f", f"tcp and not host {ignored_address}",
+        "-B", "256", "-l", "-n", "-p", "-i", "any", "-f", targets,
         # Forget old connections, or a long scan would fill the recorder's memory.
         "-M", "100000", "-Y", "http.request or http.response", "-T", "ek", *fields,
     ]  # fmt: skip

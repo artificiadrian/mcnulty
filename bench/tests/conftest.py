@@ -44,7 +44,7 @@ def no_docker(monkeypatch: pytest.MonkeyPatch):
     """Let `run` and `continue_batch` work without Docker. The test replaces `run_task` itself."""
 
     def images(harness: str, _batch: str):
-        return nullcontext(Images(harness=harness, recorder="r", proxy="p"))
+        return nullcontext(Images(harness=harness, recorder="r", proxy="p", gateway="g"))
 
     monkeypatch.setattr(batches, "check_engine", lambda: None)
     monkeypatch.setattr(batches, "sweep", lambda: None)

@@ -2,7 +2,7 @@
   import { isHttpError } from "@sveltejs/kit";
   import { untrack } from "svelte";
   import { askTurn, paths, type RequestPage, previewRows } from "../../api/client";
-  import { clock, compact, count, duration, lineCount } from "../../ui/format";
+  import { bytes, clock, compact, count, duration, lineCount, offset } from "../../ui/format";
   import type { Turn, TurnDetail } from "../../api/schema";
   import { missingReply, seconds, turnCost, turnSpans } from "../timeline";
   import AnswerMark from "../../ui/AnswerMark.svelte";
@@ -124,7 +124,8 @@
       !turn.answered &&
       !turn.failure &&
       !detail.steps.length &&
-      !detail.chart.bars.length,
+      !detail.chart.bars.length &&
+      !detail.packages.length,
   );
 </script>
 
@@ -222,6 +223,22 @@
         <div class="overflow-clip rounded-md border border-line bg-page">
           <LongText text={detail.answer} strong />
         </div>
+      </section>
+    {/if}
+    {#if detail?.packages.length}
+      <section aria-label="Packages downloaded">
+        <h3 class="flex h-7 items-center text-xs font-medium text-ink">Packages downloaded</h3>
+        <ol class="overflow-hidden rounded-md border border-line bg-page text-xs">
+          {#each detail.packages as { time, file, size }, index (index)}
+            <li class="flex h-7 items-center gap-3 border-line px-3 not-first:border-t">
+              <span class="w-12 shrink-0 text-right text-dim">
+                <Value text={offset(time - turn.asked)} />
+              </span>
+              <span class="min-w-0 flex-1 truncate font-mono text-text" title={file}>{file}</span>
+              <span class="w-16 shrink-0 text-right text-dim">{bytes(size)}</span>
+            </li>
+          {/each}
+        </ol>
       </section>
     {/if}
     {#if current && current.value.chart.bars.length}

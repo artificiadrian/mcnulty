@@ -388,10 +388,15 @@ const requestBars = z.strictObject({
   bars: z.array(z.strictObject({ ms: z.number().nullable(), status: count })),
 });
 export type RequestBars = z.infer<typeof requestBars>;
+
+/** A Python package file that the agent downloaded. */
+const packageDownload = z.strictObject({ time, file: z.string(), size: count });
+
 export const turnDetail = z.strictObject({
   answer: z.string(),
   steps: z.array(step),
   chart: requestBars,
   requests: z.array(request),
+  packages: z.array(packageDownload),
 });
 export type TurnDetail = z.infer<typeof turnDetail>;

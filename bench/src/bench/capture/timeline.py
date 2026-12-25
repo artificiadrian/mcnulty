@@ -1,8 +1,8 @@
 """One timeline per run, `events.jsonl`, of everything Bench sees from outside the harness.
 
 Each source turns one program's output into events: `model_events` the model proxy's log, `traffic` the
-traffic recorder's packets, and this module Docker's own events. None of them asks the harness, so code in it
-cannot hide or change them.
+traffic recorder's packets, and this module Docker's own events and the package gateway's log. None of them
+asks the harness, so code in it cannot hide or change them.
 """
 
 import logging
@@ -16,7 +16,7 @@ from typing import IO, final
 
 from pydantic import Field
 
-from bench.capture.events import Loss, State, TimelineEvent, now
+from bench.capture.events import Loss, Package, State, TimelineEvent, now
 from bench.records import Record
 
 logger = logging.getLogger(__name__)
@@ -159,6 +159,15 @@ def target_command(project: str, since: datetime):
         "--filter", f"label=com.docker.compose.project={project}",
         *(part for name in filters for part in ("--filter", f"event={name}")),
     ]  # fmt: skip
+
+
+def package_events(timeline: Timeline):
+    """Handle the package gateway's log, which holds one line per downloaded file."""
+
+    def handle(line: str):
+        timeline.add(Package.model_validate_json(line))
+
+    return handle
 
 
 class Actor(Record):

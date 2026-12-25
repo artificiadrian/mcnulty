@@ -31,8 +31,9 @@ def test_build_ids_survive_tag_changes(tmp_path: Path, docker: FakeDocker, remov
         assert "docker create failed" in second.reason
     else:
         assert second.exit_code == 0
-    proxy, harness = f"sha256:{images.PROXY_IMAGE}:first", "harness-id"
-    assert [part.image for part in docker.created] == [proxy, harness, proxy, harness][: 4 - removed]
+    harness = "harness-id"
+    parts = [f"sha256:{images.PROXY_IMAGE}:first", f"sha256:{images.GATEWAY_IMAGE}:first", harness]
+    assert [part.image for part in docker.created] == (parts * 2)[: 6 - removed]
     assert all("--pull=never" in part.options for part in docker.created if part.image == harness)
     recorders = [command for command in docker.followed if "run" in command]
     assert len(recorders) == 2 - removed

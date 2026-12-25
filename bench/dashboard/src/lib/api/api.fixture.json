@@ -468,7 +468,7 @@
         },
         "first_line": "print(1)",
         "output_count": 1,
-        "revision": "cb9d65976a22f9236099bab1078d3ef4f6d808c382484a467d8d0576e25cb809",
+        "revision": "1066d86634e8def7dffa95057e37b5ac7651b306ee81919f1506340df46414f0",
         "statuses": {
           "2xx": 1,
           "5xx": 1
@@ -490,7 +490,7 @@
         },
         "first_line": "",
         "output_count": 0,
-        "revision": "38a650329351956b85b3298268d4baa9b8c23bef40b59658e940437a2f5404c5",
+        "revision": "2b8fdea560a175e356aa415085ec6a6e7b9bcd3b4ae11eaf95fb04193f90a1dc",
         "statuses": {
           "3xx": 1
         }
@@ -558,6 +558,13 @@
         ],
         "size": 1
       },
+      "packages": [
+        {
+          "file": "shape_kit-1.2-py3-none-any.whl",
+          "size": 38000000,
+          "time": "2026-12-18T07:00:04.200000Z"
+        }
+      ],
       "requests": [
         {
           "index": 0,
@@ -626,6 +633,7 @@
         ],
         "size": 1
       },
+      "packages": [],
       "requests": [
         {
           "index": 0,
