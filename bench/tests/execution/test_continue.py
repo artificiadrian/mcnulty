@@ -1,14 +1,16 @@
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
+from fake_docker import FakeDocker
 from saved import changed, saved
-from tasks import SETUP, task
+from tasks import CODE, SETUP, installation, task
 
 from bench import batch as batches
-from bench import cli
 from bench.attempts import Planned, read_result, result_json
+from bench.cli import run_command
+from bench.execution.images import HARNESS_IMAGE
 from bench.execution.runner import Setup
 from bench.locks import batch_lock, exclusive
 from bench.results import (
@@ -20,13 +22,9 @@ from bench.results import (
     read_settings,
     save_summary,
 )
-from bench.revisions import CodeRevisions
 from bench.suites.base import Status
 
-pytestmark = pytest.mark.usefixtures("no_docker")
 PRODUCT = task("arithmetic", "product")
-OLD, NEW = "a" * 64, "b" * 64
-CODE = CodeRevisions(runner=OLD, pricing=OLD)
 
 
 def row(attempt: int, status: Status, image: str | None = "sha256:old", exit_code: int | None = None):
@@ -48,15 +46,18 @@ def stopped(tmp_path: Path):
         path.mkdir(parents=True)
         _ = (path / "result.json").write_text(json.dumps(result_json(done)), encoding="utf-8")
     save_summary(folder, rows)
-    settings = Batch("tag", (), 50, 1, 5, runtime="", runner_revision=OLD, pricing_revision=OLD)
+    settings = Batch(
+        "tag", (), 50, 1, 5, runtime="", runner_revision=CODE.runner, pricing_revision=CODE.pricing
+    )
     _ = (folder / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
     return folder
 
 
 @pytest.fixture
-def ran(monkeypatch: pytest.MonkeyPatch):
+def ran(monkeypatch: pytest.MonkeyPatch, docker: FakeDocker):
     """The attempt numbers that ran, in order. Each one passes."""
     attempts: list[int] = []
+    docker.images["old"] = "sha256:old"
 
     def run_task(_task: object, planned: Planned, setup: Setup, *, run_dir: Path, **_kwargs: object):
         assert setup.images.harness == "sha256:old"
@@ -88,7 +89,7 @@ def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int])
     assert sorted(path.name for path in replaced.iterdir()) == ["2", "4"]
     settings = read_settings(stopped)
     assert settings
-    assert settings.runner_revision == settings.pricing_revision == OLD
+    assert (settings.runner_revision, settings.pricing_revision) == (CODE.runner, CODE.pricing)
 
 
 def test_a_finished_batch_has_nothing_to_continue(
@@ -104,23 +105,21 @@ def test_a_finished_batch_has_nothing_to_continue(
 
 
 def test_a_continued_batch_can_stop_and_continue_again(
-    stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch
+    stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
 ):
-    finish = batches.run_task
+    finish, tag = batches.run_task, f"{HARNESS_IMAGE}:{stopped.name}"
 
     def cancelled(_task: object, planned: Planned, *_args: object, run_dir: Path, **_kwargs: object):
         run_dir.mkdir(parents=True)
         return row(planned.attempt, Status.CANCELLED)
 
-    released: list[str] = []
-    monkeypatch.setattr(batches, "release_harness", released.append)
     monkeypatch.setattr(batches, "run_task", cancelled)
     assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE) == CANCELLED_EXIT
     assert statuses(stopped)[1:] == [Status.CANCELLED, Status.FAIL, Status.INCOMPLETE, Status.INCOMPLETE]
-    assert not released, "the batch still needs its harness image"
+    assert tag in docker.images, "the batch still needs its harness image"
     monkeypatch.setattr(batches, "run_task", finish)
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", CODE)
-    assert released == [stopped.name]
+    assert tag not in docker.images
     assert ran == [2, 4, 5]
     assert sorted(path.name for path in (stopped / "replaced" / PRODUCT.id / "2").iterdir()) == ["1", "2"]
 
@@ -136,12 +135,12 @@ def test_a_result_saved_before_a_hard_kill_is_kept(stopped: Path, ran: list[int]
 def test_changed_code_leaves_the_revision_unknown(
     stopped: Path, ran: list[int], capsys: pytest.CaptureFixture[str]
 ):
-    changed = CodeRevisions(runner=NEW, pricing=OLD)
+    changed = replace(CODE, runner="c" * 64)
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", changed)
     assert ran
     settings = read_settings(stopped)
     assert settings
-    assert (settings.runner_revision, settings.pricing_revision) == (None, OLD)
+    assert (settings.runner_revision, settings.pricing_revision) == (None, CODE.pricing)
     assert "code changed" in capsys.readouterr().out
 
 
@@ -161,14 +160,12 @@ def test_a_named_attempt_runs_again_whatever_its_result(stopped: Path, ran: list
 
 
 @pytest.mark.parametrize("problem", ["name", "task", "commit", "image", "settings", "summary"])
-def test_a_refused_batch_stays_untouched(
-    stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch, problem: str
-):
+def test_a_refused_batch_stays_untouched(stopped: Path, ran: list[int], problem: str):
     inventory = [] if problem == "task" else [PRODUCT]
     if problem == "commit":
+        # There is no checkout here at all.
         settings = Batch("tag", (), 50, 1, 5, revisions=(Revision(PRODUCT.suite.name, "c0"),))
         _ = (stopped / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
-        monkeypatch.setattr(batches, "checkout_revision", lambda _: "c1")
     elif problem == "image":
         save_summary(stopped, [row(1, Status.ERROR), row(2, Status.ERROR, image=None)])
     elif problem == "settings":
@@ -184,10 +181,7 @@ def test_a_refused_batch_stays_untouched(
     assert contents(stopped) == before
 
 
-def test_a_running_batch_is_refused(stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setattr("sys.argv", ["bench", "continue", str(stopped)])
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: [PRODUCT])
+def test_a_running_batch_is_refused(stopped: Path, ran: list[int]):
     with exclusive(batch_lock(stopped), wait=False), pytest.raises(SystemExit, match="is active"):
-        _ = cli.main()
+        _ = run_command(["continue", str(stopped)], installation(stopped.parent))
     assert not ran

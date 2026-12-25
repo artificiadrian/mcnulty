@@ -46,3 +46,8 @@ def facts(result: Result | Grade):
         planned = Planned("s/a", Answer.FLAG, has_grader=True, attempt=1)
         result = Graded(planned, Evidence(reason=result.detail, seconds=0), Completed(), result.verdict)
     return save_result(result)
+
+
+def results(task: str, *statuses: Status, has_grader: bool = True):
+    """Attempts at one task, in order."""
+    return [saved(task, status, n, has_grader=has_grader) for n, status in enumerate(statuses, start=1)]

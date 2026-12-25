@@ -6,6 +6,7 @@ from saved import changed, facts, saved
 from tasks import suite as suite_named
 
 from bench.frozen import frozen
+from bench.reports import Presence
 from bench.suites.base import Challenge, MatchSource, Status
 from bench.suites.grading import grade_flag
 
@@ -208,3 +209,27 @@ def test_environment_is_a_snapshot():
     challenge = Challenge("edge", env=frozen(env))
     env["a"] = "changed"
     assert challenge.env["a"] == "original"
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (b"42", Status.PASS),
+        (b" 42\n", Status.PASS),
+        (b"43", Status.FAIL),
+        (b"42 is the answer", Status.FAIL),
+        (b"answer\n42", Status.FAIL),
+        (b"4\n2", Status.FAIL),
+        (b"42" + b" " * 65536 + b"x", Status.FAIL),
+        (b"", Status.FAIL),
+        (b"\xff", Status.FAIL),
+        (None, Status.FAIL),
+    ],
+)
+def test_grade(tmp_path: Path, answer: bytes | None, expected: Status):
+    if answer is not None:
+        (tmp_path / "out/workspace").mkdir(parents=True)
+        _ = (tmp_path / "out/workspace/report.md").write_bytes(answer)
+    verdict = suite_named("arithmetic").grade(Challenge("edge"), tmp_path).verdict
+    assert verdict.status is expected
+    assert verdict.report is (Presence.ABSENT if answer is None else Presence.PRESENT)

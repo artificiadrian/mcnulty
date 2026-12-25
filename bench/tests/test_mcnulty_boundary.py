@@ -3,10 +3,12 @@
 import ast
 import subprocess
 import sys
+from pathlib import Path
 
 from mcnulty.providers.registry import PROVIDERS
 
 from bench import paths
+from bench.execution import images
 
 RECORDS = {f"mcnulty.providers.{name}" for name in ("access", "base", "registry")}
 
@@ -49,3 +51,22 @@ def test_the_records_load_no_sdk_and_no_agent():
     folders = {f"mcnulty.providers.{provider.name}" for provider in PROVIDERS}
     providers = folders | {f"{folder}.provider" for folder in folders}
     assert ours == {"mcnulty", "mcnulty.providers"} | RECORDS | providers
+
+
+def test_build_contexts_and_import_boundaries():
+    from mcnulty.providers.base import Api
+
+    from bench.capture.model_events import REPLIES, REQUESTS
+
+    root = Path(__file__).resolve().parents[2]
+    assert root == paths.REPOSITORY
+    assert (root / "bench/proxy.Dockerfile").is_file()
+    assert root / "bench/src/bench/recorder" == images.RECORDER_FOLDER
+    assert (images.RECORDER_FOLDER / "Dockerfile").is_file()
+    assert set(REQUESTS) == set(REPLIES) == set(Api)
+    script = """
+import sys
+import bench.capture.events
+assert not {'bench.capture.timeline', 'bench.capture.model_events', 'bench.proxy.server'} & sys.modules.keys()
+"""
+    _ = subprocess.run([sys.executable, "-c", script], check=True, text=True)

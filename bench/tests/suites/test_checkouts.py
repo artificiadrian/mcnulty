@@ -68,7 +68,7 @@ def contents(root: Path):
 def test_git_never_uses_the_repository_around_a_checkout(checkout: Path):
     inside = checkout / "nested"
     inside.mkdir()
-    assert checkout_revision(checkout)
+    assert checkout_revision(checkout) == git(checkout, "rev-parse", "HEAD")
     assert checkout_revision(inside) is None
     with pytest.raises(CheckoutError, match="not a git repository"):
         restore(inside, [inside], FIXES)

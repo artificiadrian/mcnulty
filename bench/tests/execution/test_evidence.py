@@ -1,9 +1,13 @@
 import io
 import tarfile
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
+from bench.capture.model_events import ModelStream
+from bench.capture.timeline import Timeline
+from bench.docker import DockerError
 from bench.execution import evidence
 
 
@@ -51,3 +55,13 @@ def test_output_stops_at_its_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert (tmp_path / "out/first").read_bytes() == b"12345"
     assert not (tmp_path / "out/large").exists()
     assert not (tmp_path / "out/last").exists()
+
+
+def test_output_that_is_no_archive_is_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def silent(*args: str, **_kwargs: object):
+        return CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(evidence, "run_docker", silent)
+    model = ModelStream(Timeline(tmp_path / "events.jsonl"), "")
+    with pytest.raises(DockerError, match="could not be extracted"):
+        evidence.copy_output("harness", tmp_path, model)

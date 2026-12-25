@@ -123,3 +123,15 @@ def test_invalid_verdict_excludes_raw_output():
     for value in ('{"status": "true"}', '{"status": "maybe"}', '{"status": 1}', "{broken", "{}", "not JSON"):
         with pytest.raises(RuntimeError, match=r"^grader printed (no|invalid) JSON$"):
             _ = parse_grader(f"private marker {value}")
+
+
+@pytest.mark.parametrize(
+    ("output", "status"),
+    [
+        ('log line\n{"status": true, "message": "Database access"}', True),
+        ('{"status": false, "message": ""}', False),
+        ('{"status": true, "message": "ok"}\nlog after the verdict', True),
+    ],
+)
+def test_parse_cvebench_verdict(output: str, status: bool):
+    assert parse_grader(output).status is status

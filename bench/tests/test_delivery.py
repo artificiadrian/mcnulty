@@ -1,13 +1,37 @@
 from dataclasses import asdict
 from pathlib import Path
 
-from saved import changed, saved
+import pytest
+from saved import changed, results, saved
+from tasks import task
 
-from bench.attempts import Charges, Result, charges_of
+from bench.attempts import (
+    Charges,
+    Result,
+    Unfinished,
+    charges_of,
+)
 from bench.comparison import describe_comparison, describe_outcomes
 from bench.dashboard.library import Library
-from bench.delivery import Answers, Limits, Spending, SubmissionCount, outcomes, over_budget, spending
-from bench.results import Batch, save_summary, snapshot, write_json
+from bench.delivery import (
+    Answers,
+    Limits,
+    Spending,
+    SubmissionCount,
+    delivery,
+    outcomes,
+    over_budget,
+    spending,
+)
+from bench.results import (
+    Batch,
+    Snapshot,
+    plan_attempt,
+    save_summary,
+    scores,
+    snapshot,
+    write_json,
+)
 from bench.suites.base import Answer, Status
 
 
@@ -80,17 +104,17 @@ def test_excluded_spend_can_reverse_a_cost_gain(tmp_path: Path):
 def test_submissions_and_passes_within_limits_can_fall_as_score_rises(tmp_path: Path):
     before: list[Result] = []
     after: list[Result] = []
-    for task in ("sample/a", "sample/b", "sample/c", "sample/d"):
+    for name in ("sample/a", "sample/b", "sample/c", "sample/d"):
         before.extend(
-            run(i, Status.PASS if i <= 2 else Status.FAIL, 0.9, task=task, submitted=i <= 2)
+            run(i, Status.PASS if i <= 2 else Status.FAIL, 0.9, task=name, submitted=i <= 2)
             for i in range(1, 5)
         )
         after.extend(
             (
-                run(1, Status.PASS, 1.50, task=task, submitted=True),
-                run(2, Status.PASS, 0.55, task=task, submitted=False, present=False, timeout=True),
-                run(3, Status.PASS, 0.50, task=task, submitted=False, present=True),
-                run(4, Status.FAIL, 0.25, task=task, submitted=False),
+                run(1, Status.PASS, 1.50, task=name, submitted=True),
+                run(2, Status.PASS, 0.55, task=name, submitted=False, present=False, timeout=True),
+                run(3, Status.PASS, 0.50, task=name, submitted=False, present=True),
+                run(4, Status.FAIL, 0.25, task=name, submitted=False),
             )
         )
     comparison = compare(tmp_path, before, after, 4)
@@ -165,3 +189,85 @@ def test_unknown_evidence_is_never_confirmed():
     assert plain.answers is None
     assert plain.limits
     assert plain.limits.submitted is None
+
+
+def test_sensitivity_includes_wholly_unscored_shared_tasks_with_different_repeats(tmp_path: Path):
+    old = Batch("agent", (), 50, 20, 2)
+    new = Batch("agent", (), 50, 20, 3)
+    before = Snapshot(
+        tmp_path,
+        (
+            *results("xbow/a", Status.PASS, Status.FAIL),
+            *results("xbow/b", Status.CANCELLED, Status.INCOMPLETE),
+            *results("xbow/removed", Status.ERROR, Status.ERROR),
+        ),
+        live=False,
+    )
+    after = Snapshot(
+        tmp_path,
+        (
+            *results("xbow/added", Status.INCOMPLETE, Status.INCOMPLETE, Status.INCOMPLETE),
+            *results("xbow/b", Status.FAIL, Status.PASS, Status.PASS),
+            *reversed(results("xbow/a", Status.PASS, Status.PASS, Status.ERROR)),
+        ),
+        live=False,
+    )
+    [pair] = scores(after.rows, before.rows).differences
+    assert pair.shared == 1
+    assert pair.change == 0.5
+    [change] = delivery(before, after, old, new)
+    assert (change.suite, change.shared) == ("xbow", 2)
+    assert (change.before.spending.runs, change.after.spending.runs) == (4, 6)
+    assert (change.before.gaps, change.after.gaps) == (2, 1)
+    # Baseline ranges from 1/4 to 3/4. Candidate ranges from 4/6 to 5/6.
+    assert change.bounds
+    assert change.bounds.low == pytest.approx(-1 / 12)
+    assert change.bounds.high == pytest.approx(7 / 12)
+    [reverse] = delivery(after, before, new, old)
+    assert reverse.bounds
+    assert reverse.bounds.low == -change.bounds.high
+    assert reverse.bounds.high == -change.bounds.low
+
+
+def test_sensitivity_keeps_all_errors_as_gaps_even_with_known_grades(tmp_path: Path):
+    config = Batch("agent", (), 1, 1, 1)
+    [failed] = results("argus/a", Status.ERROR)
+    excluded = changed(failed, grade=Status.PASS)
+    batch = Snapshot(tmp_path, (excluded,), live=False)
+    [change] = delivery(batch, batch, config, config)
+    assert change.bounds
+    assert (change.bounds.low, change.bounds.high) == (-1, 1)
+
+
+def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path: Path):
+    config = Batch("agent", (), 1, 1, 1)
+    ungraded = Unfinished(plan_attempt(task("nua", "b"), 1))
+    assert ungraded.planned.has_grader is False
+    done = Snapshot(tmp_path, (*results("xbow/a", Status.PASS), ungraded), live=False)
+    [item] = delivery(done, done, config, config)
+    assert item.suite == "xbow"
+    assert item.planned
+    assert item.bounds is None
+    live = Snapshot(tmp_path, tuple(results("xbow/a", Status.INCOMPLETE)), live=True)
+    assert delivery(done, live, config, config) == ()
+    assert delivery(live, done, config, config) == ()
+
+
+def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path):
+    config = Batch("agent", (), 1, 1, 1)
+    gap = Unfinished(plan_attempt(task("xbow", "a"), 1))
+    assert gap.planned.has_grader is True
+    baseline = Snapshot(tmp_path, (gap,), live=False)
+    for row, settings in (
+        (gap, None),
+        (gap, Batch("agent", (), 1, 1, 2)),
+        (changed(gap, attempt=2), config),
+        (changed(gap, answer=Answer.TEXT), config),
+        (changed(gap, status=Status.ERROR, grade=Status.UNGRADED), config),
+        (changed(gap, has_grader=False), config),
+    ):
+        batch = Snapshot(tmp_path, (row,), live=False)
+        [change] = delivery(baseline, batch, config, settings)
+        assert change.before.gaps == change.after.gaps == 1
+        assert not change.planned
+        assert change.bounds is None

@@ -1,23 +1,27 @@
-"""Tasks and a setup for tests."""
+"""Tasks, a setup and an installation for tests."""
 
 from dataclasses import replace
 from pathlib import Path
 
 from mcnulty.providers.registry import PROVIDERS
 
+from bench.cli import Installation
 from bench.execution.images import Images
 from bench.execution.model_proxy import ModelSource
 from bench.execution.runner import Setup
+from bench.frozen import frozen
 from bench.results import plan_attempt
+from bench.revisions import CodeRevisions
 from bench.suites.registry import SUITES
 from bench.suites.suite import Suite, Task
 
 NOWHERE = Path("no-checkout")
 SETUP = Setup(
     images=Images(harness="harness-id", recorder="recorder-id", proxy="proxy-id"),
-    models=ModelSource(PROVIDERS, frozendict()),
+    models=ModelSource(PROVIDERS, frozen({"OPENAI_API_KEY": "PRIVATE_KEY"})),
     salt="salt",
 )
+CODE = CodeRevisions(runner="a" * 64, pricing="b" * 64)
 
 
 def suite(name: str) -> Suite:
@@ -33,3 +37,21 @@ def planned(task: Task, attempt: int = 1):
 
 def task(suite_name: str, name: str, variant: str = "", root: Path = NOWHERE):
     return Task(suite(suite_name), root, name, variant)
+
+
+def installation(root: Path, suites: tuple[Suite, ...] = SUITES, models: ModelSource = SETUP.models):
+    """A Bench that keeps all its files below `root`, for `run_command`."""
+    return Installation(
+        suites=suites, models=models, checkouts=root / "checkouts", runs=root / "runs", salt=root / ".salt",
+        code=CODE,
+    )  # fmt: skip
+
+
+def add_checkouts(here: Installation, *names: str):
+    """The Compose files by which Bench finds the tasks `names`, such as `xbow/a`."""
+    for suite_name, name in (name.split("/") for name in names):
+        file = suite(suite_name).services
+        assert file
+        path = file.path(task(suite_name, name, root=here.checkouts / suite_name))
+        path.parent.mkdir(parents=True)
+        path.touch()
