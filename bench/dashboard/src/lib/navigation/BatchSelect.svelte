@@ -72,7 +72,9 @@
     <ChevronDown class="size-3 shrink-0 text-dim" />
   </Popover.Trigger>
   <Popover.Portal>
+    <!-- With the default placement, choosing an item by key or opening the list scrolls the page. -->
     <Popover.Content
+      strategy="fixed"
       sideOffset={4}
       align={none ? "end" : "start"}
       class="z-50 w-3xl max-w-[calc(100vw-(--spacing(8)))] overflow-hidden rounded-md border border-edge bg-raised shadow-xl shadow-black/50 outline-hidden"
