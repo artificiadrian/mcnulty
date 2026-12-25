@@ -16,7 +16,7 @@ SAMPLE = task("arithmetic", "product")
 
 
 def test_every_run_has_its_own_names():
-    first, second = run_names(SAMPLE), run_names(SAMPLE)
+    first, second = run_names(SAMPLE.project), run_names(SAMPLE.project)
     assert first != second
     for name in (first.edge, first.model, first.harness, first.proxy, first.recorder):
         assert (match := RUN_PROJECT.match(name))

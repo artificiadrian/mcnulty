@@ -16,7 +16,7 @@ STRIP_COLUMNS = 40
 TRAFFIC_SLICES = 3000
 
 
-class Ending(StrEnum):
+class StopCause(StrEnum):
     """What ended a run, as seen from outside the harness."""
 
     REPLY = "reply"
@@ -54,17 +54,17 @@ def ending(story: Story):
     if end is None or end.exit_code == CANCELLED_EXIT:
         return None
     if end.timed_out:
-        return Ending.TIME
+        return StopCause.TIME
     if story.budget_spent:
-        return Ending.BUDGET
+        return StopCause.BUDGET
     last = story.turns[-1] if story.turns else None
     if last and last.facts.failure:
-        return Ending.MODEL
+        return StopCause.MODEL
     if end.exit_code:
-        return Ending.HARNESS if last else Ending.STARTUP
+        return StopCause.HARNESS if last else StopCause.STARTUP
     if last and last.answers and not any(step.call for step in last.steps):
-        return Ending.REPLY
-    return Ending.STOPPED
+        return StopCause.REPLY
+    return StopCause.STOPPED
 
 
 class TrafficSlice(Record):
@@ -123,7 +123,7 @@ class Digest(Record):
 
     started: datetime | None
     coverage: tuple[str, ...]
-    ending: Ending | None
+    ending: StopCause | None
     observation: Observation | None
     longest_repeat: Stretch | None
     turns: int

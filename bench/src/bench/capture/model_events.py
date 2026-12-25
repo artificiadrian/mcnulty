@@ -249,38 +249,25 @@ class Projection:
 
     def events(self, row: Row, number: int):
         events: list[TimelineEvent] = []
-        source: FlagSource
-        origin: int | None
-        match row:
-            case RefusedRow():
-                source, origin = FlagSource.REFUSAL, None
-                self.spent = row.spent
-                events.append(Refused(time=row.time, status=row.status, code=row.code, text=row.refused))
-            case RequestRow():
-                source, origin = FlagSource.REQUEST, row.id
-                events.append(
-                    Asked(time=row.time, turn=row.id, provider=row.key.provider, model=row.key.model)
-                )
-                try:
-                    origins = self.outputs(row, events)
-                except ValidationError:
-                    events.append(
-                        Loss(time=row.time, text=f"model.jsonl line {number} has unsupported detail")
-                    )
-                else:
-                    if origins:
+        source, origin = FlagSource.REFUSAL, None
+        try:
+            match row:
+                case RefusedRow():
+                    self.spent = row.spent
+                    events.append(Refused(time=row.time, status=row.status, code=row.code, text=row.refused))
+                case RequestRow(id=origin, key=key):
+                    source = FlagSource.REQUEST
+                    events.append(Asked(time=row.time, turn=row.id, provider=key.provider, model=key.model))
+                    if origins := self.outputs(row, events):
                         source = FlagSource.OUTPUT
                         origin = origins.pop() if len(origins) == 1 else None
-            case ResponseRow():
-                source, origin = FlagSource.RESPONSE, row.id
-                self.spent = row.spent
-                self.uncertain |= row.cost is None
-                try:
+                case ResponseRow(id=origin):
+                    source = FlagSource.RESPONSE
+                    self.spent = row.spent
+                    self.uncertain |= row.cost is None
                     self.reply(row, events)
-                except ValidationError:
-                    events.append(
-                        Loss(time=row.time, text=f"model.jsonl line {number} has unsupported detail")
-                    )
+        except ValidationError:
+            events.append(Loss(time=row.time, text=f"model.jsonl line {number} has unsupported detail"))
 
         # The grade uses the full proxy record, including fields the timeline cannot display.
         if self.flag and not self.flag_seen and self.flag in row.model_dump_json(exclude_unset=True):

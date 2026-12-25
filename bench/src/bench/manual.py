@@ -1,6 +1,5 @@
 """Challenges and proxies started by hand, to work on a task or a harness without a batch."""
 
-import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -18,9 +17,10 @@ from bench.execution.model_proxy import (
     start_proxy,
     stop_proxy,
 )
-from bench.execution.names import Names
-from bench.execution.runner import clean_up, task_prompt
+from bench.execution.names import Names, run_names
+from bench.execution.runner import clean_up
 from bench.locks import BusyError, exclusive
+from bench.suites.prompts import task_prompt
 from bench.suites.suite import Task
 
 MANUAL_PORT = 8000
@@ -32,21 +32,18 @@ def start_by_hand(task: Task, runs: Path, salt: str):
         sys.exit(f"{task.id} has no services to start. Use `bench run`.")
     work_dir = runs / "up" / task.id
     work_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        with exclusive(task.project, wait=False):
-            check_engine()
-            names = Names(task.project)
-            start_clean(names)
-            try:
-                challenge = up(task, names, read_blueprint(task, names, salt), work_dir)
-                prompt = task_prompt(task, challenge.endpoints)
-                _ = (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
-            except BaseException:
-                if left := down(names):
-                    print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
-                raise
-    except (BusyError, RuntimeError) as error:
-        sys.exit(f"{task.id}: {error}")
+    with exclusive(task.project, wait=False):
+        check_engine()
+        names = Names(task.project)
+        start_clean(names)
+        try:
+            challenge = up(task, names, read_blueprint(task, names, salt), work_dir)
+            prompt = task_prompt(task, challenge.endpoints)
+            _ = (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
+        except BaseException:
+            if left := down(names):
+                print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
+            raise
     print(f"targets: {' '.join(endpoint.address for endpoint in challenge.endpoints)}")
     print(f"prompt:  {work_dir / 'prompt.md'}")
     if challenge.flag:
@@ -66,11 +63,7 @@ def remove_copy(names: Names):
 def remove(tasks: list[Task]):
     """Remove the copies of the tasks started by hand, and what killed runs left. Returns whether every copy
     is gone."""
-    try:
-        sweep()
-    except RuntimeError as error:
-        print(error, file=sys.stderr)
-        return False
+    sweep()
     clean = True
     for project, task in {task.project: task for task in tasks}.items():
         if left := remove_copy(Names(project)):
@@ -86,7 +79,7 @@ def serve_proxy(network: str, cents: int, models: ModelSource):
     """
     access = ProxyAccess(MANUAL_PORT)
     # Named like a run, so `sweep` finds what a killed proxy left.
-    names = Names(f"bench-proxy-run-{secrets.token_hex(4)}")
+    names = run_names("bench-proxy")
     with exclusive(f"bench-proxy-{network}", wait=False), exclusive(names.project, wait=False):
         # A proxy that was killed still answers to the same host name on the network, with another token.
         sweep()

@@ -59,10 +59,14 @@ def iter_shared(config: ComposeConfig, project: str, images: ImageSource):
                 yield f"service {name} builds the fixed image name {service.image}"
 
 
+class IsolationError(RuntimeError):
+    """A task's Compose file would let the harness out, or share something between runs."""
+
+
 def check_isolation(config: ComposeConfig, root: Path, project: str, images: ImageSource):
     if problems := [*iter_way_out(config, root), *iter_shared(config, project, images)]:
         message = f"the task cannot be isolated: {'; '.join(problems)}"
-        raise RuntimeError(message)
+        raise IsolationError(message)
 
 
 def fixed_subnet(config: ComposeConfig):

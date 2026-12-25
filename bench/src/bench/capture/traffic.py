@@ -36,10 +36,17 @@ def traffic_command(container: str, harness: str, image: str, ignored_address: s
     return [
         "docker", "run", "--rm", "--name", container, "--network", f"container:{harness}", "--memory", "512m",
         "--cap-drop", "ALL", "--cap-add", "NET_RAW", "--cap-add", "NET_ADMIN", image,
-        "-l", "-n", "-p", "-i", "any", "-f", f"tcp and not host {ignored_address}",
+        # Linux drops the packets of a fast scan when they do not fit into this many megabytes.
+        "-B", "256", "-l", "-n", "-p", "-i", "any", "-f", f"tcp and not host {ignored_address}",
         # Forget old connections, or a long scan would fill the recorder's memory.
         "-M", "100000", "-Y", "http.request or http.response", "-T", "ek", *fields,
     ]  # fmt: skip
+
+
+def missed_traffic(errors: str):
+    """What tshark's last words on stderr say it was too slow for. Empty when it kept up."""
+    found = re.search(r"^([1-9]\d*) packets? dropped", errors, re.MULTILINE)
+    return f"traffic recorder missed {found[1]} packets" if found else ""
 
 
 def body_text(raw: str, content_type: str):

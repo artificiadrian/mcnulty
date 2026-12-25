@@ -12,7 +12,7 @@ from itertools import pairwise
 from pathlib import Path
 from subprocess import PIPE, CompletedProcess, TimeoutExpired
 from types import SimpleNamespace
-from typing import BinaryIO, final
+from typing import IO, BinaryIO, final
 
 from bench.docker import NO_VARIABLES
 from bench.execution.compose_config import ComposeConfig
@@ -100,6 +100,8 @@ class FakeDocker:
         """What a grader inside the target prints."""
         self.events: tuple[str, ...] = ()
         """Docker's own events while the harness runs."""
+        self.recorder_errors = b""
+        """What the traffic recorder writes to stderr."""
 
         self.problems: dict[str, list[Problem]] = {}
         self.calls: list[Call] = []
@@ -173,8 +175,11 @@ class FakeDocker:
         handle: Callable[[str], None],
         _timeline: object,
         _copy: Path | None = None,
+        errors: IO[bytes] | None = None,
     ):
         self.followed.append(command)
+        if errors:
+            _ = errors.write(self.recorder_errors)
         if source == "target events":
             for line in self.events:
                 handle(line)

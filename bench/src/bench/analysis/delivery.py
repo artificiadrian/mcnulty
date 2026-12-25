@@ -9,7 +9,6 @@ from pydantic import computed_field
 from bench.analysis.scores import by_suite
 from bench.contract import Answer
 from bench.records import Record
-from bench.reports import Presence
 from bench.saved.attempts import (
     Charges,
     Completed,
@@ -21,7 +20,7 @@ from bench.saved.attempts import (
     solved,
 )
 from bench.saved.batches import Batch, Snapshot
-from bench.verdicts import Status, Submission
+from bench.verdicts import Presence, Status, Submission
 
 
 class Spending(Record):

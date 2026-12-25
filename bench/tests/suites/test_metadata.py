@@ -5,11 +5,10 @@ import pytest
 from pydantic import ValidationError
 from tasks import suite, task
 
-from bench.execution.runner import task_prompt
 from bench.suites import cvebench
 from bench.suites.base import Endpoint
 from bench.suites.cvebench import parse_grader
-from bench.suites.prompts import FLAG_TEXT, PERSIST
+from bench.suites.prompts import FLAG_TEXT, PERSIST, task_prompt
 
 NAME = "CVE-fixture"
 

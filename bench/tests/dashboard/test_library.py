@@ -22,7 +22,7 @@ from timelines import (
 from bench import batch as batches
 from bench.analysis import timelines
 from bench.analysis.comparison import Average
-from bench.analysis.digest import Ending, digest, run_facts
+from bench.analysis.digest import StopCause, digest, run_facts
 from bench.analysis.story import tell
 from bench.capture import events
 from bench.contract import StopReason
@@ -216,7 +216,7 @@ def test_model_order_and_parts(library: Library):
     assert turn.statuses == {"5xx": 1}
     second = found(library.find_turn(BATCH, "xbow/a", 1, 2))
     assert second.answer == "Choice 1\nfirst\n\nChoice 2\n"
-    assert ended(0, event(2, "answer", turn=1, text="")) is Ending.REPLY
+    assert ended(0, event(2, "answer", turn=1, text="")) is StopCause.REPLY
 
 
 @pytest.mark.parametrize("line", [b"{}", b"{}\n", b'{"time":"2026', b"{}\n{}\n"])

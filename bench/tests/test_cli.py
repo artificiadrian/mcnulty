@@ -8,7 +8,8 @@ from mcnulty.providers.registry import PROVIDERS
 from tasks import SETUP, add_checkouts, installation, suite, task
 
 from bench import cli, paths
-from bench.cli import read_installation, run_command, select
+from bench.cli import Installation, read_installation, run_command, select
+from bench.contract import CANCELLED_EXIT
 from bench.saved.attempts import Unfinished
 from bench.saved.batches import Batch, plan_attempt, save_summary, write_json
 from bench.suites.registry import SUITES
@@ -221,3 +222,23 @@ def test_unreadable_source_is_reported_without_a_traceback(tmp_path: Path, monke
     monkeypatch.setattr(paths, "PACKAGE", tmp_path)
     with pytest.raises(SystemExit, match=r"broken\.py"):
         _ = read_installation({})
+
+
+@pytest.mark.parametrize("argv", [["watch", "--no-browser"], ["list"], ["down", "xbow"]])
+def test_ctrl_c_ends_a_command_without_a_traceback(
+    here: Installation, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+):
+    def interrupted(*_args: object, **_kwargs: object):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "execute", interrupted)
+    assert run_command(argv, here) == CANCELLED_EXIT
+
+
+def test_a_mistake_in_bench_keeps_its_traceback(here: Installation, monkeypatch: pytest.MonkeyPatch):
+    def wrong(*_args: object):
+        raise RuntimeError
+
+    monkeypatch.setattr(cli, "execute", wrong)
+    with pytest.raises(RuntimeError):
+        _ = run_command(["list"], here)

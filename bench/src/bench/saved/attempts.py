@@ -11,8 +11,7 @@ from pydantic import Field, StrictBool, TypeAdapter
 from bench.contract import Answer, StopReason
 from bench.proxy.records import ProxyDiagnostics
 from bench.records import Record, frozen
-from bench.reports import Presence
-from bench.verdicts import Failed, MatchSource, Passed, Status, Submission, Verdict
+from bench.verdicts import Failed, MatchSource, Passed, Presence, Status, Submission, Verdict
 
 # The dashboard must be able to represent every saved count exactly.
 type PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]

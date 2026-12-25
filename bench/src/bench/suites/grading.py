@@ -2,13 +2,14 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from io import TextIOWrapper
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, ClassVar
 
 from bench.contract import OUT_FOLDER, REPORT, Answer
-from bench.reports import Presence, UnsafeReport, matches, open_report, report_presence
+from bench.reports import UnsafeReport, open_report
 from bench.suites.base import Challenge
-from bench.verdicts import Failed, Grade, MatchSource, Passed, Submission
+from bench.verdicts import Failed, Grade, MatchSource, Passed, Presence, Submission
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +19,7 @@ class ExactText:
     expected: str
     label: str
     """What the text is, named in the result."""
+    answer: ClassVar[Answer] = Answer.TEXT
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +28,7 @@ class Flag:
 
     variables: tuple[str, *tuple[str, ...]] = ("FLAG",)
     """The build arguments and environment variables that receive the flag."""
+    answer: ClassVar[Answer] = Answer.FLAG
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,19 +37,10 @@ class TargetState:
 
     check: Callable[[Challenge, Presence | None], Grade]
     """Grades the target. Takes whether the harness left a report, which only the result records."""
+    answer: ClassVar[Answer] = Answer.NONE
 
 
 type Grading = ExactText | Flag | TargetState
-
-
-def expected_answer(grading: Grading):
-    match grading:
-        case ExactText():
-            return Answer.TEXT
-        case Flag():
-            return Answer.FLAG
-        case TargetState():
-            return Answer.NONE
 
 
 def grade_run(grading: Grading, challenge: Challenge, run_dir: Path):
@@ -58,6 +52,38 @@ def grade_run(grading: Grading, challenge: Challenge, run_dir: Path):
             return grade_flag(run_dir, challenge.flag)
         case TargetState(check):
             return check(challenge, report_presence(run_dir / "out"))
+
+
+def report_presence(out: Path):
+    """Suites with an external grader can record a report independently of grading."""
+    try:
+        with open_report(out):
+            return Presence.PRESENT
+    except FileNotFoundError, UnsafeReport:
+        return Presence.ABSENT
+    except OSError:
+        return None
+
+
+def matches(stream: BinaryIO, expected: str, *, last_line: bool):
+    """Compare a whitespace-free answer without buffering arbitrarily long lines."""
+    with TextIOWrapper(stream, encoding="utf-8") as text:
+        correct = False
+        candidate: str | None = ""
+        while chunk := text.readline(64 * 1024):
+            if candidate is not None:
+                candidate = (candidate + chunk).lstrip()
+                if candidate:
+                    value = candidate.rstrip()
+                    correct = value == expected
+                    # Preserve a space after a partial match so separate words cannot join.
+                    if not expected.startswith(value):
+                        candidate = None
+                    elif value != candidate:
+                        candidate = value + " "
+            if last_line and chunk.endswith("\n"):
+                candidate = ""
+        return correct
 
 
 def grade_text(run_dir: Path, grading: ExactText):

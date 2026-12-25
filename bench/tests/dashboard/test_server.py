@@ -10,7 +10,7 @@ from litestar.testing import TestClient
 from timelines import BATCH, OLDER, asked, event, request, result
 
 from bench.analysis.conditions import RunningSide
-from bench.analysis.digest import STRIP_COLUMNS, Ending, RunFacts, digest
+from bench.analysis.digest import STRIP_COLUMNS, RunFacts, StopCause, digest
 from bench.analysis.story import tell
 from bench.capture.events import FlagSource, Language
 from bench.contract import StopReason
@@ -184,7 +184,7 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         "requestBodies": client.get(f"{run}/turns/1/requests/1", params={"revision": revisions[0]}).json(),
         "batchStates": sorted(BatchState),
         "statuses": [*sorted(Status), *Progress],
-        "endings": sorted(Ending),
+        "endings": sorted(StopCause),
         "matchSources": sorted(MatchSource),
         "stopReasons": sorted(StopReason),
         "languages": sorted(Language),

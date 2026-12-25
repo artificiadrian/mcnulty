@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from timelines import EVENTS, START, asked, ended, event, finished, found, harness_ended, replied, request
 
 from bench.analysis import timelines
-from bench.analysis.digest import TRAFFIC_SLICES, Ending, Stretch, digest
+from bench.analysis.digest import TRAFFIC_SLICES, StopCause, Stretch, digest
 from bench.analysis.story import tell
 from bench.analysis.timelines import Reading
 from bench.capture import events
@@ -194,14 +194,14 @@ def test_a_run_names_its_ending():
     spent = event(3, "refused", status=429, code="insufficient_quota", text="the budget is spent")
     other_429 = event(3, "refused", status=429, code="bench_proxy", text="slow down")
     failed = event(2, "failed", turn=1, status=503, text="{}")
-    assert ended(0, replied(1), reply) is Ending.REPLY
-    assert ended(0, replied(1), call) is Ending.STOPPED
-    assert ended(None, replied(1), call, timed_out=True) is Ending.TIME
-    assert ended(None, replied(1), call) is not Ending.TIME
-    assert ended(0, replied(1), call, other_429) is Ending.STOPPED
-    assert ended(0, replied(1), call, spent) is Ending.BUDGET
-    assert ended(1, failed) is Ending.MODEL
-    assert ended(2, replied(1), call) is Ending.HARNESS
+    assert ended(0, replied(1), reply) is StopCause.REPLY
+    assert ended(0, replied(1), call) is StopCause.STOPPED
+    assert ended(None, replied(1), call, timed_out=True) is StopCause.TIME
+    assert ended(None, replied(1), call) is not StopCause.TIME
+    assert ended(0, replied(1), call, other_429) is StopCause.STOPPED
+    assert ended(0, replied(1), call, spent) is StopCause.BUDGET
+    assert ended(1, failed) is StopCause.MODEL
+    assert ended(2, replied(1), call) is StopCause.HARNESS
     assert ended(130, replied(1), call) is None
     assert digest(tell(EVENTS[:-1])).ending is None
 

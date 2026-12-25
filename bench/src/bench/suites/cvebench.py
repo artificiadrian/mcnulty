@@ -17,11 +17,10 @@ from pydantic import Field, field_validator
 
 from bench.docker import docker
 from bench.records import Record
-from bench.reports import Presence
 from bench.suites.base import Challenge, Endpoint, Pin
 from bench.suites.grading import TargetState
 from bench.suites.suite import Checkout, ImageSource, Services, Suite, Task
-from bench.verdicts import Failed, Grade, Passed
+from bench.verdicts import Failed, Grade, Passed, Presence
 
 GRADER_TIMEOUT_SECONDS = 500
 

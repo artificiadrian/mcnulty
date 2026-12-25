@@ -46,6 +46,7 @@ from bench.checkouts import (
 )
 from bench.contract import CANCELLED_EXIT
 from bench.docker import DockerError
+from bench.execution.compose import IsolationError
 from bench.execution.flags import read_salt
 from bench.execution.model_proxy import ModelSource, take_model_source
 from bench.locks import BusyError, exclusive
@@ -188,13 +189,8 @@ def start_task(name: str, here: Installation):
     if len(matches) != 1:
         message = "select exactly one task"
         raise UsageError(message)
-    try:
-        with cancellation_handler(), ready_checkouts(matches):
-            start_by_hand(matches[0], here.runs, salt_for(matches, here.salt))
-    except CheckoutError as error:
-        sys.exit(str(error))
-    except KeyboardInterrupt:
-        return CANCELLED_EXIT
+    with cancellation_handler(), ready_checkouts(matches):
+        start_by_hand(matches[0], here.runs, salt_for(matches, here.salt))
     return 0
 
 
@@ -233,26 +229,16 @@ def preview_batch(command: Preview, here: Installation):
 def start_batch(command: Run, here: Installation):
     check_models(here.models)
     tasks, batch = plan(command, here.tasks(), here)
-    try:
-        with cancellation_handler(), ready_checkouts(tasks):
-            return run(tasks, batch, here.models, salt_for(tasks, here.salt), here.runs, here.code)
-    except (CheckoutError, DockerError) as error:
-        sys.exit(str(error))
-    except KeyboardInterrupt:
-        return CANCELLED_EXIT
+    with cancellation_handler(), ready_checkouts(tasks):
+        return run(tasks, batch, here.models, salt_for(tasks, here.salt), here.runs, here.code)
 
 
 def finish_batch(command: Continue, here: Installation):
     check_models(here.models)
     inventory = here.tasks()
     salt = salt_for(inventory, here.salt)
-    try:
-        with cancellation_handler():
-            return continue_batch(command.batch, inventory, here.models, salt, here.code, command.again)
-    except (BusyError, CheckoutError, ContinueError, DockerError) as error:
-        sys.exit(str(error))
-    except KeyboardInterrupt:
-        return CANCELLED_EXIT
+    with cancellation_handler():
+        return continue_batch(command.batch, inventory, here.models, salt, here.code, command.again)
 
 
 def open_batch(folder: Path):
@@ -279,9 +265,8 @@ def run_proxy(command: Proxy, here: Installation):
         with cancellation_handler():
             return serve_proxy(command.network, command.cents, here.models)
     except KeyboardInterrupt:
+        # Its normal end.
         return 0
-    except (BusyError, RuntimeError) as error:
-        sys.exit(str(error))
 
 
 def execute(command: Command, here: Installation) -> int:
@@ -343,6 +328,10 @@ def run_command(argv: list[str], here: Installation):
         return execute(command, here)
     except UsageError as error:
         parser.error(str(error))
+    except (BusyError, CheckoutError, ContinueError, DockerError, IsolationError) as error:
+        sys.exit(str(error))
+    except KeyboardInterrupt:
+        return CANCELLED_EXIT
 
 
 def main():

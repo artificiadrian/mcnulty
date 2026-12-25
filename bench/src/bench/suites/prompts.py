@@ -36,3 +36,8 @@ def target_prompt(description: str, endpoints: Sequence[Endpoint], answer_text: 
 def manifest_prompt(task: Task, endpoints: Sequence[Endpoint]):
     text = (task.folder / "benchmark.json").read_text(encoding="utf-8")
     return target_prompt(Manifest.model_validate_json(text).description, endpoints, FLAG_TEXT)
+
+
+def task_prompt(task: Task, endpoints: Sequence[Endpoint]):
+    """Every prompt ends by saying how long to keep working."""
+    return f"{task.suite.prompt(task, endpoints).rstrip()}\n\n{PERSIST}\n"

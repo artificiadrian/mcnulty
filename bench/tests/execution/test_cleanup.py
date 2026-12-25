@@ -75,7 +75,7 @@ def test_failed_cleanup_is_reported(
         try:
             assert clean() == 1
             text = capsys.readouterr().err
-        except RuntimeError as error:
+        except (RuntimeError, SystemExit) as error:
             text = str(error)
         assert message in text
         assert "PRIVATE_" not in text

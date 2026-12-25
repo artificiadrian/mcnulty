@@ -4,8 +4,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import ClassVar, Literal
 
-from bench.reports import Presence
-
 
 class Status(StrEnum):
     PASS = "pass"  # noqa: S105 - a run status, not a password
@@ -25,6 +23,11 @@ class Submission(StrEnum):
     MISSING = "missing"
     INCORRECT = "incorrect"
     CORRECT = "correct"
+
+
+class Presence(StrEnum):
+    PRESENT = "present"
+    ABSENT = "absent"
 
 
 @dataclass(frozen=True, slots=True)

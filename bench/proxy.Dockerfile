@@ -15,5 +15,7 @@ RUN cp -R /tmp/packages/. "$(.venv/bin/python -I -c 'import sysconfig; print(sys
 
 FROM python:3.15-slim
 COPY --from=build /opt/proxy/.venv /opt/proxy/.venv
+# The base image leaves this out, and each new container would compile it again.
+RUN python -m compileall -q /usr/local/lib/python3.15
 USER 65534
 ENTRYPOINT ["/opt/proxy/.venv/bin/python", "-I", "-u", "-m", "bench.proxy.server"]

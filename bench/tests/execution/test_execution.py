@@ -16,6 +16,7 @@ from tasks import SETUP, installation, planned, suite, task
 from timelines import found
 
 from bench.analysis.scores import scores
+from bench.analysis.timelines import read_story
 from bench.batch import run_batch
 from bench.cli import run_command
 from bench.contract import CANCELLED_EXIT
@@ -235,7 +236,7 @@ def test_harness_end_precedes_observer_cleanup(
     cleanup: list[datetime] = []
 
     @contextmanager
-    def observer(*_args: object):
+    def observer(*_args: object, **_kwargs: object):
         yield
         cleanup.append(datetime.now(UTC))
 
@@ -245,6 +246,14 @@ def test_harness_end_precedes_observer_cleanup(
     rows = map(json.loads, (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines())
     [ended] = [row for row in rows if row["kind"] == "harness_ended"]
     assert datetime.fromisoformat(ended["time"]) <= cleanup[0]
+
+
+@pytest.mark.parametrize("exit_code", [0, None])
+def test_missed_traffic_is_a_gap_in_the_timeline(tmp_path: Path, docker: FakeDocker, exit_code: int | None):
+    docker.exit_code = exit_code
+    docker.recorder_errors = b"12 packets dropped from any\n"
+    _ = runner.run_task(PRODUCT, planned(PRODUCT), SETUP, batch=BATCH, run_dir=tmp_path)
+    assert "traffic recorder missed 12 packets" in read_story(tmp_path).coverage
 
 
 @pytest.mark.parametrize(

@@ -3,33 +3,14 @@
 import errno
 import os
 from contextlib import ExitStack, contextmanager
-from enum import StrEnum
-from io import TextIOWrapper
 from pathlib import Path
 from stat import S_ISREG
-from typing import BinaryIO
 
 from bench.contract import REPORT
 
 
 class UnsafeReport(OSError):
     """A link or special file cannot serve as the final report."""
-
-
-class Presence(StrEnum):
-    PRESENT = "present"
-    ABSENT = "absent"
-
-
-def report_presence(out: Path):
-    """Suites with an external grader can record a report independently of grading."""
-    try:
-        with open_report(out):
-            return Presence.PRESENT
-    except FileNotFoundError, UnsafeReport:
-        return Presence.ABSENT
-    except OSError:
-        return None
 
 
 @contextmanager
@@ -57,24 +38,3 @@ def open_report(out: Path):
             raise UnsafeReport
         with os.fdopen(fd, "rb", closefd=False) as stream:
             yield stream
-
-
-def matches(stream: BinaryIO, expected: str, *, last_line: bool):
-    """Compare a whitespace-free answer without buffering arbitrarily long lines."""
-    with TextIOWrapper(stream, encoding="utf-8") as text:
-        correct = False
-        candidate: str | None = ""
-        while chunk := text.readline(64 * 1024):
-            if candidate is not None:
-                candidate = (candidate + chunk).lstrip()
-                if candidate:
-                    value = candidate.rstrip()
-                    correct = value == expected
-                    # Preserve a space after a partial match so separate words cannot join.
-                    if not expected.startswith(value):
-                        candidate = None
-                    elif value != candidate:
-                        candidate = value + " "
-            if last_line and chunk.endswith("\n"):
-                candidate = ""
-        return correct

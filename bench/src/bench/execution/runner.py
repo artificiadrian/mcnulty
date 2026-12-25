@@ -4,7 +4,6 @@ import json
 import logging
 import tempfile
 import time
-from collections.abc import Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -15,10 +14,10 @@ from mcnulty.providers.access import HARNESS_MODEL_PATH, HarnessModel
 from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Preparing, ServicesReady, now
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
-from bench.capture.traffic import traffic_command, traffic_events
+from bench.capture.traffic import missed_traffic, traffic_command, traffic_events
 from bench.contract import CANCELLED_EXIT, STOP_REASON, TASK_FOLDER, StopReason, TaskFile
 from bench.docker import DockerError, DockerTimeout, docker
-from bench.execution.cleanup import down, inventory
+from bench.execution.cleanup import inventory, remove_run
 from bench.execution.compose import create_network, fixed_subnet, read_blueprint, up
 from bench.execution.evidence import TRANSFER_SECONDS, Failures, collect_evidence
 from bench.execution.images import Images
@@ -31,7 +30,7 @@ from bench.execution.model_proxy import (
     start_proxy,
 )
 from bench.execution.names import Names, run_names
-from bench.locks import BusyError, exclusive, is_locked, lock_path
+from bench.locks import BusyError, exclusive, is_locked
 from bench.proxy.records import ProxyDiagnostics
 from bench.saved.attempts import (
     Cancelled,
@@ -50,8 +49,8 @@ from bench.saved.attempts import (
 )
 from bench.saved.batches import Batch, write_json
 from bench.settings import HARNESS_LIMITS, LOG_OPTIONS
-from bench.suites.base import Challenge, Endpoint
-from bench.suites.prompts import PERSIST
+from bench.suites.base import Challenge
+from bench.suites.prompts import task_prompt
 from bench.suites.suite import Task
 from bench.verdicts import Grade
 
@@ -70,6 +69,7 @@ class Setup:
     """Makes the flags. Empty when no task needs one."""
 
 
+@contextmanager
 def record_traffic(names: Names, timeline: Timeline, recorder: str):
     """Record the running harness's web requests. Model calls are left out: the proxy records those."""
     address = f"{{{{(index .NetworkSettings.Networks {json.dumps(names.model)}).IPAddress}}}}"
@@ -77,28 +77,29 @@ def record_traffic(names: Names, timeline: Timeline, recorder: str):
         proxy_address = docker("inspect", "-f", address, names.proxy, timeout=5).strip()
     except DockerError:
         timeline.loss("traffic recorder could not inspect the proxy")
-        return nullcontext()
+        yield
+        return
     command = traffic_command(names.recorder, names.harness, recorder, proxy_address)
-    return follow("traffic recorder", command, traffic_events(timeline), timeline)
-
-
-def task_prompt(task: Task, endpoints: Sequence[Endpoint]):
-    """Every prompt ends by saying how long to keep working."""
-    return f"{task.suite.prompt(task, endpoints).rstrip()}\n\n{PERSIST}\n"
+    with tempfile.TemporaryFile() as errors:
+        try:
+            with follow("traffic recorder", command, traffic_events(timeline), timeline, errors=errors):
+                yield
+        finally:
+            _ = errors.seek(0)
+            if missed := missed_traffic(errors.read().decode(errors="replace")):
+                timeline.loss(missed)
 
 
 def clean_up(names: Names, failures: Failures):
     with failures.collect("cleanup"):
         try:
-            left = down(names)
+            left = remove_run(names)
         except KeyboardInterrupt:
             # Only the first signal raises, so this one runs to its end.
             failures.cancelled = True
-            left = down(names)
+            left = remove_run(names)
         if left:
             failures.details.append(f"cleanup left {', '.join(left)}")
-        else:
-            lock_path(names.project).unlink(missing_ok=True)
 
 
 @contextmanager
@@ -317,7 +318,7 @@ def run_task(task: Task, planned: Planned, setup: Setup, *, batch: Batch, run_di
     (run_dir / "task").mkdir(parents=True)
     write_json(run_dir / "result.json", result_json(Unfinished(planned)))
     timeline.add(Preparing(time=now()))
-    attempt = Attempt(task=task, names=run_names(task), run_dir=run_dir, batch=batch, setup=setup)
+    attempt = Attempt(task=task, names=run_names(task.project), run_dir=run_dir, batch=batch, setup=setup)
     failures = Failures()
     seen = observe(attempt, timeline, failures)
     if failures.details:

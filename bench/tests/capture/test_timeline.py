@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryFile
 from threading import Event, Thread, current_thread
 from typing import Any
 
@@ -20,7 +21,13 @@ from bench.analysis.timelines import read_story
 from bench.capture.events import Asked, Output, now
 from bench.capture.model_events import ModelStream, Projection
 from bench.capture.timeline import Timeline, follow, target_events
-from bench.capture.traffic import BODY_CHARACTERS, HEADER_CHARACTERS, body_text, traffic_events
+from bench.capture.traffic import (
+    BODY_CHARACTERS,
+    HEADER_CHARACTERS,
+    body_text,
+    missed_traffic,
+    traffic_events,
+)
 from bench.dashboard.turns import show_turn
 from bench.execution import evidence, runner
 from bench.proxy.records import (
@@ -754,3 +761,29 @@ def test_chat_alternative_positions(timeline: Timeline):
     choices: list[JsonValue] = [{"message": {"content": text}} for text in ("one", "")]
     feed(ModelStream(timeline, ""), replied(1, {"choices": choices}, Api.CHAT))
     assert [(row["choice"], row["text"]) for row in read(timeline)[1:]] == [(1, "one"), (2, "")]
+
+
+@pytest.mark.parametrize(
+    ("errors", "loss"),
+    [
+        (
+            "Capturing on 'any'\n70346 packets dropped from any\n55960 packets captured\n",
+            "traffic recorder missed 70346 packets",
+        ),
+        ("Capturing on 'any'\n0 packets dropped from any\n12 packets captured\n", ""),
+        ("12 packets captured\n", ""),
+    ],
+)
+def test_the_recorder_says_what_it_was_too_slow_for(errors: str, loss: str):
+    assert missed_traffic(errors) == loss
+
+
+def test_the_follower_keeps_what_the_program_says_on_stderr(tmp_path: Path):
+    code = "import sys, time; print('words', file=sys.stderr, flush=True); print(flush=True); time.sleep(9)"
+    ready = Event()
+    timeline = Timeline(tmp_path / "events.jsonl")
+    with TemporaryFile() as errors:
+        with follow("test", [sys.executable, "-c", code], lambda _: ready.set(), timeline, errors=errors):
+            assert ready.wait(5)
+        _ = errors.seek(0)
+        assert errors.read() == b"words\n"

@@ -33,11 +33,6 @@ class Rejection:
     body: ResponseBody
     retry: bool
 
-    def __post_init__(self):
-        if 200 <= self.status < 300:
-            message = "a provider rejection cannot have a successful status"
-            raise ValueError(message)
-
 
 @final
 @dataclass(frozen=True, slots=True)

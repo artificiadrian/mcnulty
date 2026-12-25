@@ -83,7 +83,7 @@ def run(tasks: list[Task], batch: Batch, models: ModelSource, salt: str, runs: P
 
 
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
-    results: list[Result] = [
+    results = [
         Unfinished(plan_attempt(task, attempt, image=setup.images.harness))
         for attempt, task in product(range(1, batch.repeat + 1), tasks)
     ]
@@ -91,8 +91,9 @@ def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
     return run_unfinished(run_dir, results, tasks, batch, setup)
 
 
-def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], batch: Batch, setup: Setup):
-    """Run every attempt that has no result yet, in plan order. Replaces its row of `results` as it ends."""
+def run_unfinished(run_dir: Path, rows: Iterable[Result], tasks: Iterable[Task], batch: Batch, setup: Setup):
+    """Run every attempt that has no result yet, in plan order, and save the summary after each."""
+    results = list(rows)
     by_id = {task.id: task for task in tasks}
     try:
         for index, row in enumerate(results):

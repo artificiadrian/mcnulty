@@ -1,7 +1,8 @@
 """One timeline per run, `events.jsonl`, of everything Bench sees from outside the harness.
 
-Each source below turns one program's output into events: the model proxy's log, the traffic recorder's
-packets and Docker's own events. None of them asks the harness, so code in it cannot hide or change them.
+Each source turns one program's output into events: `model_events` the model proxy's log, `traffic` the
+traffic recorder's packets, and this module Docker's own events. None of them asks the harness, so code in it
+cannot hide or change them.
 """
 
 import logging
@@ -73,13 +74,15 @@ def follow(
     handle: Callable[[str], None],
     timeline: Timeline,
     copy: Path | None = None,
+    errors: IO[bytes] | None = None,
 ):
-    """Observation must never hold up grading or cleanup. `source` names the program in reported losses."""
+    """Observation must never hold up grading or cleanup. `source` names the program in reported losses.
+    `errors` receives what the program writes to stderr."""
     try:
         process = subprocess.Popen(
             command,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=errors or subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
             errors="replace",
