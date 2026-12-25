@@ -1,33 +1,25 @@
-"""The interpreter's long-lived state and the helpers built on it."""
+"""The interpreter's event loops, its commands and the state of the current call."""
 
 import ast
 import asyncio
-import inspect
 from collections.abc import Coroutine
-from concurrent import futures
 from concurrent.futures import Future
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from functools import partial
-from itertools import count
-from pathlib import Path
 from threading import Thread
 from time import monotonic
-from typing import cast, final
+from typing import final
 
-from mcnulty.kernel.jobs import Job, running_loop
-from mcnulty.kernel.labels import cut, newest
-from mcnulty.kernel.parsing import as_json, find_forms, find_links
+from mcnulty.kernel.jobs import running_loop
+from mcnulty.kernel.labels import cut
 from mcnulty.kernel.processes import Snapshot, processes, reap, stop_new_children
-from mcnulty.kernel.shell import Result, Shell, checked
+from mcnulty.kernel.shell import Result, Shell
 from mcnulty.kernel.streams import SINK
 from mcnulty.kernel.watchdog import CallTimeout, Watchdog
 
 REAP_SECONDS = 1
 BEAT_SECONDS = 0.5
-LAG_SECONDS = 2
-"""A loop silent this long is blocked by code that does not await, and the reply says so."""
 SHOWN_FAILURES = 3
 CALL: ContextVar[int | None] = ContextVar("call", default=None)
 """The number of the call whose coroutine, or a task it started, is running. None in other code."""
@@ -43,7 +35,7 @@ class CallState:
     """The call's code, or None when it does not parse."""
     task: asyncio.Task[object] | None = None
     """The call's own coroutine on the model loop, while it runs."""
-    pending: set[Future[object]] = field(default_factory=set)
+    pending: set[Future[Result]] = field(default_factory=set)
     """Helper work, cancelled at the deadline."""
     failures: list[tuple[str, Result]] = field(default_factory=list)
     shown: list[Result] = field(default_factory=list)
@@ -59,14 +51,10 @@ class CallState:
 
 @final
 class Runtime:
-    """The interpreter's long-lived state: the two event loop threads, the call timeout, the jobs and the
-    helpers."""
+    """The two event loop threads, the call timeout and the current call."""
 
-    def __init__(self, origin: Path, *, reap_orphans: bool = False):
-        self.origin = origin
+    def __init__(self, *, reap_orphans: bool = False):
         self.shell = Shell()
-        self.jobs: list[Job] = []
-        self.numbers = count(1)
         self.call: CallState | None = None
         """The current call, or None between calls."""
         self.start_loops()
@@ -89,6 +77,10 @@ class Runtime:
         self.beat = monotonic()
         _ = self.loop.call_later(BEAT_SECONDS, self.heartbeat)
 
+    def silence(self):
+        """Seconds since the model loop last ran something."""
+        return monotonic() - self.beat
+
     def reaper(self):
         with suppress(Exception):
             table = processes()
@@ -106,7 +98,7 @@ class Runtime:
     def on_model_loop(self):
         return running_loop() is self.loop
 
-    def submit(self, work: Coroutine[object, object, object]) -> Future[object]:
+    def submit(self, work: Coroutine[object, object, Result]) -> Future[Result]:
         """Run helper work on the helper loop. Work outside `bg` jobs belongs to the call: after the deadline
         it is refused, and at the deadline it is cancelled."""
         if SINK.get() is not None:
@@ -127,88 +119,6 @@ class Runtime:
             call.failures.append((cmd, result))
         return result
 
-    def helpers(self) -> dict[str, object]:
-        def sh(cmd: str, timeout: float | None = None) -> Result:
-            """Run `cmd` with a fresh bash in the interpreter's current directory and environment, and return
-            its stdout, stderr and exit status. A command still running after `timeout` seconds is stopped
-            with every process in its group; the call goes on."""
-            work = self.shell.run(checked(cmd), timeout, SINK.get() is not None)
-            own = call.task if (call := self.call) else None
-            if self.on_model_loop() and asyncio.current_task() is not own:
-                work.close()
-                message = "sh() would block the event loop in this task; use `await ash(cmd)`"
-                raise RuntimeError(message)
-            return self.ran(cmd, cast("Result", wait_for(self.submit(work))))
-
-        async def ash(cmd: str, timeout: float | None = None) -> Result:
-            """`sh` for async code: `await ash(cmd)`."""
-            work = self.shell.run(checked(cmd), timeout, SINK.get() is not None)
-            return self.ran(cmd, cast("Result", await asyncio.wrap_future(self.submit(work))))
-
-        sh.__qualname__ = "sh"
-        ash.__qualname__ = "ash"
-        return {
-            "sh": sh,
-            "ash": ash,
-            "bg": self.bg,
-            "wait": self.wait,
-            "as_json": as_json,
-            "find_links": find_links,
-            "find_forms": find_forms,
-        }
-
-    def bg(self, target: str | Coroutine[object, object, object]):
-        """Start a shell command or a coroutine that keeps running after the call, and return its job."""
-        directory = self.origin / "bg"
-        if isinstance(target, str):
-            job = Job(
-                next(self.numbers),
-                repr(cut(target)),
-                directory,
-                partial(self.shell.detached, target),
-                self.helper_loop,
-                command=True,
-            )
-        elif inspect.iscoroutine(target):
-            coroutine = cast("Coroutine[object, object, object]", target)
-            job = Job(
-                next(self.numbers),
-                f"{coroutine.__qualname__}()",
-                directory,
-                lambda _logs: coroutine,
-                self.loop,
-                command=False,
-            )
-        else:
-            hint = " Call it: bg(work())." if callable(target) else ""
-            message = f"bg takes a shell command or a coroutine, not {type(target).__name__}.{hint}"
-            raise TypeError(message)
-        self.jobs.append(job)
-        return job
-
-    def wait(self, *jobs: Job, timeout: float | None = None, first: bool = False):
-        """Block until the jobs finish, or the first of them with `first`, or `timeout` seconds pass.
-        Without jobs, wait for every running job. Each reply reports the jobs that finished."""
-        if self.on_model_loop():
-            message = "wait() cannot run on the event loop, because jobs need it; use `await job`"
-            raise RuntimeError(message)
-        targets = jobs or tuple(job for job in self.jobs if not job.done)
-        when = futures.FIRST_COMPLETED if first else futures.ALL_COMPLETED
-        _ = futures.wait([job.future for job in targets], timeout, when)
-
-    def notes(self):
-        """The jobs line: each running job, and each finished one once. Names a blocked loop."""
-        parts: list[str] = []
-        for job in list(self.jobs):
-            done = job.done
-            if not done or not job.reported:
-                parts.append(job.summary(done))
-                job.reported = done
-        blocked = monotonic() - self.beat
-        if blocked > LAG_SECONDS:
-            parts.append(f"the event loop has been blocked for {blocked:.0f} s by code that does not await")
-        return "; ".join(newest(parts))
-
     def run(self, coroutine: Coroutine[object, object, object], call: CallState):
         """Run a call's coroutine on the model loop and wait for it."""
 
@@ -222,10 +132,6 @@ class Runtime:
 
         return wait_for(asyncio.run_coroutine_threadsafe(within(), self.loop))
 
-    def close(self):
-        for job in self.jobs:
-            job.cancel()
-
 
 def spin(loop: asyncio.AbstractEventLoop):
     """Run a loop for the whole task. Model code can stop it, or end it with SystemExit or
@@ -235,7 +141,7 @@ def spin(loop: asyncio.AbstractEventLoop):
             loop.run_forever()
 
 
-def wait_for(future: Future[object]):
+def wait_for[T](future: Future[T]) -> T:
     """A timeout that interrupts the wait cancels the work at its next await."""
     try:
         return future.result()

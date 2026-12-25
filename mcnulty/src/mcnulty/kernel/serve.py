@@ -27,8 +27,10 @@ from functools import partial
 from pathlib import Path
 from types import FrameType, ModuleType
 
+from mcnulty.kernel.background import Jobs
 from mcnulty.kernel.capture import call_file, capture
 from mcnulty.kernel.execution import execute
+from mcnulty.kernel.helpers import helpers
 from mcnulty.kernel.linux import prepare_linux
 from mcnulty.kernel.names import describe
 from mcnulty.kernel.reminders import Reminders
@@ -72,7 +74,8 @@ def main():
         replies = os.fdopen(os.dup(1), "wb")
         null = os.open(os.devnull, os.O_RDWR)
         origin = Path.cwd()
-        runtime = Runtime(origin, reap_orphans=prepare_linux())
+        runtime = Runtime(reap_orphans=prepare_linux())
+        jobs = Jobs(runtime, origin / "bg")
     for descriptor in (0, 1, 2):
         _ = os.dup2(null, descriptor)
     # The controller stops the kernel with SIGKILL; a model's `pkill` or `kill` of its own listener must not.
@@ -87,8 +90,8 @@ def main():
     _ = signal.signal(signal.SIGINT, interrupt)
     streams = (Router(1), Router(2))
     # Python's exit() closes stdin before raising, which breaks a later input().
-    helpers = runtime.helpers()
-    installed = {**helpers, "exit": sys.exit, "quit": sys.exit}
+    builtin = helpers(runtime, jobs)
+    installed = {**builtin, "exit": sys.exit, "quit": sys.exit}
     # A real module, because pickle and multiprocessing look up the model's functions and classes in it.
     pipes = [requests.fileno(), replies.fileno()]
 
@@ -110,7 +113,7 @@ def main():
     multiprocessing.set_start_method("fork")
     module = sys.modules["__main__"] = ModuleType("__main__")
     namespace = vars(module)
-    reminders = Reminders(helpers)
+    reminders = Reminders(builtin)
     names = ""
     # A fork of the kernel can return from model code. Only the kernel answers.
     owner = os.getpid()
@@ -145,10 +148,10 @@ def main():
                     "saved": captured.saved,
                     "names": "" if current == names else current,
                     "reminders": reminders.end(namespace, call.tree),
-                    "jobs": runtime.notes(),
+                    "jobs": jobs.notes(),
                 }
                 names = current
                 _ = replies.write(ENCODE(reply).encode("utf-8", "replace") + b"\n")
                 replies.flush()
     finally:
-        runtime.close()
+        jobs.close()

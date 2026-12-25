@@ -12,6 +12,8 @@ from pydantic import BaseModel, ValidationError
 from mcnulty import cli
 from mcnulty.agent import Limits
 from mcnulty.cli import parse_args, read_access, read_task
+from mcnulty.kernel.background import Jobs
+from mcnulty.kernel.helpers import helpers
 from mcnulty.kernel.runtime import Runtime
 from mcnulty.providers.access import Access, HarnessModel
 from mcnulty.providers.base import Effort, Provider, ProviderName
@@ -185,7 +187,8 @@ def test_the_tool_schema_is_strict():
 
 
 def test_the_tool_description_names_every_helper(tmp_path: Path):
-    for name in Runtime(tmp_path).helpers():
+    runtime = Runtime()
+    for name in helpers(runtime, Jobs(runtime, tmp_path)):
         assert re.search(rf"\b{name}\b", RUN.description), name
 
 
