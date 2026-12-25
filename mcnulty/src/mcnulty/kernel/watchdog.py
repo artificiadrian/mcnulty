@@ -74,7 +74,8 @@ class Watchdog:
 
     def handle(self, _signum: int, _frame: FrameType | None):
         # No lock: the main thread may hold it in arm or disarm when the signal arrives. The controller sends
-        # the signal too, when C code such as a regex holds the interpreter lock and `watch` cannot run.
+        # the signal too, when C code such as a regex holds the interpreter lock and `watch` cannot run. That
+        # helps only on the main thread, so such code after an `await` or in a job loses the interpreter.
         if self.armed and self.deadline is not None and monotonic() >= self.deadline:
             self.expired = True
             raise CallTimeout(self.message)

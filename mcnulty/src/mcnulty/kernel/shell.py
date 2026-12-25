@@ -98,22 +98,26 @@ class Shell:
             {process.group for process in table.values() if not process.zombie}
         )
 
-    async def run(self, cmd: str, timeout: float | None, in_job: bool) -> Result:
-        """Run `cmd` with a fresh bash in the interpreter's current directory and environment. A
-        command still running after `timeout` seconds is stopped with every process in its group.
-        """
+    async def start(self, cmd: str, stdout: BinaryIO | int, stderr: BinaryIO | int, *, in_job: bool):
+        """A fresh bash in the interpreter's current directory and environment."""
         # The machine is the boundary. stdin is closed, so an interactive prompt gets end of input and exits.
         process = await asyncio.create_subprocess_exec(
             bash(),
             "-c",
             cmd,
             stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdout=stdout,
+            stderr=stderr,
             start_new_session=True,
         )
         if in_job:
             self.job_groups.add(process.pid)
+        return process
+
+    async def run(self, cmd: str, timeout: float | None, in_job: bool) -> Result:
+        """A command still running after `timeout` seconds is stopped with every process in its group."""
+        pipe = asyncio.subprocess.PIPE
+        process = await self.start(cmd, pipe, pipe, in_job=in_job)
         out, err = Kept(), Kept()
         detached = False
 
@@ -149,18 +153,8 @@ class Shell:
         return Result(out.text(), err.text(), cast("int", process.returncode), "; ".join(notes))
 
     async def detached(self, cmd: str, logs: tuple[BinaryIO, BinaryIO]) -> int:
-        """A `bg` command: a fresh bash writing to the job's logs. Runs on the helper loop."""
-        # The machine is the boundary.
-        process = await asyncio.create_subprocess_exec(
-            bash(),
-            "-c",
-            cmd,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=logs[0],
-            stderr=logs[1],
-            start_new_session=True,
-        )
-        self.job_groups.add(process.pid)
+        """A `bg` command, writing to the job's logs."""
+        process = await self.start(cmd, *logs, in_job=True)
         try:
             return await process.wait()
         except BaseException:

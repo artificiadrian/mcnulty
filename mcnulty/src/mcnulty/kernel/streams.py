@@ -62,6 +62,9 @@ class Router(io.TextIOBase):
         self.send(s.encode("utf-8", "backslashreplace"))
         return len(s)
 
+    def reconfigure(self, **_options: object):
+        """Scripts often ask for UTF-8 or line buffering. Text is UTF-8 and never buffered here."""
+
     @override
     def fileno(self):
         return self.descriptor

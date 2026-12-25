@@ -18,13 +18,14 @@ code runs and writes its own messages straight to the descriptors.
 import base64
 import builtins
 import json
+import multiprocessing
 import os
 import signal
 import sys
 from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
-from types import FrameType
+from types import FrameType, ModuleType
 
 from mcnulty.kernel.capture import call_file, capture
 from mcnulty.kernel.execution import execute
@@ -85,7 +86,11 @@ def main():
     # Python's exit() closes stdin before raising, which breaks a later input().
     helpers = runtime.helpers()
     installed = {**helpers, "exit": sys.exit, "quit": sys.exit}
-    namespace: dict[str, object] = {"__name__": "__main__"}
+    # A real module, because pickle and multiprocessing look up the model's functions and classes in it.
+    # Python's default starts workers that load the program from its file, and there is none.
+    multiprocessing.set_start_method("fork")
+    module = sys.modules["__main__"] = ModuleType("__main__")
+    namespace = vars(module)
     reminders = Reminders(helpers)
     names = ""
     # A fork of the kernel can return from model code. Only the kernel answers.

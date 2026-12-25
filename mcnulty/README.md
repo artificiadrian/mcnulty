@@ -6,7 +6,7 @@ The [root README](../README.md) explains how it works and shows how to build the
 
 ## Run it
 
-The model keeps its report in `workspace/report.md` in the mounted folder, and a completed run also prints it to stdout. If the model wrote no file, its final reply becomes the report. A run stopped at a limit keeps the latest draft. `trace.jsonl` records every turn, call, output and the model's reasoning, and `stop_reason.txt` records why the run ended. Treat the trace as private. Ctrl-C stops the run and exits 130.
+The model keeps its report in `workspace/report.md` in the mounted folder, and a completed run also prints it to stdout. If the model wrote no file, its final reply becomes the report. A run stopped at a limit keeps the latest draft. `trace.jsonl` records every turn and call, each output as the model saw it and the model's reasoning. `workspace/calls/` holds up to 1 GiB of each output, and `stop_reason.txt` records why the run ended. Treat the trace as private. Ctrl-C stops the run and exits 130.
 
 Options: `--model` (`openai/gpt-6-luna` by default, `deepinfra/openai/gpt-oss-120b` or `deepinfra/Qwen/Qwen4-35B-A3B`), `--effort`, `--turns` (default 200), `--minutes`, `--usd` and `--out` (default `/out`). The task is the first argument, `-` for stdin, or the file `--prompt` names.
 

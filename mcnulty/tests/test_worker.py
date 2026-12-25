@@ -4,7 +4,6 @@ import re
 import shutil
 import signal
 import subprocess
-from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
@@ -12,18 +11,29 @@ import pytest
 
 from mcnulty import tool
 from mcnulty import worker as worker_module
+from mcnulty.agent import Worker
 from mcnulty.kernel.capture import HEAD_BYTES, OUTPUT_BYTES, call_file
 from mcnulty.kernel.labels import STATE_CHARACTERS
 from mcnulty.kernel.shell import CAPTURE_BYTES
 from mcnulty.tool import Script
-from mcnulty.worker import Execution, SessionError, session
+from mcnulty.worker import SessionError, session
+
+
+@pytest.fixture
+def worker(tmp_path: Path):
+    with session(tmp_path / "workspace") as run:
+        yield run
+
+
+def call(worker: Worker, code: str, timeout: int | None = None):
+    return worker(Script(code=code, timeout=timeout))
 
 
 def test_long_output_keeps_its_start_and_end(tmp_path: Path):
     """A reply keeps the first and last bytes of a long output, so a final print or traceback survives."""
     code = f"print('x' * {OUTPUT_BYTES}); print('€' * 100000); open('done', 'w').write('ok'); print('END')"
     with session(tmp_path / "workspace") as worker:
-        result = worker(Script(timeout=None, code=code))
+        result = call(worker, code)
         assert result.truncated
         assert result.exit_code == 0
         full = call_file(tmp_path / "workspace", result.call).resolve()
@@ -32,18 +42,18 @@ def test_long_output_keeps_its_start_and_end(tmp_path: Path):
         total = len(full.read_bytes())
         assert f"[… {total - OUTPUT_BYTES} bytes cut; full output is {full} …]\n" in result.output
         assert result.output.endswith("€\nEND\n")
-        fits = worker(Script(timeout=None, code=f"print('y' * {OUTPUT_BYTES - 1})"))
+        fits = call(worker, f"print('y' * {OUTPUT_BYTES - 1})")
         assert (fits.truncated, fits.output) == (False, "y" * (OUTPUT_BYTES - 1) + "\n")
-        error = worker(Script(timeout=None, code=f"print('z' * {2 * OUTPUT_BYTES}); 1 / 0"))
+        error = call(worker, f"print('z' * {2 * OUTPUT_BYTES}); 1 / 0")
         assert error.output.endswith("ZeroDivisionError: division by zero\n")
-        assert worker(Script(timeout=None, code="print(open('done').read())")).output == "ok\n"
+        assert call(worker, "print(open('done').read())").output == "ok\n"
     assert (tmp_path / "workspace/done").read_text(encoding="utf-8") == "ok"
 
 
 def test_every_output_is_saved(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
-        short = worker(Script(timeout=None, code="print('short')"))
-        silent = worker(Script(timeout=None, code="x = 1"))
+        short = call(worker, "print('short')")
+        silent = call(worker, "x = 1")
     assert not short.truncated
     assert "calls/" not in short.message + silent.message
     assert (tmp_path / "workspace/calls/0001.out").read_bytes() == b"short\n"
@@ -53,10 +63,10 @@ def test_every_output_is_saved(tmp_path: Path):
 def test_a_reply_lists_the_names_the_interpreter_holds_when_they_change(tmp_path: Path):
     code = "import json\npages = [1, 2]\ndef parse(): pass\nclass Form: pass\nlimit = 3\n_hidden = 1"
     with session(tmp_path / "workspace") as worker:
-        assert worker(Script(timeout=None, code="print('none yet')")).message == "[call 1]\nnone yet\n"
-        result = worker(Script(timeout=None, code=code))
-        later = worker(Script(timeout=None, code="pass"))
-        changed = worker(Script(timeout=None, code="limit = 'x'"))
+        assert call(worker, "print('none yet')").message == "[call 1]\nnone yet\n"
+        result = call(worker, code)
+        later = call(worker, "pass")
+        changed = call(worker, "limit = 'x'")
     state = "defined: pages (list of 2), parse(), Form (class), limit (int); imported: json"
     assert result.message == f"[call 2]\n\n[{state}]"
     assert later.state == ""
@@ -65,26 +75,12 @@ def test_a_reply_lists_the_names_the_interpreter_holds_when_they_change(tmp_path
 
 def test_the_name_list_keeps_the_newest_names(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
-        result = worker(Script(timeout=None, code="for i in range(300): globals()[f'n{i:03d}'] = i\ndel i"))
+        result = call(worker, "for i in range(300): globals()[f'n{i:03d}'] = i\ndel i")
     earlier, _, rest = result.state.removeprefix("defined: ").partition(" earlier, ")
     names = rest.split(", ")
     assert int(earlier) + len(names) == 300
     assert names[-1] == "n299 (int)"
     assert len(rest) <= STATE_CHARACTERS
-
-
-def test_file_survives_timeout(tmp_path: Path):
-    directory = tmp_path / "workspace"
-
-    def run():
-        with session(directory) as worker:
-            result = worker(Script(timeout=None, code="open('partial', 'w').write('saved')"))
-            assert result.exit_code == 0
-            raise TimeoutError
-
-    with pytest.raises(TimeoutError):
-        run()
-    assert (directory / "partial").read_text(encoding="utf-8") == "saved"
 
 
 def test_session(tmp_path: Path):
@@ -93,21 +89,17 @@ def test_session(tmp_path: Path):
 import os
 Path('factors.txt').write_text('6\\n7\\n')
 print(os.getcwd())"""
-        assert (
-            worker(Script(timeout=None, code=first)).output == f"{(tmp_path / 'first/workspace').resolve()}\n"
-        )
+        assert call(worker, first).output == f"{(tmp_path / 'first/workspace').resolve()}\n"
         second = """a, b = map(int, Path('factors.txt').read_text().split())
 print(a * b)"""
-        assert worker(Script(timeout=None, code=second)).output == "42\n"
-        assert (
-            "ZeroDivisionError" in worker(Script(timeout=None, code="f = open('factors.txt'); 1/0")).message
-        )
-        assert worker(Script(timeout=None, code="print(f.read().strip()); f.close()")).output == "6\n7\n"
-        assert "SyntaxError" in worker(Script(timeout=None, code="for")).message
-        assert worker(Script(timeout=None, code="os.chdir('/'); print(a)")).output == "6\n"
-        assert worker(Script(timeout=None, code="print(os.getcwd())")).output == "/\n"
+        assert call(worker, second).output == "42\n"
+        assert "ZeroDivisionError" in call(worker, "f = open('factors.txt'); 1/0").message
+        assert call(worker, "print(f.read().strip()); f.close()").output == "6\n7\n"
+        assert "SyntaxError" in call(worker, "for").message
+        assert call(worker, "os.chdir('/'); print(a)").output == "6\n"
+        assert call(worker, "print(os.getcwd())").output == "/\n"
     with session(tmp_path / "second/workspace") as worker:
-        assert "NameError" in worker(Script(timeout=None, code="print(a)")).message
+        assert "NameError" in call(worker, "print(a)").message
 
 
 def test_output_channels(tmp_path: Path):
@@ -117,18 +109,18 @@ print('one')
 os.write(2, b'two\\n')
 subprocess.run(['sh', '-c', 'echo three; echo four >&2'])
 print('five', end='')"""
-        assert worker(Script(timeout=None, code=code)).output == "one\ntwo\nthree\nfour\nfive"
-        assert "EOFError" in worker(Script(timeout=None, code="input()")).message
-        assert worker(Script(timeout=None, code="print(6)")).output == "6\n"
+        assert call(worker, code).output == "one\ntwo\nthree\nfour\nfive"
+        assert "EOFError" in call(worker, "input()").message
+        assert call(worker, "print(6)").output == "6\n"
         background = "p = subprocess.Popen(['sh', '-c', 'echo seven; sleep 60; echo late'])"
-        assert worker(Script(timeout=None, code=background)).output == "seven\n"
-        assert worker(Script(timeout=None, code="print(8); p.kill(); p.wait()")).output == "8\n-9\n"
+        assert call(worker, background).output == "seven\n"
+        assert call(worker, "print(8); p.kill(); p.wait()").output == "8\n-9\n"
 
 
 def test_interpreter_exit(tmp_path: Path):
     directory = tmp_path / "workspace"
     with session(directory) as worker, pytest.raises(SessionError, match="interpreter"):
-        _ = worker(Script(timeout=None, code="import os; open('partial', 'w').write('ok'); os._exit(5)"))
+        _ = call(worker, "import os; open('partial', 'w').write('ok'); os._exit(5)")
     assert (directory / "partial").read_text(encoding="utf-8") == "ok"
 
 
@@ -153,7 +145,7 @@ def test_timeout_stops_children_and_keeps_earlier_ones(tmp_path: Path, monkeypat
 child = subprocess.Popen(["sleep", "30"])
 open("earlier", "w").write(str(child.pid))
 """
-            assert worker(Script(timeout=None, code=first)).exit_code == 0
+            assert call(worker, first).exit_code == 0
             earlier = int((directory / "earlier").read_text(encoding="utf-8"))
             assert running(earlier)
             second = """import subprocess, time
@@ -161,7 +153,7 @@ child = subprocess.Popen(["sleep", "30"])
 open("later", "w").write(str(child.pid))
 time.sleep(20)
 """
-            result = worker(Script(timeout=None, code=second))
+            result = call(worker, second)
             later = int((directory / "later").read_text(encoding="utf-8"))
             assert "Processes started by this call were stopped, except bg jobs." in result.output
             assert running(earlier)
@@ -184,10 +176,10 @@ try:
     time.sleep(20)
 except Exception:
     pass"""
-        result = worker(Script(timeout=None, code=code))
+        result = call(worker, code)
         assert result.exit_code == 1
         assert "stopped after 1 seconds" in result.output
-        assert worker(Script(timeout=None, code="print(value * 7)")).output == "42\n"
+        assert call(worker, "print(value * 7)").output == "42\n"
     assert (directory / "partial").read_text(encoding="utf-8") == "ok"
 
 
@@ -201,7 +193,7 @@ while True:
     except BaseException:
         pass"""
     with session(tmp_path / "workspace") as worker, pytest.raises(SessionError, match="did not stop"):
-        _ = worker(Script(timeout=None, code=code))
+        _ = call(worker, code)
 
 
 def test_machine_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -209,7 +201,7 @@ def test_machine_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MCNULTY_TEST", "inherited")
     with session(tmp_path / "workspace") as worker:
         code = "import os, shutil, sys; print(os.environ['MCNULTY_TEST'], sys.executable)"
-        result = worker(Script(timeout=None, code=code))
+        result = call(worker, code)
     assert result.output == f"inherited {shutil.which('python3')}\n"
 
 
@@ -235,12 +227,29 @@ with multiprocessing.get_context('spawn').Pool(1) as pool:
         result = worker(Script(timeout=30, code=spawn))
         assert result.output == "[]\nmodel\nno names\n3\n", result.output
         pickled = "import pickle; pickle.loads(pickle.dumps(sh('echo kept'))).stdout"
-        assert worker(Script(timeout=None, code=pickled)).output == "'kept\\n'\n"
+        assert call(worker, pickled).output == "'kept\\n'\n"
+
+
+def test_model_code_can_use_worker_processes(tmp_path: Path):
+    """Pickle and multiprocessing look up the model's own functions, as they do in a script."""
+    code = """
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Pool
+sys.stdout.reconfigure(line_buffering=True)
+def square(x):
+    return x * x
+with Pool(2) as pool:
+    print(pool.map(square, [1, 2, 3]))
+with ProcessPoolExecutor(2) as pool:
+    print(list(pool.map(square, [4, 5])))"""
+    with session(tmp_path / "workspace") as worker:
+        assert worker(Script(timeout=20, code=code)).output == "[1, 4, 9]\n[16, 25]\n"
 
 
 def test_traceback_shows_only_model_code(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
-        result = worker(Script(timeout=None, code="def divide():\n    return 1 / 0\ndivide()"))
+        result = call(worker, "def divide():\n    return 1 / 0\ndivide()")
     assert result.output.startswith("Traceback (most recent call last):\n")
     assert 'File "<call>", line 3' in result.output
     assert "ZeroDivisionError" in result.output
@@ -248,50 +257,42 @@ def test_traceback_shows_only_model_code(tmp_path: Path):
     assert "kernel" not in result.output
 
 
-def test_call_sets_its_own_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_call_sets_its_own_timeout(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(tool, "CALL_SECONDS", 1)
-    with session(tmp_path / "workspace") as worker:
-        longer = Script(code="import time; time.sleep(2); print('done')", timeout=5)
-        assert worker(longer).output == "done\n"
-        shorter = worker(Script(code="time.sleep(5)", timeout=1))
-        assert "stopped after 1 seconds" in shorter.output
+    longer = Script(code="import time; time.sleep(2); print('done')", timeout=5)
+    assert worker(longer).output == "done\n"
+    shorter = worker(Script(code="time.sleep(5)", timeout=1))
+    assert "stopped after 1 seconds" in shorter.output
 
 
-def call(worker: Callable[[Script], Execution], code: str, timeout: int | None = None):
-    return worker(Script(code=code, timeout=timeout))
+def test_a_final_expression_is_shown(worker: Worker):
+    assert call(worker, "x = 20\nx + 22").output == "42\n"
+    assert call(worker, "x = 5").output == ""
+    assert call(worker, "None").output == ""
+    assert call(worker, "print('a')\n'b'").output == "a\n'b'\n"
+    assert call(worker, "_").output == "'b'\n"
+    bad = "class Bad:\n    def __repr__(self):\n        raise ValueError('no')\nBad()"
+    assert call(worker, bad).output == "<repr failed: ValueError: no>\n"
+    hint = call(worker, "async def f():\n    return 1\nf()")
+    assert hint.output == "<coroutine f(), not started: await it, or pass it to bg()>\n"
 
 
-def test_a_final_expression_is_shown(tmp_path: Path):
-    with session(tmp_path / "workspace") as worker:
-        assert call(worker, "x = 20\nx + 22").output == "42\n"
-        assert call(worker, "x = 5").output == ""
-        assert call(worker, "None").output == ""
-        assert call(worker, "print('a')\n'b'").output == "a\n'b'\n"
-        assert call(worker, "_").output == "'b'\n"
-        bad = "class Bad:\n    def __repr__(self):\n        raise ValueError('no')\nBad()"
-        assert call(worker, bad).output == "<repr failed: ValueError: no>\n"
-        hint = call(worker, "async def f():\n    return 1\nf()")
-        assert hint.output == "<coroutine f(), not started: await it, or pass it to bg()>\n"
+def test_sh_returns_streams_and_status_apart_from_the_call(worker: Worker):
+    quiet = call(worker, "r = sh('echo out; echo err >&2; exit 7')")
+    assert (quiet.output, quiet.exit_code) == ("[sh exit 7: 'echo out; echo err >&2; exit 7']\n", 0)
+    assert "r (Result)" in quiet.state
+    assert call(worker, "r.stdout, r.stderr, r.returncode").output == "('out\\n', 'err\\n', 7)\n"
+    assert call(worker, "r").output == "out\nerr\n[exit 7]\n"
+    assert call(worker, "repr(r)").output == "'<Result exit 7, 4 B stdout, 4 B stderr>'\n"
+    assert call(worker, "sh('echo fine')").output == "fine\n"
 
 
-def test_sh_returns_streams_and_status_apart_from_the_call(tmp_path: Path):
-    with session(tmp_path / "workspace") as worker:
-        quiet = call(worker, "r = sh('echo out; echo err >&2; exit 7')")
-        assert (quiet.output, quiet.exit_code) == ("[sh exit 7: 'echo out; echo err >&2; exit 7']\n", 0)
-        assert "r (Result)" in quiet.state
-        assert call(worker, "r.stdout, r.stderr, r.returncode").output == "('out\\n', 'err\\n', 7)\n"
-        assert call(worker, "r").output == "out\nerr\n[exit 7]\n"
-        assert call(worker, "repr(r)").output == "'<Result exit 7, 4 B stdout, 4 B stderr>'\n"
-        assert call(worker, "sh('echo fine')").output == "fine\n"
-
-
-def test_helpers_are_builtins_that_model_names_only_shadow(tmp_path: Path):
-    with session(tmp_path / "workspace") as worker:
-        assert call(worker, "x = 1").state == "defined: x (int)"
-        assert call(worker, "sh = print").state == "defined: x (int), sh()"
-        assert call(worker, "del sh\nsh('echo back')").output == "back\n"
-        assert call(worker, "find_links = find_links('<a href=x>')\nfind_links").output == "['x']\n"
-        assert call(worker, "del find_links\nfind_links('<a href=y>')").output == "['y']\n"
+def test_helpers_are_builtins_that_model_names_only_shadow(worker: Worker):
+    assert call(worker, "x = 1").state == "defined: x (int)"
+    assert call(worker, "sh = print").state == "defined: x (int), sh()"
+    assert call(worker, "del sh\nsh('echo back')").output == "back\n"
+    assert call(worker, "find_links = find_links('<a href=x>')\nfind_links").output == "['x']\n"
+    assert call(worker, "del find_links\nfind_links('<a href=y>')").output == "['y']\n"
 
 
 def test_sh_follows_python_but_its_own_changes_end_with_it(tmp_path: Path):
@@ -341,11 +342,10 @@ def test_sh_timeout_stops_its_command_and_the_call_goes_on(tmp_path: Path):
     assert not running(child)
 
 
-def test_sh_drops_output_of_a_lingering_writer(tmp_path: Path):
+def test_sh_drops_output_of_a_lingering_writer(worker: Worker):
     """A writer that outlives sh costs one linger, and its later output reaches no call."""
-    with session(tmp_path / "workspace") as worker:
-        result = call(worker, "r = sh('(sleep 2; echo late) & echo now')\nr.stdout, r.note")
-        assert result.output.startswith("('now\\n', 'a process it started still writes")
+    result = call(worker, "r = sh('(sleep 2; echo late) & echo now')\nr.stdout, r.note")
+    assert result.output.startswith("('now\\n', 'a process it started still writes")
 
 
 def test_call_timeout_wins_over_a_longer_sh_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -384,34 +384,32 @@ def test_bg_outlives_calls_and_timeouts_and_stops_with_the_session(
     assert not running(child)
 
 
-def test_jobs_are_reported_while_running_and_once_when_done(tmp_path: Path):
-    with session(tmp_path / "workspace") as worker:
-        _ = call(worker, "done = bg('sleep 0.5; exit 4'); slow = bg('sleep 60')")
-        finished = call(worker, "wait(done, timeout=10)\ndone.result()")
-        assert finished.output.endswith("4\n")
-        assert finished.jobs.startswith("1 'sleep 0.5; exit 4' exit 4; 2 'sleep 60' running for ")
-        assert call(worker, "slow.cancel()").jobs == "2 'sleep 60' cancelled"
-        assert call(worker, "pass").jobs == ""
-        assert "Call it: bg(work())" in call(worker, "bg(print)").output
+def test_jobs_are_reported_while_running_and_once_when_done(worker: Worker):
+    _ = call(worker, "done = bg('sleep 0.5; exit 4'); slow = bg('sleep 60')")
+    finished = call(worker, "wait(done, timeout=10)\ndone.result()")
+    assert finished.output.endswith("4\n")
+    assert finished.jobs.startswith("1 'sleep 0.5; exit 4' exit 4; 2 'sleep 60' running for ")
+    assert call(worker, "slow.cancel()").jobs == "2 'sleep 60' cancelled"
+    assert call(worker, "pass").jobs == ""
+    assert "Call it: bg(work())" in call(worker, "bg(print)").output
 
 
-def test_top_level_await_and_its_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_top_level_await_and_its_timeout(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(tool, "CALL_SECONDS", 2)
     code = "import asyncio\nasync def twice(n):\n    await asyncio.sleep(0.1)\n    return 2 * n\n"
-    with session(tmp_path / "workspace") as worker:
-        assert call(worker, code + "await asyncio.gather(twice(1), twice(2))").output == "[2, 4]\n"
-        assert call(worker, "x = await twice(21)\nx").output == "42\n"
-        assert call(worker, "await ash('echo async')").output == "async\n"
-        stopped = call(worker, "await asyncio.sleep(30)")
-        assert "stopped after 2 seconds" in stopped.output
-        assert call(worker, "await twice(3)").output == "6\n"
-        nested = call(worker, "async def inner():\n    return sh('echo x')\nawait inner()")
-        assert nested.output == "x\n"
-        gathered = call(worker, "await asyncio.gather(inner())")
-        assert "use `await ash(cmd)`" in gathered.output
+    assert call(worker, code + "await asyncio.gather(twice(1), twice(2))").output == "[2, 4]\n"
+    assert call(worker, "x = await twice(21)\nx").output == "42\n"
+    assert call(worker, "await ash('echo async')").output == "async\n"
+    stopped = call(worker, "await asyncio.sleep(30)")
+    assert "stopped after 2 seconds" in stopped.output
+    assert call(worker, "await twice(3)").output == "6\n"
+    nested = call(worker, "async def inner():\n    return sh('echo x')\nawait inner()")
+    assert nested.output == "x\n"
+    gathered = call(worker, "await asyncio.gather(inner())")
+    assert "use `await ash(cmd)`" in gathered.output
 
 
-def test_task_jobs_keep_their_output_and_results(tmp_path: Path):
+def test_task_jobs_keep_their_output_and_results(worker: Worker):
     code = """import asyncio
 async def tick(n):
     for i in range(n):
@@ -423,29 +421,27 @@ async def boom():
 t = bg(tick(3))
 b = bg(boom())
 s = bg(asyncio.sleep(60))"""
-    with session(tmp_path / "workspace") as worker:
-        started = call(worker, code)
-        assert started.output == ""
-        assert call(worker, "wait(t, b)\nt.result()").output == "'done'\n"
-        assert call(worker, "t.read().stdout").output == "'tick 0\\ntick 1\\ntick 2\\n'\n"
-        failed = call(worker, "b.result()")
-        assert failed.output.endswith("ValueError: bad\n")
-        assert "concurrent" not in failed.output
-        assert "asyncio" not in failed.output
-        awaited = call(worker, "await boom()").output
-        assert awaited.endswith("ValueError: bad\n")
-        assert "asyncio" not in awaited
-        assert "mcnulty/kernel" not in awaited
-        assert "Traceback" in call(worker, "b.read().stderr").output
-        assert call(worker, "s.cancel()\nwait(s, timeout=5)\ns.done").output == "True\n"
-        assert "cancelled" in call(worker, "s").output
-        assert call(worker, "await t").output == "'done'\n"
+    started = call(worker, code)
+    assert started.output == ""
+    assert call(worker, "wait(t, b)\nt.result()").output == "'done'\n"
+    assert call(worker, "t.read().stdout").output == "'tick 0\\ntick 1\\ntick 2\\n'\n"
+    failed = call(worker, "b.result()")
+    assert failed.output.endswith("ValueError: bad\n")
+    assert "concurrent" not in failed.output
+    assert "asyncio" not in failed.output
+    awaited = call(worker, "await boom()").output
+    assert awaited.endswith("ValueError: bad\n")
+    assert "asyncio" not in awaited
+    assert "mcnulty/kernel" not in awaited
+    assert "Traceback" in call(worker, "b.read().stderr").output
+    assert call(worker, "s.cancel()\nwait(s, timeout=5)\ns.done").output == "True\n"
+    assert "cancelled" in call(worker, "s").output
+    assert call(worker, "await t").output == "'done'\n"
 
 
-def test_a_blocked_event_loop_is_named(tmp_path: Path):
+def test_a_blocked_event_loop_is_named(worker: Worker):
     code = "import time\nasync def block():\n    time.sleep(5)\nb = bg(block())\ntime.sleep(3.5)"
-    with session(tmp_path / "workspace") as worker:
-        assert "the event loop has been blocked for" in call(worker, code).jobs
+    assert "the event loop has been blocked for" in call(worker, code).jobs
 
 
 def test_processes_of_a_task_job_survive_a_call_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -468,7 +464,7 @@ job = bg(later())"""
     assert not running(child)
 
 
-def test_parsers(tmp_path: Path):
+def test_parsers(worker: Worker):
     page = (
         "<a href='/a'>a</a><form action='/login' method='POST' enctype='multipart/form-data'>"
         "<input name='user' value='x'><input name='pass'><input type=checkbox name=keep>"
@@ -476,22 +472,21 @@ def test_parsers(tmp_path: Path):
         "<textarea name=note>hi</textarea><button name='go' value='1'></button></form>"
         "<script src='/app.js'></script>"
     )
-    with session(tmp_path / "workspace") as worker:
-        _ = call(worker, f"page = {page!r}")
-        assert call(worker, "find_links(page)").output == "['/a', '/login', '/app.js']\n"
-        form = (
-            "{'action': '/login', 'method': 'post', 'enctype': 'multipart/form-data', "
-            "'fields': {'user': 'x', 'pass': '', 'role': 'r2', 'note': 'hi'}, "
-            "'options': {'role': ['r1', 'r2']}, 'buttons': ['go=1']}"
-        )
-        assert call(worker, "find_forms(page)").output == f"[{form}]\n"
-        response = "class Response:\n    url = 'http://h/dir/page'\n    text = page\nfind_links(Response())"
-        assert call(worker, response).output == "['http://h/a', 'http://h/login', 'http://h/app.js']\n"
-        assert call(worker, "find_forms(Response())[0]['action']").output == "'http://h/login'\n"
-        assert call(worker, "as_json(sh('echo [1, 2]')), as_json(b'{}')").output == "([1, 2], {})\n"
+    _ = call(worker, f"page = {page!r}")
+    assert call(worker, "find_links(page)").output == "['/a', '/login', '/app.js']\n"
+    form = (
+        "{'action': '/login', 'method': 'post', 'enctype': 'multipart/form-data', "
+        "'fields': {'user': 'x', 'pass': '', 'role': 'r2', 'note': 'hi'}, "
+        "'options': {'role': ['r1', 'r2']}, 'buttons': ['go=1']}"
+    )
+    assert call(worker, "find_forms(page)").output == f"[{form}]\n"
+    response = "class Response:\n    url = 'http://h/dir/page'\n    text = page\nfind_links(Response())"
+    assert call(worker, response).output == "['http://h/a', 'http://h/login', 'http://h/app.js']\n"
+    assert call(worker, "find_forms(Response())[0]['action']").output == "'http://h/login'\n"
+    assert call(worker, "as_json(sh('echo [1, 2]')), as_json(b'{}')").output == "([1, 2], {})\n"
 
 
-def test_a_blocked_model_loop_does_not_stall_the_helpers(tmp_path: Path):
+def test_a_blocked_model_loop_does_not_stall_the_helpers(worker: Worker):
     code = """import time
 async def hog():
     time.sleep(60)
@@ -500,23 +495,21 @@ time.sleep(0.3)
 started = time.monotonic()
 result = sh('echo ok').stdout
 result, time.monotonic() - started < 10"""
-    with session(tmp_path / "workspace") as worker:
-        assert call(worker, code).output == "('ok\\n', True)\n"
+    assert call(worker, code).output == "('ok\\n', True)\n"
 
 
-def test_timeout_ends_threads_waiting_on_children(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_timeout_ends_threads_waiting_on_children(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """Threads blocked on their children return once the timeout stops those children, so the call ends."""
     monkeypatch.setattr(tool, "CALL_SECONDS", 2)
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 5)
     code = """from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(4) as pool:
     list(pool.map(lambda _: sh('sleep 60'), range(4)))"""
-    with session(tmp_path / "workspace") as worker:
-        assert "stopped after 2 seconds" in call(worker, code).output
-        assert call(worker, "print(6 * 7)").output == "42\n"
+    assert "stopped after 2 seconds" in call(worker, code).output
+    assert call(worker, "print(6 * 7)").output == "42\n"
 
 
-def test_timeout_outside_the_model_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_timeout_outside_the_model_code(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """A timeout while the kernel reports an exit is caught like any other."""
     monkeypatch.setattr(tool, "CALL_SECONDS", 1)
     code = """import time
@@ -525,20 +518,18 @@ class Slow:
         time.sleep(5)
         return 'slow'
 raise SystemExit(Slow())"""
-    with session(tmp_path / "workspace") as worker:
-        assert "stopped after 1 seconds" in call(worker, code).output
-        assert call(worker, "print(6 * 7)").output == "42\n"
+    assert "stopped after 1 seconds" in call(worker, code).output
+    assert call(worker, "print(6 * 7)").output == "42\n"
 
 
-def test_unsaved_output_keeps_the_session(tmp_path: Path):
+def test_unsaved_output_keeps_the_session(worker: Worker):
     """A calls/ folder the model replaced with a file loses only the saved output."""
-    with session(tmp_path / "workspace") as worker:
-        replaced = call(worker, "import shutil; shutil.rmtree('calls'); open('calls', 'w').close()")
-        assert replaced.exit_code == 0
-        result = call(worker, f"print('y' * {OUTPUT_BYTES + 1})")
-        assert result.truncated
-        assert "the full output could not be saved" in result.message
-        assert call(worker, "print(6 * 7)").output == "42\n"
+    replaced = call(worker, "import shutil; shutil.rmtree('calls'); open('calls', 'w').close()")
+    assert replaced.exit_code == 0
+    result = call(worker, f"print('y' * {OUTPUT_BYTES + 1})")
+    assert result.truncated
+    assert "the full output could not be saved" in result.message
+    assert call(worker, "print(6 * 7)").output == "42\n"
 
 
 def test_timeout_spares_children_of_earlier_processes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -581,31 +572,29 @@ time.sleep(0.3)"""
     assert not [pid for pid in pids if running(pid)]
 
 
-def test_a_name_that_is_not_a_string(tmp_path: Path):
-    with session(tmp_path / "workspace") as worker:
-        _ = call(worker, "globals()[1] = 'one'")
-        assert call(worker, "print(6 * 7)").output == "42\n"
+def test_a_name_that_is_not_a_string(worker: Worker):
+    _ = call(worker, "globals()[1] = 'one'")
+    assert call(worker, "print(6 * 7)").output == "42\n"
 
 
-def test_the_stop_repeats_until_the_call_ends(tmp_path: Path):
+def test_the_stop_repeats_until_the_call_ends(worker: Worker):
     """Code that swallows the first stop, or cancels SIGALRM, is still stopped."""
     swallow = "import time\ntry:\n    time.sleep(30)\nexcept BaseException:\n    pass\ntime.sleep(30)"
     alarm = (
         "import signal, time\nsignal.signal(signal.SIGALRM, signal.SIG_IGN)\nsignal.alarm(0)\ntime.sleep(30)"
     )
-    with session(tmp_path / "workspace") as worker:
-        for code in (swallow, alarm):
-            stopped = call(worker, code, timeout=1)
-            assert "stopped after 1 seconds" in stopped.output
-            assert stopped.exit_code == 1
-        late = call(
-            worker, "import time\ntry:\n    time.sleep(30)\nexcept BaseException:\n    sh('echo late')", 1
-        )
-        assert "late" not in late.output
-        assert call(worker, "sh('echo ok')").output == "ok\n"
+    for code in (swallow, alarm):
+        stopped = call(worker, code, timeout=1)
+        assert "stopped after 1 seconds" in stopped.output
+        assert stopped.exit_code == 1
+    late = call(
+        worker, "import time\ntry:\n    time.sleep(30)\nexcept BaseException:\n    sh('echo late')", 1
+    )
+    assert "late" not in late.output
+    assert call(worker, "sh('echo ok')").output == "ok\n"
 
 
-def test_the_timeout_works_without_free_descriptors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_the_timeout_works_without_free_descriptors(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """Finding a call's processes needs a descriptor. Code that used them all is still stopped."""
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 5)
     code = """import resource, time
@@ -618,8 +607,7 @@ try:
 except OSError:
     pass
 time.sleep(30)"""
-    with session(tmp_path / "workspace") as worker:
-        assert "stopped after 1 seconds" in call(worker, code, 1).output
+    assert "stopped after 1 seconds" in call(worker, code, 1).output
 
 
 def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path):
@@ -636,44 +624,39 @@ except BaseException:
         assert not running(int((directory / "child").read_text(encoding="utf-8")))
 
 
-def test_an_exit_from_a_task_keeps_the_event_loop(tmp_path: Path):
+def test_an_exit_from_a_task_keeps_the_event_loop(worker: Worker):
     code = """import asyncio, sys
 async def leave(error):
     raise error
 first = bg(leave(SystemExit(3)))
 second = bg(leave(KeyboardInterrupt()))
 await asyncio.sleep(0.2)"""
-    with session(tmp_path / "workspace") as worker:
-        _ = call(worker, code, 5)
-        assert call(worker, "await asyncio.sleep(0.1)\nawait ash('echo ok')", 5).output == "ok\n"
-        assert call(worker, "bg(asyncio.sleep(0)); await asyncio.sleep(0.1)", 5).exit_code == 0
+    _ = call(worker, code, 5)
+    assert call(worker, "await asyncio.sleep(0.1)\nawait ash('echo ok')", 5).output == "ok\n"
+    assert call(worker, "bg(asyncio.sleep(0)); await asyncio.sleep(0.1)", 5).exit_code == 0
 
 
-def test_the_interpreter_survives_damage_to_its_process(tmp_path: Path):
+def test_the_interpreter_survives_damage_to_its_process(worker: Worker):
     """Model code can close descriptors, replace sys.stdout, fork, signal the interpreter or bind names
     that are not valid UTF-8. Each reply still arrives."""
-    with session(tmp_path / "workspace") as worker:
-        assert call(worker, "globals()['\\ud800'] = 1\nprint('\\ud800')").exit_code == 0
-        assert call(worker, "print('a\\x00b')").output == "a\ufffdb\n"
-        assert call(worker, "import os\nos.closerange(0, 200)").exit_code == 0
-        assert (
-            call(worker, "import sys, builtins\nsys.stdout = sys.stderr = None\ndel builtins.sh").output == ""
-        )
-        assert call(worker, "print(6 * 7)").output == "42\n"
-        assert call(worker, "import os, signal\nos.kill(os.getpid(), signal.SIGTERM)").exit_code == 0
-        assert call(worker, "import os\nif os.fork() == 0:\n    print('child')").exit_code == 0
-        assert call(worker, "exit(4)").exit_code == 4
-        assert call(worker, "sh('echo ok')").output == "ok\n"
+    assert call(worker, "globals()['\\ud800'] = 1\nprint('\\ud800')").exit_code == 0
+    assert call(worker, "print('a\\x00b')").output == "a\ufffdb\n"
+    assert call(worker, "import os\nos.closerange(0, 200)").exit_code == 0
+    assert call(worker, "import sys, builtins\nsys.stdout = sys.stderr = None\ndel builtins.sh").output == ""
+    assert call(worker, "print(6 * 7)").output == "42\n"
+    assert call(worker, "import os, signal\nos.kill(os.getpid(), signal.SIGTERM)").exit_code == 0
+    assert call(worker, "import os\nif os.fork() == 0:\n    print('child')").exit_code == 0
+    assert call(worker, "exit(4)").exit_code == 4
+    assert call(worker, "sh('echo ok')").output == "ok\n"
 
 
-def test_a_stalled_interpreter_ends_the_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_a_stalled_interpreter_ends_the_session(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """A request the interpreter does not read cannot hang the controller."""
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 1)
-    with session(tmp_path / "workspace") as worker:
-        pid = int(call(worker, "import os\nos.getpid()").output)
-        os.kill(pid, signal.SIGSTOP)
-        with pytest.raises(SessionError, match="did not stop the call"):
-            _ = call(worker, "x = '" + "y" * 1_000_000 + "'", 1)
+    pid = int(call(worker, "import os\nos.getpid()").output)
+    os.kill(pid, signal.SIGSTOP)
+    with pytest.raises(SessionError, match="did not stop the call"):
+        _ = call(worker, "x = '" + "y" * 1_000_000 + "'", 1)
 
 
 def test_a_bg_job_started_in_a_call_that_times_out_survives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -698,28 +681,26 @@ def test_output_after_a_call_reaches_no_reply_or_file(tmp_path: Path):
     assert b"late" not in (directory / "calls/0002.out").read_bytes()
 
 
-def test_wait_variants(tmp_path: Path):
-    with session(tmp_path / "workspace") as worker:
-        first = call(
-            worker, "a = bg('sleep 0.2'); b = bg('sleep 30')\nwait(a, b, first=True)\na.done, b.done", 10
-        )
-        assert first.output == "(True, False)\n"
-        assert call(worker, "b.cancel(); c = bg('sleep 0.2')\nwait()\nc.done", 10).output == "True\n"
-        refused = call(worker, "async def f():\n    wait()\nawait f()")
-        assert "use `await job`" in refused.output
-        assert call(worker, "d = bg('exit 3')\nawait d").output == "3\n"
+def test_wait_variants(worker: Worker):
+    first = call(
+        worker, "a = bg('sleep 0.2'); b = bg('sleep 30')\nwait(a, b, first=True)\na.done, b.done", 10
+    )
+    assert first.output == "(True, False)\n"
+    assert call(worker, "b.cancel(); c = bg('sleep 0.2')\nwait()\nc.done", 10).output == "True\n"
+    refused = call(worker, "async def f():\n    wait()\nawait f()")
+    assert "use `await job`" in refused.output
+    assert call(worker, "d = bg('exit 3')\nawait d").output == "3\n"
 
 
-def test_a_job_read_returns_the_rest_next_time(tmp_path: Path):
-    with session(tmp_path / "workspace") as worker:
-        start = f"j = bg('head -c {CAPTURE_BYTES + 10} /dev/zero')\nwait(j)\n"
-        code = start + "len(j.read().stdout), len(j.read().stdout)"
-        assert call(worker, code, 30).output == f"({CAPTURE_BYTES}, 10)\n"
+def test_a_job_read_returns_the_rest_next_time(worker: Worker):
+    start = f"j = bg('head -c {CAPTURE_BYTES + 10} /dev/zero')\nwait(j)\n"
+    code = start + "len(j.read().stdout), len(j.read().stdout)"
+    assert call(worker, code, 30).output == f"({CAPTURE_BYTES}, 10)\n"
 
 
 def run_all(tmp_path: Path, *codes: str):
     with session(tmp_path / "workspace") as worker:
-        return [worker(Script(timeout=None, code=code)) for code in codes]
+        return [call(worker, code) for code in codes]
 
 
 SHADOW = "def sh(cmd): return 'mine'"
@@ -780,8 +761,8 @@ def test_ordinary_code_gets_no_reminder(tmp_path: Path, codes: tuple[str, ...]):
 
 def test_a_failed_or_stopped_call_reports_what_it_bound(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
-        failed = worker(Script(timeout=None, code=SHADOW + "\n1 / 0"))
-        _ = worker(Script(timeout=None, code=DEFINE))
+        failed = call(worker, SHADOW + "\n1 / 0")
+        _ = call(worker, DEFINE)
         stopped = worker(Script(timeout=1, code=DEFINE + "\nimport time; time.sleep(30)"))
     assert (failed.exit_code, len(failed.reminders)) == (1, 1)
     assert (stopped.exit_code, len(stopped.reminders)) == (1, 1)
@@ -821,22 +802,20 @@ module.CHECK_SECONDS = 0.05"""
         assert "printed more than its files may hold" in call(worker, "job.read().stderr").output
 
 
-def test_an_error_with_a_broken_class_stays_in_its_call(tmp_path: Path):
+def test_an_error_with_a_broken_class_stays_in_its_call(worker: Worker):
     code = """class Broken(AttributeError):
     @property
     def __class__(self): raise ValueError
 raise Broken"""
-    with session(tmp_path / "workspace") as worker:
-        assert call(worker, code).exit_code == 1
-        assert call(worker, "print(6 * 7)").output == "42\n"
+    assert call(worker, code).exit_code == 1
+    assert call(worker, "print(6 * 7)").output == "42\n"
 
 
-def test_a_regex_that_never_ends_is_stopped(tmp_path: Path):
+def test_a_regex_that_never_ends_is_stopped(worker: Worker):
     """The regex engine holds the interpreter lock, so the watchdog's thread cannot run."""
-    with session(tmp_path / "workspace") as worker:
-        stopped = call(worker, "import re\nre.match(r'(a+)+$', 'a' * 60 + 'b')", 1)
-        assert "stopped after 1 seconds" in stopped.output
-        assert call(worker, "print(6 * 7)").output == "42\n"
+    stopped = call(worker, "import re\nre.match(r'(a+)+$', 'a' * 60 + 'b')", 1)
+    assert "stopped after 1 seconds" in stopped.output
+    assert call(worker, "print(6 * 7)").output == "42\n"
 
 
 def test_a_stop_as_the_call_ends_stays_in_that_call(tmp_path: Path):
@@ -851,3 +830,16 @@ sys.setprofile(hold)"""
         assert "stopped after 1 seconds" in call(worker, code, 1).output
         # A watch left armed would signal again within REPEAT_SECONDS and end the interpreter.
         assert call(worker, "import time\ntime.sleep(2.5)\n6 * 7").output == "42\n"
+
+
+def test_a_job_can_wait_for_all_other_tasks(tmp_path: Path):
+    """The kernel adds no task of its own to the model's loop, which such a job would wait for."""
+    code = """import asyncio
+async def main():
+    task = asyncio.create_task(asyncio.sleep(0.1, "slept"))
+    return await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})
+job = bg(main())
+wait(job, timeout=5)
+job.done and job.result()"""
+    with session(tmp_path / "workspace") as worker:
+        assert "['slept']" in call(worker, code).output

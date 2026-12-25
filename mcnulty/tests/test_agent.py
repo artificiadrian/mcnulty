@@ -39,7 +39,6 @@ from mcnulty.model import (
     decide,
 )
 from mcnulty.providers.base import Tokens
-from mcnulty.providers.deepinfra import client as deepinfra
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.selection import Selection
 from mcnulty.report import prepare
@@ -60,7 +59,6 @@ from tests.responses import (
     ChatRequest,
     OpenAIRequest,
     chat,
-    chat_client,
     chat_client_for,
     client_for,
 )
@@ -78,11 +76,14 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
 
 
 def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    sent: list[OpenAIRequest] = []
     with (
-        client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond,
+        client_for({"output": [CALL]}, {"output": [MESSAGE]}, sent=sent) as respond,
         session(tmp_path / "workspace") as execute,
     ):
         assert run(respond, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
+    assert [request.previous_response_id for request in sent] == [None, "resp_test"]
+    assert sent[0].service_tier == "default"
     assert (tmp_path / "workspace/report.md").read_text(encoding="utf-8") == "42"
     first, second = capsys.readouterr().err.splitlines()
     assert first.startswith("turn 1: exit 0 in ")
@@ -94,8 +95,13 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert events[0]["instructions"] == instructions(
         MODEL.model, Limits(turns=2), (tmp_path / "workspace").resolve()
     )
+    assert events[0]["tools"] == [
+        {"name": "run", "description": RUN.description, "parameters": Script.model_json_schema()}
+    ]
     assert "You have 2 turns." in trace
+    assert events[1]["input"] == list(sent[0].input)
     assert events[1]["input"] == [{"type": "message", "role": "user", "content": "calculate"}]
+    assert events[4]["input"] == list(sent[1].input)
     assert events[4]["input"] == [
         {"type": "function_call_output", "call_id": "call_test", "output": "[call 1]\n42\n"},
         {"type": "message", "role": "user", "content": "Used 1 of 2 turns."},
@@ -178,10 +184,14 @@ def test_deepinfra_failed_turn(tmp_path: Path, turn: dict[str, object], reason: 
     assert not (tmp_path / "workspace/report.md").exists()
 
 
-def test_deepinfra_full_context_is_an_outcome(tmp_path: Path):
-    error = {"error": {"message": "too long", "code": "context_length_exceeded"}}
-    with chat_client_for(httpx2.Response(400, json=error)) as respond:
-        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
+@pytest.mark.parametrize(
+    ("status", "code", "reason"),
+    [(400, "context_length_exceeded", "context_limit"), (429, "insufficient_quota", "cost_limit")],
+)
+def test_deepinfra_limits_are_outcomes(tmp_path: Path, status: int, code: str, reason: str):
+    refused = httpx2.Response(status, json={"error": {"message": "refused", "type": code, "code": code}})
+    with chat_client_for(refused) as respond:
+        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) == reason
 
 
 def chat_calls(*calls: Mapping[str, object], finish_reason: str = "tool_calls") -> dict[str, object]:
@@ -243,12 +253,6 @@ def test_deepinfra_malformed_reply(tmp_path: Path, turn: dict[str, object], prob
     ("changes", "problem"),
     [
         pytest.param({"output": [CALL | {"arguments": "{"}]}, NOT_JSON, id="not-json"),
-        pytest.param({"output": [CALL | {"arguments": "{}"}]}, WRONG_SHAPE, id="shape"),
-        pytest.param(
-            {"output": [CALL | {"name": "python"}]}, "There is no tool named 'python'.", id="unknown"
-        ),
-        pytest.param({"output": [CALL, CALL | {"call_id": "second"}]}, SEVERAL, id="several"),
-        pytest.param({"output": [CALL | {"call_id": ""}]}, "Your tool call had no ID.", id="no-id"),
         pytest.param({"output": []}, UNANSWERED, id="empty"),
         pytest.param({"output": [MESSAGE | {"phase": "commentary"}]}, UNANSWERED, id="only-commentary"),
         pytest.param({"output": [MESSAGE, CALL | {"name": "x"}]}, "There is no tool", id="with-answer"),
@@ -258,7 +262,8 @@ def test_deepinfra_malformed_reply(tmp_path: Path, turn: dict[str, object], prob
     ],
 )
 def test_openai_malformed_reply(tmp_path: Path, changes: dict[str, object], problem: str):
-    """The next request continues from the last good reply and answers its call again."""
+    """The next request continues from the last good reply and answers its call again. The DeepInfra test
+    holds the mistakes that are judged alike for every provider."""
     sent: list[OpenAIRequest] = []
     turns: tuple[dict[str, object], ...] = (
         {"output": [CALL], "id": "good"},
@@ -341,31 +346,6 @@ def test_deepinfra_unknown_calls_are_recorded(tmp_path: Path, kind: str):
     assert reply["details"] == {"finish_reason": "tool_calls", "unknown_output": [kind]}
 
 
-def test_deepinfra_spent_proxy_budget_is_a_cost_limit(tmp_path: Path):
-    error = {"error": {"message": "spent", "type": "insufficient_quota", "code": "insufficient_quota"}}
-    transport = httpx2.MockTransport(lambda _request: httpx2.Response(429, json=error))
-    with chat_client(transport) as client:
-        respond = partial(deepinfra.respond, client)
-        assert run(respond, GPT_OSS, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
-
-
-def test_openai_keeps_the_conversation(tmp_path: Path):
-    sent: list[OpenAIRequest] = []
-    with (
-        client_for({"output": [CALL]}, {"output": [MESSAGE]}, sent=sent) as respond,
-        session(tmp_path / "workspace") as execute,
-    ):
-        assert run(respond, MODEL, "calculate", tmp_path, Limits(), execute) == "completed"
-    first, second = sent
-    assert first.input == ({"type": "message", "role": "user", "content": "calculate"},)
-    assert first.service_tier == "default"
-    assert second.previous_response_id == "resp_test"
-    assert second.input == (
-        {"type": "function_call_output", "call_id": "call_test", "output": "[call 1]\n42\n"},
-        {"type": "message", "role": "user", "content": "Used 1 of 200 turns."},
-    )
-
-
 class Details(BaseModel, frozen=True):
     note: str
 
@@ -421,18 +401,6 @@ def test_a_report_that_is_already_there_is_refused(tmp_path: Path):
         prepare(tmp_path)
 
 
-def test_interrupted_work_is_preserved_without_a_report(tmp_path: Path):
-    def interrupted(_request: Script) -> Execution:
-        _ = (tmp_path / "workspace/draft").write_bytes(b"unfinished")
-        raise KeyboardInterrupt
-
-    with client_for({"output": [CALL]}) as respond:
-        assert run(respond, MODEL, "test", tmp_path, Limits(), interrupted) == "cancelled"
-    assert (tmp_path / "workspace/draft").read_bytes() == b"unfinished"
-    assert not (tmp_path / "workspace/report.md").exists()
-    assert events_of(tmp_path)[-1]["reason"] == "cancelled"
-
-
 def test_an_interrupted_run_keeps_the_draft(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     report = tmp_path / "workspace/report.md"
 
@@ -445,6 +413,7 @@ def test_an_interrupted_run_keeps_the_draft(tmp_path: Path, capsys: pytest.Captu
     assert report.read_bytes() == b"draft"
     assert (tmp_path / "stop_reason.txt").read_bytes() == b"cancelled\n"
     assert capsys.readouterr().out == ""
+    assert events_of(tmp_path)[-1]["reason"] == "cancelled"
 
 
 def test_a_report_built_over_several_calls_survives_the_turn_limit(tmp_path: Path):
@@ -636,29 +605,24 @@ def refusing_client(status: int, code: str, requests: list[httpx2.Request]) -> G
         yield partial(openai.respond, client)
 
 
-def test_spent_quota_is_a_cost_limit(tmp_path: Path):
-    """The caller's budget ends the run as an outcome, after one request despite the client's retries."""
+@pytest.mark.parametrize(
+    ("status", "code", "reason"),
+    [(429, "insufficient_quota", "cost_limit"), (400, "context_length_exceeded", "context_limit")],
+)
+def test_limits_are_outcomes(tmp_path: Path, status: int, code: str, reason: str):
+    """The run ends after one request, despite the client's retries."""
     requests: list[httpx2.Request] = []
-    with refusing_client(429, "insufficient_quota", requests) as respond:
-        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == "cost_limit"
+    with refusing_client(status, code, requests) as respond:
+        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == reason
     assert len(requests) == 1
-    assert events_of(tmp_path)[-1]["reason"] == "cost_limit"
+    assert events_of(tmp_path)[-1]["reason"] == reason
 
 
-def test_other_rate_limits_are_errors(tmp_path: Path):
-    with refusing_client(429, "rate_limit_exceeded", []) as respond, pytest.raises(RequestFailed):
+@pytest.mark.parametrize(("status", "code"), [(429, "rate_limit_exceeded"), (400, "invalid_value")])
+def test_other_refusals_are_errors(tmp_path: Path, status: int, code: str):
+    with refusing_client(status, code, []) as respond, pytest.raises(RequestFailed):
         _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
     assert events_of(tmp_path)[-1]["reason"] == "error"
-
-
-def test_full_context_is_an_outcome(tmp_path: Path):
-    with refusing_client(400, "context_length_exceeded", []) as respond:
-        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) == "context_limit"
-
-
-def test_other_bad_requests_are_errors(tmp_path: Path):
-    with refusing_client(400, "invalid_value", []) as respond, pytest.raises(RequestFailed):
-        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
 
 
 def test_lost_interpreter_is_an_outcome(tmp_path: Path):
@@ -842,48 +806,3 @@ def test_report_stays_at_workspace_root(tmp_path: Path):
         assert run(respond, MODEL, "test", out, Limits(turns=2), execute) == "completed"
     assert (out / "workspace/report.md").read_bytes() == b"42"
     assert not (out / "workspace/sub/report.md").exists()
-
-
-def test_sh_runs_a_command(tmp_path: Path):
-    """sh() runs bash and echoes its output, and a final answer after it ends the run."""
-    with (
-        client_for(python_turn("sh('echo 42')"), {"output": [MESSAGE]}) as respond,
-        session(tmp_path / "workspace") as execute,
-    ):
-        assert run(respond, MODEL, "calculate", tmp_path, Limits(turns=2), execute) == "completed"
-    events = events_of(tmp_path)
-    # The start event declares the one tool.
-    assert events[0]["tools"] == [
-        {"name": "run", "description": RUN.description, "parameters": Script.model_json_schema()}
-    ]
-    [result] = [event for event in events if event["event"] == "tool_result"]
-    assert (result["tool"], result["output"], result["exit_code"]) == ("run", "42\n", 0)
-    # The helpers are not listed as the model's names.
-    assert events[4]["input"] == [
-        {"type": "function_call_output", "call_id": "call_test", "output": "[call 1]\n42\n"},
-        {"type": "message", "role": "user", "content": "Used 1 of 2 turns."},
-    ]
-
-
-def test_sh_and_python_share_the_working_folder(tmp_path: Path):
-    """sh() writes a file in the current folder and Python reads it back."""
-    turns: tuple[dict[str, object], ...] = (
-        python_turn("sh('echo saved > note')"),
-        python_turn("print(open('note').read().strip())"),
-        {"output": [MESSAGE]},
-    )
-    with client_for(*turns) as respond, session(tmp_path / "workspace") as execute:
-        assert run(respond, MODEL, "task", tmp_path, Limits(), execute) == "completed"
-    results = [event for event in events_of(tmp_path) if event["event"] == "tool_result"]
-    assert [result["output"] for result in results] == ["", "saved\n"]
-
-
-def test_child_exit_status_is_apart_from_the_call(tmp_path: Path):
-    """A failing command is a result the model sees, and the Python call itself still succeeds."""
-    with (
-        client_for(python_turn("sh('exit 3')"), {"output": [MESSAGE]}) as respond,
-        session(tmp_path / "workspace") as execute,
-    ):
-        assert run(respond, MODEL, "task", tmp_path, Limits(), execute) == "completed"
-    [result] = [event for event in events_of(tmp_path) if event["event"] == "tool_result"]
-    assert (result["exit_code"], result["output"]) == (0, "[exit 3]\n")

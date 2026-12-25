@@ -104,13 +104,6 @@ class ChatRequest(BaseModel, frozen=True):
     max_tokens: int
 
 
-def chat_client(handle: httpx2.MockTransport):
-    http = httpx2.Client(transport=handle)
-    return OpenAI(
-        api_key="fixture", base_url="http://proxy.invalid/v1/openai", http_client=http, max_retries=0
-    )
-
-
 @contextmanager
 def chat_client_for(
     *turns: dict[str, object] | httpx2.Response, sent: list[ChatRequest] | None = None
@@ -136,5 +129,7 @@ def chat_client_for(
         turn = next(replies)
         return turn if isinstance(turn, httpx2.Response) else httpx2.Response(200, json=reply | turn)
 
-    with chat_client(httpx2.MockTransport(respond)) as client:
+    http = httpx2.Client(transport=httpx2.MockTransport(respond))
+    url = "http://proxy.invalid/v1/openai"
+    with OpenAI(api_key="fixture", base_url=url, http_client=http, max_retries=0) as client:
         yield partial(deepinfra.respond, client)

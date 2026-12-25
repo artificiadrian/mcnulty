@@ -66,7 +66,9 @@ def parse_args(argv: list[str], providers: Iterable[Provider]):
         "--effort", type=Effort, help=f"reasoning effort (default the model's own: {efforts})"
     )
     _ = parser.add_argument("--turns", type=int, help=f"model turns (default {DEFAULTS.turns})")
-    _ = parser.add_argument("--minutes", type=int, help="stop between turns after this time (default none)")
+    _ = parser.add_argument(
+        "--minutes", type=int, help="stop after this many minutes, also during a model request (default none)"
+    )
     _ = parser.add_argument("--usd", type=float, help="stop between turns at this spending (default none)")
     options = parser.parse_args(argv, Options())
     try:
