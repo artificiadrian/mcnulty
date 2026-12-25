@@ -1,5 +1,4 @@
-"""Run with pytest -q tests/execution/overlap.py to check in Docker that runs of one task can overlap. It
-calls no model."""
+"""Checks in Docker that runs of one task can overlap. It calls no model and takes about a minute."""
 
 import json
 import os
@@ -25,6 +24,7 @@ from bench.suites.grading import Flag
 from bench.suites.prompts import manifest_prompt
 from bench.suites.suite import Checkout, Services, Suite, Task
 
+pytestmark = pytest.mark.docker
 HARNESS = "bench-overlap-harness"
 PROJECT = "bench-overlap-task"
 FILES = {

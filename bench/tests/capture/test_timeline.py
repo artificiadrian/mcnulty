@@ -299,10 +299,8 @@ def test_long_addresses_are_cut(timeline: Timeline):
         packet(frame_number="2", http_request_in="1", http_response_code="200", http_content_type=long),
     )
     [event] = read(timeline)
-    sent = event["sent"]
-    assert isinstance(sent, dict)
-    lengths = [len(str(value)) for value in (sent["host"], sent["url"], event["type"])]
-    assert lengths == [HEADER_CHARACTERS] * 3
+    assert long not in str(event)
+    assert str(event).count(long[1:]) == 3
 
 
 def test_binary_bodies_are_left_out():

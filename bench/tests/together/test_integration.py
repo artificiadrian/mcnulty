@@ -1,13 +1,12 @@
-"""Run Bench with the McNulty image and the model proxy against a fake OpenAI API on this machine.
+"""Bench runs the McNulty image against a fake OpenAI API on this machine.
 
-Build the image first: `docker build -t mcnulty:local mcnulty`. Run from this folder with
-`uv run --project bench pytest test_integration.py`.
+Build the image first: `docker build -t mcnulty:local mcnulty` in the repository's root.
 """
 
 import json
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,13 +14,14 @@ from threading import Thread
 from typing import ClassVar
 
 import pytest
+from mcnulty.providers.access import HARNESS_MODEL_PATH
 
 from bench import cli, paths
 from bench.archive import open_log
 from bench.execution import model_proxy
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
-from mcnulty.providers.access import HARNESS_MODEL_PATH
 
+pytestmark = pytest.mark.docker
 KEY = "upstream-key"
 PROXY_PORT = 23456
 USAGE = {
@@ -101,7 +101,7 @@ class FakeOpenAI(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def fake_openai() -> Iterator[int]:
+def fake_openai() -> Generator[int]:
     # Docker Desktop and Linux both route host.docker.internal to this machine's interfaces.
     with ThreadingHTTPServer(("0.0.0.0", 0), FakeOpenAI) as server:  # noqa: S104
         thread = Thread(target=server.serve_forever)

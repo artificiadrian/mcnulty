@@ -1,9 +1,12 @@
-"""Run with pytest -q tests/proxy/image.py to check the packaged proxy on Docker's loopback."""
+"""Checks the packaged proxy on Docker's loopback."""
 
 import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.docker
 ROOT = Path(__file__).resolve().parents[3]
 
 # Run the actual entry point in a child so SIGTERM exercises its normal shutdown path.

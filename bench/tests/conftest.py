@@ -22,9 +22,11 @@ type WriteOutput = Callable[[object, Mapping[str, str]], None]
 
 
 @pytest.fixture(autouse=True)
-def isolated_locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Keep simulated projects from contending with real projects and other test processes."""
-    monkeypatch.setattr(paths, "LOCKS", tmp_path / "locks")
+def isolated_locks(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Keep simulated projects from contending with real projects and other test processes. A test that uses
+    Docker needs the real locks, or it would take the containers of a running batch for leftovers."""
+    if request.node.get_closest_marker("docker") is None:
+        monkeypatch.setattr(paths, "LOCKS", tmp_path / "locks")
 
 
 @pytest.fixture(autouse=True)

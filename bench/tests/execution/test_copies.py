@@ -1,4 +1,4 @@
-"""Several copies of one task at once. `overlap.py` checks the same in Docker."""
+"""Several copies of one task at once. `test_overlap.py` checks the same in Docker."""
 
 import logging
 import tarfile

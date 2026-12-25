@@ -84,6 +84,8 @@ root = "src"
 [tool.pytest]
 # The suite checkouts contain their own tests.
 testpaths = ["tests"]
+markers = ["docker: starts containers. Run these with `-m docker`."]
+addopts = ["-m", "not docker"]
 strict = true
 filterwarnings = ["error"]
 
