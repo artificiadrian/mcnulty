@@ -6,7 +6,7 @@ import signal
 import subprocess
 from contextlib import suppress
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 import pytest
 
@@ -718,6 +718,29 @@ def test_the_interpreter_survives_damage_to_its_process(worker: Worker):
     assert call(worker, "import os\nif os.fork() == 0:\n    print('child')").exit_code == 0
     assert call(worker, "exit(4)").exit_code == 4
     assert call(worker, "sh('echo ok')").output == "ok\n"
+
+
+def test_an_alarm_or_interrupt_between_calls_does_not_end_the_interpreter(worker: Worker):
+    pid = int(call(worker, "import os, signal\nos.getpid()").output)
+    _ = call(worker, "signal.setitimer(signal.ITIMER_REAL, 0.5)")
+    sleep(1)
+    os.kill(pid, signal.SIGINT)
+    assert call(worker, "print(6 * 7)").output == "42\n"
+    assert call(worker, "signal.raise_signal(signal.SIGINT)").output.endswith("KeyboardInterrupt\n")
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "class Coded(Exception):\n    def __str__(self):\n        return 5\n"
+        + "async def fail():\n    raise Coded\nwait(bg(fail()))",
+        f"def huge():\n    return 0x{'f' * 4000}",
+    ],
+    ids=["error-text", "huge-number"],
+)
+def test_code_that_cannot_be_printed_does_not_end_the_interpreter(worker: Worker, code: str):
+    assert call(worker, code).exit_code == 0
+    assert call(worker, "print(6 * 7)").output == "42\n"
 
 
 def test_a_stalled_interpreter_ends_the_session(worker: Worker, monkeypatch: pytest.MonkeyPatch):

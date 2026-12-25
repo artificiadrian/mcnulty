@@ -2,6 +2,7 @@
 
 import ast
 import inspect
+import signal
 from collections.abc import Coroutine
 from types import CodeType
 from typing import cast
@@ -70,20 +71,32 @@ def exit_status(error: SystemExit):
     return 1
 
 
+def run_code(code: str, namespace: dict[str, object], runtime: Runtime, call: CallState):
+    tree = ast.parse(code, "<call>")
+    call.tree = tree
+    last = tree.body[-1] if tree.body else None
+    if isinstance(last, ast.Expr):
+        _ = tree.body.pop()
+    _ = evaluate(ast.Module(tree.body, type_ignores=[]), namespace, runtime, call)
+    if isinstance(last, ast.Expr):
+        value = evaluate(ast.Expression(last.value), namespace, runtime, call)
+        if value is not None:
+            namespace["_"] = value
+            display(value, call)
+
+
+def settle():
+    """Switch off an alarm the code left on. It would interrupt the kernel itself."""
+    _ = signal.setitimer(signal.ITIMER_REAL, 0)
+
+
 def execute(code: str, namespace: dict[str, object], runtime: Runtime, call: CallState):
     status = 0
     try:
-        tree = ast.parse(code, "<call>")
-        call.tree = tree
-        last = tree.body[-1] if tree.body else None
-        if isinstance(last, ast.Expr):
-            _ = tree.body.pop()
-        _ = evaluate(ast.Module(tree.body, type_ignores=[]), namespace, runtime, call)
-        if isinstance(last, ast.Expr):
-            value = evaluate(ast.Expression(last.value), namespace, runtime, call)
-            if value is not None:
-                namespace["_"] = value
-                display(value, call)
+        try:
+            run_code(code, namespace, runtime, call)
+        finally:
+            settle()
     except SystemExit as error:
         status = exit_status(error)
     except CallTimeout:

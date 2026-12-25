@@ -78,6 +78,13 @@ def main():
     # The controller stops the kernel with SIGKILL; a model's `pkill` or `kill` of its own listener must not.
     for number in (signal.SIGTERM, signal.SIGHUP):
         _ = signal.signal(number, ignore)
+
+    def interrupt(_signum: int, _frame: FrameType | None):
+        """SIGINT reaches running code as usual. Between calls it must not end the kernel."""
+        if runtime.watchdog.armed:
+            raise KeyboardInterrupt
+
+    _ = signal.signal(signal.SIGINT, interrupt)
     streams = (Router(1), Router(2))
     # Python's exit() closes stdin before raising, which breaks a later input().
     helpers = runtime.helpers()
@@ -88,6 +95,7 @@ def main():
         """Make a forked worker process one that can be stopped and can use the helpers."""
         for number in (signal.SIGTERM, signal.SIGHUP):
             _ = signal.signal(number, signal.SIG_DFL)
+        _ = signal.signal(signal.SIGINT, signal.default_int_handler)
         # The controller sees the kernel's end by these pipes closing. Closing the files could wait for a
         # lock that a thread of the kernel held.
         for pipe in (requests, replies):
