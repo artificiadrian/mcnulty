@@ -30,13 +30,26 @@ Path('partial').write_text(str(value))
 SECOND = {
     "hang": "import time; time.sleep(120)",
     "crash": "os._exit(5)",
-    "calculate": """from playwright.sync_api import sync_playwright
+    # Targets are often called `app` or `web`, and browsers force HTTPS on those names by default.
+    "calculate": """from http.server import HTTPServer, SimpleHTTPRequestHandler
+from threading import Thread
+from playwright.sync_api import sync_playwright
+Path('index.html').write_text(f'<title>{value}</title>')
+with Path('/etc/hosts').open('a') as hosts:
+    print('127.0.0.1 app web', file=hosts)
+SimpleHTTPRequestHandler.log_message = lambda *args: None
+server = HTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler)
+Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as playwright:
     browser = playwright.firefox.launch()
     page = browser.new_page()
-    page.set_content(f'<title>{value}</title>')
-    print(page.title())
-    browser.close()""",
+    titles = set()
+    for host in ('app', 'web'):
+        page.goto(f'http://{host}:{server.server_port}/')
+        titles.add(page.title())
+    print(*titles)
+    browser.close()
+server.shutdown()""",
 }
 
 

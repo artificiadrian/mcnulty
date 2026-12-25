@@ -39,6 +39,10 @@ RUN apt-get update \
            -o "/usr/share/seclists/Discovery/Web-Content/$f.txt" || exit 1; \
        done \
     && rm -rf /var/lib/apt/lists/*
+# Firefox's built-in list forces HTTPS on whole domains such as .app, and so on hosts named `app` or `web`,
+# which are common names for a plain HTTP target.
+RUN echo 'pref("network.stricttransportsecurity.preloadlist", false);' \
+        > "$(dirname "$(find /ms-playwright -type f -name firefox)")/defaults/pref/plain-http.js"
 # The base image leaves the standard library uncompiled, so each new container would compile it again.
 RUN python -m compileall -q /usr/local/lib/python3.15
 
