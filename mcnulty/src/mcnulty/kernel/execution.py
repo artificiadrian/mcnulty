@@ -6,20 +6,22 @@ from collections.abc import Coroutine
 from types import CodeType
 from typing import cast
 
-from mcnulty.kernel.runtime import Runtime
+from mcnulty.kernel.runtime import CallState, Runtime
 from mcnulty.kernel.shell import Result
 from mcnulty.kernel.streams import report
 from mcnulty.kernel.tracebacks import format_error
 from mcnulty.kernel.watchdog import CallTimeout
 
 
-def evaluate(code: ast.Module | ast.Expression, namespace: dict[str, object], runtime: Runtime):
+def evaluate(
+    code: ast.Module | ast.Expression, namespace: dict[str, object], runtime: Runtime, call: CallState
+):
     mode = "exec" if isinstance(code, ast.Module) else "eval"
     compiled = cast("CodeType", compile(code, "<call>", mode, flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT))
     value = cast("object", eval(compiled, namespace))  # noqa: S307 - the machine is the boundary.
     if compiled.co_flags & inspect.CO_COROUTINE:
         # Code with top-level await compiles to a coroutine, which runs on the loop.
-        return runtime.run(cast("Coroutine[object, object, object]", value))
+        return runtime.run(cast("Coroutine[object, object, object]", value), call)
     return value
 
 
@@ -29,9 +31,9 @@ def results(value: object) -> list[Result]:
     return [item for item in items if isinstance(item, Result)]
 
 
-def display(value: object, runtime: Runtime):
+def display(value: object, call: CallState):
     """Show a final expression's value. A Result shows its output; a coroutine gets a hint."""
-    runtime.shown.extend(results(value))
+    call.shown.extend(results(value))
     if isinstance(value, Result):
         text = value.display()
     elif inspect.iscoroutine(value):
@@ -68,20 +70,20 @@ def exit_status(error: SystemExit):
     return 1
 
 
-def execute(code: str, namespace: dict[str, object], runtime: Runtime):
+def execute(code: str, namespace: dict[str, object], runtime: Runtime, call: CallState):
     status = 0
     try:
         tree = ast.parse(code, "<call>")
-        runtime.tree = tree
+        call.tree = tree
         last = tree.body[-1] if tree.body else None
         if isinstance(last, ast.Expr):
             _ = tree.body.pop()
-        _ = evaluate(ast.Module(tree.body, type_ignores=[]), namespace, runtime)
+        _ = evaluate(ast.Module(tree.body, type_ignores=[]), namespace, runtime, call)
         if isinstance(last, ast.Expr):
-            value = evaluate(ast.Expression(last.value), namespace, runtime)
+            value = evaluate(ast.Expression(last.value), namespace, runtime, call)
             if value is not None:
                 namespace["_"] = value
-                display(value, runtime)
+                display(value, call)
     except SystemExit as error:
         status = exit_status(error)
     except CallTimeout:
@@ -90,5 +92,5 @@ def execute(code: str, namespace: dict[str, object], runtime: Runtime):
         hint(error, code)
         report(format_error(error))
         status = 1
-    report(runtime.footer())
+    report(call.footer())
     return status

@@ -38,7 +38,7 @@ class Router(io.TextIOBase):
 
     encoding = "utf-8"
 
-    def __init__(self, descriptor: int, current: Callable[[], int]):
+    def __init__(self, descriptor: int, current: Callable[[], int | None]):
         super().__init__()
         self.descriptor = descriptor
         self.current = current
