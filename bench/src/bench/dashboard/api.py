@@ -1,17 +1,23 @@
-"""A local web page over the saved batches. It only reads, and only this machine can open it."""
+"""A local web page over the saved batches. Only this machine can open it.
+
+It changes nothing about a run, and only adds a `digest.json` to each finished attempt to open it faster.
+"""
 
 import gc
 import socket
 import webbrowser
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 import uvicorn
 from litestar import Litestar, MediaType, get
 from litestar.connection import ASGIConnection
 from litestar.datastructures import CacheControlHeader, ResponseHeader, State
+from litestar.di import NamedDependency, Provide
 from litestar.exceptions import HTTPException, NotFoundException, PermissionDeniedException
 from litestar.handlers import BaseRouteHandler
-from litestar.params import FromPath, FromQuery
+from litestar.params import FromPath, FromQuery, QueryParameter
 from litestar.response import File
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
@@ -24,14 +30,35 @@ PAGE = Path(__file__).parents[1] / "page"
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
 FALLBACK = "200.html"
 PORT = 8321
-# A task id is a suite and a name, and some suites add a variant, so each run address comes in two lengths.
-TASK = "/api/batches/{name:str}/runs/{suite:str}/{task:str}"
 HEADERS = [
     # The page itself names the scripts it allows, since only its build knows them.
     ResponseHeader(name="Content-Security-Policy", value="frame-ancestors 'none'"),
     ResponseHeader(name="X-Content-Type-Options", value="nosniff"),
     ResponseHeader(name="Cache-Control", value="no-cache"),
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class RunAddress:
+    batch: str
+    task: str
+    attempt: int
+
+
+def run_paths(rest: str = ""):
+    """A task id is a suite and a name, and some suites add a variant, so an address has two lengths."""
+    task = "/api/batches/{name:str}/runs/{suite:str}/{task:str}"
+    return [f"{task}/{{attempt:int}}{rest}", f"{task}/{{variant:str}}/{{attempt:int}}{rest}"]
+
+
+def read_address(
+    name: FromPath[str],
+    suite: FromPath[str],
+    task: FromPath[str],
+    attempt: FromPath[int],
+    variant: FromPath[str] = "",
+):
+    return RunAddress(name, task_id(suite, task, variant), attempt)
 
 
 def found[T](data: T | None) -> T:
@@ -63,56 +90,35 @@ def make_app(runs: Path):
     def batch(name: FromPath[str], against: FromQuery[str | None] = None) -> BatchDetail:
         return found(library.batch(name, against))
 
-    def paths(rest: str):
-        return [f"{TASK}/{rest}", f"{TASK}/{{variant:str}}/{rest}"]
+    @get(run_paths(), sync_to_thread=True)
+    def run(address: NamedDependency[RunAddress]) -> RunDetail:
+        return found(library.run(address.batch, address.task, address.attempt))
 
-    @get(paths("{attempt:int}"), sync_to_thread=True)
-    def run(
-        name: FromPath[str],
-        suite: FromPath[str],
-        task: FromPath[str],
-        attempt: FromPath[int],
-        variant: FromPath[str] = "",
-    ) -> RunDetail:
-        return found(library.run(name, task_id(suite, task, variant), attempt))
-
-    def current(name: str, task: str, attempt: int, number: int, revision: str):
-        turn = found(library.find_turn(name, task, attempt, number, revision))
+    def current(address: RunAddress, number: int, revision: str):
+        turn = found(library.find_turn(address.batch, address.task, address.attempt, number, revision))
         if turn.revision != revision:
             raise HTTPException(status_code=409, detail="Turn changed")
         return turn
 
-    @get(paths("{attempt:int}/turns/{number:int}"), sync_to_thread=True)
+    @get(run_paths("/turns/{number:int}"), sync_to_thread=True)
     def turn(
-        name: FromPath[str],
-        suite: FromPath[str],
-        task: FromPath[str],
-        attempt: FromPath[int],
+        address: NamedDependency[RunAddress],
         number: FromPath[int],
         revision: FromQuery[str],
-        variant: FromPath[str] = "",
-        first: FromQuery[int] = 0,
-        limit: FromQuery[int | None] = None,
+        first: Annotated[int, QueryParameter(ge=0)] = 0,
+        limit: Annotated[int | None, QueryParameter(ge=1)] = None,
         errors: FromQuery[bool] = False,
     ) -> TurnDetail:
-        if first < 0 or (limit is not None and limit < 1):
-            raise HTTPException(status_code=400, detail="Invalid request range")
-        turn = current(name, task_id(suite, task, variant), attempt, number, revision)
-        return show_turn(turn, first=first, limit=limit, only_errors=errors)
+        return show_turn(current(address, number, revision), first=first, limit=limit, only_errors=errors)
 
-    @get(paths("{attempt:int}/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
+    @get(run_paths("/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
     def request(
-        name: FromPath[str],
-        suite: FromPath[str],
-        task: FromPath[str],
-        attempt: FromPath[int],
+        address: NamedDependency[RunAddress],
         number: FromPath[int],
-        revision: FromQuery[str],
         index: FromPath[int],
-        variant: FromPath[str] = "",
+        revision: FromQuery[str],
     ) -> Bodies:
-        turn = current(name, task_id(suite, task, variant), attempt, number, revision)
-        return found(bodies(turn, index))
+        return found(bodies(current(address, number, revision), index))
 
     # Every other address is the page's own. It never reaches a file of a run.
     @get(["/", "/{path:path}"])
@@ -133,6 +139,7 @@ def make_app(runs: Path):
                 "/_app", directories=[PAGE / "_app"], cache_control=CacheControlHeader(no_cache=True)
             ),
         ],
+        dependencies={"address": Provide(read_address, sync_to_thread=False)},
         guards=[local],
         response_headers=HEADERS,
     )

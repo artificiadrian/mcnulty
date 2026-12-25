@@ -211,7 +211,7 @@ pnpm --dir dashboard build
 uv run bench watch
 ```
 
-The server only reads, and it listens on this machine only.
+The server listens on this machine only. Apart from the `digest.json` files, it writes nothing.
 
 ## Results and interruption
 
