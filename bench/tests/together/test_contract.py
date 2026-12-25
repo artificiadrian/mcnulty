@@ -22,6 +22,7 @@ from pydantic import JsonValue
 
 from bench import paths
 from bench.contract import StopReason
+from bench.execution.model_proxy import harness_variables
 from bench.execution.runner import reported_stop
 from bench.proxy import config, server
 from bench.proxy.records import ROW, RefusalCode, RefusedRow, ResponseRow
@@ -159,7 +160,7 @@ def run_mcnulty(script: str, *args: str, env: Mapping[str, str] = os.environ):
 
 
 def ask_every_model(port: int) -> dict[str, dict[str, object]]:
-    access = config.harness_variables(PROVIDERS, f"http://127.0.0.1:{port}", TOKEN)
+    access = harness_variables(PROVIDERS, f"http://127.0.0.1:{port}", TOKEN)
     return json.loads(run_mcnulty(MCNULTY, env=os.environ | access))
 
 

@@ -10,7 +10,8 @@ from mcnulty.providers.registry import PROVIDERS
 from bench import paths
 from bench.execution import images
 
-RECORDS = {f"mcnulty.providers.{name}" for name in ("access", "base", "registry")}
+RECORDS = {f"mcnulty.providers.{name}" for name in ("base", "registry")}
+ACCESS = "mcnulty.providers.access"
 
 
 def test_bench_imports_only_the_provider_records():
@@ -21,7 +22,7 @@ def test_bench_imports_only_the_provider_records():
                 found.add(node.module)
             elif isinstance(node, ast.Import):
                 found.update(alias.name for alias in node.names)
-    assert {name for name in found if name.partition(".")[0] == "mcnulty"} == RECORDS
+    assert {name for name in found if name.partition(".")[0] == "mcnulty"} == RECORDS | {ACCESS}
 
 
 def importers(name: str):

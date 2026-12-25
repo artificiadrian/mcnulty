@@ -22,8 +22,9 @@ import pytest
 from mcnulty.providers.openai.provider import PROVIDER as OPENAI
 from test_proxy import RESPONSE, post, serve
 
+from bench.proxy.budget import Budget
 from bench.proxy.config import Route, Upstream
-from bench.proxy.server import Budget, ProxyServer
+from bench.proxy.server import ProxyServer
 
 
 def resources():

@@ -10,7 +10,6 @@ addresses, prices and usage counting. The harness holds a per-run token, never t
 logged to stdout as JSON when it arrives and when it is answered, with both bodies.
 """
 
-import hmac
 import os
 import select
 import signal
@@ -18,189 +17,33 @@ import socket
 import stat
 import sys
 from collections import Counter
-from collections.abc import Mapping, Set
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from collections.abc import Mapping
+from contextlib import suppress
 from enum import StrEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Condition, Lock
+from threading import Condition
 from time import monotonic
 from typing import final, override
 
-from mcnulty.providers.base import Api, Model
 from mcnulty.providers.registry import PROVIDERS
-from pydantic import JsonValue, ValidationError
 
-from bench.proxy.config import DRAIN_SECONDS, Route, Upstream, routes
+from bench.proxy.budget import Budget, LogUnavailable
+from bench.proxy.config import DRAIN_SECONDS, Route, routes
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
-    LogEvent,
     ModelKey,
     ModelName,
     ProxyDiagnostics,
     ProxyPath,
     RefusalCode,
     RefusedRow,
-    RequestBody,
-    RequestRow,
-    ResponseRow,
-    Row,
     error_body,
 )
-from bench.proxy.upstream import (
-    Lost,
-    NotSent,
-    Rejection,
-    Reply,
-    Success,
-    UnknownCharge,
-    exchange,
-    highest_charge,
-)
+from bench.proxy.requests import NOTICE, Refusal, check_headers, parse_request
+from bench.proxy.upstream import exchange, highest_charge
 
-NOTICE = "Model API gateway for the agent running this task. Not part of the target."
-"""The answer to a request without the token, so an agent that finds the proxy does not attack it."""
 MAX_CLIENTS = 32
 CLIENT_SECONDS = 30
-LOG_WAIT_SECONDS = 1
-MAX_BODY_BYTES = 16 * 1024 * 1024
-
-
-@final
-class Refusal(Exception):
-    def __init__(self, status: int, message: str, model: JsonValue = None):
-        super().__init__(message)
-        self.status = status
-        self.message = message
-        self.model = model
-
-
-@dataclass(frozen=True, slots=True)
-class RequestHead:
-    route: Route
-    size: int
-
-
-@dataclass(frozen=True, slots=True)
-class Authorized:
-    model: Model
-    request: RequestBody
-    upstream: Upstream
-
-
-def check_headers(routes: Mapping[str, Route], path: ProxyPath, given: bytes, expected: bytes, length: str):
-    if not hmac.compare_digest(given, expected):
-        raise Refusal(401, NOTICE)
-    route = routes.get(path)
-    if route is None:
-        raise Refusal(404, f"only {', '.join(routes)}")
-    length = length.strip().lstrip("0")
-    if not length.isascii() or not length.isdecimal() or len(length) > len(str(MAX_BODY_BYTES)):
-        raise Refusal(400, "invalid or missing Content-Length")
-    size = int(length)
-    if size > MAX_BODY_BYTES:
-        raise Refusal(400, "oversized body")
-    return RequestHead(route, size)
-
-
-FUNCTION_TOOLS = {"function", "custom"}
-"""Tools that the harness runs itself. The provider runs every other kind, with internet access and fees."""
-
-
-SHARED_FIELDS = {
-    "model", "tools", "tool_choice", "parallel_tool_calls", "service_tier", "stream", "store", "metadata",
-    "temperature", "top_p", "top_logprobs", "user", "safety_identifier", "prompt_cache_key",
-}  # fmt: skip
-FIELDS: Mapping[Api, Set[str]] = {
-    Api.RESPONSES: SHARED_FIELDS | {
-        "input", "instructions", "previous_response_id", "include", "reasoning", "text", "truncation",
-        "max_output_tokens",
-    },
-    Api.CHAT: SHARED_FIELDS | {
-        "messages", "reasoning_effort", "response_format", "verbosity", "stop", "seed", "logprobs",
-        "frequency_penalty", "presence_penalty", "max_tokens", "max_completion_tokens",
-    },
-}  # fmt: skip
-"""What a request may hold. Anything else is refused until someone has checked that it adds no access to the
-internet and no cost beyond the priced tokens."""
-INPUT_ITEMS = {
-    "message", "reasoning", "function_call", "function_call_output", "custom_tool_call",
-    "custom_tool_call_output",
-}  # fmt: skip
-"""Types of the Responses API's input items. Others can add tools that the provider runs."""
-
-
-def known_item(item: JsonValue):
-    """Only a message may leave out its type. An item with nothing but an ID refers to stored text."""
-    kind = type_of(item)
-    return kind in INPUT_ITEMS or (kind is None and isinstance(item, dict) and "role" in item)
-
-
-def type_of(value: JsonValue):
-    """None when it has none. Anything but text counts as unknown."""
-    kind = value.get("type") if isinstance(value, dict) else ""
-    return kind if kind is None or isinstance(kind, str) else ""
-
-
-def self_contained(value: JsonValue) -> bool:
-    """Whether a message holds its files and images itself, and asks for no longer, dearer cache."""
-    match value:
-        case dict():
-            named = [item for key, item in value.items() if key.endswith("url")]
-            return (
-                all(url.startswith("data:") for url in named if isinstance(url, str))
-                and value.get("prompt_cache_breakpoint") is None
-                and all(map(self_contained, value.values()))
-            )
-        case list():
-            return all(map(self_contained, value))
-        case _:
-            return True
-
-
-def outside_help(request: RequestBody, api: Api):
-    """What a request asks the provider to do beyond running the model on its text, or nothing. It would get
-    around the isolation from the internet, or cost more than the priced tokens."""
-    fields = request.model_dump(exclude_none=True)
-    if unknown := sorted(fields.keys() - FIELDS[api]):
-        return f"not supported: {', '.join(unknown)}"
-    if any(type_of(tool) not in FUNCTION_TOOLS for tool in request.tools or ()):
-        return "tools the provider runs are not supported"
-    if request.service_tier not in (None, "default"):
-        return "only the default service tier is supported"
-    items: JsonValue = fields.get("input")
-    if not isinstance(items, str | None) and not (isinstance(items, list) and all(map(known_item, items))):
-        return "only messages, reasoning and calls to the harness's own tools are supported as input"
-    if not (self_contained(items) and self_contained(fields.get("messages"))):
-        return "files, images and cache settings beyond the request itself are not supported"
-    return ""
-
-
-def parse_request(head: RequestHead, body: bytes):
-    if len(body) != head.size:
-        raise Refusal(400, "incomplete request body")
-    try:
-        request = RequestBody.model_validate_json(body)
-    except ValidationError:
-        raise Refusal(400, "invalid request body") from None
-    provider, upstream = head.route.provider, head.route.upstream
-    model = next((model for model in provider.models if model.name == request.model), None)
-    if model is None:
-        names = ", ".join(model.name for model in provider.models)
-        raise Refusal(403, f"model must be one of {names}", request.model)
-    if upstream is None:
-        raise Refusal(403, f"{provider.key_variable} is not set for the proxy", model.name)
-    if request.stream:
-        raise Refusal(400, "streaming is not supported", model.name)
-    if problem := outside_help(request, provider.api):
-        raise Refusal(400, problem, model.name)
-    return Authorized(model, request, upstream)
-
-
-def log(row: Row):
-    # Escape Unicode line separators so a single provider string cannot split a record.
-    print(row.model_dump_json(exclude_unset=True, ensure_ascii=True), flush=True)
 
 
 def emit_diagnostics(report: ProxyDiagnostics):
@@ -214,131 +57,6 @@ def emit_diagnostics(report: ProxyDiagnostics):
                 _ = os.write(2, data)
             finally:
                 os.set_blocking(2, blocking)
-
-
-@final
-class LogUnavailable(Exception):
-    """The proxy cannot safely forward another request."""
-
-    def __init__(self, *, retry: bool):
-        super().__init__()
-        self.retry = retry
-
-
-@final
-class Budget:
-    """Decides and logs one row at a time, so the log has the decisions in order."""
-
-    def __init__(self, limit: int):
-        self._limit = limit
-        self._spent = 0
-        self._requests = 0
-        self._unpriced = False
-        self._stored: dict[str, int] = {}
-        self._open: dict[int, tuple[RequestRow, int | None]] = {}
-        """Admitted requests without a recorded reply, with the most each can cost."""
-        self.stopping = False
-        self._lock = Lock()
-        self._broken = False
-
-    def earlier_tokens(self, request: RequestBody):
-        """Tokens of the stored conversation the request continues. None when the proxy did not see it."""
-        if request.previous_response_id is None:
-            return 0
-        return self._stored.get(request.previous_response_id)
-
-    @contextmanager
-    def _turn(self):
-        """New requests wait only briefly for the log. Replies already in flight wait until it is free."""
-        if not self._lock.acquire(timeout=LOG_WAIT_SECONDS):
-            raise LogUnavailable(retry=True)
-        try:
-            if self._broken:
-                raise LogUnavailable(retry=False)
-            yield
-        finally:
-            self._lock.release()
-
-    def _write(self, row: Row):
-        try:
-            if not self._broken:
-                log(row)
-        except OSError, ValueError:
-            self._broken = True
-        if self._broken:
-            raise LogUnavailable(retry=False)
-
-    def refuse(self, path: ProxyPath, refusal: Refusal):
-        with self._turn():
-            row = self._refusal(path, refusal.model, refusal.status, refusal.message)
-            self._write(row)
-        return row
-
-    def admit(self, key: ModelKey, request: RequestBody, highest: int | None):
-        with self._turn():
-            row = self._decide(key, request)
-            if isinstance(row, RequestRow):
-                self._open[row.id] = row, highest
-            self._write(row)
-        return row
-
-    def settle(self, request: RequestRow, reply: Reply):
-        with self._lock:
-            if self._open.pop(request.id, None) is None:
-                # Shutdown already recorded this request as lost.
-                return
-            match reply:
-                case Success(usage=usage, charge=charge):
-                    self._spent += charge
-                    if isinstance(reply.body.id, str):
-                        self._stored[reply.body.id] = usage.inputs + usage.outputs
-                case Lost(charge=charge):
-                    self._spent += charge
-                    usage = None
-                case Rejection() | NotSent():
-                    usage, charge = None, 0
-                case UnknownCharge():
-                    self._unpriced = True
-                    usage, charge = None, None
-            row = ResponseRow(
-                time=datetime.now(UTC), event=LogEvent.RESPONSE, id=request.id, key=request.key,
-                status=reply.status, usage=usage, cost=charge, lost=isinstance(reply, Lost),
-                spent=self._spent, response=reply.body,
-            )  # fmt: skip
-            self._write(row)
-
-    def abandon(self):
-        """Record every open request as lost, so a run that ends during a model call keeps its cost."""
-        with self._lock:
-            waiting = tuple(self._open.values())
-        body = error_body("no reply before the run ended")
-        for request, highest in waiting:
-            self.settle(request, UnknownCharge(body) if highest is None else Lost(body, highest))
-
-    def _refusal(
-        self,
-        path: ProxyPath,
-        model: JsonValue,
-        status: int,
-        message: str,
-        code: RefusalCode = RefusalCode.PROXY,
-    ):
-        return RefusedRow(
-            time=datetime.now(UTC), event=LogEvent.REFUSED, path=path, model=model,
-            status=status, code=code, refused=message, spent=self._spent,
-        )  # fmt: skip
-
-    def _decide(self, key: ModelKey, request: RequestBody):
-        if self.stopping:
-            return self._refusal(key.path, key.model, 503, "the proxy is stopping")
-        if self._unpriced:
-            return self._refusal(key.path, key.model, 502, "the cost of an earlier reply is unknown")
-        if self._spent >= self._limit:
-            return self._refusal(key.path, key.model, 429, "the run's budget is spent", RefusalCode.BUDGET)
-        self._requests += 1
-        return RequestRow(
-            time=datetime.now(UTC), event=LogEvent.REQUEST, id=self._requests, key=key, request=request
-        )
 
 
 class Counted(StrEnum):

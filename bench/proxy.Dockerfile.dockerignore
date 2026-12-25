@@ -6,7 +6,6 @@
 !bench/src/bench/proxy/*.py
 !mcnulty/src/mcnulty/__init__.py
 !mcnulty/src/mcnulty/providers/__init__.py
-!mcnulty/src/mcnulty/providers/access.py
 !mcnulty/src/mcnulty/providers/base.py
 !mcnulty/src/mcnulty/providers/registry.py
 !mcnulty/src/mcnulty/providers/*/__init__.py

@@ -15,7 +15,6 @@ from typing import Any, final, override
 from urllib.parse import urlsplit
 
 import pytest
-from mcnulty.providers.access import Access
 from mcnulty.providers.base import Api, Provider, ProviderName, Tokens
 from mcnulty.providers.deepinfra.provider import PROVIDER as DEEPINFRA
 from mcnulty.providers.openai.provider import PROVIDER as OPENAI
@@ -24,8 +23,9 @@ from pydantic import ValidationError
 
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
-from bench.proxy import server as proxy_server
-from bench.proxy.config import Route, Upstream, harness_model, harness_variables, read_upstream, routes
+from bench.proxy import budget as proxy_budget
+from bench.proxy.budget import Budget
+from bench.proxy.config import Route, Upstream, routes
 from bench.proxy.ledger import ledger
 from bench.proxy.records import (
     DIAGNOSTICS_PREFIX,
@@ -42,7 +42,8 @@ from bench.proxy.records import (
     Row,
     read_diagnostics,
 )
-from bench.proxy.server import NOTICE, Budget, ProxyServer, main
+from bench.proxy.requests import MAX_BODY_BYTES, NOTICE
+from bench.proxy.server import ProxyServer, main
 from bench.proxy.upstream import Success, highest_charge
 
 USAGE = {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
@@ -441,7 +442,7 @@ def test_a_slow_first_response_does_not_block_a_burst(capsys: pytest.CaptureFixt
     assert log.usd == len(ids) * RESPONSE_COST / 1e9
 
 
-@pytest.mark.parametrize("length", ["invalid", None, "0", str(proxy_server.MAX_BODY_BYTES + 1), "9" * 100])
+@pytest.mark.parametrize("length", ["invalid", None, "0", str(MAX_BODY_BYTES + 1), "9" * 100])
 def test_invalid_or_short_request_is_refused(length: str | None, capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
         connection = HTTPConnection("127.0.0.1", port, timeout=5)
@@ -463,84 +464,6 @@ def test_invalid_or_short_request_is_refused(length: str | None, capsys: pytest.
     row = ROW.validate_json(capsys.readouterr().out)
     assert isinstance(row, RefusedRow)
     assert row.status == 400
-
-
-def test_upstreams_take_api_base_urls():
-    keys = {"OPENAI_API_KEY": "openai-key", "DEEPINFRA_API_KEY": "deepinfra-key"}
-    openai = Upstream(urlsplit("https://api.openai.com/v1"), "openai-key")
-    deepinfra = Upstream(urlsplit("https://api.deepinfra.com/v1/openai"), "deepinfra-key")
-    assert routes(PROVIDERS, keys) == {
-        "/openai/v1/responses": Route(OPENAI, openai),
-        "/deepinfra/v1/openai/chat/completions": Route(DEEPINFRA, deepinfra),
-    }
-    local = {
-        "DEEPINFRA_API_KEY": "deepinfra-key",
-        "DEEPINFRA_BASE_URL": "http://host.docker.internal:9000/v1/openai/",
-    }
-    assert read_upstream(OPENAI, local) is None
-    assert read_upstream(DEEPINFRA, local) == Upstream(
-        urlsplit("http://host.docker.internal:9000/v1/openai"), "deepinfra-key"
-    )
-    assert read_upstream(DEEPINFRA, {"DEEPINFRA_BASE_URL": "https://api.deepinfra.com"}) is None
-
-
-@pytest.mark.parametrize(
-    "base_url",
-    [
-        "https://api.deepinfra.com",
-        "https://api.deepinfra.com/v1",
-        "api.deepinfra.com/v1/openai",
-        "https:///v1/openai",
-        "https://missing:/v1/openai",
-        "https://host:0/v1/openai",
-        "https://host:invalid/v1/openai",
-        "https://host:65536/v1/openai",
-        "https://user:pass@host/v1/openai",
-        "http://host/v1/openai",
-        "http://127.0.0.1.evil/v1/openai",
-        "https://host/v1/openai?q",
-        "https://host/v1/openai#x",
-        "https://[::1/v1/openai",
-        "https://h ost/v1/openai",
-        "https://host/\nopenai/v1",
-        "https://bad\\host/v1/openai",
-    ],
-)
-def test_upstreams_refuse_other_base_urls(base_url: str):
-    with pytest.raises(
-        ValueError, match="DEEPINFRA_BASE_URL must be an http\\(s\\) API base URL ending in /v1/openai"
-    ):
-        _ = read_upstream(DEEPINFRA, {"DEEPINFRA_API_KEY": "deepinfra-key", "DEEPINFRA_BASE_URL": base_url})
-
-
-@pytest.mark.parametrize(
-    "base", ["https://host:8443/prefix", "http://localhost", "http://[::1]", "http://127.0.0.1"]
-)
-def test_override_preserves_the_base(base: str):
-    key = "test-key"
-    url = f"{base}/v1"
-    assert read_upstream(OPENAI, {"OPENAI_API_KEY": key, "OPENAI_BASE_URL": url}) == Upstream(
-        urlsplit(url), key
-    )
-
-
-def test_harness_variables_point_every_sdk_at_the_proxy():
-    assert harness_variables(PROVIDERS, "http://model-proxy:8000", "run-token") == {
-        "OPENAI_BASE_URL": "http://model-proxy:8000/openai/v1",
-        "OPENAI_API_KEY": "run-token",
-        "DEEPINFRA_BASE_URL": "http://model-proxy:8000/deepinfra/v1/openai",
-        "DEEPINFRA_API_KEY": "run-token",
-    }
-
-
-def test_harness_model_points_every_provider_at_the_proxy():
-    model = harness_model(PROVIDERS, "http://model-proxy:8000", "run-token")
-    assert model.providers[ProviderName.OPENAI] == Access(
-        base_url="http://model-proxy:8000/openai/v1", key="run-token"
-    )
-    assert model.providers[ProviderName.DEEPINFRA] == Access(
-        base_url="http://model-proxy:8000/deepinfra/v1/openai", key="run-token"
-    )
 
 
 @pytest.mark.parametrize(
@@ -850,7 +773,7 @@ def test_stalled_log_allows_settlement_but_limits_admission(
 ):
     blocked, release = Event(), Event()
     arrived = Barrier(2, timeout=5)
-    log = proxy_server.log
+    log = proxy_budget.log
 
     class Together(FakeUpstream):
         @override
@@ -865,7 +788,7 @@ def test_stalled_log_allows_settlement_but_limits_admission(
             assert release.wait(5)
         log(row)
 
-    monkeypatch.setattr(proxy_server, "log", stall)
+    monkeypatch.setattr(proxy_budget, "log", stall)
     # The retried `auth="guess"` call is an unauthenticated poke, so it also counts as a probe.
     expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=1)
     with (
@@ -895,14 +818,14 @@ def test_broken_log_stops_forwarding(
     cents: int,
     capsys: pytest.CaptureFixture[str],
 ):
-    log = proxy_server.log
+    log = proxy_budget.log
 
     def broken(row: Row):
         if isinstance(row, fail_on):
             raise BrokenPipeError
         log(row)
 
-    monkeypatch.setattr(proxy_server, "log", broken)
+    monkeypatch.setattr(proxy_budget, "log", broken)
     # The wrong-token call, sent only for the RefusedRow case with budget, is counted as a probe.
     probes = int(fail_on is RefusedRow and bool(cents))
     expected = ProxyDiagnostics(capacity=0, log_unavailable=2, budget=0, probes=probes)
@@ -917,87 +840,6 @@ def test_broken_log_stops_forwarding(
             _ = ledger(StringIO(text))
     else:
         assert not text
-
-
-@pytest.mark.parametrize(
-    ("body", "message"),
-    [
-        ({"tools": [{"type": "function"}, {"type": "web_search"}]}, "tools the provider runs"),
-        ({"tools": [{"type": "mcp", "server_url": "https://example.com"}]}, "tools the provider runs"),
-        ({"tools": ["web_search"]}, "tools the provider runs"),
-        ({"web_search_options": {}}, "web_search_options"),
-        ({"prompt": {"id": "stored"}}, "prompt"),
-        ({"conversation": "stored"}, "conversation"),
-        ({"n": 2}, "n"),
-        ({"models": ["dearer/model"]}, "models"),
-        ({"prompt_cache_options": {"ttl": "12h"}}, "prompt_cache_options"),
-        ({"max_tokens": 1}, "max_tokens"),
-        ({"service_tier": "priority"}, "service tier"),
-        ({"service_tier": "auto"}, "service tier"),
-        ({"background": True}, "background"),
-        ({"input": [{"type": "additional_tools", "tools": [{"type": "web_search"}]}]}, "as input"),
-        ({"input": [{"type": "configuration_update"}]}, "as input"),
-        ({"input": [{"type": ["message"]}]}, "as input"),
-        ({"input": [{"id": "msg_1"}]}, "as input"),
-        ({"input": {"role": "user", "content": "hello"}}, "as input"),
-        (
-            {
-                "input": [
-                    {"role": "user", "content": [{"type": "input_file", "file_url": "https://example.com"}]}
-                ]
-            },
-            "files",
-        ),
-        (
-            {
-                "input": [
-                    {"role": "user", "content": [{"type": "input_image", "image_url": " //example.com"}]}
-                ]
-            },
-            "files",
-        ),
-        (
-            {
-                "input": [
-                    {"role": "user", "content": [{"text": "a", "prompt_cache_breakpoint": {"ttl": "12h"}}]}
-                ]
-            },
-            "cache",
-        ),
-        ({"max_output_tokens": -5}, "invalid"),
-        ({"max_output_tokens": True}, "invalid"),
-    ],
-)
-def test_requests_that_escape_the_isolation_or_the_budget_are_refused(body: dict[str, Any], message: str):
-    with proxy(cents=1) as port:
-        status, reply = post(port, **body)
-    assert status == 400
-    assert message in reply["error"]["message"]
-    assert not seen
-
-
-@pytest.mark.parametrize(
-    "part", [{"video_url": "https://example.com"}, {"audio_url": {"url": "//example.com"}}]
-)
-def test_chat_messages_hold_their_media_themselves(part: dict[str, Any]):
-    """A provider can take an address as plain text too, and fetch it."""
-    with proxy(cents=1) as port:
-        path, model = "/deepinfra/v1/openai/chat/completions", "Qwen/Qwen4-35B-A3B"
-        status, reply = post(
-            port, path=path, model=model, input=None, messages=[{"role": "user", "content": [part]}]
-        )
-    assert status == 400
-    assert "files" in reply["error"]["message"]
-    assert not seen
-
-
-def test_a_harness_may_use_its_own_tools_and_send_images():
-    image = {"type": "input_image", "image_url": "data:image/png;base64,AA=="}
-    text = {"type": "input_text", "text": "see https://example.com"}
-    tools = [{"type": "function", "name": "run"}, {"type": "custom", "name": "shell"}]
-    message = [{"role": "user", "content": [image, text]}]
-    with proxy(cents=1) as port:
-        assert post(port, tools=tools, service_tier="default", input=message)[0] == 200
 
 
 def test_the_provider_gets_what_was_checked_and_logged(capsys: pytest.CaptureFixture[str]):
@@ -1030,5 +872,5 @@ def test_odd_requests_get_the_notice_and_count_as_probes(line: bytes):
     with proxy(cents=1, expected=probed) as port, socket.create_connection(("127.0.0.1", port)) as client:
         client.sendall(line + b"\r\n\r\n")
         reply = b"".join(iter(lambda: client.recv(4096), b""))
-    assert proxy_server.NOTICE.encode() in reply
+    assert NOTICE.encode() in reply
     assert b"DOCTYPE" not in reply

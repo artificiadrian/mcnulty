@@ -26,12 +26,12 @@ from bench.execution.model_proxy import (
     ModelSource,
     ProxyAccess,
     create_proxy,
+    harness_model,
     hidden_access,
     start_proxy,
 )
 from bench.execution.names import Names, run_names
 from bench.locks import BusyError, exclusive, is_locked, lock_path
-from bench.proxy.config import harness_model
 from bench.proxy.records import ProxyDiagnostics
 from bench.saved.attempts import (
     Cancelled,

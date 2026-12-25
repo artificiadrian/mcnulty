@@ -1,14 +1,15 @@
 """The proxy that gives a harness its models, and the harness's access to it."""
 
 import secrets
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from time import monotonic, sleep
 
+from mcnulty.providers.access import Access, HarnessModel
 from mcnulty.providers.base import Provider
 
 from bench.docker import DockerError, DockerTimeout, docker
-from bench.proxy.config import DRAIN_SECONDS
+from bench.proxy.config import DRAIN_SECONDS, proxy_path
 from bench.records import frozen
 from bench.settings import LOG_OPTIONS
 
@@ -43,6 +44,26 @@ class ProxyAccess:
     @property
     def url(self):
         return f"http://{PROXY_HOST}:{self.port}"
+
+
+def harness_model(providers: Iterable[Provider], base_url: str, token: str):
+    """The harness's model access through the proxy at `base_url`: one entry per provider."""
+    return HarnessModel(
+        providers={
+            provider.name: Access(base_url=base_url + proxy_path(provider), key=token)
+            for provider in providers
+        }
+    )
+
+
+def harness_variables(providers: Iterable[Provider], base_url: str, token: str):
+    """Environment that points each provider's SDK at the proxy at `base_url`. Used for a hand-started
+    machine; an automated run delivers `harness_model` as a file instead."""
+    variables: dict[str, str] = {}
+    for provider in providers:
+        variables[provider.url_variable] = base_url + proxy_path(provider)
+        variables[provider.key_variable] = token
+    return variables
 
 
 def hidden_access():

@@ -10,12 +10,21 @@ from bench.execution.cleanup import down, start_clean, sweep
 from bench.execution.compose import read_blueprint, up
 from bench.execution.evidence import Failures
 from bench.execution.images import build_proxy
-from bench.execution.model_proxy import ModelSource, ProxyAccess, create_proxy, start_proxy, stop_proxy
+from bench.execution.model_proxy import (
+    ModelSource,
+    ProxyAccess,
+    create_proxy,
+    harness_variables,
+    start_proxy,
+    stop_proxy,
+)
 from bench.execution.names import Names
 from bench.execution.runner import clean_up, task_prompt
 from bench.locks import BusyError, exclusive
-from bench.proxy.config import MANUAL_PORT, harness_variables
 from bench.suites.suite import Task
+
+MANUAL_PORT = 8000
+"""The port for a hand-started machine. An automated run picks a random one."""
 
 
 def start_by_hand(task: Task, runs: Path, salt: str):

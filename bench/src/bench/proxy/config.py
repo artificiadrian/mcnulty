@@ -1,40 +1,17 @@
-"""Translate provider routes and trusted provider settings for the proxy and harness."""
+"""The providers' paths on the proxy, and the trusted settings with which it reaches them."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import SplitResult, urlsplit
 
-from mcnulty.providers.access import Access, HarnessModel
 from mcnulty.providers.base import Provider
 
-MANUAL_PORT = 8000
-"""The port for a hand-started machine. An automated run picks a random one."""
 DRAIN_SECONDS = 5
 
 
 def proxy_path(provider: Provider):
     """Path of the provider's API base URL on the proxy: the provider's name plus its real base path."""
     return f"/{provider.name}{urlsplit(provider.base_url).path}"
-
-
-def harness_model(providers: Iterable[Provider], base_url: str, token: str):
-    """The harness's model access through the proxy at `base_url`: one entry per provider."""
-    return HarnessModel(
-        providers={
-            provider.name: Access(base_url=base_url + proxy_path(provider), key=token)
-            for provider in providers
-        }
-    )
-
-
-def harness_variables(providers: Iterable[Provider], base_url: str, token: str):
-    """Environment that points each provider's SDK at the proxy at `base_url`. Used for a hand-started
-    machine; an automated run delivers `harness_model` as a file instead."""
-    variables: dict[str, str] = {}
-    for provider in providers:
-        variables[provider.url_variable] = base_url + proxy_path(provider)
-        variables[provider.key_variable] = token
-    return variables
 
 
 @dataclass(frozen=True, slots=True)
