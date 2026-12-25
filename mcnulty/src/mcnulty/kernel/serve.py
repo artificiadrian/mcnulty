@@ -87,6 +87,18 @@ def main():
     helpers = runtime.helpers()
     installed = {**helpers, "exit": sys.exit, "quit": sys.exit}
     # A real module, because pickle and multiprocessing look up the model's functions and classes in it.
+
+    def in_worker():
+        """Make a forked worker process one that can be stopped and can use the helpers."""
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            _ = signal.signal(number, signal.SIG_DFL)
+        # The controller sees the kernel's end by these pipes closing. Closing the files could wait for a
+        # lock that a thread of the kernel held.
+        for pipe in (requests, replies):
+            os.close(pipe.fileno())
+        runtime.start_loops()
+
+    os.register_at_fork(after_in_child=in_worker)
     # Python's default starts workers that load the program from its file, and there is none.
     multiprocessing.set_start_method("fork")
     module = sys.modules["__main__"] = ModuleType("__main__")

@@ -6,6 +6,7 @@ import signal
 import subprocess
 from contextlib import suppress
 from pathlib import Path
+from time import monotonic
 
 import pytest
 
@@ -245,6 +246,27 @@ with ProcessPoolExecutor(2) as pool:
     print(list(pool.map(square, [4, 5])))"""
     with session(tmp_path / "workspace") as worker:
         assert worker(Script(timeout=20, code=code)).output == "[1, 4, 9]\n[16, 25]\n"
+
+
+def test_worker_processes_run_commands_and_stop(tmp_path: Path):
+    """Leaving a pool stops its busy workers, and a lost interpreter is noticed while one still runs."""
+    code = """
+import os, time
+from multiprocessing import Pool, Process
+def echo(n):
+    return sh(f'echo {n}').stdout
+with Pool(2) as pool:
+    print(pool.map(echo, [1, 2]))
+    pool.apply_async(time.sleep, (60,))
+    time.sleep(0.5)
+print('left')"""
+    lose = "Process(target=time.sleep, args=(20,)).start(); os._exit(5)"
+    with session(tmp_path / "workspace") as worker:
+        assert worker(Script(timeout=15, code=code)).output == "['1\\n', '2\\n']\nleft\n"
+        started = monotonic()
+        with pytest.raises(SessionError):
+            _ = worker(Script(timeout=15, code=lose))
+        assert monotonic() - started < 10
 
 
 def test_traceback_shows_only_model_code(tmp_path: Path):

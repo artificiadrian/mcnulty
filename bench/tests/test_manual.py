@@ -66,6 +66,7 @@ def test_proxy_command(tmp_path: Path, docker: FakeDocker, capsys: pytest.Captur
         ({"start proxy": KeyboardInterrupt}, 0),
         ({"exec proxy": TimeoutExpired}, "did not start"),
         ({"logs proxy": 1}, 1),
+        ({"stop proxy": 1}, "docker stop failed"),
         ({"rm proxy": 1}, "cleanup left container"),
         ({"logs proxy": KeyboardInterrupt, "rm proxy": 1}, "cleanup left container"),
         ({"rm proxy": KeyboardInterrupt}, 0),

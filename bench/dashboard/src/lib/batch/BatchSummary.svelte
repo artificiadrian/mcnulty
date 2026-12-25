@@ -25,6 +25,7 @@
           (run.status === "running" && run.started !== null ? Math.max(0, now - run.started) / 1000 : 0),
         0,
       ),
+      batch.state === "running",
     );
   }
 </script>

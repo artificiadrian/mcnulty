@@ -202,7 +202,9 @@
                   </span>
                 </div>
               </td>
-              <td class="text-right whitespace-nowrap"><Value text={elapsed(batch.seconds)} /></td>
+              <td class="text-right whitespace-nowrap">
+                <Value text={elapsed(batch.seconds, batch.state === "running")} />
+              </td>
               <td class="text-right"><Value text={charge(batch.spending)} /></td>
               <td class="pr-6! text-right">
                 {#if baseline && !selected}

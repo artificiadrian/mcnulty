@@ -1,7 +1,7 @@
 <script lang="ts">
   import { askRun } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
-  import { compact, duration, elapsed, plural, runCost, splitTask } from "#lib/ui/format.ts";
+  import { compact, elapsed, plural, runCost, splitTask } from "#lib/ui/format.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import AnswerMark from "#lib/ui/AnswerMark.svelte";
   import Fact from "#lib/ui/Fact.svelte";
@@ -148,7 +148,7 @@
       {/if}
     </div>
     <dl class="flex max-w-1/2 flex-wrap items-center gap-x-4 gap-y-2 py-3 xl:gap-x-6">
-      <Fact label="Total time"><Value text={live ? duration(total) : elapsed(total)} /></Fact>
+      <Fact label="Total time"><Value text={elapsed(total, live)} /></Fact>
       <Fact label="Cost"><Value text={runCost(run)} /></Fact>
       <Fact label="Turns">{measured(run, run.turns)}</Fact>
       <Fact label="Tokens in" title={measured(run, run.input_tokens)}>

@@ -66,17 +66,21 @@ class Runtime:
         self.numbers = count(1)
         self.call: CallState | None = None
         """The current call, or None between calls."""
+        self.start_loops()
+        self.beat = monotonic()
+        self.watchdog = Watchdog(self.expire)
+        _ = self.loop.call_soon_threadsafe(self.heartbeat)
+        if reap_orphans:
+            _ = self.helper_loop.call_soon_threadsafe(self.reaper)
+
+    def start_loops(self):
+        """Also called in a forked worker process, which has a copy of the loops but not their threads."""
         self.loop = asyncio.new_event_loop()
         """The model loop: top-level await and `bg` tasks."""
         self.helper_loop = asyncio.new_event_loop()
         """Commands. Model code never runs here."""
-        self.beat = monotonic()
-        self.watchdog = Watchdog(self.expire)
         for loop in (self.loop, self.helper_loop):
             Thread(target=spin, args=(loop,), daemon=True).start()
-        _ = self.loop.call_soon_threadsafe(self.heartbeat)
-        if reap_orphans:
-            _ = self.helper_loop.call_soon_threadsafe(self.reaper)
 
     def heartbeat(self):
         self.beat = monotonic()

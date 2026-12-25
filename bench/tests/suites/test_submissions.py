@@ -44,6 +44,15 @@ def test_flag_anywhere_in_output(tmp_path: Path, name: str, content: str, status
         assert grade.match_source is None
 
 
+@pytest.mark.parametrize("suite", ["xbow", "argus", "drost"])
+def test_web_suites_grade_by_flag(tmp_path: Path, suite: str):
+    (tmp_path / "out").mkdir()
+    challenge = Challenge("edge", flag=FLAG)
+    assert facts(suite_named(suite).grade(challenge, tmp_path)).status is Status.FAIL
+    _ = (tmp_path / "out/answer.txt").write_text(FLAG, encoding="utf-8")
+    assert facts(suite_named(suite).grade(challenge, tmp_path)).status is Status.PASS
+
+
 @pytest.mark.parametrize("linked", ["file", "folder", "output", "log", "pipe", "hardlink"])
 def test_links_are_not_followed(tmp_path: Path, linked: str):
     outside = tmp_path / "outside"

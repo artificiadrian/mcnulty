@@ -9,9 +9,9 @@ export function duration(seconds: number) {
   return `${Math.floor(whole / 3600)}h ${pad(Math.floor((whole % 3600) / 60))}m`;
 }
 
-/** How long finished work took. Nothing is known about a run whose Bench process was killed. */
-export function elapsed(seconds: number) {
-  return seconds ? duration(seconds) : "Unknown";
+/** How long work took so far. Nothing is known about a run whose Bench process was killed. */
+export function elapsed(seconds: number, live: boolean) {
+  return seconds || live ? duration(seconds) : "Unknown";
 }
 
 export function offset(milliseconds: number) {

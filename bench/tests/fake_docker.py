@@ -105,6 +105,7 @@ class FakeDocker:
         self.calls: list[Call] = []
         self.created: list[Container] = []
         self.followed: list[list[str]] = []
+        self.refused: list[str] = []
 
     def fail(self, step: str, *problems: Problem):
         """Let the next calls of a step fail, one for each problem. Later calls work."""
@@ -136,6 +137,7 @@ class FakeDocker:
         refused = CompletedProcess(args, 1, "PRIVATE_OUT", "PRIVATE_ERR")
         # A transfer that fails may have sent a part already.
         if problem == 1 and args[0] not in {"cp", "logs"}:
+            self.refused.append(step)
             return refused
         try:
             answer = self.answer(args, stdout, stdin)
@@ -154,7 +156,14 @@ class FakeDocker:
     def Popen(self, command: list[str], *, start_new_session: bool):
         """The proxy's log that `bench proxy` shows until Ctrl-C."""
         assert start_new_session, "Ctrl-C would cut the log"
-        yield SimpleNamespace(wait=lambda: self.run_docker(*command[1:], timeout=float("inf")).returncode)
+        killed: list[bool] = []
+        try:
+            yield SimpleNamespace(
+                wait=lambda: self.run_docker(*command[1:], timeout=float("inf")).returncode,
+                kill=lambda: killed.append(True),
+            )
+        finally:
+            assert killed or "stop proxy" not in self.refused, "the log goes on as long as the proxy does"
 
     @contextmanager
     def follow(

@@ -618,6 +618,7 @@ def test_failed_exchange(monkeypatch: pytest.MonkeyPatch, stage: str, capsys: py
         (400, "context_length_exceeded", False),
         (400, None, False),
         (429, "insufficient_quota", False),
+        (429, "billing_hard_limit_reached", False),
         (429, "rate_limit_exceeded", True),
         (503, "plain", True),
         (200, None, False),
@@ -631,7 +632,8 @@ def test_reflected_keys_never_leave_the_proxy(
         def do_POST(self):
             _ = self.rfile.read(int(self.headers["Content-Length"]))
             key = self.headers["Authorization"]
-            detail = {"code": code, "message": key}
+            kind = "insufficient_quota" if code == "billing_hard_limit_reached" else None
+            detail = {"code": code, "type": kind, "message": key}
             if status == 200:
                 content = RESPONSE | {"data": [key, {"deepinfra-key": "run-token"}]}
             else:
@@ -659,7 +661,8 @@ def test_reflected_keys_never_leave_the_proxy(
         return
     assert row.cost == row.spent == 0
     assert row.usage is None
-    assert body["error"]["code"] == ("bench_proxy" if code in (None, "plain", "insufficient_quota") else code)
+    passed_on = {"invalid_api_key", "context_length_exceeded", "rate_limit_exceeded"}
+    assert body["error"]["code"] == (code if code in passed_on else "bench_proxy")
 
 
 def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[str]):
