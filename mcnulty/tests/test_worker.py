@@ -616,6 +616,35 @@ def test_the_stop_repeats_until_the_call_ends(worker: Worker):
     assert call(worker, "sh('echo ok')").output == "ok\n"
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "try: time.sleep(0.05)\n        except: pass",
+        "try: work()\n        except:\n            failed += 1",
+        "try:\n            try: time.sleep(0.05)\n            except: pass\n        except: pass",
+    ],
+    ids=["one-line", "function", "nested"],
+)
+def test_a_bare_except_in_a_loop_cannot_swallow_the_timeout(worker: Worker, body: str):
+    """The code around the loop still cleans up, and later calls run the same function undisturbed."""
+    code = f"""import time
+failed, ended, tries = 0, False, 10**9
+def work():
+    time.sleep(0.05)
+def attempt():
+    global failed
+    for _ in range(tries):
+        {body}
+try:
+    attempt()
+finally:
+    ended = True"""
+    stopped = call(worker, code, 1)
+    assert "stopped after 1 seconds" in stopped.output
+    later = "import sys\ntries = 2\nattempt()\nended, sys.monitoring.get_local_events(4, attempt.__code__)"
+    assert call(worker, later).output == "(True, 0)\n"
+
+
 def test_the_timeout_works_without_free_descriptors(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """Finding a call's processes needs a descriptor. Code that used them all is still stopped."""
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 5)
