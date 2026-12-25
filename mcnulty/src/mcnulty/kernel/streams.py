@@ -60,6 +60,10 @@ class Router(io.TextIOBase):
         """Scripts often ask for UTF-8 or line buffering. Text is UTF-8 and never buffered here."""
 
     @override
+    def close(self):
+        """Scripts close sys.stdout or a wrapper around it. The next call still needs it."""
+
+    @override
     def fileno(self):
         return self.descriptor
 
@@ -81,6 +85,10 @@ class BinaryRouter(io.RawIOBase):
         data = bytes(cast("bytes", b))
         self.text.send(data)
         return len(data)
+
+    @override
+    def close(self):
+        """Stays open like Router."""
 
     @override
     def writable(self):

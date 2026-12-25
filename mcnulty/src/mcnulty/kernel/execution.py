@@ -3,7 +3,9 @@
 import ast
 import inspect
 import signal
+import sys
 from collections.abc import Coroutine
+from contextlib import suppress
 from types import CodeType
 from typing import cast
 
@@ -86,8 +88,12 @@ def run_code(code: str, namespace: dict[str, object], runtime: Runtime, call: Ca
 
 
 def settle():
-    """Switch off an alarm the code left on. It would interrupt the kernel itself."""
+    """Undo what the code may have left behind: an alarm would interrupt the kernel itself, and a wrapper
+    that a script put around sys.stdout may still hold text."""
     _ = signal.setitimer(signal.ITIMER_REAL, 0)
+    for stream in (sys.stdout, sys.stderr):
+        with suppress(Exception):
+            _ = stream.flush()
 
 
 def execute(code: str, namespace: dict[str, object], runtime: Runtime, call: CallState):

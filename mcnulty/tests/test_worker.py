@@ -743,6 +743,16 @@ def test_code_that_cannot_be_printed_does_not_end_the_interpreter(worker: Worker
     assert call(worker, "print(6 * 7)").output == "42\n"
 
 
+def test_a_wrapped_or_closed_stdout_loses_nothing(worker: Worker):
+    wrap = "import io, sys\nsys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')\n"
+    for _ in range(2):
+        assert call(worker, wrap + "print('kept')").output == "kept\n"
+    failed = call(worker, wrap + "print('kept')\n1 / 0").output
+    assert failed.startswith("kept\nTraceback")
+    assert call(worker, "print('last')\nsys.stdout.close()").output == "last\n"
+    assert call(worker, "print('open', flush=True)").output == "open\n"
+
+
 def test_a_stalled_interpreter_ends_the_session(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """A request the interpreter does not read cannot hang the controller."""
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 1)
