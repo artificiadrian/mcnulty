@@ -147,7 +147,7 @@ def self_contained(value: JsonValue) -> bool:
     """Whether a message holds its files and images itself, and asks for no longer, dearer cache."""
     match value:
         case dict():
-            named = [value.get("file_url"), value.get("image_url"), value.get("url")]
+            named = [item for key, item in value.items() if key.endswith("url")]
             return (
                 all(url.startswith("data:") for url in named if isinstance(url, str))
                 and value.get("prompt_cache_breakpoint") is None

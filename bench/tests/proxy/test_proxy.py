@@ -976,6 +976,21 @@ def test_requests_that_escape_the_isolation_or_the_budget_are_refused(body: dict
     assert not seen
 
 
+@pytest.mark.parametrize(
+    "part", [{"video_url": "https://example.com"}, {"audio_url": {"url": "//example.com"}}]
+)
+def test_chat_messages_hold_their_media_themselves(part: dict[str, Any]):
+    """A provider can take an address as plain text too, and fetch it."""
+    with proxy(cents=1) as port:
+        path, model = "/deepinfra/v1/openai/chat/completions", "Qwen/Qwen4-35B-A3B"
+        status, reply = post(
+            port, path=path, model=model, input=None, messages=[{"role": "user", "content": [part]}]
+        )
+    assert status == 400
+    assert "files" in reply["error"]["message"]
+    assert not seen
+
+
 def test_a_harness_may_use_its_own_tools_and_send_images():
     image = {"type": "input_image", "image_url": "data:image/png;base64,AA=="}
     text = {"type": "input_text", "text": "see https://example.com"}
