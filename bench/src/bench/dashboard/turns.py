@@ -14,7 +14,6 @@ TURN_BARS = 300
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
 
-
 # The page asks for every row each second while a run is live, and a row shows one line.
 FIRST_LINE_CHARS = 300
 
