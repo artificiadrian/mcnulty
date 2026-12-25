@@ -676,6 +676,24 @@ except BaseException:
         assert not running(int((directory / "child").read_text(encoding="utf-8")))
 
 
+@pytest.mark.parametrize("first", ["pass", "time.sleep(30)"], ids=["finished", "stopped"])
+def test_a_task_of_an_earlier_call_prints_into_the_current_one(worker: Worker, first: str):
+    """Libraries such as Playwright call the model's handlers in such tasks. A command that fails there is
+    not reported as the current call's."""
+    code = f"""import asyncio, time
+async def late():
+    await asyncio.sleep(2)
+    print('late print')
+    await ash('exit 3')
+task = asyncio.create_task(late())
+await asyncio.sleep(0)
+{first}"""
+    _ = call(worker, code, 1)
+    assert call(worker, "import time; time.sleep(3); task.done()").output == "late print\nTrue\n"
+    own = call(worker, "async def two():\n    await ash('exit 4')\nawait asyncio.gather(two())\npass")
+    assert own.output == "[sh exit 4: 'exit 4']\n"
+
+
 def test_an_exit_from_a_task_keeps_the_event_loop(worker: Worker):
     code = """import asyncio, sys
 async def leave(error):

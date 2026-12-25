@@ -78,11 +78,7 @@ def main():
     # The controller stops the kernel with SIGKILL; a model's `pkill` or `kill` of its own listener must not.
     for number in (signal.SIGTERM, signal.SIGHUP):
         _ = signal.signal(number, ignore)
-
-    def current_number():
-        return call.number if (call := runtime.call) else None
-
-    streams = (Router(1, current_number), Router(2, current_number))
+    streams = (Router(1), Router(2))
     # Python's exit() closes stdin before raising, which breaks a later input().
     helpers = runtime.helpers()
     installed = {**helpers, "exit": sys.exit, "quit": sys.exit}

@@ -7,6 +7,7 @@ from collections.abc import Coroutine
 from concurrent import futures
 from concurrent.futures import Future
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import count
@@ -20,7 +21,7 @@ from mcnulty.kernel.labels import cut, newest
 from mcnulty.kernel.parsing import as_json, find_forms, find_links
 from mcnulty.kernel.processes import Snapshot, processes, reap, stop_new_children
 from mcnulty.kernel.shell import Result, Shell, checked
-from mcnulty.kernel.streams import CALL, SINK
+from mcnulty.kernel.streams import SINK
 from mcnulty.kernel.watchdog import CallTimeout, Watchdog
 
 REAP_SECONDS = 1
@@ -28,6 +29,8 @@ BEAT_SECONDS = 0.5
 LAG_SECONDS = 2
 """A loop silent this long is blocked by code that does not await, and the reply says so."""
 SHOWN_FAILURES = 3
+CALL: ContextVar[int | None] = ContextVar("call", default=None)
+"""The number of the call whose coroutine, or a task it started, is running. None in other code."""
 
 
 @final
@@ -118,7 +121,9 @@ class Runtime:
         return future
 
     def ran(self, cmd: str, result: Result):
-        if (call := self.call) and SINK.get() is None and result.returncode:
+        # A command of a job, or of a task that an earlier call left, is not this call's.
+        call = self.call if SINK.get() is None else None
+        if result.returncode and call and CALL.get() in (None, call.number):
             call.failures.append((cmd, result))
         return result
 
