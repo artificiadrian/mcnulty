@@ -218,6 +218,10 @@ def respond(client: OpenAI, request: Request):
                 raise ContextFull from error
             case _:
                 raise RequestFailed(str(error)) from error
+    except (AttributeError, TypeError, ValueError) as error:
+        # The SDK does not validate replies, so a broken one fails where it is read.
+        message = f"the reply could not be read: {error}"
+        raise RequestFailed(message) from error
 
 
 @contextmanager

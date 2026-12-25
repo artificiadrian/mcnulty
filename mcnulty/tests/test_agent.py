@@ -202,7 +202,7 @@ def chat_calls(*calls: Mapping[str, object], finish_reason: str = "tool_calls") 
     return chat(CHAT_CALL | {"tool_calls": list(calls)}, finish_reason)
 
 
-def chat_function(**changes: str) -> Mapping[str, object]:
+def chat_function(**changes: str | None) -> Mapping[str, object]:
     function = {"name": "run", "arguments": CHAT_TOOL_CALL_ARGUMENTS} | changes
     return CHAT_TOOL_CALL | {"function": function}
 
@@ -226,6 +226,9 @@ SHORTER = "Your reply was cut off at the output limit. Write a shorter one."
         ),
         pytest.param(chat_calls(CHAT_TOOL_CALL, CHAT_TOOL_CALL), SEVERAL, id="several"),
         pytest.param(chat_calls(CHAT_TOOL_CALL | {"id": ""}), "Your tool call had no ID.", id="no-id"),
+        pytest.param(chat_calls(CHAT_TOOL_CALL | {"id": None}), "Your tool call had no ID.", id="null-id"),
+        pytest.param(chat_calls(chat_function(name=None)), "There is no tool named ''.", id="null-name"),
+        pytest.param(chat_calls(chat_function(arguments=None)), NOT_JSON, id="null-arguments"),
         pytest.param(chat(CHAT_MESSAGE | {"content": " "}), UNANSWERED, id="empty"),
         pytest.param(chat(CHAT_MESSAGE, "length"), SHORTER, id="cut-off"),
         pytest.param(chat_calls(CHAT_TOOL_CALL, finish_reason="length"), SHORTER, id="cut-call"),
@@ -330,6 +333,25 @@ def test_a_reply_without_output_is_a_failed_request(tmp_path: Path, body: dict[s
         _ = run(respond, GPT_OSS, "test", tmp_path / "deepinfra", Limits(), unexpected_call)
     with client_for(body | {"output": None}) as respond, pytest.raises(RequestFailed):
         _ = run(respond, MODEL, "test", tmp_path / "openai", Limits(), unexpected_call)
+
+
+@pytest.mark.parametrize("choice", [MODEL, GPT_OSS], ids=["openai", "deepinfra"])
+@pytest.mark.parametrize(
+    "broken",
+    [
+        httpx2.Response(200, html="<h1>Gateway</h1>"),
+        httpx2.Response(200, content=b"", headers={"content-type": "application/json"}),
+        httpx2.Response(200, content=b'{"id": "a', headers={"content-type": "application/json"}),
+        httpx2.Response(200, json=None),
+        httpx2.Response(200, json={"output": [None], "choices": [None]}),
+    ],
+    ids=["html", "no-body", "cut", "null", "null-item"],
+)
+def test_a_broken_reply_is_a_failed_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, choice: Selection, broken: httpx2.Response
+):
+    with failing(monkeypatch, choice, broken) as respond, pytest.raises(RequestFailed):
+        _ = run(respond, choice, "test", tmp_path, Limits(), unexpected_call)
 
 
 def test_deepinfra_calls_need_no_type(tmp_path: Path):

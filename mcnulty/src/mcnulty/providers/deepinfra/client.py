@@ -124,8 +124,9 @@ def outputs(completion: ChatCompletion):
         for call in message.tool_calls or []:
             # Some hosts leave out the type, and the SDK then reads a function call.
             if call.type is None or call.type == "function":  # pyright: ignore[reportUnnecessaryComparison]
-                function = call.function
-                found.append(FunctionCall(call_id=call.id, name=function.name, arguments=function.arguments))
+                # A null reads as an empty text, which the model is asked to correct.
+                name, arguments = call.function.name or "", call.function.arguments or ""
+                found.append(FunctionCall(call_id=call.id or "", name=name, arguments=arguments))
             else:
                 unknown.append(str(call.type))
         if message.content:
@@ -201,6 +202,10 @@ def respond(client: OpenAI, request: Request):
                 raise ContextFull from error
             case _:
                 raise RequestFailed(str(error)) from error
+    except (AttributeError, TypeError, ValueError) as error:
+        # The SDK does not validate replies, so a broken one fails where it is read.
+        message = f"the reply could not be read: {error}"
+        raise RequestFailed(message) from error
 
 
 @contextmanager
