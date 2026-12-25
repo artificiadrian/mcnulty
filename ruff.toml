@@ -1,0 +1,18 @@
+# Shared by both projects, which extend it in their pyproject.toml.
+line-length = 110
+
+[lint]
+# Preview rules run only when selected by their full code.
+preview = true
+explicit-preview-rules = true
+select = ["E", "F", "W", "I", "UP", "B", "S", "DTZ", "G", "LOG", "PT", "SIM", "TRY", "RUF", "TID", "PLW1510", "PLW1514"]
+
+[lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[lint.flake8-tidy-imports.banned-api]
+"__future__.annotations".msg = "Write annotations without it."
+
+[format]
+# ruff also formats Python blocks in Markdown, which rewrites code that a document quotes as it is.
+exclude = ["*.md"]

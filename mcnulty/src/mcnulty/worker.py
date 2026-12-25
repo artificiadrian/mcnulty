@@ -15,10 +15,13 @@ from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, ValidationEr
 
 from mcnulty.kernel.capture import OUTPUT_BYTES, call_file
 from mcnulty.kernel.processes import descendants, kill_all
+from mcnulty.kernel.watchdog import STOP_SIGNAL
 from mcnulty.tool import Script
 
 # The kernel stops a call itself. This much later the controller gives up on it.
 GRACE_SECONDS = 30
+NUDGE_SECONDS = 3
+"""After a call's deadline, when the controller sends the stop signal itself."""
 # A reply holds at most OUTPUT_BYTES of output, two name lists, reminders and a jobs line. JSON escapes
 # grow them.
 REPLY_BYTES = 64 * OUTPUT_BYTES
@@ -153,6 +156,8 @@ def session(workspace: Path):
         deadline = monotonic() + request.seconds + GRACE_SECONDS
         line = f"{request.seconds} ".encode() + base64.b64encode(request.code.encode()) + b"\n"
         write_all(requests.fileno(), line, deadline)
+        if not select.select([replies], [], [], request.seconds + NUDGE_SECONDS)[0]:
+            process.send_signal(STOP_SIGNAL)
         try:
             reply = KernelReply.model_validate_json(read_line(replies, deadline))
         except ValidationError as error:

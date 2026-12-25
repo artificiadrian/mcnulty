@@ -784,3 +784,25 @@ def test_a_failed_or_stopped_call_reports_what_it_bound(tmp_path: Path):
         stopped = worker(Script(timeout=1, code=DEFINE + "\nimport time; time.sleep(30)"))
     assert (failed.exit_code, len(failed.reminders)) == (1, 1)
     assert (stopped.exit_code, len(stopped.reminders)) == (1, 1)
+
+
+def test_a_regex_that_never_ends_is_stopped(tmp_path: Path):
+    """The regex engine holds the interpreter lock, so the watchdog's thread cannot run."""
+    with session(tmp_path / "workspace") as worker:
+        stopped = call(worker, "import re\nre.match(r'(a+)+$', 'a' * 60 + 'b')", 1)
+        assert "stopped after 1 seconds" in stopped.output
+        assert call(worker, "print(6 * 7)").output == "42\n"
+
+
+def test_a_stop_as_the_call_ends_stays_in_that_call(tmp_path: Path):
+    """The hook holds the end of the call until the stop signal arrives there."""
+    code = """import sys, time
+def hold(frame, event, arg):
+    if event == 'call' and frame.f_code.co_name == 'disarm':
+        sys.setprofile(None)
+        time.sleep(5)
+sys.setprofile(hold)"""
+    with session(tmp_path / "workspace") as worker:
+        assert "stopped after 1 seconds" in call(worker, code, 1).output
+        # A watch left armed would signal again within REPEAT_SECONDS and end the interpreter.
+        assert call(worker, "import time\ntime.sleep(2.5)\n6 * 7").output == "42\n"

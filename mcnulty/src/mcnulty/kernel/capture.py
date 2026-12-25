@@ -138,8 +138,8 @@ def capture(run: Callable[[], int], seconds: int, transcript: Path, watchdog: Wa
             finally:
                 expired = watchdog.disarm()
         except CallTimeout:
-            # Caught only here, so a stop that lands outside the model's code is caught too.
-            pass
+            # Caught only here, so a stop that lands outside the model's code is caught too, even in disarm.
+            expired = watchdog.disarm()
         if expired:
             report(watchdog.message)
             status = 1

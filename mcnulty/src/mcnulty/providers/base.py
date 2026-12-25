@@ -23,7 +23,6 @@ class Effort(StrEnum):
     """How much a model reasons before it answers."""
 
     NONE = "none"
-    MINIMAL = "minimal"
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"

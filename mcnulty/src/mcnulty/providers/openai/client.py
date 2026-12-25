@@ -70,6 +70,8 @@ class TextDetails(BaseModel, frozen=True, strict=True):
 class ReplyDetails(BaseModel, frozen=True):
     status: str | None
     service_tier: str | None
+    error: str | None
+    """Why the API failed or cut the reply."""
     unknown_output: tuple[str, ...] = ()
     """Output McNulty does not read, such as the type of an item. Any makes the turn an error."""
 
@@ -186,6 +188,7 @@ def send(client: OpenAI, request: Request):
         result = Failure.ERROR
     else:
         result = completed_result(output)
+    cut = response.incomplete_details and response.incomplete_details.reason
     return Reply(
         id=response.id,
         model=response.model,
@@ -193,7 +196,10 @@ def send(client: OpenAI, request: Request):
         usage=usage,
         result=result,
         details=ReplyDetails(
-            status=response.status, service_tier=response.service_tier, unknown_output=unknown
+            status=response.status,
+            service_tier=response.service_tier,
+            error=response.error.message if response.error else cut,
+            unknown_output=unknown,
         ),
     )
 

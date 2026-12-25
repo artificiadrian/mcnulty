@@ -4,7 +4,7 @@ provider and the trace read."""
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import ClassVar, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 
@@ -67,8 +67,6 @@ type Output = Reasoning | FunctionCall | OutputText | Refusal
 class Call:
     call_id: str
     request: Script
-    tool: ClassVar[str] = RUN.name
-    """Read by the contract test at the repository's root."""
 
 
 @dataclass(frozen=True, slots=True)

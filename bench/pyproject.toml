@@ -34,28 +34,12 @@ dev = [
 proxy = ["pydantic>=2.14.4"]
 
 [tool.ruff]
-line-length = 110
+extend = "../ruff.toml"
 
 [tool.ruff.lint]
-# Preview rules run only when selected by their full code.
-preview = true
-explicit-preview-rules = true
-select = ["E", "F", "W", "I", "UP", "B", "S", "DTZ", "G", "LOG", "PT", "SIM", "TRY", "RUF", "TID", "PLW1510", "PLW1514"]
 # S603/S607: the runner's job is to call docker and git with argument lists it builds itself.
 ignore = ["S603", "S607"]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
-
-[tool.ruff.lint.flake8-tidy-imports]
-ban-relative-imports = "all"
-
-[tool.ruff.lint.flake8-tidy-imports.banned-api]
-"__future__.annotations".msg = "Write annotations without it."
-
-[tool.ruff.format]
-# ruff also formats Python blocks in Markdown, which rewrites code that a document quotes as it is.
-exclude = ["*.md"]
+per-file-ignores = { "tests/**" = ["S101"] }
 
 [tool.basedpyright]
 typeCheckingMode = "recommended"

@@ -32,7 +32,6 @@ class Watchdog:
     def __init__(self, expire: Callable[[Snapshot], None]):
         self.expire = expire
         self.changed = Condition(Lock())
-        self.generation = 0
         self.deadline: float | None = None
         self.armed = False
         """Set and cleared only by the main thread, so the stop never lands after the call has ended."""
@@ -47,7 +46,6 @@ class Watchdog:
 
     def arm(self, seconds: int, before: Snapshot):
         with self.changed:
-            self.generation += 1
             self.deadline = monotonic() + seconds
             self.expired = False
             self.before = before
@@ -61,26 +59,24 @@ class Watchdog:
     def disarm(self):
         """End the call's watch and return whether it reached its deadline. The call may end on its own
         once its children are stopped, before the stop reaches it, so the caller reports the timeout from
-        this. Waits for a stop in progress, which would otherwise hit the next call's work."""
-        while True:
-            try:
-                self.armed = False
-                with self.changed:
-                    self.deadline = None
-                    while self.expiring:
-                        _ = self.changed.wait()
-            except CallTimeout:
-                # Raised before `armed` was cleared. Once it is, no stop follows.
-                continue
-            return self.expired
+        this. Waits for a stop in progress, which would otherwise hit the next call's work. Raises
+        CallTimeout when a stop lands before `armed` is cleared; the second try then succeeds."""
+        self.armed = False
+        with self.changed:
+            self.deadline = None
+            while self.expiring:
+                _ = self.changed.wait()
+        return self.expired
 
     @property
     def stopping(self):
         return self.armed and self.expired
 
     def handle(self, _signum: int, _frame: FrameType | None):
-        # No lock: the main thread may hold it in arm or disarm when the signal arrives.
-        if self.stopping:
+        # No lock: the main thread may hold it in arm or disarm when the signal arrives. The controller sends
+        # the signal too, when C code such as a regex holds the interpreter lock and `watch` cannot run.
+        if self.armed and self.deadline is not None and monotonic() >= self.deadline:
+            self.expired = True
             raise CallTimeout(self.message)
 
     def watch(self):
@@ -94,19 +90,17 @@ class Watchdog:
                 if left > 0:
                     _ = self.changed.wait(left)
                     continue
-                generation = self.generation
                 self.expired = self.expiring = True
-                before = self.before
                 self.changed.release()
                 try:
                     # Stop children first, so threads blocked on them return and the call can end. Whatever
                     # fails here, such as a scan without free descriptors, the signal must follow.
                     with suppress(Exception):
-                        self.expire(before)
+                        self.expire(self.before)
                 finally:
                     _ = self.changed.acquire()
                     self.expiring = False
                     self.changed.notify()
-                if self.deadline is not None and self.generation == generation:
+                if self.deadline is not None:
                     signal.pthread_kill(self.main, STOP_SIGNAL)
                     _ = self.changed.wait(REPEAT_SECONDS)

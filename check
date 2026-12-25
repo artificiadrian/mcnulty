@@ -6,6 +6,8 @@ cd "$(dirname "$0")" || exit
 logs=$(mktemp -d)
 names=()
 pids=()
+# Bash starts background jobs with Ctrl-C ignored, so pass it on.
+trap 'trap - TERM; kill 0' INT TERM
 
 part() {
     local name=$1 folder=$2

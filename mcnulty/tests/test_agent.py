@@ -676,7 +676,7 @@ def test_unknown_output_items_are_recorded(tmp_path: Path):
     events = events_of(tmp_path)
     [reply] = [event for event in events if event["event"] == "response"]
     assert reply["details"] == {
-        "status": "completed", "service_tier": None, "unknown_output": ["web_search_call"],
+        "status": "completed", "service_tier": None, "error": None, "unknown_output": ["web_search_call"],
     }  # fmt: skip
     assert reply["usage"] == {
         "tokens": {"inputs": 100, "cached": 20, "written": 10, "outputs": 10},
@@ -691,7 +691,8 @@ def test_openai_unknown_message_part_is_recorded(tmp_path: Path):
     reply = events_of(tmp_path)[2]
     assert reply["output"] == []
     assert reply["details"] == {
-        "status": "completed", "service_tier": None, "unknown_output": ["output_audio in a message"],
+        "status": "completed", "service_tier": None, "error": None,
+        "unknown_output": ["output_audio in a message"],
     }  # fmt: skip
 
 
@@ -703,6 +704,7 @@ def test_openai_unknown_phase_is_recorded(tmp_path: Path):
     assert events[2]["details"] == {
         "status": "completed",
         "service_tier": None,
+        "error": None,
         "unknown_output": ["message in phase 'draft', status 'completed'"],
     }
     assert events[-1]["tokens"] == 110

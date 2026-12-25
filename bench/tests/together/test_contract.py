@@ -36,7 +36,7 @@ MCNULTY = """
 import json, os, sys
 from pathlib import Path
 from mcnulty.cli import read_access
-from mcnulty.model import Answer, Call, Message, QuotaExhausted, Request
+from mcnulty.model import Message, QuotaExhausted, Request
 from mcnulty.providers.base import cost
 from mcnulty.providers.clients import connect
 from mcnulty.providers.registry import PROVIDERS
@@ -51,9 +51,8 @@ def ask(choice):
             reply = respond(request)
     except QuotaExhausted:
         return {"result": "quota", "cost": None}
-    result = reply.result
-    text = result.tool if isinstance(result, Call) else type(result).__name__
-    return {"result": text, "cost": cost(model.pricing, reply.usage.tokens) if reply.usage else None}
+    result = type(reply.result).__name__
+    return {"result": result, "cost": cost(model.pricing, reply.usage.tokens) if reply.usage else None}
 
 print(json.dumps({choice.id: ask(choice) for choice in default_selections(PROVIDERS)}))
 """
@@ -197,7 +196,7 @@ def test_mcnulty_and_the_proxy_agree_on_every_reply(
     assert {row.status for row in replies} == {200}
     charged = {f"{row.key.provider}/{row.key.model}": row.cost for row in replies}
     assert results == {
-        model: {"result": "run" if call else "Answer", "cost": charged[model]} for model in MODEL_IDS
+        model: {"result": "Call" if call else "Answer", "cost": charged[model]} for model in MODEL_IDS
     }
     assert None not in charged.values()
     assert set(Upstream.seen) == {

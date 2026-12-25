@@ -3,6 +3,6 @@
 __pycache__/
 
 /docs/
-/runs/
+runs/
 /bench/docs/
 /mcnulty/docs/
