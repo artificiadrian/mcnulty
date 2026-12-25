@@ -40,11 +40,12 @@ def batch_images(harness: str, batch: str):
     """Find the harness and build the rest, all under tags of the batch's own. Building a tag again deletes
     the image it named before, so batches that share a tag would delete each other's. The harness's tag stays
     until `release_harness`, so a stopped batch can continue."""
-    details = docker("image", "inspect", "--format", "{{.Id}} {{len .RepoTags}}", "--", harness).split()
-    if len(details) != 2:
-        message = "docker image inspect returned no harness image ID"
-        raise DockerError(message)
-    image, tags = details
+    try:
+        details = docker("image", "inspect", "--format", "{{.Id}} {{len .RepoTags}}", "--", harness)
+        image, tags = details.split()
+    except DockerError, ValueError:
+        message = f"Docker has no image {harness}"
+        raise DockerError(message) from None
     try:
         images = Images(
             harness=image,

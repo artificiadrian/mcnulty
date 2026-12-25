@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from bench import settings
 from bench.attempts import PositiveCount
-from bench.dashboard import api as dashboard
 from bench.results import Seconds
 from bench.suites.suite import Checkout, Suite
 
@@ -206,7 +205,7 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
     _ = compare.add_argument("after", type=Path, help="folder under runs/")
 
     watch = commands.add_parser("watch", help="open the dashboard of all batches, also while one runs")
-    _ = watch.add_argument("--port", type=int, default=dashboard.PORT)
+    _ = watch.add_argument("--port", type=int, default=settings.WATCH_PORT)
     _ = watch.add_argument("--no-browser", action="store_true", help="only print the address")
 
     proxy = commands.add_parser(

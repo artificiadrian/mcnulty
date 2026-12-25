@@ -10,7 +10,7 @@ from pathlib import Path
 READERS = ("comparison.py", "conditions.py", "dashboard", "delivery.py", "page")
 
 # McNulty's own side of its providers. It changes neither prices nor how usage is counted.
-CLIENTS = ("client.py", "clients.py", "selection.py")
+CLIENTS = ("access.py", "client.py", "clients.py", "selection.py")
 
 
 def iter_files(folder: Path, exclude: tuple[str, ...] = ()) -> Iterator[Path]:

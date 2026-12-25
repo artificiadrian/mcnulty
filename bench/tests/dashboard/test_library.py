@@ -19,7 +19,7 @@ from timelines import (
 )
 
 from bench import batch as batches
-from bench.attempts import StopReason
+from bench.attempts import Planned, StopReason
 from bench.capture import events
 from bench.comparison import Average
 from bench.dashboard import timelines
@@ -165,13 +165,13 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
     tasks = [task("xbow", "a"), task("xbow", "b")]
     seen: list[list[str]] = []
 
-    def run_task(chosen: Task, *_args: object, attempt: int, run_dir: Path, **_kwargs: object):
+    def run_task(chosen: Task, planned: Planned, *_args: object, run_dir: Path, **_kwargs: object):
         folder = run_dir.parents[2]
         seen.append([row["status"] for row in json.loads((folder / "summary.json").read_bytes())])
         batch = Library(tmp_path).batch(folder.name, None)
         assert batch is not None
         assert batch.batch.live
-        return result(chosen.id, Status.PASS, attempt)
+        return result(chosen.id, Status.PASS, planned.attempt)
 
     monkeypatch.setattr(batches, "run_task", run_task)
     assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, SETUP.salt, tmp_path) == 0

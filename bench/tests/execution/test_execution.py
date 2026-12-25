@@ -12,7 +12,7 @@ from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from mcnulty.providers.registry import PROVIDERS
 from saved import facts
-from tasks import SETUP, suite, task
+from tasks import SETUP, planned, suite, task
 
 from bench import cli, manual, paths
 from bench.archive import packed
@@ -139,7 +139,9 @@ def test_partial_results_survive_failure(
         task("arithmetic", "product"), suite=replace(suite("arithmetic"), grading=TargetState(grade))
     )
     monkeypatch.setattr(runner, "down", cleanup)
-    done = runner.run_task(product, SETUP, batch=Batch("fixture", (), 1, 5, 1), run_dir=tmp_path)
+    done = runner.run_task(
+        product, planned(product), SETUP, batch=Batch("fixture", (), 1, 5, 1), run_dir=tmp_path
+    )
     result = facts(done)
     [names] = removed
     assert names.project.startswith("bench-arithmetic-product-run-")
@@ -499,17 +501,14 @@ def test_harness_gets_model_access_by_file_not_environment(tmp_path: Path, monke
 
     monkeypatch.setattr(runner, "docker", command)
     (tmp_path / "task").mkdir()
-    harness = runner.Harness(
+    attempt = runner.Attempt(
+        task=task("arithmetic", "product"),
         names=names.Names("bench-task"),
         run_dir=tmp_path,
-        image="harness-id",
-        recorder="recorder-id",
-        args=(),
-        runtime=None,
-        timeout=1,
-        providers=PROVIDERS,
+        batch=Batch("fixture", (), 1, 1, 1),
+        setup=SETUP,
     )
-    runner.start_harness(harness, "task-network", model_proxy.ProxyAccess(23456, "run-token"))
+    runner.start_harness(attempt, "task-network", model_proxy.ProxyAccess(23456, "run-token"))
     [create] = created
     assert "-e" not in create
     assert all("run-token" not in arg for arg in create)
@@ -530,17 +529,14 @@ def test_harness_end_precedes_observer_cleanup(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(runner, "follow", observer)
     monkeypatch.setattr(runner, "record_traffic", observer)
     monkeypatch.setattr(runner, "docker", lambda *_args, **_kwargs: "0")
-    harness = runner.Harness(
+    attempt = runner.Attempt(
+        task=task("arithmetic", "product"),
         names=names.Names("bench-task"),
         run_dir=tmp_path,
-        image="id",
-        recorder="recorder",
-        args=(),
-        runtime=None,
-        timeout=1,
-        providers=PROVIDERS,
+        batch=Batch("fixture", (), 1, 1, 1),
+        setup=SETUP,
     )
-    ended = runner.wait_for_harness(harness, runner.Timeline(tmp_path / "events.jsonl"), evidence.Failures())
+    ended = runner.wait_for_harness(attempt, runner.Timeline(tmp_path / "events.jsonl"), evidence.Failures())
     assert ended.exit_code == 0
     assert ended.time <= cleanup[0]
 

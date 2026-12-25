@@ -174,14 +174,15 @@ def test_a_failed_pack_keeps_the_batch_going(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
     from bench import batch as batches
+    from bench.attempts import Planned
     from bench.results import Batch
     from bench.suites.base import Status
     from bench.suites.suite import Task
 
-    def finished(task: Task, _setup: object, *, run_dir: Path, attempt: int, **_rest: object):
+    def finished(task: Task, planned: Planned, _setup: object, *, run_dir: Path, **_rest: object):
         run_dir.mkdir(parents=True)
         _ = (run_dir / "events.jsonl").write_bytes(DATA)
-        return saved(task.id, Status.PASS, attempt)
+        return saved(task.id, Status.PASS, planned.attempt)
 
     def full(_log: Path):
         message = "No space left on device"

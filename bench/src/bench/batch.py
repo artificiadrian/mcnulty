@@ -101,12 +101,12 @@ def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
     results: list[Result] = [
         Unfinished(plan_attempt(task, attempt, image=setup.images.harness)) for attempt, task in attempts
     ]
+    save_summary(run_dir, results)
     return run_unfinished(run_dir, results, tasks, batch, setup)
 
 
 def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], batch: Batch, setup: Setup):
     """Run every attempt that has no result yet, in plan order. Replaces its row of `results` as it ends."""
-    save_summary(run_dir, results)
     by_id = {task.id: task for task in tasks}
     try:
         for index, row in enumerate(results):
@@ -114,9 +114,7 @@ def run_unfinished(run_dir: Path, results: list[Result], tasks: Iterable[Task], 
                 continue
             planned = row.planned
             folder = run_dir / planned.id
-            result = run_task(
-                by_id[planned.task], setup, batch=batch, run_dir=folder, attempt=planned.attempt
-            )
+            result = run_task(by_id[planned.task], planned, setup, batch=batch, run_dir=folder)
             results[index] = result
             save_summary(run_dir, results)
             evidence = result.evidence
@@ -202,12 +200,11 @@ def continue_batch(
             for row in again:
                 print(f"  {row.planned.id}  was {row.status}")
             write_json(run_dir / "batch.json", asdict(with_code(batch, code)))
+            results = [Unfinished(row.planned) if row in again else row for row in rows]
+            # A result still in its folder is found again if Bench is killed between these two steps.
+            save_summary(run_dir, results)
             for row in again:
                 set_aside(run_dir, row.planned)
-            results = [
-                Unfinished(replace(row.planned, image=images.harness)) if row in again else row
-                for row in rows
-            ]
             setup = Setup(images=images, models=models, salt=salt)
             return run_unfinished(run_dir, results, tasks.values(), batch, setup)
 

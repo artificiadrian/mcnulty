@@ -9,13 +9,13 @@ import pytest
 from conftest import WriteOutput
 from mcnulty.providers.base import Api, ProviderName, Tokens
 from pydantic import JsonValue
-from tasks import SETUP, task
+from tasks import SETUP, planned, task
 
 from bench.attempts import read_result
 from bench.capture.events import Asked
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_events
-from bench.capture.traffic import BODY_CHARACTERS, body_text, traffic_events
+from bench.capture.traffic import BODY_CHARACTERS, HEADER_CHARACTERS, body_text, traffic_events
 from bench.dashboard.digest import digest
 from bench.dashboard.timelines import read_story
 from bench.dashboard.turns import show_turn
@@ -289,6 +289,20 @@ def test_traffic_pairs_requests_with_answers(timeline: Timeline):
     }  # fmt: skip
     assert (second["received"], second["received_bytes"]) == ("broken", 6)
     assert (third["sent"], third["status"]) == (None, 302)
+
+
+def test_long_addresses_are_cut(timeline: Timeline):
+    long = "x" * (HEADER_CHARACTERS + 1)
+    feed(
+        traffic_events(timeline),
+        packet(frame_number="1", http_request_method="GET", http_host=long, http_request_uri=long),
+        packet(frame_number="2", http_request_in="1", http_response_code="200", http_content_type=long),
+    )
+    [event] = read(timeline)
+    sent = event["sent"]
+    assert isinstance(sent, dict)
+    lengths = [len(str(value)) for value in (sent["host"], sent["url"], event["type"])]
+    assert lengths == [HEADER_CHARACTERS] * 3
 
 
 def test_binary_bodies_are_left_out():
@@ -682,6 +696,7 @@ def test_lost_append_keeps_grade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     (tmp_path / "events.jsonl").mkdir()
     result = runner.run_task(
         task("arithmetic", "product"),
+        planned(task("arithmetic", "product")),
         SETUP,
         batch=Batch("fixture", (), 1, 1, 1),
         run_dir=tmp_path,

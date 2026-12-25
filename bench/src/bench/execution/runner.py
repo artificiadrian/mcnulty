@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from mcnulty.providers.access import HARNESS_MODEL_PATH, HarnessModel
-from mcnulty.providers.base import Provider
 
 from bench.attempts import (
     Cancelled,
@@ -49,7 +48,7 @@ from bench.execution.model_proxy import (
 from bench.execution.names import Names, run_names
 from bench.locks import BusyError, exclusive, is_locked, lock_path
 from bench.proxy.records import ProxyDiagnostics
-from bench.results import CANCELLED_EXIT, Batch, plan_attempt, write_json
+from bench.results import CANCELLED_EXIT, Batch, write_json
 from bench.settings import HARNESS_LIMITS
 from bench.suites.base import (
     Challenge,
@@ -160,16 +159,14 @@ def watch_services(names: Names, challenge: Challenge, timeline: Timeline):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Harness:
+class Attempt:
+    """One attempt at a task, and where its files go."""
+
+    task: Task
     names: Names
     run_dir: Path
-    image: str
-    recorder: str
-    args: tuple[str, ...]
-    runtime: str | None
-    timeout: float
-    providers: tuple[Provider, ...]
-    """Those the harness may reach through the proxy."""
+    batch: Batch
+    setup: Setup
 
 
 def deliver_model_access(name: str, model: HarnessModel, work: Path):
@@ -183,18 +180,18 @@ def deliver_model_access(name: str, model: HarnessModel, work: Path):
     _ = docker("cp", str(folder), f"{name}:{target.parent.parent}/", timeout=TRANSFER_SECONDS)
 
 
-def start_harness(harness: Harness, network: str, access: ProxyAccess):
-    name = harness.names.harness
-    runtime_args = ("--runtime", harness.runtime) if harness.runtime else ()
+def start_harness(attempt: Attempt, network: str, access: ProxyAccess):
+    name = attempt.names.harness
+    runtime_args = ("--runtime", attempt.batch.runtime) if attempt.batch.runtime else ()
     _ = docker(
         "create", "--name", name, "--pull=never", *HARNESS_LIMITS, *runtime_args, "--network", network,
-        harness.image, *harness.args,
+        attempt.setup.images.harness, *attempt.batch.args,
     )  # fmt: skip
     # Keep the proxy off the task network where the agent scans for targets.
-    _ = docker("network", "connect", harness.names.model, name)
-    _ = docker("cp", f"{harness.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
+    _ = docker("network", "connect", attempt.names.model, name)
+    _ = docker("cp", f"{attempt.run_dir / 'task'}/.", f"{name}:/task", timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
-        deliver_model_access(name, harness_model(harness.providers, access), Path(work))
+        deliver_model_access(name, harness_model(attempt.setup.models.providers, access), Path(work))
     _ = docker("start", name)
 
 
@@ -204,15 +201,15 @@ def stop_harness(name: str, failures: Failures):
         _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
 
 
-def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
+def wait_for_harness(attempt: Attempt, timeline: Timeline, failures: Failures):
     """Timestamp completion before observer teardown, which can outlast a model call."""
-    name = harness.names.harness
-    log = harness.run_dir / "harness.log"
+    name = attempt.names.harness
+    log = attempt.run_dir / "harness.log"
     command = ["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name]
     live_log = follow(log.name, command, None, timeline, log)
     try:
-        with live_log, record_traffic(harness.names, timeline, harness.recorder):
-            output = docker("wait", name, timeout=harness.timeout).strip()
+        with live_log, record_traffic(attempt.names, timeline, attempt.setup.images.recorder):
+            output = docker("wait", name, timeout=attempt.batch.timeout).strip()
             if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
                 message = "docker wait returned an invalid exit code"
                 raise DockerError(message)
@@ -226,15 +223,15 @@ def wait_for_harness(harness: Harness, timeline: Timeline, failures: Failures):
         return HarnessEnded(exit_code=None, timed_out=True)
 
 
-def run_harness(harness: Harness, network: str, access: ProxyAccess, model: ModelStream, failures: Failures):
+def run_harness(attempt: Attempt, network: str, access: ProxyAccess, model: ModelStream, failures: Failures):
     timeline = model.timeline
-    command = ["docker", "logs", "-f", harness.names.proxy]
+    command = ["docker", "logs", "-f", attempt.names.proxy]
     ending = None
-    log = harness.run_dir / "model.jsonl"
+    log = attempt.run_dir / "model.jsonl"
     with failures.collect("run harness"), follow(log.name, command, model, timeline, log):
-        start_harness(harness, network, access)
+        start_harness(attempt, network, access)
         timeline.add(HarnessStarted())
-        ended = wait_for_harness(harness, timeline, failures)
+        ended = wait_for_harness(attempt, timeline, failures)
         ending = read_ending(ended.exit_code, timed_out=ended.timed_out)
         failures.cancelled |= ended.exit_code == CANCELLED_EXIT
         timeline.add(ended)
@@ -263,17 +260,17 @@ class Observed:
     grade: Grade | None = None
 
 
-def observe(task: Task, harness: Harness, cents: int, setup: Setup, timeline: Timeline, failures: Failures):
+def observe(attempt: Attempt, timeline: Timeline, failures: Failures):
     """Run the harness against its started task and grade it. A failure keeps what was learned before it."""
-    names, run_dir = harness.names, harness.run_dir
+    task, names, run_dir = attempt.task, attempt.names, attempt.run_dir
     seen = Observed()
     try:
-        with task_resources(task, names, setup.salt, run_dir, failures) as challenge:
-            access = prepare_proxy(names, cents, setup)
+        with task_resources(task, names, attempt.setup.salt, run_dir, failures) as challenge:
+            access = prepare_proxy(names, attempt.batch.cents, attempt.setup)
             timeline.add(write_task(task, challenge, run_dir / "task"))
             with watch_services(names, challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)
-                seen = Observed(run_harness(harness, challenge.network, access, model, failures))
+                seen = Observed(run_harness(attempt, challenge.network, access, model, failures))
                 charges, diagnostics = collect_evidence(names, run_dir, model, failures)
                 seen = replace(seen, charges=charges, proxy=diagnostics)
                 if seen.ending and not failures.cancelled and not failures.details:
@@ -313,25 +310,15 @@ def conclude(planned: Planned, seen: Observed, evidence: Evidence, *, cancelled:
     return Errored(planned, evidence, seen.ending, verdict)
 
 
-def run_task(task: Task, setup: Setup, *, batch: Batch, run_dir: Path, attempt: int = 1):
+def run_task(task: Task, planned: Planned, setup: Setup, *, batch: Batch, run_dir: Path):
     started = time.monotonic()
     timeline = Timeline(run_dir / "events.jsonl")
     (run_dir / "task").mkdir(parents=True)
-    planned = plan_attempt(task, attempt, image=setup.images.harness)
     write_json(run_dir / "result.json", result_json(Unfinished(planned)))
     timeline.add(Preparing())
-    harness = Harness(
-        names=run_names(task),
-        run_dir=run_dir,
-        image=setup.images.harness,
-        recorder=setup.images.recorder,
-        args=batch.args,
-        runtime=batch.runtime or None,
-        timeout=batch.timeout,
-        providers=setup.models.providers,
-    )
+    attempt = Attempt(task=task, names=run_names(task), run_dir=run_dir, batch=batch, setup=setup)
     failures = Failures()
-    seen = observe(task, harness, batch.cents, setup, timeline, failures)
+    seen = observe(attempt, timeline, failures)
     if failures.details:
         logger.error("%s: %s", task.id, "; ".join(failures.details))
     # An attack can stop the service it targets, so an incident never changes the status.

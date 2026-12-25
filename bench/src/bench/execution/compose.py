@@ -5,6 +5,7 @@ import tarfile
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from itertools import groupby
 from pathlib import Path
 
 from bench.docker import docker
@@ -63,12 +64,27 @@ def fixed_subnet(config: ComposeConfig):
     return any(pool.subnet for network in config.networks.values() for pool in network.ipam.config)
 
 
+@dataclass(frozen=True, slots=True)
+class Folder:
+    """A folder of this machine that services may write to, and the volume that replaces it."""
+
+    source: str
+    volume: str
+    service: str
+    """The first service that mounts it, through which the volume is filled."""
+    target: str
+
+
 def writable_folders(config: ComposeConfig):
-    """A volume name for each folder of this machine that services may write to. Services that share a folder
-    share its volume."""
-    mounts = [mount for service in config.services.values() for mount in service.writable_mounts]
-    folders = sorted({mount.source for mount in mounts if not Path(mount.source).is_file()})
-    return {folder: f"bench-folder-{number}" for number, folder in enumerate(folders)}
+    first: dict[str, tuple[str, str]] = {}
+    for name, service in sorted(config.services.items()):
+        for mount in service.writable_mounts:
+            if not Path(mount.source).is_file():
+                _ = first.setdefault(mount.source, (name, mount.target))
+    return tuple(
+        Folder(source, f"bench-folder-{number}", service, target)
+        for number, (source, (service, target)) in enumerate(sorted(first.items()))
+    )
 
 
 def without_host_writes(mount: ComposeMount, volumes: Mapping[str, str]):
@@ -98,13 +114,14 @@ def isolated(config: ComposeConfig):
     of the task from touching other copies or the checkout. A harness can send requests through a target, so
     the target must not reach the internet or the host either."""
     folders = writable_folders(config)
+    replaced = {folder.source: folder.volume for folder in folders}
     services = "".join(
-        f"  {name}:\n{service_override(service, folders)}"
+        f"  {name}:\n{service_override(service, replaced)}"
         for name, service in sorted(config.services.items())
     )
     isolation = json.dumps({"internal": True, "driver_opts": dict(NETWORK_OPTIONS)})
     networks = "".join(f"  {name}: {isolation}\n" for name in sorted(config.networks))
-    volumes = "".join(f"  {name}: {{}}\n" for name in folders.values())
+    volumes = "".join(f"  {name}: {{}}\n" for name in replaced.values())
     return (
         f"services:\n{services}"
         + (f"networks:\n{networks}" if networks else "")
@@ -157,30 +174,29 @@ def open_to_all(entry: tarfile.TarInfo):
     return entry
 
 
+def add_folder(archive: tarfile.TarFile, source: Path, target: str):
+    inside = target.lstrip("/")
+    if source.exists():
+        archive.add(source, arcname=inside, filter=open_to_all)
+        return
+    # Docker creates a missing folder. Git cannot store an empty one.
+    empty = tarfile.TarInfo(inside)
+    empty.type = tarfile.DIRTYPE
+    archive.addfile(open_to_all(empty))
+
+
 def fill_volumes(compose: tuple[str, ...], config: ComposeConfig, env: Mapping[str, str]):
     """Create the containers and copy each writable folder into the volume that replaces it."""
-    waiting = writable_folders(config)
-    if not waiting:
+    folders = sorted(writable_folders(config), key=lambda folder: folder.service)
+    if not folders:
         return
     _ = docker(*compose, "up", "--no-start", env=env, timeout=UP_TIMEOUT_SECONDS)
-    for name, service in config.services.items():
-        targets = {
-            mount.source: mount.target for mount in service.writable_mounts if waiting.pop(mount.source, "")
-        }
-        if not targets:
-            continue
-        container = docker(*compose, "ps", "-aq", name, env=env).split()[0]
+    for service, mounted in groupby(folders, key=lambda folder: folder.service):
+        container = docker(*compose, "ps", "-aq", service, env=env).split()[0]
         with tempfile.TemporaryFile() as archive:
             with tarfile.open(fileobj=archive, mode="w") as tar:
-                for source, target in targets.items():
-                    inside = target.lstrip("/")
-                    if Path(source).exists():
-                        tar.add(source, arcname=inside, filter=open_to_all)
-                    else:
-                        # Docker creates a missing folder. Git cannot store an empty one.
-                        empty = tarfile.TarInfo(inside)
-                        empty.type = tarfile.DIRTYPE
-                        tar.addfile(open_to_all(empty))
+                for folder in mounted:
+                    add_folder(tar, Path(folder.source), folder.target)
             _ = archive.seek(0)
             _ = docker("cp", "-", f"{container}:/", stdin=archive, timeout=FILL_SECONDS)
 

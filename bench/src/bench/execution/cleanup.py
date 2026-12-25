@@ -7,7 +7,7 @@ from contextlib import suppress
 from bench.docker import CLEANUP_SECONDS, docker, quiet
 from bench.execution.images import release_dead_tags
 from bench.execution.names import RUN_PROJECT, Names
-from bench.locks import BusyError, exclusive
+from bench.locks import BusyError, exclusive, lock_path
 
 logger = logging.getLogger(__name__)
 
@@ -18,12 +18,13 @@ def inventory(names: Names):
     def matching(*args: str):
         return docker(*args, timeout=CLEANUP_SECONDS).split()
 
-    def named(own: tuple[str, ...], *args: str):
-        return [item for name in own for item in matching(*args, "--filter", f"name=^{re.escape(name)}$")]
+    def named(*own: str):
+        """Docker lists what matches any of several name filters."""
+        return [part for name in own for part in ("--filter", f"name=^{re.escape(name)}$")]
 
     label = ("--filter", f"label=com.docker.compose.project={names.project}")
-    containers = named((names.recorder, names.harness, names.proxy), "ps", "-aq")
-    networks = named((names.edge, names.model), "network", "ls", "-q")
+    containers = matching("ps", "-aq", *named(names.recorder, names.harness, names.proxy))
+    networks = matching("network", "ls", "-q", *named(names.edge, names.model))
     return {
         "container": [*containers, *matching("ps", "-aq", *label)],
         "network": [*networks, *matching("network", "ls", "-q", *label)],
@@ -81,5 +82,7 @@ def sweep():
         with suppress(BusyError), exclusive(names.project, wait=False):
             if left := down(names):
                 logger.warning("a killed run left %s", ", ".join(left))
+            else:
+                lock_path(names.project).unlink(missing_ok=True)
     # Docker refuses to remove the tags while the runs' containers exist.
     release_dead_tags()

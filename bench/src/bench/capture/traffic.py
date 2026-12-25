@@ -10,6 +10,7 @@ from bench.capture.timeline import Timeline
 from bench.suites.base import Model
 
 BODY_CHARACTERS = 2000
+HEADER_CHARACTERS = 2000
 # Control characters other than whitespace, and bytes that are not UTF-8, which decode to U+FFFD.
 BINARY = re.compile("[^\t\n\r\x20-\x7e\x80-\ufffc\U00010000-\U0010ffff]+")
 # A body below this share of text characters is binary and left out, unless it is a multipart upload,
@@ -87,13 +88,16 @@ def traffic_events(timeline: Timeline):
         def first(name: str):
             return layers.get(name, ("",))[0]
 
+        def header(name: str):
+            return first(name)[:HEADER_CHARACTERS]
+
         time = datetime.fromtimestamp(packet.timestamp / 1000, UTC)
         # tshark sometimes separates the hex bytes with colons. Keep the full size even without the text.
         raw = first("http_file_data").replace(":", "")
         size = len(raw) // 2
-        content_type = first("http_content_type")
+        content_type = header("http_content_type")
         if method := first("http_request_method"):
-            host = first("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
+            host = header("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
             if len(requests) >= MAX_PENDING:
                 _ = requests.pop(next(iter(requests)))
                 if not dropped:
@@ -103,7 +107,7 @@ def traffic_events(timeline: Timeline):
             requests[first("frame_number")] = Sent(
                 method=method,
                 host=host,
-                url=first("http_request_uri"),
+                url=header("http_request_uri"),
                 body=body,
                 omitted=omitted,
                 bytes=size,

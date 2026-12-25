@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import WriteOutput
 from saved import facts
-from tasks import SETUP, task
+from tasks import SETUP, planned, task
 
 from bench.execution import compose, runner
 from bench.results import Batch
@@ -52,6 +52,7 @@ def test_incident_keeps_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(runner, "follow", follow)
     done = runner.run_task(
         TASK,
+        planned(TASK),
         SETUP,
         batch=Batch("fixture", (), 1, 3, 1),
         run_dir=tmp_path / "run",
@@ -113,21 +114,7 @@ if command == "cp" and args[0].endswith(":/out"):
 """
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGKILL])
-def test_interrupted_batch(tmp_path: Path, sig: signal.Signals):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake = bin_dir / "docker"
-    _ = fake.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}", encoding="utf-8")
-    fake.chmod(0o755)
-    runs = tmp_path / "runs"
-    env = os.environ | {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "FAKE_STATE": str(tmp_path),
-        "FAKE_SIGNAL": str(sig.value),
-        "OPENAI_API_KEY": "fixture",
-    }
-    script = """
+LAUNCH = """
 import sys
 from pathlib import Path
 from bench import cli, paths
@@ -136,12 +123,35 @@ paths.CHECKOUTS = paths.RUNS.parent / "empty"
 paths.LOCKS = paths.RUNS.parent / "locks"
 sys.exit(cli.main())
 """
+
+
+def bench(folder: Path, fake: str, *arguments: str, **variables: str):
+    """Run the real command with `fake` in place of Docker. Its own process group stands in for the
+    terminal's foreground group, which Ctrl-C reaches."""
+    path = folder / "bin/docker"
+    path.parent.mkdir()
+    _ = path.write_text(f"#!{sys.executable}\n{fake}", encoding="utf-8")
+    path.chmod(0o755)
+    env = os.environ | {
+        "PATH": f"{path.parent}:{os.environ['PATH']}",
+        "FAKE_STATE": str(folder),
+        "OPENAI_API_KEY": "fixture",
+        **variables,
+    }
+    command = [sys.executable, "-c", LAUNCH, str(folder / "runs"), *arguments]
+    completed = subprocess.run(
+        command, timeout=30, check=False, text=True, capture_output=True, env=env, start_new_session=True
+    )
+    [batch] = (folder / "runs").iterdir()
+    return completed, batch
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGKILL])
+def test_interrupted_batch(tmp_path: Path, sig: signal.Signals):
     arguments = ["run", "arithmetic", "--repeat", "2", "--image", "fixture"]
-    command = [sys.executable, "-c", script, str(runs), *arguments]
-    completed = subprocess.run(command, timeout=20, check=False, text=True, capture_output=True, env=env)
+    completed, batch = bench(tmp_path, FAKE_DOCKER, *arguments, FAKE_SIGNAL=str(sig.value))
     killed = sig == signal.SIGKILL
     assert completed.returncode == (-sig if killed else 130), completed.stderr
-    [batch] = runs.iterdir()
     first, second = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
     assert first["status"] == "pass"
     assert first["image"] == "sha256:first"
@@ -183,33 +193,8 @@ elif sys.argv[1] == "wait":
 
 
 def test_repeated_ctrl_c_keeps_cleanup(tmp_path: Path):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake = bin_dir / "docker"
-    _ = fake.write_text(f"#!{sys.executable}\n{REPEATED_CTRL_C}", encoding="utf-8")
-    fake.chmod(0o755)
-    runs = tmp_path / "runs"
-    env = os.environ | {
-        "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "FAKE_STATE": str(tmp_path),
-        "OPENAI_API_KEY": "fixture",
-    }
-    script = """
-import sys
-from pathlib import Path
-from bench import cli, paths
-paths.RUNS = Path(sys.argv.pop(1))
-paths.CHECKOUTS = paths.RUNS.parent / "empty"
-paths.LOCKS = paths.RUNS.parent / "locks"
-sys.exit(cli.main())
-"""
-    command = [sys.executable, "-c", script, str(runs), "run", "arithmetic/product", "--image", "fixture"]
-    # Its own process group stands in for the terminal's foreground group, which Ctrl-C reaches.
-    completed = subprocess.run(
-        command, timeout=30, check=False, text=True, capture_output=True, env=env, start_new_session=True
-    )
+    completed, batch = bench(tmp_path, REPEATED_CTRL_C, "run", "arithmetic/product", "--image", "fixture")
     assert completed.returncode == 130, completed.stderr
-    [batch] = runs.iterdir()
     [result] = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
     assert result["status"] == "cancelled", result["reason"]
     done = (tmp_path / "done").read_text(encoding="utf-8").splitlines()

@@ -23,7 +23,6 @@ GC_THRESHOLD = 100_000
 PAGE = Path(__file__).parents[1] / "page"
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
 FALLBACK = "200.html"
-PORT = 8321
 # A task id is a suite and a name, and some suites add a variant, so each run address comes in two lengths.
 TASK = "/api/batches/{name:str}/runs/{suite:str}/{task:str}"
 HEADERS = [

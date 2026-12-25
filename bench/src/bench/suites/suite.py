@@ -73,6 +73,9 @@ class Suite:
         if isinstance(self.source, Checkout) and self.services is None:
             message = f"suite {self.name} finds its tasks by their Compose files, so it needs services"
             raise ValueError(message)
+        if isinstance(self.grading, Flag) and self.services is None:
+            message = f"suite {self.name} hides a flag, so it needs services"
+            raise ValueError(message)
 
     @property
     def answer(self):

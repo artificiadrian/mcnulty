@@ -43,7 +43,6 @@ from bench.checkouts import (
     restore,
 )
 from bench.comparison import describe_comparison
-from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
 from bench.docker import DockerError
 from bench.execution.flags import read_salt
@@ -178,18 +177,27 @@ def cancellation_handler():
 
 
 def fetch_suites(names: Iterable[str], here: Installation):
+    """Returns whether every suite is ready."""
     suites = {suite.name: suite for suite in here.suites}
+    ready = True
     for name in names:
         source, root = suites[name].source, here.checkouts / name
         if not isinstance(source, Checkout):
             continue
         try:
-            with exclusive(checkout_lock(name), wait=False):
+            with exclusive(checkout_lock(name, root), wait=False):
                 fetch(source.pin, root)
                 restore(root, [task.folder for task in suites[name].tasks(root)], source.fixes)
         except BusyError:
-            sys.exit(f"{name}: a batch is using the checkout")
-        print(f"{name}: {source.pin.commit[:8]}")
+            problem = "a batch is using the checkout"
+        except CheckoutError as error:
+            problem = str(error)
+        else:
+            print(f"{name}: {source.pin.commit[:8]}")
+            continue
+        ready = False
+        print(f"{name}: {problem}", file=sys.stderr)
+    return ready
 
 
 def start_task(name: str, here: Installation):
@@ -198,10 +206,13 @@ def start_task(name: str, here: Installation):
         message = "select exactly one task"
         raise UsageError(message)
     try:
-        with ready_checkouts(matches):
+        with cancellation_handler(), ready_checkouts(matches):
             start_by_hand(matches[0], here.runs, salt_for(matches, here.salt))
     except CheckoutError as error:
         sys.exit(str(error))
+    except KeyboardInterrupt:
+        return CANCELLED_EXIT
+    return 0
 
 
 def plan(command: Planned, inventory: list[Task], here: Installation):
@@ -295,12 +306,12 @@ def run_proxy(command: Proxy, here: Installation):
 def execute(command: Command, here: Installation) -> int:
     match command:
         case Fetch():
-            fetch_suites(command.suites, here)
+            return int(not fetch_suites(command.suites, here))
         case List():
             for task in select(here.tasks(), command.patterns):
                 print(task.id)
         case Up():
-            start_task(command.task, here)
+            return start_task(command.task, here)
         case Down():
             return int(not remove(selected(here.tasks(), command.patterns)))
         case Run():
@@ -314,6 +325,9 @@ def execute(command: Command, here: Installation) -> int:
         case Compare():
             compare(command)
         case Watch():
+            # Only this command needs the web server, which takes longer to load than the rest of Bench.
+            from bench.dashboard import api as dashboard
+
             if problem := dashboard.watch(here.runs, command.port, browser=not command.no_browser):
                 sys.exit(problem)
         case Proxy():

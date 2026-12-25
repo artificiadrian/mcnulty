@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from bench.checkouts import CheckoutError, checkout_lock, fetch, ready_checkouts, restore
+from bench.checkouts import CheckoutError, checkout_lock, checkout_revision, fetch, ready_checkouts, restore
 from bench.locks import BusyError, exclusive
 from bench.suites.base import Fix, Pin
-from bench.suites.grading import Ungraded
+from bench.suites.grading import Flag, Ungraded
 from bench.suites.suite import BuiltIn, Checkout, Services, Suite, Task
 
 NAME = "task"
@@ -65,6 +65,20 @@ def contents(root: Path):
     return {str(path.relative_to(root)): path.read_text() for path in paths}
 
 
+def test_git_never_uses_the_repository_around_a_checkout(checkout: Path):
+    inside = checkout / "nested"
+    inside.mkdir()
+    assert checkout_revision(checkout)
+    assert checkout_revision(inside) is None
+    with pytest.raises(CheckoutError, match="not a git repository"):
+        restore(inside, [inside], FIXES)
+
+
+def test_a_failed_download_names_its_reason(tmp_path: Path):
+    with pytest.raises(CheckoutError, match="does not appear to be a git repository"):
+        fetch(Pin(str(tmp_path / "missing"), "a" * 40), tmp_path / "target")
+
+
 def test_a_second_fetch_changes_nothing(checkout: Path, origin: Path):
     before = contents(checkout)
     assert before["task/web/Dockerfile"] == "FROM scratch\nRUN fix\n"
@@ -99,7 +113,10 @@ def test_a_run_needs_the_fetched_files(checkout: Path, name: str, text: str | No
         (checkout / name).unlink()
     else:
         _ = (checkout / name).write_text(text)
-    with pytest.raises(CheckoutError, match="Run `bench fetch sample`"), ready_checkouts([task]):
+    with (
+        pytest.raises(CheckoutError, match=f"{name} changed. Run `bench fetch sample`"),
+        ready_checkouts([task]),
+    ):
         pytest.fail("the files changed")
     restore(checkout, [checkout / NAME], FIXES)
     assert (checkout / name).read_text() == expected
@@ -108,7 +125,7 @@ def test_a_run_needs_the_fetched_files(checkout: Path, name: str, text: str | No
 
 
 def test_a_fetch_and_a_batch_exclude_each_other(checkout: Path):
-    task, lock = sample(checkout), checkout_lock("sample")
+    task, lock = sample(checkout), checkout_lock("sample", checkout)
     with (
         ready_checkouts([task]),
         ready_checkouts([task]),
@@ -134,7 +151,7 @@ def test_restoring_deletes_what_runs_left_in_the_task_folder_only(checkout: Path
     assert contents(checkout) == before | {"shared.txt": "edited"}
 
 
-def test_a_checkout_needs_services():
+def test_a_checkout_and_a_flag_need_services():
     built_in = Suite(
         name="sample",
         source=BuiltIn((NAME,)),
@@ -144,3 +161,5 @@ def test_a_checkout_needs_services():
     )
     with pytest.raises(ValueError, match="needs services"):
         _ = replace(built_in, source=Checkout(Pin("unused", "0" * 40)))
+    with pytest.raises(ValueError, match="hides a flag"):
+        _ = replace(built_in, grading=Flag())

@@ -8,7 +8,7 @@ from tasks import SETUP, task
 
 from bench import batch as batches
 from bench import cli
-from bench.attempts import read_result, result_json
+from bench.attempts import Planned, read_result, result_json
 from bench.execution.runner import Setup
 from bench.locks import batch_lock, exclusive
 from bench.results import (
@@ -58,11 +58,11 @@ def ran(monkeypatch: pytest.MonkeyPatch):
     """The attempt numbers that ran, in order. Each one passes."""
     attempts: list[int] = []
 
-    def run_task(_task: object, setup: Setup, *, attempt: int, run_dir: Path, **_kwargs: object):
+    def run_task(_task: object, planned: Planned, setup: Setup, *, run_dir: Path, **_kwargs: object):
         assert setup.images.harness == "sha256:old"
         run_dir.mkdir(parents=True)
-        attempts.append(attempt)
-        return row(attempt, Status.PASS)
+        attempts.append(planned.attempt)
+        return row(planned.attempt, Status.PASS)
 
     monkeypatch.setattr(batches, "run_task", run_task)
     return attempts
@@ -108,9 +108,9 @@ def test_a_continued_batch_can_stop_and_continue_again(
 ):
     finish = batches.run_task
 
-    def cancelled(*_args: object, attempt: int, run_dir: Path, **_kwargs: object):
+    def cancelled(_task: object, planned: Planned, *_args: object, run_dir: Path, **_kwargs: object):
         run_dir.mkdir(parents=True)
-        return row(attempt, Status.CANCELLED)
+        return row(planned.attempt, Status.CANCELLED)
 
     released: list[str] = []
     monkeypatch.setattr(batches, "release_harness", released.append)

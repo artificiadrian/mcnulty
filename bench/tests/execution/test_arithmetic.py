@@ -9,7 +9,7 @@ from typing import BinaryIO
 import pytest
 from conftest import WriteOutput
 from saved import facts
-from tasks import SETUP, task
+from tasks import SETUP, planned, task
 
 from bench import cli, manual, paths
 from bench.batch import run_batch
@@ -97,7 +97,7 @@ def test_failed_harness_lookup_precedes_setup(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "fixture"])
-    with pytest.raises(SystemExit, match="docker image inspect") as error:
+    with pytest.raises(SystemExit, match="has no image fixture") as error:
         _ = cli.main()
     assert "PRIVATE_" not in str(error.value)
     assert not paths.RUNS.exists()
@@ -359,7 +359,7 @@ def test_incomplete_evidence_is_never_scored(
 
     monkeypatch.setattr(subprocess, "run", docker)
     monkeypatch.setattr(runner, "follow", lambda *_args: nullcontext())
-    done = run_task(PRODUCT, SETUP, batch=BATCH, run_dir=tmp_path)
+    done = run_task(PRODUCT, planned(PRODUCT), SETUP, batch=BATCH, run_dir=tmp_path)
     result = facts(done)
     assert result.status == (Status.CANCELLED if exit_code == CANCELLED_EXIT else Status.ERROR)
     assert result.grade is None

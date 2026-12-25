@@ -68,7 +68,11 @@ def docker(
 
 def check_engine():
     """Older engines ignore the option that keeps task networks away from this machine."""
-    version = docker("version", "--format", "{{.Server.Version}}").strip()
+    try:
+        version = docker("version", "--format", "{{.Server.Version}}").strip()
+    except DockerError:
+        message = "Docker does not answer. Is it running?"
+        raise DockerError(message) from None
     major = version.partition(".")[0]
     if not major.isdecimal() or int(major) < OLDEST_ENGINE:
         message = f"Bench needs Docker Engine {OLDEST_ENGINE} or newer. This is {version}."

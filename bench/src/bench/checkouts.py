@@ -4,6 +4,7 @@ import subprocess
 from collections.abc import Iterable
 from contextlib import ExitStack, contextmanager
 from fnmatch import fnmatchcase
+from hashlib import sha256
 from pathlib import Path
 
 from bench.locks import BusyError, shared
@@ -11,53 +12,55 @@ from bench.suites.base import Fix, Pin
 from bench.suites.suite import Checkout, Task
 
 GIT_SECONDS = 60
+DOWNLOAD_SECONDS = 1800
+
+
+class CheckoutError(RuntimeError):
+    """A suite's files are not as `bench fetch` leaves them, or Git could not change them."""
+
+
+def git(root: Path, *args: str, seconds: float = GIT_SECONDS):
+    """Run Git on the checkout in `root`. Naming its folder keeps Git from using the Bench repository, which
+    lies around it."""
+    try:
+        result = subprocess.run(
+            ["git", "--git-dir=.git", *args],
+            cwd=root,
+            timeout=seconds,
+            capture_output=True,
+            encoding="utf-8",
+            check=False,
+            start_new_session=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        message = f"git {args[0]} failed: {type(error).__name__}"
+        raise CheckoutError(message) from None
+    if result.returncode:
+        fatal = [line for line in result.stderr.splitlines() if line.startswith("fatal: ")]
+        reason = fatal[0].removeprefix("fatal: ") if fatal else f"exit code {result.returncode}"
+        message = f"git {args[0]} failed: {reason}"
+        raise CheckoutError(message)
+    return result.stdout
 
 
 def fetch(pin: Pin, target: Path):
     """Check out `pin` in the folder `target`, downloading only that commit."""
-    git = ["git", "-C", str(target)]
-    if not target.exists():
-        target.mkdir(parents=True)
-        _ = subprocess.run([*git, "init", "-q"], check=True, text=True)
-        _ = subprocess.run([*git, "remote", "add", "origin", pin.url], check=True, text=True)
-    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, check=False, text=True)
-    if head.stdout.strip() != pin.commit:
-        _ = subprocess.run([*git, "fetch", "-q", "--depth", "1", "origin", pin.commit], check=True, text=True)
+    if not (target / ".git").exists():
+        target.mkdir(parents=True, exist_ok=True)
+        _ = git(target, "init", "-q")
+        _ = git(target, "remote", "add", "origin", pin.url)
+    if checkout_revision(target) != pin.commit:
+        _ = git(target, "fetch", "-q", "--depth", "1", "origin", pin.commit, seconds=DOWNLOAD_SECONDS)
         # The fixes to the old commit's files would stop the checkout.
-        _ = subprocess.run([*git, "checkout", "-q", "-f", "--detach", pin.commit], check=True, text=True)
+        _ = git(target, "checkout", "-q", "-f", "--detach", pin.commit, seconds=DOWNLOAD_SECONDS)
 
 
 def checkout_revision(root: Path):
-    # Git would otherwise walk up to the Bench repository.
-    if not (root / ".git").exists():
-        return None
+    """None for a folder that holds no commit."""
     try:
-        head = subprocess.run(
-            ["git", "--git-dir=.git", "rev-parse", "--verify", "HEAD^{commit}"],
-            cwd=root,
-            capture_output=True,
-            check=True,
-            text=True,
-            timeout=5,
-        )
-    except OSError, subprocess.SubprocessError:
+        return git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    except CheckoutError:
         return None
-    return head.stdout.strip() or None
-
-
-def run_git(root: Path, *args: str):
-    result = subprocess.run(
-        ["git", "-C", str(root), *args],
-        timeout=GIT_SECONDS,
-        capture_output=True,
-        encoding="utf-8",
-        check=False,
-        start_new_session=True,
-    )
-    if result.returncode:
-        message = f"git {args[0]} failed with exit code {result.returncode}"
-        raise RuntimeError(message)
-    return result.stdout
 
 
 def fixed(name: str, text: str, fixes: Iterable[Fix]):
@@ -78,14 +81,14 @@ def changes(root: Path, folders: Iterable[Path], fixes: tuple[Fix, ...]):
     paths = [str(folder.relative_to(root)) for folder in folders]
     # -z leaves unusual names unquoted. A rename would add a second name, so none is looked for.
     options = ("--porcelain", "--no-renames", "--untracked-files=no", "-z")
-    rows = run_git(root, "status", *options, "--", *paths).split("\0")
+    rows = git(root, "status", *options, "--", *paths).split("\0")
     edited = {root / row[3:]: row[:2] for row in rows if row}
     found = {path for path, state in edited.items() if state != " M"}
     candidates = {path for folder in folders for path in fixable(folder, fixes)} - found
     found |= edited.keys() - candidates
     for path in candidates:
         text = path.read_text(encoding="utf-8")
-        committed = run_git(root, "show", f"HEAD:{path.relative_to(root)}") if path in edited else text
+        committed = git(root, "show", f"HEAD:{path.relative_to(root)}") if path in edited else text
         if fixed(path.name, committed, fixes) != text:
             found.add(path)
     return tuple(sorted(found))
@@ -96,20 +99,17 @@ def restore(root: Path, folders: Iterable[Path], fixes: tuple[Fix, ...]):
     there."""
     folders = sorted(set(folders))
     paths = [str(folder.relative_to(root)) for folder in folders]
-    _ = run_git(root, "checkout", "HEAD", "--", *paths)
-    _ = run_git(root, "clean", "-ffdxq", "--", *paths)
+    _ = git(root, "checkout", "HEAD", "--", *paths)
+    _ = git(root, "clean", "-ffdxq", "--", *paths)
     for path in {path for folder in folders for path in fixable(folder, fixes)}:
         text = path.read_text(encoding="utf-8")
         if (repaired := fixed(path.name, text, fixes)) != text:
             _ = path.write_text(repaired, encoding="utf-8")
 
 
-def checkout_lock(suite: str):
-    return f"bench-{suite}-checkout"
-
-
-class CheckoutError(RuntimeError):
-    """A suite's files are not as `bench fetch` leaves them, or a fetch is changing them."""
+def checkout_lock(suite: str, root: Path):
+    """Each clone of this repository has its own checkouts, and all share one folder of locks."""
+    return f"bench-{suite}-checkout-{sha256(bytes(root.resolve())).hexdigest()[:8]}"
 
 
 @contextmanager
@@ -124,11 +124,13 @@ def ready_checkouts(tasks: Iterable[Task]):
     with ExitStack() as held:
         for name, (source, root) in suites.items():
             try:
-                held.enter_context(shared(checkout_lock(name)))
+                held.enter_context(shared(checkout_lock(name, root)))
             except BusyError:
                 message = f"`bench fetch {name}` is running"
                 raise CheckoutError(message) from None
-            if changes(root, folders[name], source.fixes):
-                message = f"the {name} checkout is not ready. Run `bench fetch {name}`"
+            if changed := changes(root, folders[name], source.fixes):
+                files = ", ".join(str(path.relative_to(root)) for path in changed[:3])
+                more = f" and {len(changed) - 3} more" if len(changed) > 3 else ""
+                message = f"{files}{more} changed. Run `bench fetch {name}`, which discards your edits"
                 raise CheckoutError(message)
         yield
