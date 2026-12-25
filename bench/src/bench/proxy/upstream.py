@@ -75,7 +75,7 @@ def highest_charge(model: Model, request: RequestBody, earlier: int):
     `earlier` counts the tokens of the stored conversation it continues."""
     limits = (request.max_output_tokens, request.max_completion_tokens, request.max_tokens)
     given = max((limit for limit in limits if limit is not None), default=model.max_output_tokens)
-    outputs = min(given, model.max_output_tokens) * (request.n or 1)
+    outputs = min(given, model.max_output_tokens)
     inputs = len(request.encoded()) + earlier
     written = inputs if model.pricing.written > model.pricing.fresh else 0
     return cost(model.pricing, Tokens(inputs=inputs, cached=0, written=written, outputs=outputs))

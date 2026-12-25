@@ -52,13 +52,9 @@ class RequestBody(BaseModel, frozen=True, strict=True, extra="allow"):
     max_output_tokens: NonNegativeInt | None = None
     max_completion_tokens: NonNegativeInt | None = None
     max_tokens: NonNegativeInt | None = None
-    n: Annotated[int, Field(ge=1, le=128)] | None = None
-    """How many replies to generate."""
     previous_response_id: str | None = None
-    conversation: JsonValue = None
     tools: tuple[JsonValue, ...] | None = None
     service_tier: str | None = None
-    background: bool | None = None
 
     def encoded(self):
         return self.model_dump_json(exclude_unset=True).encode()

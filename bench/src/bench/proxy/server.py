@@ -17,18 +17,18 @@ import signal
 import socket
 import stat
 import sys
-from collections import Counter, deque
-from collections.abc import Mapping
-from contextlib import suppress
+from collections import Counter
+from collections.abc import Mapping, Set
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Condition
+from threading import Condition, Lock
 from time import monotonic
 from typing import final, override
 
-from mcnulty.providers.base import Model
+from mcnulty.providers.base import Api, Model
 from mcnulty.providers.registry import PROVIDERS
 from pydantic import JsonValue, ValidationError
 
@@ -106,35 +106,66 @@ FUNCTION_TOOLS = {"function", "custom"}
 """Tools that the harness runs itself. The provider runs every other kind, with internet access and fees."""
 
 
-def links(value: JsonValue) -> bool:
-    """Whether a message asks the provider to load a file or an image from the internet."""
+SHARED_FIELDS = {
+    "model", "tools", "tool_choice", "parallel_tool_calls", "service_tier", "stream", "store", "metadata",
+    "temperature", "top_p", "top_logprobs", "user", "safety_identifier", "prompt_cache_key",
+}  # fmt: skip
+FIELDS: Mapping[Api, Set[str]] = {
+    Api.RESPONSES: SHARED_FIELDS | {
+        "input", "instructions", "previous_response_id", "include", "reasoning", "text", "truncation",
+        "max_output_tokens",
+    },
+    Api.CHAT: SHARED_FIELDS | {
+        "messages", "reasoning_effort", "response_format", "verbosity", "stop", "seed", "logprobs",
+        "frequency_penalty", "presence_penalty", "max_tokens", "max_completion_tokens",
+    },
+}  # fmt: skip
+"""What a request may hold. Anything else is refused until someone has checked that it adds no access to the
+internet and no cost beyond the priced tokens."""
+INPUT_ITEMS = {
+    None, "message", "reasoning", "function_call", "function_call_output", "custom_tool_call",
+    "custom_tool_call_output",
+}  # fmt: skip
+"""Types of the Responses API's input items. Others can add tools that the provider runs."""
+
+
+def type_of(value: JsonValue):
+    """None when it has none. Anything but text counts as unknown."""
+    kind = value.get("type") if isinstance(value, dict) else ""
+    return kind if kind is None or isinstance(kind, str) else ""
+
+
+def self_contained(value: JsonValue) -> bool:
+    """Whether a message holds its files and images itself, and asks for no longer, dearer cache."""
     match value:
         case dict():
             named = [value.get("file_url"), value.get("image_url"), value.get("url")]
-            return any(isinstance(url, str) and url.lower().startswith("http") for url in named) or any(
-                links(item) for item in value.values()
+            return (
+                all(url.startswith("data:") for url in named if isinstance(url, str))
+                and value.get("prompt_cache_breakpoint") is None
+                and all(map(self_contained, value.values()))
             )
         case list():
-            return any(links(item) for item in value)
+            return all(map(self_contained, value))
         case _:
-            return False
+            return True
 
 
-def outside_help(request: RequestBody):
+def outside_help(request: RequestBody, api: Api):
     """What a request asks the provider to do beyond running the model on its text, or nothing. It would get
     around the isolation from the internet, or cost more than the priced tokens."""
-    extra = request.model_extra or {}
-    kinds = [tool.get("type") if isinstance(tool, dict) else None for tool in request.tools or ()]
-    if any(kind not in FUNCTION_TOOLS for kind in kinds) or extra.get("web_search_options") is not None:
+    fields = request.model_dump(exclude_none=True)
+    if unknown := sorted(fields.keys() - FIELDS[api]):
+        return f"not supported: {', '.join(unknown)}"
+    if any(type_of(tool) not in FUNCTION_TOOLS for tool in request.tools or ()):
         return "tools the provider runs are not supported"
-    if extra.get("prompt") is not None:
-        return "stored prompts are not supported"
     if request.service_tier not in (None, "default"):
         return "only the default service tier is supported"
-    if request.background:
-        return "background calls are not supported"
-    if links(extra.get("input")) or links(extra.get("messages")):
-        return "files and images from the internet are not supported"
+    items: JsonValue = fields.get("input")
+    if isinstance(items, list) and any(type_of(item) not in INPUT_ITEMS for item in items):
+        return "only messages, reasoning and calls to the harness's own tools are supported as input"
+    if not (self_contained(items) and self_contained(fields.get("messages"))):
+        return "files, images and cache settings beyond the request itself are not supported"
     return ""
 
 
@@ -154,7 +185,7 @@ def parse_request(head: RequestHead, body: bytes):
         return Refusal(403, f"{provider.key_variable} is not set for the proxy", model.name)
     if request.stream:
         return Refusal(400, "streaming is not supported", model.name)
-    if problem := outside_help(request):
+    if problem := outside_help(request, provider.api):
         return Refusal(400, problem, model.name)
     return Authorized(model, request, upstream)
 
@@ -188,7 +219,7 @@ class LogUnavailable(Exception):
 
 @final
 class Budget:
-    """Order decisions and their log writes. Only replies already in flight may queue."""
+    """Decides and logs one row at a time, so the log has the decisions in order."""
 
     def __init__(self, limit: int):
         self._limit = limit
@@ -199,70 +230,52 @@ class Budget:
         self._open: dict[int, tuple[RequestRow, int | None]] = {}
         """Admitted requests without a recorded reply, with the most each can cost."""
         self.stopping = False
-        self._changed = Condition()
-        self._pending: deque[Row] = deque()
+        self._lock = Lock()
         self._broken = False
-
-    @property
-    def spent(self):
-        with self._changed:
-            return self._spent
-
-    @property
-    def requests(self):
-        with self._changed:
-            return self._requests
 
     def earlier_tokens(self, request: RequestBody):
         """Tokens of the stored conversation the request continues. None when the proxy did not see it."""
-        if request.conversation is not None:
-            return None
         if request.previous_response_id is None:
             return 0
-        with self._changed:
-            return self._stored.get(request.previous_response_id)
+        return self._stored.get(request.previous_response_id)
 
-    def _wait_for_log(self):
-        ready = self._changed.wait_for(lambda: not self._pending or self._broken, LOG_WAIT_SECONDS)
-        if not ready or self._broken:
-            raise LogUnavailable(retry=not self._broken)
-
-    def _flush(self, row: Row):
-        with self._changed:
-            _ = self._changed.wait_for(lambda: self._pending[0] is row)
+    @contextmanager
+    def _turn(self):
+        """New requests wait only briefly for the log. Replies already in flight wait until it is free."""
+        if not self._lock.acquire(timeout=LOG_WAIT_SECONDS):
+            raise LogUnavailable(retry=True)
         try:
             if self._broken:
                 raise LogUnavailable(retry=False)
-            log(row)
-        except OSError, ValueError:
-            with self._changed:
-                self._broken = True
-            raise LogUnavailable(retry=False) from None
+            yield
         finally:
-            with self._changed:
-                _ = self._pending.popleft()
-                self._changed.notify_all()
+            self._lock.release()
+
+    def _write(self, row: Row):
+        try:
+            if not self._broken:
+                log(row)
+        except OSError, ValueError:
+            self._broken = True
+        if self._broken:
+            raise LogUnavailable(retry=False)
 
     def refuse(self, path: ProxyPath, refusal: Refusal):
-        with self._changed:
-            self._wait_for_log()
+        with self._turn():
             row = self._refusal(path, refusal.model, refusal.status, refusal.message)
-            self._pending.append(row)
-        self._flush(row)
+            self._write(row)
         return row
 
     def admit(self, key: ModelKey, request: RequestBody, highest: int | None):
-        with self._changed:
-            self._wait_for_log()
+        with self._turn():
             row = self._decide(key, request)
             if isinstance(row, RequestRow):
                 self._open[row.id] = row, highest
-            self._pending.append(row)
-        self._flush(row)
+            self._write(row)
         return row
 
     def settle(self, request: RequestRow, reply: Reply):
-        with self._changed:
+        with self._lock:
             if self._open.pop(request.id, None) is None:
                 # Shutdown already recorded this request as lost.
                 return
@@ -284,12 +297,11 @@ class Budget:
                 status=reply.status, usage=usage, cost=charge, lost=isinstance(reply, Lost),
                 spent=self._spent, response=reply.body,
             )  # fmt: skip
-            self._pending.append(row)
-        self._flush(row)
+            self._write(row)
 
     def abandon(self):
         """Record every open request as lost, so a run that ends during a model call keeps its cost."""
-        with self._changed:
+        with self._lock:
             waiting = tuple(self._open.values())
         body = error_body("no reply before the run ended")
         for request, highest in waiting:
@@ -440,12 +452,7 @@ class ProxyServer(ThreadingHTTPServer):
     @property
     def diagnostics(self):
         with self.changed:
-            return ProxyDiagnostics(
-                capacity=self._counts[Refused.CAPACITY],
-                log_unavailable=self._counts[Refused.LOG_UNAVAILABLE],
-                budget=self._counts[Refused.BUDGET],
-                probes=self._counts[Refused.PROBE],
-            )
+            return ProxyDiagnostics.model_validate({kind: self._counts[kind] for kind in Refused})
 
     @override
     def verify_request(self, request: Connection, client_address: tuple[str, int]):

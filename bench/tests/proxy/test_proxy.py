@@ -94,16 +94,17 @@ class FakeUpstream(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         seen.append((self.path, self.headers.get("Authorization"), request["model"]))
-        if request.get("disconnect"):
+        fault = request.get("metadata", {}).get("fault")
+        if fault == "disconnect":
             return
-        if request.get("no_usage"):
+        if fault == "no_usage":
             body: dict[str, object] = {}
         else:
             body = RESPONSE if self.path.endswith("/responses") else CHAT_RESPONSE
         data = json.dumps(body).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data) + int(bool(request.get("short_read")))))
+        self.send_header("Content-Length", str(len(data) + int(fault == "short_read")))
         self.end_headers()
         _ = self.wfile.write(data)
 
@@ -305,7 +306,7 @@ def test_a_provider_without_a_key_is_refused():
 
 def test_a_reply_without_usage_is_withheld(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        status, body = post(port, no_usage=True)
+        status, body = post(port, metadata={"fault": "no_usage"})
     assert status == 502
     assert body["error"]["message"] == "the responses reply has no usage the proxy can count"
     request, response = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
@@ -319,7 +320,7 @@ def test_a_reply_without_usage_is_withheld(capsys: pytest.CaptureFixture[str]):
 
 def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        assert post(port, no_usage=True)[0] == 502
+        assert post(port, metadata={"fault": "no_usage"})[0] == 502
         assert post(port)[0] == 502
     assert len(seen) == 1
     assert ledger(StringIO(capsys.readouterr().out)).usd is None
@@ -327,7 +328,7 @@ def test_unknown_cost_stops_forwarding(capsys: pytest.CaptureFixture[str]):
 
 def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        assert post(port, retry=True, disconnect=True, max_output_tokens=1000)[0] == 502
+        assert post(port, retry=True, metadata={"fault": "disconnect"}, max_output_tokens=1000)[0] == 502
         assert post(port)[0] == 200
     log = capsys.readouterr().out
     first, failure, *_ = [ROW.validate_json(line) for line in log.splitlines()]
@@ -344,29 +345,26 @@ def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytes
 def test_lost_replies_use_up_the_budget():
     spent = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=1, probes=0)
     with proxy(cents=1, expected=spent) as port:
-        assert post(port, retry=True, disconnect=True)[0] == 502
+        assert post(port, retry=True, metadata={"fault": "disconnect"})[0] == 502
         assert post(port)[0] == 429
     assert len(seen) == 1
 
 
-@pytest.mark.parametrize(("previous", "conversation"), [("unseen", None), (None, "unseen")])
-def test_lost_reply_of_an_unseen_conversation_has_no_known_price(
-    previous: str | None, conversation: str | None, capsys: pytest.CaptureFixture[str]
-):
+def test_lost_reply_of_an_unseen_conversation_has_no_known_price(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        assert post(port, disconnect=True, previous_response_id=previous, conversation=conversation)[0] == 502
+        assert post(port, metadata={"fault": "disconnect"}, previous_response_id="unseen")[0] == 502
         assert post(port)[0] == 502
     assert len(seen) == 1
     assert ledger(StringIO(capsys.readouterr().out)).usd is None
 
 
-def test_highest_charge_covers_the_stored_conversation_and_every_choice():
+def test_highest_charge_covers_the_stored_conversation():
     [luna] = OPENAI.models
     _, qwen = DEEPINFRA.models
     plain = RequestBody.model_validate({"model": "m"})
     assert highest_charge(luna, plain, 400) == (len(plain.encoded()) + 400) * 125 + 128_000 * 500
-    choices = RequestBody.model_validate({"model": "m", "max_tokens": 10, "n": 3})
-    assert highest_charge(qwen, choices, 0) == len(choices.encoded()) * 60 + 30 * 360
+    short = RequestBody.model_validate({"model": "m", "max_tokens": 10})
+    assert highest_charge(qwen, short, 0) == len(short.encoded()) * 60 + 10 * 360
 
 
 def test_stored_conversations_are_priced_from_their_last_reply():
@@ -386,7 +384,7 @@ def test_stored_conversations_are_priced_from_their_last_reply():
 
 def test_incomplete_response_keeps_its_request_number(capsys: pytest.CaptureFixture[str]):
     with proxy(cents=1) as port:
-        status, body = post(port, retry=True, short_read=True)
+        status, body = post(port, retry=True, metadata={"fault": "short_read"})
     assert status == 502
     assert "IncompleteRead" in body["error"]["message"]
     request, response = [ROW.validate_json(line) for line in capsys.readouterr().out.splitlines()]
@@ -594,7 +592,7 @@ def test_the_timeline_reads_the_real_log(capsys: pytest.CaptureFixture[str], tmp
     with proxy(cents=1, expected=probed) as port:
         _ = post(port)
         _ = post(port, "/deepinfra/v1/openai/chat/completions", model="openai/gpt-oss-120b", messages=[])
-        _ = post(port, no_usage=True)
+        _ = post(port, metadata={"fault": "no_usage"})
         _ = post(port, auth="guess")
     timeline = Timeline(tmp_path / "events.jsonl")
     handle = ModelStream(timeline, "")
@@ -695,7 +693,7 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
         @override
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            index = int(request["index"])
+            index = int(request["metadata"]["index"])
             arrived[index].set()
             _ = release[index].wait(5)
             self.send_response(200)
@@ -709,7 +707,7 @@ def test_inflight_replies_settle_past_soft_limit(capsys: pytest.CaptureFixture[s
     ):
         calls: list[Future[tuple[int, object]]] = []
         for i in range(3):
-            calls.append(clients.submit(post, port, index=i))
+            calls.append(clients.submit(post, port, metadata={"index": i}))
             assert arrived[i].wait(5)
         for i in reversed(range(3)):
             release[i].set()
@@ -802,7 +800,6 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
                 assert arrived.wait(5)
                 budget.stopping = True
                 assert post(server.server_port)[0] == 503
-                assert budget.requests == 1
                 server.shutdown()
                 if reply_in_time:
                     drain = pool.submit(server.drain, 2)
@@ -904,8 +901,6 @@ def test_stalled_log_allows_settlement_but_limits_admission(
                 busy = clients.submit(post, port, retry=True)
                 refused = clients.submit(post, port, auth="guess", retry=True)
                 assert busy.result(timeout=3)[0] == refused.result(timeout=3)[0] == 503
-                assert budget.spent == 2 * RESPONSE_COST
-                assert budget.requests == 2
                 assert all(not call.done() for call in calls)
             finally:
                 release.set()
@@ -953,17 +948,24 @@ def test_broken_log_stops_forwarding(
         ({"tools": [{"type": "function"}, {"type": "web_search"}]}, "tools the provider runs"),
         ({"tools": [{"type": "mcp", "server_url": "https://example.com"}]}, "tools the provider runs"),
         ({"tools": ["web_search"]}, "tools the provider runs"),
-        ({"web_search_options": {}}, "tools the provider runs"),
-        ({"prompt": {"id": "stored"}}, "stored prompts"),
+        ({"web_search_options": {}}, "web_search_options"),
+        ({"prompt": {"id": "stored"}}, "prompt"),
+        ({"conversation": "stored"}, "conversation"),
+        ({"n": 2}, "n"),
+        ({"models": ["dearer/model"]}, "models"),
+        ({"prompt_cache_options": {"ttl": "12h"}}, "prompt_cache_options"),
+        ({"max_tokens": 1}, "max_tokens"),
         ({"service_tier": "priority"}, "service tier"),
         ({"service_tier": "auto"}, "service tier"),
         ({"background": True}, "background"),
-        ({"input": [{"content": [{"type": "input_file", "file_url": "https://example.com"}]}]}, "internet"),
-        ({"messages": [{"content": [{"image_url": {"url": "HTTP://example.com"}}]}]}, "internet"),
+        ({"input": [{"type": "additional_tools", "tools": [{"type": "web_search"}]}]}, "as input"),
+        ({"input": [{"type": "configuration_update"}]}, "as input"),
+        ({"input": [{"type": ["message"]}]}, "as input"),
+        ({"input": [{"content": [{"type": "input_file", "file_url": "https://example.com"}]}]}, "files"),
+        ({"input": [{"content": [{"type": "input_image", "image_url": " //example.com"}]}]}, "files"),
+        ({"input": [{"content": [{"text": "a", "prompt_cache_breakpoint": {"ttl": "12h"}}]}]}, "cache"),
         ({"max_output_tokens": -5}, "invalid"),
-        ({"n": 0}, "invalid"),
-        ({"n": 10**9}, "invalid"),
-        ({"max_tokens": True}, "invalid"),
+        ({"max_output_tokens": True}, "invalid"),
     ],
 )
 def test_requests_that_escape_the_isolation_or_the_budget_are_refused(body: dict[str, Any], message: str):

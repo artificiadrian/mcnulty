@@ -4,6 +4,7 @@ import gc
 import json
 import os
 import socket
+import subprocess
 import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr, redirect_stdout
@@ -13,17 +14,24 @@ from io import StringIO
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, active_count
 from typing import override
 from urllib.parse import urlsplit
 
 import pytest
-from bursts import resources
 from mcnulty.providers.openai.provider import PROVIDER as OPENAI
-from test_proxy import RESPONSE, RESPONSE_COST, post, serve
+from test_proxy import RESPONSE, post, serve
 
 from bench.proxy.config import Route, Upstream
 from bench.proxy.server import Budget, ProxyServer
+
+
+def resources():
+    rss = subprocess.run(
+        ["ps", "-o", "rss=", "-p", str(os.getpid())], check=True, text=True, capture_output=True
+    ).stdout
+    return active_count(), len(os.listdir("/dev/fd")), int(rss)
+
 
 CLIENTS = 4
 BATCH_SIZE = 8 * CLIENTS
@@ -45,12 +53,11 @@ def measure_proxy(upstream: int, samples: Connection, refused: int):
     ):
         samples.send(listener.server_port)
         tracemalloc.start()
-        for batch in range(1, BATCHES + 1):
+        for _ in range(BATCHES):
             for _ in range(BATCH_SIZE + refused):
                 listener.handle_request()
             assert listener.drain(5)
             assert not errors.getvalue()
-            assert budget.spent == batch * BATCH_SIZE * RESPONSE_COST
             live, peak = tracemalloc.get_traced_memory()
             _ = gc.collect()
             retained, _ = tracemalloc.get_traced_memory()
@@ -93,13 +100,13 @@ def test_large_bodies(large_requests: bool, send_length: bool):
             return
 
     def request(port: int):
-        status, reply = post(port, pad=pad) if large_requests else post(port)
+        status, reply = post(port, instructions=pad) if large_requests else post(port)
         assert status == 200
         if not large_requests:
             assert len(reply["pad"]) == PADDING
 
-    valid = json.dumps({"model": "gpt-6-luna", "pad": pad}).encode()
-    unknown = json.dumps({"model": "unknown", "pad": pad}).encode()
+    valid = json.dumps({"model": "gpt-6-luna", "instructions": pad}).encode()
+    unknown = json.dumps({"model": "unknown", "instructions": pad}).encode()
     refused = (
         [
             (valid, len(valid) + 1, 400),
