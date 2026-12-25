@@ -74,12 +74,24 @@ class Answer:
     text: str
 
 
-class Failure(StrEnum):
-    """A reply that ends the run at once."""
+class StopReason(StrEnum):
+    """Why a run ended. Only cancellation and errors are outside the model's control."""
 
+    COMPLETED = "completed"
+    TURN_LIMIT = "turn_limit"
+    TIME_LIMIT = "time_limit"
+    COST_LIMIT = "cost_limit"
+    CONTEXT_LIMIT = "context_limit"
+    INTERPRETER_LOST = "interpreter_lost"
     REFUSAL = "refusal"
     INCOMPLETE = "incomplete"
+    MALFORMED = "malformed"
+    CANCELLED = "cancelled"
     ERROR = "error"
+
+
+type Failure = Literal[StopReason.REFUSAL, StopReason.INCOMPLETE, StopReason.ERROR]
+"""A reply that ends the run at once."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +165,7 @@ def refused(output: tuple[Output, ...]):
 def decide(output: tuple[Output, ...]) -> Call | Answer | Malformed | Failure:
     """Result of a completed reply: one tool call or a final answer."""
     if refused(output):
-        return Failure.REFUSAL
+        return StopReason.REFUSAL
     calls = [item for item in output if isinstance(item, FunctionCall)]
     if not calls:
         text = "".join(item.text for item in output if isinstance(item, OutputText))
@@ -175,21 +187,13 @@ def decide(output: tuple[Output, ...]) -> Call | Answer | Malformed | Failure:
 def cut_off(output: tuple[Output, ...]) -> Malformed | Failure:
     """Result of a reply that reached the output limit."""
     if refused(output):
-        return Failure.REFUSAL
+        return StopReason.REFUSAL
     return Malformed("Your reply was cut off at the output limit. Write a shorter one.")
 
 
-class QuotaExhausted(Exception):
-    """Credit or budget spent."""
-
-
-class ContextFull(Exception):
-    """Conversation exceeds the model's context window."""
-
-
 class RequestFailed(Exception):
-    """Any other failed request. The client already retried."""
+    """A request that failed for any other reason. The client already retried."""
 
 
-type Respond = Callable[[Request], Reply]
-"""Sends a request. Raises QuotaExhausted, ContextFull or RequestFailed."""
+type Respond = Callable[[Request], Reply | Literal[StopReason.COST_LIMIT, StopReason.CONTEXT_LIMIT]]
+"""Sends a request. A spent budget or a full context ends the run. Raises RequestFailed."""

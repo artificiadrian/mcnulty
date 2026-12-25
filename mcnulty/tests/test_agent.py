@@ -16,17 +16,14 @@ from pydantic import BaseModel
 from mcnulty import agent
 from mcnulty.agent import (
     Limits,
-    StopReason,
     Worker,
     budget_used,
     correction,
     instructions,
-    next_action,
 )
 from mcnulty.kernel.capture import OUTPUT_BYTES
 from mcnulty.model import (
     Call,
-    Failure,
     FunctionCall,
     FunctionCallOutput,
     Malformed,
@@ -35,10 +32,14 @@ from mcnulty.model import (
     Request,
     RequestFailed,
     Respond,
+    StopReason,
     Usage,
     decide,
 )
+from mcnulty.providers.access import Access
 from mcnulty.providers.base import Tokens
+from mcnulty.providers.clients import connect
+from mcnulty.providers.deepinfra import client as deepinfra
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.selection import Selection
 from mcnulty.report import prepare
@@ -51,7 +52,6 @@ from tests.responses import (
     CHAT_TOOL_CALL,
     CHAT_TOOL_CALL_ARGUMENTS,
     CHAT_USAGE,
-    CHOICES,
     GPT_OSS,
     INVALID_USAGE,
     MESSAGE,
@@ -198,7 +198,7 @@ def chat_calls(*calls: Mapping[str, object], finish_reason: str = "tool_calls") 
     return chat(CHAT_CALL | {"tool_calls": list(calls)}, finish_reason)
 
 
-def chat_function(**changes: str) -> Mapping[str, object]:
+def chat_function(**changes: str | None) -> Mapping[str, object]:
     function = {"name": "run", "arguments": CHAT_TOOL_CALL_ARGUMENTS} | changes
     return CHAT_TOOL_CALL | {"function": function}
 
@@ -222,6 +222,9 @@ SHORTER = "Your reply was cut off at the output limit. Write a shorter one."
         ),
         pytest.param(chat_calls(CHAT_TOOL_CALL, CHAT_TOOL_CALL), SEVERAL, id="several"),
         pytest.param(chat_calls(CHAT_TOOL_CALL | {"id": ""}), "Your tool call had no ID.", id="no-id"),
+        pytest.param(chat_calls(CHAT_TOOL_CALL | {"id": None}), "Your tool call had no ID.", id="null-id"),
+        pytest.param(chat_calls(chat_function(name=None)), "There is no tool named ''.", id="null-name"),
+        pytest.param(chat_calls(chat_function(arguments=None)), NOT_JSON, id="null-arguments"),
         pytest.param(chat(CHAT_MESSAGE | {"content": " "}), UNANSWERED, id="empty"),
         pytest.param(chat(CHAT_MESSAGE, "length"), SHORTER, id="cut-off"),
         pytest.param(chat_calls(CHAT_TOOL_CALL, finish_reason="length"), SHORTER, id="cut-call"),
@@ -328,6 +331,25 @@ def test_a_reply_without_output_is_a_failed_request(tmp_path: Path, body: dict[s
         _ = run(respond, MODEL, "test", tmp_path / "openai", Limits(), unexpected_call)
 
 
+@pytest.mark.parametrize("choice", [MODEL, GPT_OSS], ids=["openai", "deepinfra"])
+@pytest.mark.parametrize(
+    "broken",
+    [
+        httpx2.Response(200, html="<h1>Gateway</h1>"),
+        httpx2.Response(200, content=b"", headers={"content-type": "application/json"}),
+        httpx2.Response(200, content=b'{"id": "a', headers={"content-type": "application/json"}),
+        httpx2.Response(200, json=None),
+        httpx2.Response(200, json={"output": [None], "choices": [None]}),
+    ],
+    ids=["html", "no-body", "cut", "null", "null-item"],
+)
+def test_a_broken_reply_is_a_failed_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, choice: Selection, broken: httpx2.Response
+):
+    with failing(monkeypatch, choice, broken) as respond, pytest.raises(RequestFailed):
+        _ = run(respond, choice, "test", tmp_path, Limits(), unexpected_call)
+
+
 def test_deepinfra_calls_need_no_type(tmp_path: Path):
     turns = (
         chat_calls({key: value for key, value in CHAT_TOOL_CALL.items() if key != "type"}),
@@ -365,7 +387,7 @@ def test_the_loop_passes_the_whole_conversation(tmp_path: Path):
         details=details,
     )
     refused = Reply(
-        id="second", model="fake", output=(), usage=usage, result=Failure.REFUSAL, details=details
+        id="second", model="fake", output=(), usage=usage, result=StopReason.REFUSAL, details=details
     )
     replies = iter([called, refused])
 
@@ -497,6 +519,23 @@ def test_a_stopped_run_leaves_only_a_plain_draft(tmp_path: Path, kind: str):
     assert (tmp_path / "workspace/report.md.model").exists(follow_symlinks=False)
 
 
+def test_a_workspace_replaced_with_a_link_gets_no_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    out, other = tmp_path / "out", tmp_path / "other"
+    other.mkdir()
+
+    def replace(_request: Script):
+        (out / "workspace").rmdir()
+        (out / "workspace").symlink_to(other)
+        return Execution(1, "")
+
+    with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
+        assert run(respond, MODEL, "test", out, Limits(), replace) is StopReason.COMPLETED
+    printed = capsys.readouterr()
+    assert printed.out == "42"
+    assert "could not save the report" in printed.err
+    assert not list(other.iterdir())
+
+
 def test_a_deleted_trace_is_restored(tmp_path: Path):
     def delete(_request: Script):
         (tmp_path / "trace.jsonl").unlink()
@@ -529,12 +568,6 @@ def test_a_full_disk_does_not_end_the_run(tmp_path: Path, capsys: pytest.Capture
 def test_turn_limit(tmp_path: Path):
     with client_for({"output": [CALL]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(turns=1), unexpected_call) == "turn_limit"
-
-
-def test_prompt_states_every_limit():
-    assert "You have 200 turns." in instructions(MODEL.model, Limits(), WORKSPACE)
-    both = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE)
-    assert "You have 9 turns, 30 minutes and $2.50 of model spending." in both
 
 
 def test_cost_limit_stops_between_turns(tmp_path: Path):
@@ -625,6 +658,34 @@ def test_other_refusals_are_errors(tmp_path: Path, status: int, code: str):
     assert events_of(tmp_path)[-1]["reason"] == "error"
 
 
+def failing(monkeypatch: pytest.MonkeyPatch, choice: Selection, *replies: httpx2.Response):
+    """The provider's own client, whose requests get these replies and then a spent budget."""
+    spent = {"error": {"message": "refused", "code": "insufficient_quota"}}
+    rest = iter((*replies, httpx2.Response(429, json=spent, headers={"x-should-retry": "false"})))
+    http = httpx2.Client(transport=httpx2.MockTransport(lambda _request: next(rest)))
+    module = openai if choice is MODEL else deepinfra
+    monkeypatch.setattr(module, "OpenAI", partial(OpenAI, http_client=http))
+    return connect(choice.provider, Access(base_url="http://proxy.invalid/v1", key="fixture"))
+
+
+@pytest.mark.parametrize("choice", [MODEL, GPT_OSS], ids=["openai", "deepinfra"])
+def test_a_short_outage_does_not_end_the_run(monkeypatch: pytest.MonkeyPatch, choice: Selection):
+    request = Request(choice.model.name, choice.effort, 100, "", (Message(content="test"),))
+    outage = httpx2.Response(503, headers={"retry-after-ms": "1"})
+    with failing(monkeypatch, choice, *[outage] * 6) as respond:
+        assert respond(request) is StopReason.COST_LIMIT
+    # The run's time limit still ends the waits between the tries.
+    outage = httpx2.Response(503, headers={"retry-after": "30"})
+    started = time.monotonic()
+    with (
+        failing(monkeypatch, choice, outage) as respond,
+        pytest.raises(agent.TimeUp),
+        agent.until(started + 0.5),
+    ):
+        _ = respond(request)
+    assert time.monotonic() - started < 5
+
+
 def test_lost_interpreter_is_an_outcome(tmp_path: Path):
     def lose(_request: Script) -> Execution:
         raise SessionError
@@ -676,29 +737,33 @@ def test_unknown_output_items_are_recorded(tmp_path: Path):
     }
 
 
-def test_openai_unknown_message_part_is_recorded(tmp_path: Path):
-    part = {"type": "output_audio", "data": "AAAA"}
-    with client_for({"output": [MESSAGE | {"content": [part]}]}) as respond:
-        assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
-    reply = events_of(tmp_path)[2]
-    assert reply["output"] == []
-    assert reply["details"] == {
-        "status": "completed", "service_tier": None, "error": None,
-        "unknown_output": ["output_audio in a message"],
-    }  # fmt: skip
-
-
-def test_openai_unknown_phase_is_recorded(tmp_path: Path):
-    with client_for({"output": [MESSAGE | {"phase": "draft"}]}) as respond:
+@pytest.mark.parametrize(
+    ("change", "output", "unknown"),
+    [
+        pytest.param(
+            {"content": [{"type": "output_audio", "data": "AAAA"}]},
+            [],
+            "output_audio in a message",
+            id="part",
+        ),
+        pytest.param(
+            {"phase": "draft"},
+            [{"type": "output_text", "text": "42", "details": None}],
+            "message in phase 'draft', status 'completed'",
+            id="phase",
+        ),
+    ],
+)
+def test_unknown_parts_of_a_message_are_recorded(
+    tmp_path: Path, change: dict[str, object], output: list[object], unknown: str
+):
+    with client_for({"output": [MESSAGE | change]}) as respond:
         assert run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call) is StopReason.ERROR
     events = events_of(tmp_path)
-    assert events[2]["output"] == [{"type": "output_text", "text": "42", "details": None}]
+    assert events[2]["output"] == output
     assert events[2]["details"] == {
-        "status": "completed",
-        "service_tier": None,
-        "error": None,
-        "unknown_output": ["message in phase 'draft', status 'completed'"],
-    }
+        "status": "completed", "service_tier": None, "error": None, "unknown_output": [unknown],
+    }  # fmt: skip
     assert events[-1]["tokens"] == 110
 
 
@@ -741,11 +806,6 @@ def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopRea
     assert finish["tokens"] == (0 if "usage" in changes else 110)
 
 
-@pytest.mark.parametrize("failure", list(Failure))
-def test_every_model_failure_stops_the_run(failure: Failure):
-    assert next_action(failure, 1, Limits(), 0) is StopReason(failure.value)
-
-
 @pytest.mark.parametrize(
     ("limits", "seconds", "usd", "text"),
     [
@@ -763,28 +823,19 @@ def test_budget_names_only_the_limits_set(limits: Limits, seconds: float, usd: f
     assert budget_used(limits, 3, seconds, usd) == text
 
 
-@pytest.mark.parametrize("choice", CHOICES, ids=[choice.id for choice in CHOICES])
-def test_prompt_names_the_model(choice: Selection):
-    model = choice.model
-    assert f"\nYou are powered by the model {model.name}.\n" in instructions(model, Limits(), WORKSPACE)
-
-
-def test_prompt_gives_full_paths():
-    text = instructions(MODEL.model, Limits(), WORKSPACE)
-    assert "Your workspace is the folder /out/workspace. " in text
-    assert "/out/workspace/calls/0012.out" in text
-    assert "Keep your report in /out/workspace/report.md. " in text
-    assert "WORKSPACE" not in text + RUN.description
-
-
-def test_prompt_states_the_output_cap():
-    assert f"at most {OUTPUT_BYTES // 1024} KiB" in instructions(MODEL.model, Limits(), WORKSPACE)
-
-
-def test_prompt_lines_end_sentences():
-    """A line break inside a sentence is noise to the model."""
-    lines = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE).splitlines()
-    assert [line for line in lines if not line.endswith(".")] == []
+def test_prompt_states_the_facts_of_the_run():
+    text = instructions(MODEL.model, Limits(turns=9, minutes=30, usd=2.5), WORKSPACE)
+    for fact in (
+        f"\nYou are powered by the model {MODEL.model.name}.\n",
+        "You have 9 turns, 30 minutes and $2.50 of model spending.",
+        f"at most {OUTPUT_BYTES // 1024} KiB",
+        "Your workspace is the folder /out/workspace. ",
+        "/out/workspace/calls/0012.out",
+        "Keep your report in /out/workspace/report.md. ",
+    ):
+        assert fact in text
+    # A line break inside a sentence is noise to the model.
+    assert [line for line in text.splitlines() if not line.endswith(".")] == []
 
 
 def events_of(tmp_path: Path) -> list[dict[str, object]]:

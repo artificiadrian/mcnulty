@@ -1,10 +1,10 @@
+import os
 import shutil
 import signal
 import sys
 from collections.abc import Callable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
-from enum import StrEnum
 from io import BytesIO
 from pathlib import Path
 from time import monotonic
@@ -19,17 +19,15 @@ from mcnulty.machine import catalog
 from mcnulty.model import (
     Answer,
     Call,
-    ContextFull,
     Conversation,
-    Failure,
     FunctionCallOutput,
     Input,
     Malformed,
     Message,
-    QuotaExhausted,
     Reply,
     Request,
     Respond,
+    StopReason,
 )
 from mcnulty.providers.base import Model, Pricing, cost, in_usd
 from mcnulty.providers.selection import Selection
@@ -87,33 +85,6 @@ Use Markdown and lead with the conclusion. Keep simple answers short and follow 
 Support each important claim with the decisive observation and point to the file or call when available. Explain what you tried and what you ruled out when it affects the conclusion.
 State uncertainties. If the result is inconclusive, say what you verified, what remains open and why. Never invent results.
 """  # noqa: E501
-
-
-class StopReason(StrEnum):
-    """Why a run ended. Only cancellation and errors are outside the model's control."""
-
-    COMPLETED = "completed"
-    TURN_LIMIT = "turn_limit"
-    TIME_LIMIT = "time_limit"
-    COST_LIMIT = "cost_limit"
-    CONTEXT_LIMIT = "context_limit"
-    INTERPRETER_LOST = "interpreter_lost"
-    REFUSAL = "refusal"
-    INCOMPLETE = "incomplete"
-    MALFORMED = "malformed"
-    CANCELLED = "cancelled"
-    ERROR = "error"
-
-
-def next_action(result: Call | Answer | Malformed | Failure, turn: int, limits: Limits, mistakes: int):
-    """`mistakes` counts the malformed replies in a row, this one included."""
-    if isinstance(result, Failure):
-        return StopReason(result.value)
-    if isinstance(result, Malformed) and mistakes >= MISTAKES:
-        return StopReason.MALFORMED
-    if not isinstance(result, Answer) and turn >= limits.turns:
-        return StopReason.TURN_LIMIT
-    return result
 
 
 def correction(malformed: Malformed):
@@ -226,10 +197,6 @@ def ask(context: Context, state: State) -> Reply | StopReason:
             return context.respond(request)
     except TimeUp:
         return StopReason.TIME_LIMIT
-    except QuotaExhausted:
-        return StopReason.COST_LIMIT
-    except ContextFull:
-        return StopReason.CONTEXT_LIMIT
 
 
 def reject(context: Context, state: State, malformed: Malformed):
@@ -249,9 +216,14 @@ def deliver(context: Context, state: State, answer: Answer):
         # The reply still reaches stdout and the trace.
         print(f"could not save the report: {error}", file=sys.stderr)
         report = BytesIO(text)
-    with report:
-        shutil.copyfileobj(report, sys.stdout.buffer)
-    _ = sys.stdout.buffer.flush()
+    try:
+        with report:
+            shutil.copyfileobj(report, sys.stdout.buffer)
+        _ = sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        # The reader, such as `head`, has seen enough. Python flushes stdout again as it exits, which would
+        # fail once more.
+        _ = os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     progress(state, "answered")
     return StopReason.COMPLETED
 
@@ -285,16 +257,21 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> Added |
 
 def act(context: Context, state: State, reply: Reply) -> Added | StopReason:
     """Do what the reply asks. Returns what to add to the conversation, or why the run ends."""
-    match next_action(reply.result, state.turn, context.limits, state.mistakes):
-        case StopReason() as reason:
-            progress(state, reason)
-            return reason
-        case Malformed() as malformed:
-            return reject(context, state, malformed)
+    match reply.result:
         case Answer() as answer:
             return deliver(context, state, answer)
+        case StopReason() as reason:
+            pass
+        case Malformed() if state.mistakes >= MISTAKES:
+            reason = StopReason.MALFORMED
+        case _ if state.turn >= context.limits.turns:
+            reason = StopReason.TURN_LIMIT
+        case Malformed() as malformed:
+            return reject(context, state, malformed)
         case Call() as call:
             return execute(context, state, reply, call)
+    progress(state, reason)
+    return reason
 
 
 def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Limits, worker: Worker):
@@ -329,7 +306,7 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
             if reason is not StopReason.COMPLETED:
                 # The model's draft stays, and the stop reason tells it from a finished report.
                 with suppress(OSError):
-                    keep_plain_report(out)
+                    _ = keep_plain_report(out)
             trace.finish(stream, state.turn, reason, state.tokens, state.usd, monotonic() - start)
             report_stop(out, reason)
     return reason

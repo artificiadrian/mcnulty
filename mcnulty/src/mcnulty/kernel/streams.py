@@ -2,9 +2,9 @@
 
 import io
 import os
-from collections.abc import Callable
 from contextlib import suppress
 from contextvars import ContextVar
+from select import select
 from typing import BinaryIO, cast, final, override
 
 SAVED_BYTES = 1024**3
@@ -16,7 +16,11 @@ LINGER_SECONDS = 1
 def write_all(descriptor: int, data: bytes):
     view = memoryview(data)
     while view:
-        view = view[os.write(descriptor, view) :]
+        try:
+            view = view[os.write(descriptor, view) :]
+        except BlockingIOError:
+            # A program that shares the pipe, such as Node.js, can make it non-blocking.
+            _ = select([], [descriptor], [])
 
 
 def report(text: str):
@@ -28,22 +32,19 @@ def report(text: str):
 SINK: ContextVar[tuple[BinaryIO, BinaryIO] | None] = ContextVar("sink", default=None)
 """A `bg` job's log files, set inside its task. Its prints go there instead of into whichever call is current,
 and its commands are spared by call timeouts like the job."""
-CALL: ContextVar[int | None] = ContextVar("call", default=None)
-"""The number of the call whose coroutine, or a task it started, is running. None outside calls."""
 
 
 @final
 class Router(io.TextIOBase):
-    """sys.stdout or sys.stderr. A `bg` task's writes go to its log. Writes from the coroutine of a call
-    that has ended are dropped, so a timed-out call cannot print into later ones. All others go to the
-    descriptor, which the current call captures. Native writes to the descriptor bypass this."""
+    """sys.stdout or sys.stderr. A `bg` task's writes go to its log. All others go to the descriptor, which
+    the current call captures, even when a task or thread of an earlier call prints. Native writes to the
+    descriptor bypass this."""
 
     encoding = "utf-8"
 
-    def __init__(self, descriptor: int, current: Callable[[], int | None]):
+    def __init__(self, descriptor: int):
         super().__init__()
         self.descriptor = descriptor
-        self.current = current
         self.buffer = BinaryRouter(self)
 
     def send(self, data: bytes):
@@ -53,9 +54,7 @@ class Router(io.TextIOBase):
             with suppress(OSError, ValueError):
                 _ = sink[self.descriptor - 1].write(data)
             return
-        owner = CALL.get()
-        if owner is None or owner == self.current():
-            write_all(self.descriptor, data)
+        write_all(self.descriptor, data)
 
     @override
     def write(self, s: str, /) -> int:
@@ -64,6 +63,10 @@ class Router(io.TextIOBase):
 
     def reconfigure(self, **_options: object):
         """Scripts often ask for UTF-8 or line buffering. Text is UTF-8 and never buffered here."""
+
+    @override
+    def close(self):
+        """Scripts close sys.stdout or a wrapper around it. The next call still needs it."""
 
     @override
     def fileno(self):
@@ -87,6 +90,10 @@ class BinaryRouter(io.RawIOBase):
         data = bytes(cast("bytes", b))
         self.text.send(data)
         return len(data)
+
+    @override
+    def close(self):
+        """Stays open like Router."""
 
     @override
     def writable(self):

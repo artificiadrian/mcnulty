@@ -16,23 +16,21 @@ from openai.types.chat import (
     ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
 )
-from pydantic import BaseModel, NonNegativeFloat, NonNegativeInt
+from pydantic import AliasPath, BaseModel, Field, NonNegativeFloat, NonNegativeInt
 
 from mcnulty.model import (
-    ContextFull,
     Conversation,
-    Failure,
     FunctionCall,
     FunctionCallOutput,
     Message,
     Output,
     OutputText,
-    QuotaExhausted,
     Reasoning,
     Reply,
     Request,
     RequestFailed,
     Respond,
+    StopReason,
     Usage,
     cut_off,
     decide,
@@ -45,19 +43,15 @@ TOOL_PARAM: ChatCompletionFunctionToolParam = {
     "function": {"name": RUN.name, "description": RUN.description, "parameters": RUN.parameters},
 }
 
-
-class CompletionDetails(BaseModel, frozen=True, strict=True):
-    reasoning_tokens: NonNegativeInt | None = None
-
-
-class ChatUsage(BaseModel, frozen=True, strict=True):
-    completion_tokens_details: CompletionDetails | None = None
-    estimated_cost: NonNegativeFloat | None = None
+RETRIES = 8
+"""With the SDK's growing waits 30 to 40 seconds, so a short outage does not end a long run."""
 
 
 class UsageDetails(BaseModel, frozen=True, strict=True):
-    reasoning_tokens: NonNegativeInt | None
-    estimated_cost: NonNegativeFloat | None
+    reasoning_tokens: NonNegativeInt | None = Field(
+        default=None, validation_alias=AliasPath("completion_tokens_details", "reasoning_tokens")
+    )
+    estimated_cost: NonNegativeFloat | None = None
     """DeepInfra's own price for the reply in USD, to compare with ours."""
 
 
@@ -121,8 +115,9 @@ def outputs(completion: ChatCompletion):
         for call in message.tool_calls or []:
             # Some hosts leave out the type, and the SDK then reads a function call.
             if call.type is None or call.type == "function":  # pyright: ignore[reportUnnecessaryComparison]
-                function = call.function
-                found.append(FunctionCall(call_id=call.id, name=function.name, arguments=function.arguments))
+                # A null reads as an empty text, which the model is asked to correct.
+                name, arguments = call.function.name or "", call.function.arguments or ""
+                found.append(FunctionCall(call_id=call.id or "", name=name, arguments=arguments))
             else:
                 unknown.append(str(call.type))
         if message.content:
@@ -135,16 +130,7 @@ def usage_of(completion: ChatCompletion):
         return None
     usage = completion.usage.model_dump()
     try:
-        details = ChatUsage.model_validate(usage)
-        return Usage(
-            tokens=count_tokens(usage),
-            details=UsageDetails(
-                reasoning_tokens=details.completion_tokens_details.reasoning_tokens
-                if details.completion_tokens_details
-                else None,
-                estimated_cost=details.estimated_cost,
-            ),
-        )
+        return Usage(tokens=count_tokens(usage), details=UsageDetails.model_validate(usage))
     except ValueError:
         return None
 
@@ -169,13 +155,13 @@ def send(client: OpenAI, request: Request):
     match finish:
         case ["length"]:
             # Without valid usage the reply cannot be charged, so the run ends.
-            result = Failure.INCOMPLETE if usage is None or unknown else cut_off(output)
+            result = StopReason.INCOMPLETE if usage is None or unknown else cut_off(output)
         case ["content_filter"]:
-            result = Failure.REFUSAL
+            result = StopReason.REFUSAL
         case ["stop" | "tool_calls"] if usage is not None and not unknown:
             result = decide(output)
         case _:
-            result = Failure.ERROR
+            result = StopReason.ERROR
     return Reply(
         id=completion.id,
         model=completion.model,
@@ -193,14 +179,18 @@ def respond(client: OpenAI, request: Request):
         match error:
             # Bench's proxy uses OpenAI's code for a spent budget.
             case RateLimitError(code="insufficient_quota"):
-                raise QuotaExhausted from error
+                return StopReason.COST_LIMIT
             case BadRequestError(code="context_length_exceeded"):
-                raise ContextFull from error
+                return StopReason.CONTEXT_LIMIT
             case _:
                 raise RequestFailed(str(error)) from error
+    except (AttributeError, TypeError, ValueError) as error:
+        # The SDK does not validate replies, so a broken one fails where it is read.
+        message = f"the reply could not be read: {error}"
+        raise RequestFailed(message) from error
 
 
 @contextmanager
 def connect(base_url: str, api_key: str) -> Generator[Respond]:
-    with OpenAI(api_key=api_key, base_url=base_url) as client:
+    with OpenAI(api_key=api_key, base_url=base_url, max_retries=RETRIES) as client:
         yield partial(respond, client)

@@ -27,8 +27,10 @@ from functools import partial
 from pathlib import Path
 from types import FrameType, ModuleType
 
+from mcnulty.kernel.background import Jobs
 from mcnulty.kernel.capture import call_file, capture
 from mcnulty.kernel.execution import execute
+from mcnulty.kernel.helpers import helpers
 from mcnulty.kernel.linux import prepare_linux
 from mcnulty.kernel.names import describe
 from mcnulty.kernel.reminders import Reminders
@@ -66,44 +68,56 @@ def ignore(_signum: int, _frame: FrameType | None):
     """A handler that does nothing. Unlike SIG_IGN, exec resets it, so commands still get the signal."""
 
 
+def prepare_workers(runtime: Runtime, pipes: list[int]):
+    """Make each process that model code forks one that can be stopped and can use the helpers. `pipes` are
+    the descriptors that lead to the controller."""
+
+    def in_worker():
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            _ = signal.signal(number, signal.SIG_DFL)
+        _ = signal.signal(signal.SIGINT, signal.default_int_handler)
+        # The controller sees the kernel's end by these pipes closing. Closing the files could wait for a
+        # lock that a thread of the kernel held. A worker that forks again has none left to close.
+        while pipes:
+            os.close(pipes.pop())
+        runtime.start_loops()
+
+    os.register_at_fork(after_in_child=in_worker)
+    # Python's default starts workers that load the program from its file, and there is none.
+    multiprocessing.set_start_method("fork")
+
+
 def main():
     with out_of_reach():
         requests = os.fdopen(os.dup(0), "rb")
         replies = os.fdopen(os.dup(1), "wb")
         null = os.open(os.devnull, os.O_RDWR)
         origin = Path.cwd()
-        runtime = Runtime(origin, reap_orphans=prepare_linux())
+        runtime = Runtime(reap_orphans=prepare_linux())
+        jobs = Jobs(runtime, origin / "bg")
     for descriptor in (0, 1, 2):
         _ = os.dup2(null, descriptor)
     # The controller stops the kernel with SIGKILL; a model's `pkill` or `kill` of its own listener must not.
     for number in (signal.SIGTERM, signal.SIGHUP):
         _ = signal.signal(number, ignore)
 
-    def current_number():
-        return call.number if (call := runtime.call) else None
+    def interrupt(_signum: int, _frame: FrameType | None):
+        """SIGINT reaches running code as usual. Between calls it must not end the kernel."""
+        if runtime.watchdog.armed:
+            raise KeyboardInterrupt
 
-    streams = (Router(1, current_number), Router(2, current_number))
+    _ = signal.signal(signal.SIGINT, interrupt)
+    streams = (Router(1), Router(2))
+    builtin = helpers(runtime, jobs)
     # Python's exit() closes stdin before raising, which breaks a later input().
-    helpers = runtime.helpers()
-    installed = {**helpers, "exit": sys.exit, "quit": sys.exit}
+    installed = {**builtin, "exit": sys.exit, "quit": sys.exit}
+    prepare_workers(runtime, [requests.fileno(), replies.fileno()])
+    # As in a script, `import` finds the files model code writes. Last, so none can hide a library.
+    sys.path.append(str(origin))
     # A real module, because pickle and multiprocessing look up the model's functions and classes in it.
-
-    def in_worker():
-        """Make a forked worker process one that can be stopped and can use the helpers."""
-        for number in (signal.SIGTERM, signal.SIGHUP):
-            _ = signal.signal(number, signal.SIG_DFL)
-        # The controller sees the kernel's end by these pipes closing. Closing the files could wait for a
-        # lock that a thread of the kernel held.
-        for pipe in (requests, replies):
-            os.close(pipe.fileno())
-        runtime.start_loops()
-
-    os.register_at_fork(after_in_child=in_worker)
-    # Python's default starts workers that load the program from its file, and there is none.
-    multiprocessing.set_start_method("fork")
     module = sys.modules["__main__"] = ModuleType("__main__")
     namespace = vars(module)
-    reminders = Reminders(helpers)
+    reminders = Reminders(builtin)
     names = ""
     # A fork of the kernel can return from model code. Only the kernel answers.
     owner = os.getpid()
@@ -127,7 +141,7 @@ def main():
                 )
                 runtime.call = None
                 if os.getpid() != owner:
-                    os._exit(0)
+                    os._exit(captured.status)
                 current = describe(namespace)
                 reply = {
                     "call": number,
@@ -138,10 +152,10 @@ def main():
                     "saved": captured.saved,
                     "names": "" if current == names else current,
                     "reminders": reminders.end(namespace, call.tree),
-                    "jobs": runtime.notes(),
+                    "jobs": jobs.notes(),
                 }
                 names = current
                 _ = replies.write(ENCODE(reply).encode("utf-8", "replace") + b"\n")
                 replies.flush()
     finally:
-        runtime.close()
+        jobs.close()

@@ -10,6 +10,7 @@ from functools import partial
 from itertools import count
 from pathlib import Path
 from time import monotonic
+from typing import IO, cast
 
 from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, ValidationError
 
@@ -147,11 +148,7 @@ def session(workspace: Path):
         cwd=workspace,
         start_new_session=True,
     )
-    requests, output = process.stdin, process.stdout
-    if requests is None or output is None:
-        process.kill()
-        message = "Python interpreter started without pipes"
-        raise SessionError(message)
+    requests, output = cast("IO[bytes]", process.stdin), cast("IO[bytes]", process.stdout)
     replies = output.fileno()
     os.set_blocking(requests.fileno(), False)
     calls = count(1)

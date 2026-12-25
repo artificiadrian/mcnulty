@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 CALL_SECONDS = 300
 MAX_CALL_SECONDS = 86_400
-"""Longer than any run, so a model's timeout cannot overflow the kernel's alarm."""
+"""Longer than any run, so a model's timeout cannot overflow a wait."""
 
 
 # A run call. The timeout is required but nullable, the form strict tool schemas use for an optional value.

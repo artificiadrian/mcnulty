@@ -2,7 +2,10 @@
 
 import ast
 import inspect
+import signal
+import sys
 from collections.abc import Coroutine
+from contextlib import suppress
 from types import CodeType
 from typing import cast
 
@@ -13,15 +16,44 @@ from mcnulty.kernel.tracebacks import format_error
 from mcnulty.kernel.watchdog import CallTimeout
 
 
-def evaluate(
-    code: ast.Module | ast.Expression, namespace: dict[str, object], runtime: Runtime, call: CallState
-):
+def compiled(code: ast.Module | ast.Expression):
     mode = "exec" if isinstance(code, ast.Module) else "eval"
-    compiled = cast("CodeType", compile(code, "<call>", mode, flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT))
-    value = cast("object", eval(compiled, namespace))  # noqa: S307 - the machine is the boundary.
-    if compiled.co_flags & inspect.CO_COROUTINE:
-        # Code with top-level await compiles to a coroutine, which runs on the loop.
-        return runtime.run(cast("Coroutine[object, object, object]", value), call)
+    return cast("CodeType", compile(code, "<call>", mode, flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT))
+
+
+def awaits(part: CodeType):
+    """Code with top-level await compiles to a coroutine, which runs on the loop."""
+    return bool(part.co_flags & inspect.CO_COROUTINE)
+
+
+def run_part(part: CodeType, namespace: dict[str, object]):
+    return cast("object", eval(part, namespace))  # noqa: S307 - the machine is the boundary.
+
+
+async def run_on_loop(parts: list[CodeType], namespace: dict[str, object]):
+    value = None
+    for part in parts:
+        value = run_part(part, namespace)
+        if awaits(part):
+            value = await cast("Coroutine[object, object, object]", value)
+    return value
+
+
+def evaluate(tree: ast.Module, namespace: dict[str, object], runtime: Runtime, call: CallState):
+    """Run the code and return the value of a final expression, or None."""
+    match tree.body:
+        case [*before, ast.Expr(value=final)]:
+            parts = [compiled(ast.Module(before, type_ignores=[])), compiled(ast.Expression(final))]
+        case _:
+            parts = [compiled(tree)]
+    # A final await takes the lines before it to the loop, where they can create the task it waits for.
+    # Other code stays on the main thread, where the timeout can interrupt it.
+    value = None
+    for group in [parts] if awaits(parts[-1]) else [[part] for part in parts]:
+        if awaits(group[-1]):
+            value = runtime.run(run_on_loop(group, namespace), call)
+        else:
+            value = run_part(group[-1], namespace)
     return value
 
 
@@ -70,20 +102,31 @@ def exit_status(error: SystemExit):
     return 1
 
 
+def run_code(code: str, namespace: dict[str, object], runtime: Runtime, call: CallState):
+    tree = ast.parse(code, "<call>")
+    call.tree = tree
+    value = evaluate(tree, namespace, runtime, call)
+    if value is not None:
+        namespace["_"] = value
+        display(value, call)
+
+
+def settle():
+    """Undo what the code may have left behind: an alarm would interrupt the kernel itself, and a wrapper
+    that a script put around sys.stdout may still hold text."""
+    _ = signal.setitimer(signal.ITIMER_REAL, 0)
+    for stream in (sys.stdout, sys.stderr):
+        with suppress(Exception):
+            _ = stream.flush()
+
+
 def execute(code: str, namespace: dict[str, object], runtime: Runtime, call: CallState):
     status = 0
     try:
-        tree = ast.parse(code, "<call>")
-        call.tree = tree
-        last = tree.body[-1] if tree.body else None
-        if isinstance(last, ast.Expr):
-            _ = tree.body.pop()
-        _ = evaluate(ast.Module(tree.body, type_ignores=[]), namespace, runtime, call)
-        if isinstance(last, ast.Expr):
-            value = evaluate(ast.Expression(last.value), namespace, runtime, call)
-            if value is not None:
-                namespace["_"] = value
-                display(value, call)
+        try:
+            run_code(code, namespace, runtime, call)
+        finally:
+            settle()
     except SystemExit as error:
         status = exit_status(error)
     except CallTimeout:

@@ -6,7 +6,7 @@ import signal
 import subprocess
 from contextlib import suppress
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 import pytest
 
@@ -231,6 +231,16 @@ with multiprocessing.get_context('spawn').Pool(1) as pool:
         assert call(worker, pickled).output == "'kept\\n'\n"
 
 
+def test_import_finds_files_in_the_workspace_after_everything_installed(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    for name in ("helper_mod", "json"):
+        _ = (workspace / f"{name}.py").write_text("OWNER = 'model'", encoding="utf-8")
+    with session(workspace) as worker:
+        code = "import os; os.chdir('/')\nimport helper_mod, json\nhelper_mod.OWNER, json.loads('[1]')"
+        assert call(worker, code).output == "('model', [1])\n"
+
+
 def test_model_code_can_use_worker_processes(tmp_path: Path):
     """Pickle and multiprocessing look up the model's own functions, as they do in a script."""
     code = """
@@ -267,6 +277,19 @@ print('left')"""
         with pytest.raises(SessionError):
             _ = worker(Script(timeout=15, code=lose))
         assert monotonic() - started < 10
+
+
+def test_a_fork_of_a_fork_has_the_helpers_and_passes_on_its_status(worker: Worker):
+    code = """import os, sys
+def status(child):
+    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+if (child := os.fork()) == 0:
+    if (grandchild := os.fork()) == 0:
+        sys.exit(int(sh('echo 7').stdout))
+    sys.exit(status(grandchild))
+status(child)"""
+    # Python warns about each fork first.
+    assert call(worker, code, 10).output.endswith("\n7\n")
 
 
 def test_traceback_shows_only_model_code(tmp_path: Path):
@@ -429,6 +452,12 @@ def test_top_level_await_and_its_timeout(worker: Worker, monkeypatch: pytest.Mon
     assert nested.output == "x\n"
     gathered = call(worker, "await asyncio.gather(inner())")
     assert "use `await ash(cmd)`" in gathered.output
+
+
+def test_a_final_await_reaches_a_task_made_in_the_lines_before(worker: Worker):
+    code = "import asyncio\nt = asyncio.create_task(asyncio.sleep(0, 'slept'))\nawait t"
+    result = call(worker, code)
+    assert (result.output, result.state) == ("'slept'\n", "defined: t (Task); imported: asyncio")
 
 
 def test_task_jobs_keep_their_output_and_results(worker: Worker):
@@ -616,6 +645,35 @@ def test_the_stop_repeats_until_the_call_ends(worker: Worker):
     assert call(worker, "sh('echo ok')").output == "ok\n"
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "try: time.sleep(0.05)\n        except: pass",
+        "try: work()\n        except:\n            failed += 1",
+        "try:\n            try: time.sleep(0.05)\n            except: pass\n        except: pass",
+    ],
+    ids=["one-line", "function", "nested"],
+)
+def test_a_bare_except_in_a_loop_cannot_swallow_the_timeout(worker: Worker, body: str):
+    """The code around the loop still cleans up, and later calls run the same function undisturbed."""
+    code = f"""import time
+failed, ended, tries = 0, False, 10**9
+def work():
+    time.sleep(0.05)
+def attempt():
+    global failed
+    for _ in range(tries):
+        {body}
+try:
+    attempt()
+finally:
+    ended = True"""
+    stopped = call(worker, code, 1)
+    assert "stopped after 1 seconds" in stopped.output
+    later = "import sys\ntries = 2\nattempt()\nended, sys.monitoring.get_local_events(4, attempt.__code__)"
+    assert call(worker, later).output == "(True, 0)\n"
+
+
 def test_the_timeout_works_without_free_descriptors(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """Finding a call's processes needs a descriptor. Code that used them all is still stopped."""
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 5)
@@ -632,18 +690,43 @@ time.sleep(30)"""
     assert "stopped after 1 seconds" in call(worker, code, 1).output
 
 
-def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("wait", "then"),
+    [("time.sleep(30)", "time.sleep(30)"), ("time.sleep(30)", "pass"), ("await asyncio.sleep(30)", "pass")],
+    ids=["goes-on", "ends", "async"],
+)
+def test_the_timeout_stops_processes_started_while_unwinding(tmp_path: Path, wait: str, then: str):
     directory = tmp_path / "workspace"
-    code = """import subprocess, time
+    code = f"""import asyncio, subprocess, time
 try:
-    time.sleep(30)
+    {wait}
 except BaseException:
     child = subprocess.Popen(['sleep', '30'])
     open('child', 'w').write(str(child.pid))
-    time.sleep(30)"""
+    {then}"""
     with session(directory) as worker:
         assert "stopped after 1 seconds" in call(worker, code, 1).output
         assert not running(int((directory / "child").read_text(encoding="utf-8")))
+
+
+@pytest.mark.parametrize("first", ["pass", "time.sleep(30)"], ids=["finished", "stopped"])
+def test_a_task_of_an_earlier_call_prints_into_the_current_one(worker: Worker, first: str):
+    """Libraries such as Playwright call the model's handlers in such tasks. A command that fails there is
+    not reported as the current call's."""
+    code = f"""import asyncio, os, time
+async def late():
+    while not os.path.exists('go'):
+        await asyncio.sleep(0.05)
+    print('late print')
+    await ash('exit 3')
+task = asyncio.create_task(late())
+await asyncio.sleep(0)
+{first}"""
+    _ = call(worker, code, 1)
+    second = "open('go', 'w').close()\nwhile not task.done():\n    time.sleep(0.05)"
+    assert call(worker, second, 10).output == "late print\n"
+    own = call(worker, "async def two():\n    await ash('exit 4')\nawait asyncio.gather(two())\npass")
+    assert own.output == "[sh exit 4: 'exit 4']\n"
 
 
 def test_an_exit_from_a_task_keeps_the_event_loop(worker: Worker):
@@ -670,6 +753,45 @@ def test_the_interpreter_survives_damage_to_its_process(worker: Worker):
     assert call(worker, "import os\nif os.fork() == 0:\n    print('child')").exit_code == 0
     assert call(worker, "exit(4)").exit_code == 4
     assert call(worker, "sh('echo ok')").output == "ok\n"
+
+
+def test_an_alarm_or_interrupt_between_calls_does_not_end_the_interpreter(worker: Worker):
+    pid = int(call(worker, "import os, signal\nos.getpid()").output)
+    _ = call(worker, "signal.setitimer(signal.ITIMER_REAL, 0.5)")
+    sleep(1)
+    os.kill(pid, signal.SIGINT)
+    assert call(worker, "print(6 * 7)").output == "42\n"
+    assert call(worker, "signal.raise_signal(signal.SIGINT)").output.endswith("KeyboardInterrupt\n")
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "class Coded(Exception):\n    def __str__(self):\n        return 5\n"
+        + "async def fail():\n    raise Coded\nwait(bg(fail()))",
+        f"def huge():\n    return 0x{'f' * 4000}",
+    ],
+    ids=["error-text", "huge-number"],
+)
+def test_code_that_cannot_be_printed_does_not_end_the_interpreter(worker: Worker, code: str):
+    assert call(worker, code).exit_code == 0
+    assert call(worker, "print(6 * 7)").output == "42\n"
+
+
+def test_a_wrapped_or_closed_stdout_loses_nothing(worker: Worker):
+    wrap = "import io, sys\nsys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')\n"
+    for _ in range(2):
+        assert call(worker, wrap + "print('kept')").output == "kept\n"
+    failed = call(worker, wrap + "print('kept')\n1 / 0").output
+    assert failed.startswith("kept\nTraceback")
+    assert call(worker, "print('last')\nsys.stdout.close()").output == "last\n"
+    assert call(worker, "print('open', flush=True)").output == "open\n"
+
+
+def test_a_program_that_makes_the_pipe_non_blocking_does_not_break_print(worker: Worker):
+    result = call(worker, "import os\nos.set_blocking(1, False)\nprint('x' * 3_000_000)")
+    assert result.exit_code == 0, result.output
+    assert call(worker, "os.path.getsize('calls/0001.out')").output == "3000001\n"
 
 
 def test_a_stalled_interpreter_ends_the_session(worker: Worker, monkeypatch: pytest.MonkeyPatch):

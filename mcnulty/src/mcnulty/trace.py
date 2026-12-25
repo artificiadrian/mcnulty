@@ -8,7 +8,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TextIO
 
-from mcnulty.model import Reply, Request, latest
+from mcnulty.model import Reply, Request, StopReason, latest
 from mcnulty.providers.selection import Selection
 from mcnulty.tool import RUN
 
@@ -22,13 +22,9 @@ class Event(StrEnum):
     FINISH = "finish"
 
 
-def format_event(time: datetime, turn: int, event: Event, **data: object):
-    row = dict(time=time.isoformat(), turn=turn, event=event, **data)
-    return json.dumps(row, ensure_ascii=False)
-
-
 def record(stream: TextIO, turn: int, event: Event, **data: object):
-    line = format_event(datetime.now(UTC), turn, event, **data)
+    row = dict(time=datetime.now(UTC).isoformat(), turn=turn, event=event, **data)
+    line = json.dumps(row, ensure_ascii=False)
     # A full disk loses the line, not the run.
     with suppress(OSError):
         print(line, file=stream, flush=True)
@@ -125,5 +121,5 @@ def result(
     )
 
 
-def finish(stream: TextIO, turn: int, reason: StrEnum, tokens: int, usd: float, seconds: float):
+def finish(stream: TextIO, turn: int, reason: StopReason, tokens: int, usd: float, seconds: float):
     record(stream, turn, Event.FINISH, reason=reason, seconds=seconds, tokens=tokens, usd=usd)

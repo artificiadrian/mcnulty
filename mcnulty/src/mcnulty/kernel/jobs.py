@@ -99,7 +99,10 @@ class Job:
             return "cancelled"
         error = self.future.exception()
         if error is not None:
-            return f"failed: {type(error).__name__}: {error}"[:120]
+            try:
+                return f"failed: {type(error).__name__}: {error}"[:120]
+            except Exception:  # A model's error may fail to print, and the reply must not.
+                return f"failed: {type(error).__name__}"
         value = self.future.result()
         return f"exit {value}" if self.command else f"returned {short(value)}"
 

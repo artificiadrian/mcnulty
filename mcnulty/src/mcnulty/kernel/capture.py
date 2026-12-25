@@ -145,7 +145,6 @@ def capture(run: Callable[[], int], seconds: int, transcript: Path, watchdog: Wa
     _ = os.dup2(writer, 2)
     os.close(writer)
     status = 1
-    expired = False
     watchdog.arm(seconds, before)
     try:
         try:
@@ -157,6 +156,9 @@ def capture(run: Callable[[], int], seconds: int, transcript: Path, watchdog: Wa
             # Caught only here, so a stop that lands outside the model's code is caught too, even in disarm.
             expired = watchdog.disarm()
         if expired:
+            # While it ended, the code may have started a process that no stop saw.
+            with suppress(Exception):
+                watchdog.expire(before)
             report(watchdog.message)
             status = 1
     finally:

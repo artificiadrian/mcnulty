@@ -26,11 +26,11 @@ def rebuildable(node: ast.stmt):
 def functions(tree: ast.Module | None):
     """The source of each top-level function, without comments and layout."""
     found: dict[str, str] = {}
-    # Code nested too deeply to print is only left out.
-    with suppress(RecursionError):
-        for node in tree.body if tree else ():
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                _ = found.pop(node.name, None)
+    for node in tree.body if tree else ():
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            _ = found.pop(node.name, None)
+            # Code nested too deeply or with too long a number to print is only left out.
+            with suppress(RecursionError, ValueError):
                 if rebuildable(node):
                     found[node.name] = ast.unparse(node)
     return found
