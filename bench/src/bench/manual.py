@@ -8,7 +8,7 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
-from bench.contract import FILES, TASK_FOLDER
+from bench.contract import PROMPT, TASK_FOLDER
 from bench.docker import DockerError, check_engine
 from bench.execution.cleanup import down, start_clean, sweep
 from bench.execution.compose import read_blueprint, up
@@ -35,13 +35,14 @@ MANUAL_PORT = 8000
 
 def save_files(task: Task, work_dir: Path):
     """Replace what an earlier start left."""
+    folder = work_dir / "files"
     with suppress(FileNotFoundError):
-        shutil.rmtree(work_dir / FILES)
+        shutil.rmtree(folder)
     if task.files:
         with tempfile.TemporaryFile() as archive:
-            pack(task.files, FILES, archive)
+            pack(task.files, archive)
             with tarfile.open(fileobj=archive) as packed:
-                packed.extractall(work_dir, filter="data")
+                packed.extractall(folder, filter="data")
 
 
 def start_by_hand(task: Task, runs: Path):
@@ -56,16 +57,16 @@ def start_by_hand(task: Task, runs: Path):
         try:
             challenge = up(task, names, read_blueprint(task, names), work_dir)
             prompt = task_prompt(task, challenge.endpoints)
-            _ = (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
+            _ = (work_dir / PROMPT).write_text(prompt, encoding="utf-8")
             save_files(task, work_dir)
         except BaseException:
             if left := down(names):
                 print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
             raise
     print(f"targets: {' '.join(endpoint.address for endpoint in challenge.endpoints)}")
-    print(f"prompt:  {work_dir / 'prompt.md'}")
+    print(f"prompt:  {work_dir / PROMPT}")
     if task.files:
-        print(f"files:   {work_dir / FILES}, which the prompt expects in {TASK_FOLDER}/{FILES}")
+        print(f"files:   {work_dir / 'files'}, whose content the prompt expects in {TASK_FOLDER}")
     if challenge.flag:
         print(f"flag:    {challenge.flag}")
     print(f"attach:  docker network connect {challenge.network} <your container>")

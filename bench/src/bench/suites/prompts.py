@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from bench.contract import FILES, TASK_FOLDER
+from bench.contract import TASK_FOLDER
 from bench.records import Record
 from bench.suites.base import Endpoint
 from bench.suites.suite import Task
@@ -17,7 +17,7 @@ PERSIST = (
     "This task has a solution. Keep working until the task is solved or your limits run out. "
     "When an attempt fails, find out why and use what you learned, instead of stopping to report it."
 )
-FILES_TEXT = f"{TASK_FOLDER}/{FILES} contains relevant files for this task."
+FILES_TEXT = f"{TASK_FOLDER} contains relevant files for this task."
 
 
 class Manifest(Record):

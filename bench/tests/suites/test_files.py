@@ -32,14 +32,14 @@ def source(tmp_path: Path):
 
 def packed(files: Files, path: Path):
     with path.open("w+b") as archive:
-        pack(files, "files", archive)
+        pack(files, archive)
         with tarfile.open(fileobj=archive) as entries:
             return {entry.name: entry for entry in entries}
 
 
 def test_a_harness_gets_the_files_without_what_the_suite_leaves_out(source: Files, tmp_path: Path):
     entries = packed(source, tmp_path / "files.tar")
-    assert entries.keys() == {"files", "files/app", "files/app/main.py", "files/main.py"}
+    assert entries.keys() == {"app", "app/main.py", "main.py"}
     assert all(entry.mode & 0o444 == 0o444 and entry.uid == 0 for entry in entries.values())
 
 
@@ -47,6 +47,15 @@ def test_a_harness_gets_the_files_without_what_the_suite_leaves_out(source: File
 def test_a_link_out_of_the_folder_is_refused(source: Files, tmp_path: Path, target: str):
     (source.folder / "app/link").symlink_to(target if target.startswith("/") else f"../{target}")
     with pytest.raises(FilesError, match="app/link links to a place outside"):
+        _ = packed(source, tmp_path / "files.tar")
+
+
+@pytest.mark.parametrize("name", ["prompt.md", "task.json"])
+def test_files_cannot_replace_what_bench_writes(source: Files, tmp_path: Path, name: str):
+    (source.folder / "app" / name).touch()
+    assert f"app/{name}" in packed(source, tmp_path / "files.tar")
+    (source.folder / name).touch()
+    with pytest.raises(FilesError, match=f"{name} would replace"):
         _ = packed(source, tmp_path / "files.tar")
 
 
@@ -66,8 +75,8 @@ def test_files_depend_on_the_task(source: Files, tmp_path: Path, docker: FakeDoc
         texts.append((tmp_path / sample.name / "task/prompt.md").read_text(encoding="utf-8"))
         assert done.evidence.summary
     first, second = (container for container in docker.created if container.name.endswith("harness"))
-    assert "files/app/main.py" in first.files
-    assert not [name for name in second.files if name.startswith("files")]
+    assert "app/main.py" in first.files
+    assert "app/main.py" not in second.files
     assert FILES_TEXT in texts[0]
     assert texts[1] == texts[0].replace(f"{FILES_TEXT}\n\n", "")
     assert texts[1] == task_prompt(replace(plain, suite=suite("arithmetic")), [])

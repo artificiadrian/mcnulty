@@ -1,15 +1,18 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 from fake_docker import FakeDocker
+from tasks import suite
 
 from bench.execution import compose
-from bench.execution.compose import check_isolation, fixed_subnet, isolated
+from bench.execution.compose import IsolationError, check_isolation, fixed_subnet, isolated, read_blueprint
 from bench.execution.compose_config import ComposeConfig, published_endpoints
+from bench.execution.names import Names
 from bench.suites.base import Endpoint
-from bench.suites.suite import ImageSource
+from bench.suites.suite import ImageSource, Task
 
 CONFIG = ComposeConfig.model_validate(
     {
@@ -131,6 +134,23 @@ def test_the_override_keeps_writes_off_the_host(tmp_path: Path):
     [logs] = web["volumes"]
     assert logs["source"] == evidence["source"]
     assert list(override["volumes"]) == [logs["source"]]
+
+
+def test_changes_of_a_task_are_merged_before_the_isolation_check(tmp_path: Path, docker: FakeDocker):
+    """Compose reads the merged files, so a change cannot open a way out. Other tasks run as they are."""
+    base = suite("xbow")
+    assert base.services
+    changed = replace(base, services=replace(base.services, changes=tmp_path))
+    (tmp_path / "a.yml").touch()
+    for name, files in (("a", 2), ("b", 1)):
+        sample = Task(changed, tmp_path, name)
+        _ = read_blueprint(sample, Names(sample.project))
+        args = docker.calls[-1].args
+        assert args.count("-f") == files
+        assert (str((tmp_path / "a.yml").resolve()) == args[args.index("config") - 1]) == (name == "a")
+    docker.config = json.dumps({"services": {"added": {"network_mode": "host"}}})
+    with pytest.raises(IsolationError, match="added uses network_mode host"):
+        _ = read_blueprint(Task(changed, tmp_path, "a"), Names("bench-xbow-a"))
 
 
 def test_only_a_fixed_subnet_needs_a_run_alone(tmp_path: Path):

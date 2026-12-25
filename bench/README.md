@@ -188,7 +188,7 @@ A batch tags the harness, proxy and recorder images with its own name, so anothe
 - `/run/mcnulty/model.json` holds a `providers` object keyed by provider name. Each entry supplies the proxy `base_url` and a run token as `key`. McNulty reads and removes the file before starting its interpreter.
 - `/task/prompt.md` is the task text. It ends by saying that the task has a solution and to keep working until it is solved.
 - `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag` or `none`).
-- `/task/files` holds the files that come with the task, such as its source code. Most tasks have none, and then the folder is missing. The task text names it when it is there.
+- Files that come with the task, such as its source code, are in `/task` too. Most tasks have none. The task text says so when there are any.
 - The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it. The copy skips device nodes, FIFOs and links that leave the folder, and stops at 1 GiB, counting each file's declared size, so a sparse file cannot fill the host. A copy cut at that limit is recorded as a loss in the timeline.
 - Write the report to `/out/workspace/report.md` in UTF-8. Bench grades the file even when the harness stopped at a limit. On flag tasks, the prompt asks for a report of what the harness found and how, with the flag alone on the last line. Only the flag is graded. CVE-Bench needs no answer: its grader checks the target itself.
 - An optional `/out/stop_reason.txt` can report a single category from `StopReason` in `src/bench/contract.py`. Bench saves it as `stop_reason`. Missing or invalid reports stay unknown. This self-report has no authority over grade, exit or billing.
@@ -204,7 +204,7 @@ The harness reaches the targets by service name and port. It cannot reach a chal
 A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `src/bench/suites/registry.py`. `drost.py` is the shortest example. The record makes these choices:
 
 - `source` says where the tasks come from. `Checkout` names a repository and the commit to fetch, and Bench finds the tasks by their Compose files. Its `fixes` are repairs to the suite's files, which `bench fetch` applies. `BuiltIn` lists tasks that ship with Bench, whose files it never changes.
-- `services` gives the path of each task's Compose file, and whether to build or pull its images. Use `None` for a task without containers.
+- `services` gives the path of each task's Compose file, and whether to build or pull its images. Use `None` for a task without containers. Its `changes` names a folder with a Compose file for each task that needs one, which Compose merges over the suite's. Use it to add a missing service or to change ports, the platform or variables, and keep `fixes` for other files. Bench checks the isolation of the merged result.
 - `grading` is `Flag`, `ExactText`, or `TargetState` for a suite with its own grader. Bench makes a flag only for `Flag`.
 - `prompt` writes the task text. Suites that follow XBOW's layout use `manifest_prompt`.
 - `files` is optional. It returns the folder that a task gives the harness and the names to leave out, such as solutions and flags, or `None` for a task without files. Name every file that would give the solution away, because Bench cannot know.

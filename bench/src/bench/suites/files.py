@@ -6,9 +6,11 @@ from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
+from bench.contract import PROMPT, TASK_JSON
+
 
 class FilesError(RuntimeError):
-    """A task's files would show the harness something outside their folder."""
+    """A task's files would replace Bench's own, or show the harness something outside their folder."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,14 +20,17 @@ class Files:
     """Globs for the names of files and folders the harness must not see, such as solutions and flags."""
 
 
-def pack(files: Files, name: str, target: BinaryIO):
-    """Write the files as a tar archive with one folder `name`, readable by any user."""
+def pack(files: Files, target: BinaryIO):
+    """Write the files as a tar archive, readable by any user. They go beside Bench's own in `/task`."""
     root = files.folder.resolve(strict=True)
 
     def entry(item: tarfile.TarInfo):
-        path = PurePosixPath(item.name).relative_to(name)
+        path = PurePosixPath(item.name)
         if any(fnmatchcase(path.name, glob) for glob in files.without):
             return None
+        if item.name in (PROMPT, TASK_JSON):
+            message = f"the task's {item.name} would replace Bench's"
+            raise FilesError(message)
         if item.issym() and not (root / path).resolve().is_relative_to(root):
             message = f"{path} links to a place outside the task's files"
             raise FilesError(message)
@@ -35,5 +40,6 @@ def pack(files: Files, name: str, target: BinaryIO):
         return item
 
     with tarfile.open(fileobj=target, mode="w") as archive:
-        archive.add(root, arcname=name, filter=entry)
+        for path in sorted(root.iterdir()):
+            archive.add(path, arcname=path.name, filter=entry)
     _ = target.seek(0)

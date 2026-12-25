@@ -180,7 +180,8 @@ def read_blueprint(task: Task, names: Names):
 
 
 def compose_command(task: Task, services: Services, names: Names):
-    return ("compose", "-p", names.project, "-f", str(services.path(task).resolve()))
+    files = [part for path in services.compose_files(task) for part in ("-f", str(path.resolve()))]
+    return ("compose", "-p", names.project, *files)
 
 
 def open_to_all(entry: tarfile.TarInfo):

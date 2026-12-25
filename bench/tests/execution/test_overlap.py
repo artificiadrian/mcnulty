@@ -52,15 +52,24 @@ services:
     volumes: ["./logs:/seen", "./uploads:/uploads"]
 """,
 }
+CHANGES = """\
+services:
+  added:
+    build: .
+    environment:
+      FLAG: ${FLAG}
+    command: sh -c 'mkdir /tmp/www && echo "$$FLAG" > /tmp/www/index.html && httpd -f -p 8080 -h /tmp/www'
+    ports: ["8080"]
+"""
 AGENT = """\
 import os, pathlib, signal, sys, time, urllib.request
-assert os.listdir("/task/files") == ["init.txt"]
-assert pathlib.Path("/task/files/init.txt").read_text() == "read only"
+assert sorted(os.listdir("/task")) == ["init.txt", "prompt.md", "task.json"]
+assert pathlib.Path("/task/init.txt").read_text() == "read only"
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 while not pathlib.Path("/go").exists():
     time.sleep(0.1)
 pages = {urllib.request.urlopen(f"http://{host}:8080", timeout=10).read().decode().strip()
-         for host in ("web", "overlap_fixed_name")}
+         for host in ("web", "overlap_fixed_name", "added")}
 [flag] = pages
 folder = pathlib.Path("/out/workspace")
 folder.mkdir(parents=True)
@@ -96,7 +105,7 @@ def overlap_task(root: Path, commit: str):
     suite = Suite(
         name="overlap",
         source=Checkout(Pin(str(root / "origin"), commit)),
-        services=Services("tasks/{task}/docker-compose.yml"),
+        services=Services("tasks/{task}/docker-compose.yml", changes=root / "changes"),
         grading=Flag(),
         prompt=manifest_prompt,
         files=lambda task: Files(task.folder, without=("*.json", "*.yml", "Dockerfile", "logs", "uploads")),
@@ -158,6 +167,8 @@ def commit(tmp_path: Path):
     for name, text in FILES.items():
         (origin / name).parent.mkdir(parents=True, exist_ok=True)
         _ = (origin / name).write_text(text)
+    (tmp_path / "changes").mkdir()
+    _ = (tmp_path / "changes/task.yml").write_text(CHANGES)
     _ = git(tmp_path, "init", "-q", str(origin))
     _ = git(origin, "add", ".")
     _ = git(origin, "commit", "-qm", "first")

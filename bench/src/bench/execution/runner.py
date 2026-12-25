@@ -15,7 +15,7 @@ from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Prepari
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import missed_traffic, traffic_command, traffic_events
-from bench.contract import CANCELLED_EXIT, FILES, STOP_REASON, TASK_FOLDER, StopReason, TaskFile
+from bench.contract import CANCELLED_EXIT, PROMPT, STOP_REASON, TASK_FOLDER, TASK_JSON, StopReason, TaskFile
 from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.cleanup import inventory, remove_run
 from bench.execution.compose import create_network, fixed_subnet, read_blueprint, up
@@ -142,9 +142,9 @@ def write_task(task: Task, challenge: Challenge, folder: Path):
         targets=tuple(endpoint.address for endpoint in challenge.endpoints),
         answer=task.suite.answer,
     )
-    _ = (folder / "task.json").write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
+    _ = (folder / TASK_JSON).write_text(task_file.model_dump_json(indent=2), encoding="utf-8")
     prompt = task_prompt(task, challenge.endpoints)
-    _ = (folder / "prompt.md").write_text(prompt, encoding="utf-8")
+    _ = (folder / PROMPT).write_text(prompt, encoding="utf-8")
     return ServicesReady(time=now(), targets=task_file.targets)
 
 
@@ -190,7 +190,7 @@ def start_harness(attempt: Attempt, network: str, access: ProxyAccess):
     _ = docker("cp", f"{attempt.run_dir / 'task'}/.", f"{name}:{TASK_FOLDER}", timeout=TRANSFER_SECONDS)
     if files := attempt.task.files:
         with tempfile.TemporaryFile() as archive:
-            pack(files, FILES, archive)
+            pack(files, archive)
             _ = docker("cp", "-", f"{name}:{TASK_FOLDER}", stdin=archive, timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
         deliver_model_access(

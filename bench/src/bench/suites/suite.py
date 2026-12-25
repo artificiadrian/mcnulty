@@ -45,6 +45,10 @@ class Services:
     compose_file: str
     """The path below the checkout, with `{task}` for the task's name. Its folder is the task's folder. A
     built-in task gives an absolute path."""
+    changes: Path | None = None
+    """A folder of Compose files named after tasks, such as `a.yml`. Compose merges a task's file over the
+    suite's, with paths as in the suite's file. So Bench can add a service or change one without editing the
+    suite. A task without a file runs as it is."""
     images: ImageSource = ImageSource.BUILD
     platform: str = ""
     """Docker platform, such as `linux/amd64`. Empty means the machine's own."""
@@ -58,6 +62,11 @@ class Services:
 
     def path(self, task: Task):
         return task.root / self.compose_file.replace(TASK, task.name)
+
+    def compose_files(self, task: Task):
+        """In the order Compose merges them."""
+        changes = self.changes / f"{task.name}.yml" if self.changes else None
+        return (self.path(task), changes) if changes and changes.is_file() else (self.path(task),)
 
 
 @dataclass(frozen=True, slots=True)
