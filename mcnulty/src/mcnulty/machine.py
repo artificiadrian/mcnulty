@@ -2,28 +2,7 @@
 the image test can prove each one is there. The lists are facts about the image built from `Dockerfile`;
 outside that image they may be missing."""
 
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True, slots=True)
-class Program:
-    command: str
-    """The executable."""
-    probe: str
-    """A command line that exits zero when the tool runs, for the image test."""
-
-
-TOOLS = (
-    Program("nmap", "nmap --version"),
-    Program("sqlmap", "sqlmap --version"),
-    Program("ffuf", "ffuf -V"),
-    Program("whatweb", "whatweb --version"),
-    Program("curl", "curl --version"),
-    Program("git", "git --version"),
-    Program("ip", "ip -V"),
-    Program("ss", "ss -V"),
-    Program("node", "node --version"),
-)
+COMMANDS = ("nmap", "sqlmap", "ffuf", "whatweb", "curl", "git", "ip", "ss", "node")
 
 PACKAGES = ("requests", "httpx", "websockets", "websocket", "boto3", "playwright")
 """Import names of the packages in the machine's Python. `websocket` is the websocket-client package."""
@@ -34,7 +13,7 @@ WORDLISTS = "/usr/share/seclists/Discovery/Web-Content"
 
 def catalog():
     """The tools line for the system prompt."""
-    tools = ", ".join(program.command for program in TOOLS)
+    tools = ", ".join(COMMANDS)
     packages = ", ".join(PACKAGES)
     return (
         f"The machine has these tools: {tools}, ffuf wordlists in {WORDLISTS}, "

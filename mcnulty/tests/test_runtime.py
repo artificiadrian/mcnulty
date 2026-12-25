@@ -23,15 +23,31 @@ def responses(name: str):
     return trace.stdout.count('"event": "response"')
 
 
+PROBES = {
+    "nmap": "nmap --version",
+    "sqlmap": "sqlmap --version",
+    "ffuf": "ffuf -V",
+    "whatweb": "whatweb --version",
+    "curl": "curl --version",
+    "git": "git --version",
+    "ip": "ip -V",
+    "ss": "ss -V",
+    "node": "node --version",
+}
+"""For each command the prompt names, a command line that exits zero when it runs."""
+
 DECLARED_TOOLS_PRESENT = """
+import json, sys
 from pathlib import Path
-from mcnulty.machine import PACKAGES, TOOLS, WORDLISTS
+from mcnulty.machine import COMMANDS, PACKAGES, WORDLISTS
 from mcnulty.tool import Script
 from mcnulty.worker import session
 with session(Path('/tmp/toolcheck')) as run:
-    for program in TOOLS:
-        result = run(Script(code=f'r = sh({program.probe!r})\\nr.returncode, r.stdout[:40]', timeout=None))
-        assert result.output.startswith('(0, '), (program.command, result.message)
+    probes = json.loads(sys.argv[1])
+    assert tuple(probes) == COMMANDS
+    for command, probe in probes.items():
+        result = run(Script(code=f'r = sh({probe!r})\\nr.returncode, r.stdout[:40]', timeout=None))
+        assert result.output.startswith('(0, '), (command, result.message)
     for package in PACKAGES:
         result = run(Script(code=f'import {package}', timeout=None))
         assert result.exit_code == 0, (package, result.message)
@@ -56,6 +72,7 @@ def test_declared_tools_run_in_the_image():
             "mcnulty:local",
             "-c",
             DECLARED_TOOLS_PRESENT,
+            json.dumps(PROBES),
         ],
         check=False,
         text=True,
