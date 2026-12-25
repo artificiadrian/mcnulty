@@ -1,6 +1,6 @@
 # mcnulty-proj
 
-`mcnulty/` ships a security agent as a Docker image. `bench/` runs and scores agent images. Before changing either project, read its `README.md` and `docs/spec.md`. In linked worktrees, look for missing local specs in the primary checkout. Before changing `bench/dashboard/`, also read `bench/dashboard/AGENTS.md`.
+`mcnulty/` ships a security agent as a Docker image. `bench/` runs and scores agent images. Before changing either project, read its `README.md`. Before changing `bench/dashboard/`, also read `bench/dashboard/AGENTS.md`.
 
 ## Data and boundaries
 

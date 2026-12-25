@@ -50,6 +50,7 @@ class Arguments:
 def parse_args(argv: list[str], providers: Iterable[Provider]):
     choices = default_selections(providers)
     parser = argparse.ArgumentParser(
+        prog="mcnulty",
         description="Work on one task with a persistent Python interpreter on this machine.",
         argument_default=argparse.SUPPRESS,
     )

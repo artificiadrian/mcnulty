@@ -12,8 +12,11 @@ from typing import BinaryIO, cast, final, override
 
 from mcnulty.kernel.labels import age, short, size
 from mcnulty.kernel.shell import CAPTURE_BYTES, Result
-from mcnulty.kernel.streams import LINGER_SECONDS, SINK
+from mcnulty.kernel.streams import LINGER_SECONDS, SAVED_BYTES, SINK
 from mcnulty.kernel.tracebacks import format_error
+
+CHECK_SECONDS = 5
+"""Between two looks at the size of a job's output."""
 
 
 def running_loop():
@@ -60,7 +63,19 @@ class Job:
     async def run(self, work: Coroutine[object, object, object]):
         self.task = asyncio.current_task()
         _ = SINK.set(self.logs)
-        return await work
+        limit = asyncio.create_task(self.stop_at_limit(self.task))
+        try:
+            return await work
+        finally:
+            _ = limit.cancel()
+
+    async def stop_at_limit(self, task: asyncio.Task[object] | None):
+        """Commands write to the files themselves, so only their size shows how much a job prints."""
+        while all(log.tell() <= SAVED_BYTES for log in self.logs):
+            await asyncio.sleep(CHECK_SECONDS)
+        _ = self.logs[1].write(b"\nStopped, because the job printed more than its files may hold.\n")
+        if task is not None:
+            _ = task.cancel()
 
     def close(self, future: Future[object]):
         if not future.cancelled() and (error := future.exception()) is not None:

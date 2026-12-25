@@ -1,3 +1,4 @@
+import ast
 import os
 import re
 import shutil
@@ -784,6 +785,50 @@ def test_a_failed_or_stopped_call_reports_what_it_bound(tmp_path: Path):
         stopped = worker(Script(timeout=1, code=DEFINE + "\nimport time; time.sleep(30)"))
     assert (failed.exit_code, len(failed.reminders)) == (1, 1)
     assert (stopped.exit_code, len(stopped.reminders)) == (1, 1)
+
+
+def test_options_without_a_value_send_their_text(tmp_path: Path):
+    page = (
+        "<form><select name=c><option> Dark\n red <option>Blue</option> ignored<option value=>None</select>"
+        "<select name=d><option value=1>One<option selected>T&amp;wo</select>"
+        "</form><form><select name=e><option>In</form><form><option value=x>"
+        "<input name=last>"
+    )
+    with session(tmp_path / "workspace") as worker:
+        found = call(worker, f"[(f['fields'], f['options']) for f in find_forms({page!r})]").output
+    assert ast.literal_eval(found) == [
+        ({"c": "Dark red", "d": "T&wo"}, {"c": ["Dark red", "Blue", ""], "d": ["1", "T&wo"]}),
+        ({"e": "In"}, {"e": ["In"]}),
+        ({"last": ""}, {}),
+    ]
+
+
+def test_endless_output_stops_at_the_limit(tmp_path: Path):
+    """The limit is lowered inside the interpreter, where both checks read it."""
+    lowered = """import sys
+for name in ('capture', 'jobs'):
+    module = sys.modules[f'mcnulty.kernel.{name}']
+    module.SAVED_BYTES = 100_000
+module.CHECK_SECONDS = 0.05"""
+    workspace = tmp_path / "workspace"
+    with session(workspace) as worker:
+        _ = call(worker, lowered)
+        printed = call(worker, "print('x' * 1_000_000)")
+        assert "the first 1 GiB of it are in" in printed.output
+        assert (workspace / "calls/0002.out").stat().st_size <= 100_000
+        job = call(worker, "job = bg('yes'); wait(job, timeout=10); job.status()")
+        assert "cancelled" in job.output, job.output
+        assert "printed more than its files may hold" in call(worker, "job.read().stderr").output
+
+
+def test_an_error_with_a_broken_class_stays_in_its_call(tmp_path: Path):
+    code = """class Broken(AttributeError):
+    @property
+    def __class__(self): raise ValueError
+raise Broken"""
+    with session(tmp_path / "workspace") as worker:
+        assert call(worker, code).exit_code == 1
+        assert call(worker, "print(6 * 7)").output == "42\n"
 
 
 def test_a_regex_that_never_ends_is_stopped(tmp_path: Path):

@@ -2,19 +2,9 @@
 
 McNulty is a security agent that ships as a Docker image. You give it one task, such as "test this web app for broken access control", and it works on its own until it has an answer. It has one tool, `run`, which executes Python in an interpreter that persists for the task, with builtin helpers for shell commands and background jobs.
 
-The [root README](../README.md) covers the philosophy, results and caveats.
+The [root README](../README.md) explains how it works and shows how to build the image and start a first run. It also has the results and their caveats.
 
 ## Run it
-
-Build the image from this directory. Live runs cost money.
-
-```sh
-docker build -t mcnulty:local .
-mkdir -p runs/first
-docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.internal:host-gateway \
-  -v "$PWD/runs/first:/out" mcnulty:local \
-  "Test http://host.docker.internal:3000 for broken access control. Login: demo / demo." --minutes 30 --usd 5
-```
 
 The model keeps its report in `workspace/report.md` in the mounted folder, and a completed run also prints it to stdout. If the model wrote no file, its final reply becomes the report. A run stopped at a limit keeps the latest draft. `trace.jsonl` records every turn, call, output and the model's reasoning, and `stop_reason.txt` records why the run ended. Treat the trace as private. Ctrl-C stops the run and exits 130.
 
@@ -25,10 +15,10 @@ Model code can read the key you pass. For anything beyond a quick local test, ke
 ```sh
 docker network create --internal scope
 docker network connect scope my-app
-uv run --project ../bench bench proxy --network scope --cents 300
+uv run --project ../bench bench proxy --network scope --cents 300 > model.jsonl
 ```
 
-`bench proxy` prints a token and the base URL. In another terminal:
+`bench proxy` prints a token and the base URL, and writes a record of each model call to `model.jsonl`. In another terminal:
 
 ```sh
 docker run --rm --shm-size 256m --network scope \

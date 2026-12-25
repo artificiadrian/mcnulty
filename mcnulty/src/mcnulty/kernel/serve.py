@@ -83,9 +83,10 @@ def main():
 
     streams = (Router(1, current_number), Router(2, current_number))
     # Python's exit() closes stdin before raising, which breaks a later input().
-    installed = {**runtime.helpers(), "exit": sys.exit, "quit": sys.exit}
+    helpers = runtime.helpers()
+    installed = {**helpers, "exit": sys.exit, "quit": sys.exit}
     namespace: dict[str, object] = {"__name__": "__main__"}
-    reminders = Reminders(runtime.helpers())
+    reminders = Reminders(helpers)
     names = ""
     # A fork of the kernel can return from model code. Only the kernel answers.
     owner = os.getpid()

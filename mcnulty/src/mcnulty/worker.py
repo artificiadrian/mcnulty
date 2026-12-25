@@ -13,8 +13,9 @@ from time import monotonic
 
 from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, ValidationError
 
-from mcnulty.kernel.capture import OUTPUT_BYTES, call_file
+from mcnulty.kernel.capture import OUTPUT_BYTES, Saved, call_file
 from mcnulty.kernel.processes import descendants, kill_all
+from mcnulty.kernel.streams import SAVED_BYTES
 from mcnulty.kernel.watchdog import STOP_SIGNAL
 from mcnulty.tool import Script
 
@@ -40,7 +41,7 @@ class KernelReply(BaseModel, frozen=True, extra="forbid", strict=True):
     tail: str
     """Empty unless bytes were cut between head and tail."""
     cut: NonNegativeInt
-    saved: bool
+    saved: Saved
     """Whether the call's full output reached its file."""
     names: str
     reminders: tuple[str, ...]
@@ -74,7 +75,11 @@ def execution(reply: KernelReply, workspace: Path):
     output = reply.head
     if reply.cut:
         full = call_file(workspace, reply.call).resolve()
-        where = f"full output is {full}" if reply.saved else "the full output could not be saved"
+        where = {
+            Saved.ALL: f"full output is {full}",
+            Saved.START: f"the first {SAVED_BYTES // 1024**3} GiB of it are in {full}",
+            Saved.PART: "the full output could not be saved",
+        }[reply.saved]
         output = f"{reply.head}\n[… {reply.cut} bytes cut; {where} …]\n{reply.tail}"
     return Execution(
         reply.call, output, reply.status, bool(reply.cut), reply.names, reply.jobs, reply.reminders

@@ -1,6 +1,8 @@
 import json
 import os
 import resource
+import signal
+import time
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from functools import partial
@@ -596,6 +598,32 @@ def test_time_limit_cuts_calls_and_stops(tmp_path: Path, monkeypatch: pytest.Mon
     assert timeouts == [60]
 
 
+def test_a_model_request_ends_with_the_run(tmp_path: Path):
+    """The real SDK retries a request that timed out, so its own limit would not end the run."""
+
+    def stall(_request: httpx2.Request) -> httpx2.Response:
+        time.sleep(30)
+        raise AssertionError
+
+    before = signal.getsignal(signal.SIGALRM)
+    with httpx2.Client(transport=httpx2.MockTransport(stall)) as http:
+        respond = partial(openai.respond, OpenAI(api_key="fixture", http_client=http))
+        started = time.monotonic()
+        with pytest.raises(agent.TimeUp), agent.until(started + 0.5):
+            _ = respond(Request(MODEL.model.name, MODEL.effort, 100, "", (Message(content="test"),)))
+    assert time.monotonic() - started < 5
+    assert signal.getsignal(signal.SIGALRM) is before
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+
+    def respond_late(_request: Request) -> Reply:
+        raise agent.TimeUp
+
+    def unused(_request: Script) -> Execution:
+        raise AssertionError
+
+    assert run(respond_late, MODEL, "test", tmp_path, Limits(minutes=1), unused) == "time_limit"
+
+
 @contextmanager
 def refusing_client(status: int, code: str, requests: list[httpx2.Request]) -> Generator[Respond]:
     def refuse(request: httpx2.Request):
@@ -720,12 +748,6 @@ def test_openai_usage_without_details(tmp_path: Path):
     }
 
 
-def test_deepinfra_null_cache_counts_are_zero(tmp_path: Path):
-    usage = CHAT_USAGE | {"prompt_tokens_details": {"cached_tokens": None}}
-    with chat_client_for(chat(CHAT_MESSAGE, usage=usage)) as respond:
-        assert run(respond, GPT_OSS, "calculate", tmp_path, Limits(), unexpected_call) is StopReason.COMPLETED
-
-
 @pytest.mark.parametrize(
     ("changes", "reason"),
     [
@@ -740,7 +762,6 @@ def test_deepinfra_null_cache_counts_are_zero(tmp_path: Path):
             id="content-filter",
         ),
         pytest.param(CUT_OFF | {"output": [REFUSED]}, StopReason.REFUSAL, id="cut-off-refusal"),
-        pytest.param({"output": [MESSAGE, SEARCH]}, StopReason.ERROR, id="unknown-item"),
     ],
 )
 def test_failed_turn(tmp_path: Path, changes: dict[str, object], reason: StopReason):

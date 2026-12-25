@@ -159,13 +159,7 @@ uv run bench run argus/APEX-001-25 --image mcnulty:local --name "gpt-oss-120b" -
 
 ### A proxy for runs by hand
 
-`bench proxy` builds and starts the same proxy for a machine you start yourself, such as a harness pointed at your own app. Put the machine and its target on a Docker network, then start the proxy on it:
-
-```sh
-docker network create --internal scope
-docker network connect scope my-app
-uv run bench proxy --network scope --cents 300 > model.jsonl
-```
+`bench proxy` builds and starts the same proxy for a machine you start yourself, such as a harness pointed at your own app. [`mcnulty/README.md`](../mcnulty/README.md#run-it) shows the commands.
 
 One manual proxy may own a network at a time. It prints each provider's URL and run token to stderr, writes its record to stdout and removes the proxy container on exit, including after interrupted startup. On an internal network the machine reaches only the target and the proxy, and the proxy alone reaches the model API.
 

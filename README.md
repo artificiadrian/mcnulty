@@ -108,11 +108,11 @@ The repository includes a benchmark that shows whether a change to McNulty helps
 
 ```sh
 cd bench
-uv run bench fetch
+uv run bench fetch argus
 uv run bench run argus/APEX-003-25 --image mcnulty:local --timeout 1800 --cents 300
 ```
 
-This needs [uv](https://docs.astral.sh/uv/). To follow the run in the dashboard, build it once with Node.js and pnpm, then start it in a second terminal from `bench/`:
+This needs [uv](https://docs.astral.sh/uv/) and an exported `OPENAI_API_KEY`. To follow the run in the dashboard, build it once with Node.js and pnpm, then start it in a second terminal from `bench/`:
 
 ```sh
 pnpm --dir dashboard install

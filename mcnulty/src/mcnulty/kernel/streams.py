@@ -7,6 +7,8 @@ from contextlib import suppress
 from contextvars import ContextVar
 from typing import BinaryIO, cast, final, override
 
+SAVED_BYTES = 1024**3
+"""The most output saved for one call or in one file of a job, so endless printing cannot fill the disk."""
 LINGER_SECONDS = 1
 """How long `sh` and a call wait for writers that outlive them."""
 

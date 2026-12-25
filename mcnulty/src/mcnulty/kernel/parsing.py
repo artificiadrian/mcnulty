@@ -41,6 +41,10 @@ class PageParser(HTMLParser):
         self.options: dict[str, list[str]] = {}
         self.buttons: list[str] = []
         self.select: str | None = None
+        self.option: str | None = None
+        """Text so far of an option without a value, which sends its text."""
+        self.picked = False
+        """Whether the latest option is its select's initial value."""
         self.textarea: str | None = None
         self.in_form = False
 
@@ -53,6 +57,7 @@ class PageParser(HTMLParser):
         name = found.get("name")
         if tag == "form":
             self.in_form = True
+            self.select = self.option = self.textarea = None
             self.fields, self.options, self.buttons = {}, {}, []
             self.forms.append({
                 "action": found.get("action", ""),
@@ -63,10 +68,10 @@ class PageParser(HTMLParser):
                 "buttons": self.buttons,
             })  # fmt: skip
         elif tag == "option" and self.select is not None:
-            value = found.get("value", "")
-            self.options[self.select].append(value)
-            if "selected" in found or not self.options[self.select][:-1]:
-                self.fields[self.select] = value
+            self.picked = "selected" in found or not self.options[self.select]
+            self.options[self.select].append("")
+            self.option = None if "value" in found else ""
+            self.fill_option(self.select, found.get("value", ""))
         elif not self.in_form or name is None:
             return
         elif tag == "button" or (tag == "input" and found.get("type", "text").lower() in SUBMITS):
@@ -84,17 +89,27 @@ class PageParser(HTMLParser):
             self.textarea = name
             self.fields[name] = ""
 
+    def fill_option(self, select: str, value: str):
+        self.options[select][-1] = value
+        if self.picked:
+            self.fields[select] = value
+
     @override
     def handle_data(self, data: str):
         if self.textarea is not None:
             self.fields[self.textarea] += data
+        elif self.select is not None and self.option is not None:
+            self.option += data
+            self.fill_option(self.select, " ".join(self.option.split()))
 
     @override
     def handle_endtag(self, tag: str):
         if tag == "form":
             self.in_form = False
+        elif tag == "option":
+            self.option = None
         elif tag == "select":
-            self.select = None
+            self.select = self.option = None
         elif tag == "textarea":
             self.textarea = None
 

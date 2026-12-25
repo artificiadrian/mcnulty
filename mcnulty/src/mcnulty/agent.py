@@ -1,12 +1,14 @@
 import shutil
+import signal
 import sys
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from io import BytesIO
 from pathlib import Path
 from time import monotonic
+from types import FrameType
 from typing import TextIO
 
 from pydantic import BaseModel, PositiveFloat, PositiveInt
@@ -52,7 +54,7 @@ def listed(parts: list[str]):
 class Limits(BaseModel, frozen=True, strict=True, extra="forbid"):
     turns: PositiveInt = 200
     minutes: PositiveInt | None = None
-    """Checked between turns. Each call's timeout is also cut to the time left."""
+    """Checked between turns. It also ends a model request and cuts each call's timeout to the time left."""
     usd: PositiveFloat | None = None
     """Model spending at standard prices, checked between turns."""
 
@@ -189,6 +191,30 @@ def limit_reached(context: Context, state: State):
     return None
 
 
+class TimeUp(BaseException):
+    """The run's time ended during a model request. Not an Exception, because the SDKs retry after those."""
+
+
+def end_request(_signum: int, _frame: FrameType | None):
+    raise TimeUp
+
+
+@contextmanager
+def until(deadline: float | None):
+    """Raise TimeUp at the deadline. A signal, because the SDKs' own timeout starts again with each retry."""
+    if deadline is None:
+        yield
+        return
+    previous = signal.signal(signal.SIGALRM, end_request)
+    try:
+        # Zero would switch the timer off.
+        _ = signal.setitimer(signal.ITIMER_REAL, max(0.001, deadline - monotonic()))
+        yield
+    finally:
+        _ = signal.setitimer(signal.ITIMER_REAL, 0)
+        _ = signal.signal(signal.SIGALRM, previous)
+
+
 def ask(context: Context, state: State) -> Reply | StopReason:
     model = context.selection.model
     request = Request(
@@ -196,7 +222,10 @@ def ask(context: Context, state: State) -> Reply | StopReason:
     )
     trace.request(context.trace, state.turn, request)
     try:
-        return context.respond(request)
+        with until(context.deadline):
+            return context.respond(request)
+    except TimeUp:
+        return StopReason.TIME_LIMIT
     except QuotaExhausted:
         return StopReason.COST_LIMIT
     except ContextFull:

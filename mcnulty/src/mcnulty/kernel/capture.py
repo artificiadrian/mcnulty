@@ -5,13 +5,14 @@ import subprocess
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import StrEnum
 from io import FileIO
 from pathlib import Path
 from threading import Lock, Thread
 from typing import final
 
 from mcnulty.kernel.processes import snapshot
-from mcnulty.kernel.streams import LINGER_SECONDS, report
+from mcnulty.kernel.streams import LINGER_SECONDS, SAVED_BYTES, report
 from mcnulty.kernel.watchdog import CallTimeout, Watchdog
 
 HEAD_BYTES = 4 * 1024
@@ -35,6 +36,16 @@ def open_transcript(path: Path):
         return None
 
 
+class Saved(StrEnum):
+    """What the call's file holds."""
+
+    ALL = "all"
+    START = "start"
+    """The first SAVED_BYTES."""
+    PART = "part"
+    """What fit until a write failed, or nothing."""
+
+
 @dataclass(frozen=True, slots=True)
 class Captured:
     status: int
@@ -42,7 +53,7 @@ class Captured:
     tail: bytes
     cut: int
     """Bytes left out between head and tail."""
-    saved: bool
+    saved: Saved
 
 
 def unstarted(error: BaseException):
@@ -50,7 +61,7 @@ def unstarted(error: BaseException):
         f"The call could not start: {error}. The machine's process or file limit may be full; "
         "stop processes you no longer need.\n"
     )
-    return Captured(1, text.encode(), b"", 0, False)
+    return Captured(1, text.encode(), b"", 0, Saved.PART)
 
 
 @final
@@ -66,7 +77,7 @@ class Recording:
         """The first OUTPUT_BYTES, which is everything when nothing is cut."""
         self.tail = bytearray()
         self.total = 0
-        self.saved = sink is not None
+        self.saved = Saved.PART if sink is None else Saved.ALL
         self.finished = False
 
     def add(self, chunk: bytes):
@@ -82,12 +93,17 @@ class Recording:
 
     def drain(self, reader: int):
         while chunk := os.read(reader, 65536):
-            if self.add(chunk) and self.sink is not None:
-                try:
-                    _ = self.sink.write(chunk)
-                except OSError:
-                    self.saved = False
-                    self.close()
+            if not self.add(chunk) or self.sink is None:
+                continue
+            if self.total > SAVED_BYTES:
+                self.saved = Saved.START
+                self.close()
+                continue
+            try:
+                _ = self.sink.write(chunk)
+            except OSError:
+                self.saved = Saved.PART
+                self.close()
         self.close()
         os.close(reader)
 

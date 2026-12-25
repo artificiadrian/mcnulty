@@ -89,8 +89,13 @@ def execute(code: str, namespace: dict[str, object], runtime: Runtime, call: Cal
     except CallTimeout:
         raise
     except BaseException as error:
-        hint(error, code)
-        report(format_error(error))
+        try:
+            hint(error, code)
+            text = format_error(error)
+        except Exception:
+            # The model's own exception class can raise when it is read.
+            text = f"{type(error).__name__}, whose traceback could not be shown\n"
+        report(text)
         status = 1
     report(call.footer())
     return status
