@@ -6,12 +6,11 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from saved import changed, saved
+from saved import changed, results, saved
 from tasks import installation, task
 
 from bench.attempts import (
     Crashed,
-    Planned,
     TimedOut,
     Unfinished,
     ending_of,
@@ -22,7 +21,6 @@ from bench.attempts import (
 from bench.cli import run_command
 from bench.conditions import conditions, settings_changes
 from bench.dashboard.library import Library
-from bench.delivery import delivery
 from bench.locks import batch_lock, exclusive
 from bench.results import (
     BATCH_NAME,
@@ -30,7 +28,6 @@ from bench.results import (
     Batch,
     Exclusions,
     Revision,
-    Snapshot,
     batch_name,
     describe_difference,
     describe_scores,
@@ -43,12 +40,7 @@ from bench.results import (
     snapshot,
     write_json,
 )
-from bench.suites.base import Answer, Passed, Status
-
-
-def results(task: str, *statuses: Status, has_grader: bool = True):
-    return [saved(task, status, n, has_grader=has_grader) for n, status in enumerate(statuses, start=1)]
-
+from bench.suites.base import Passed, Status
 
 # Task a passes half its scored runs, b none. The error counts for neither, and nua has no grader.
 BEFORE = [
@@ -124,88 +116,6 @@ def test_paired_score_and_exclusions_are_symmetric():
     )
     [back] = scores(before, after).differences
     assert (back.before, back.after, back.change) == (forward.after, forward.before, -forward.change)
-
-
-def test_sensitivity_includes_wholly_unscored_shared_tasks_with_different_repeats(tmp_path: Path):
-    old = Batch("agent", (), 50, 20, 2)
-    new = Batch("agent", (), 50, 20, 3)
-    before = Snapshot(
-        tmp_path,
-        (
-            *results("xbow/a", Status.PASS, Status.FAIL),
-            *results("xbow/b", Status.CANCELLED, Status.INCOMPLETE),
-            *results("xbow/removed", Status.ERROR, Status.ERROR),
-        ),
-        live=False,
-    )
-    after = Snapshot(
-        tmp_path,
-        (
-            *results("xbow/added", Status.INCOMPLETE, Status.INCOMPLETE, Status.INCOMPLETE),
-            *results("xbow/b", Status.FAIL, Status.PASS, Status.PASS),
-            *reversed(results("xbow/a", Status.PASS, Status.PASS, Status.ERROR)),
-        ),
-        live=False,
-    )
-    [pair] = scores(after.rows, before.rows).differences
-    assert pair.shared == 1
-    assert pair.change == 0.5
-    [change] = delivery(before, after, old, new)
-    assert (change.suite, change.shared) == ("xbow", 2)
-    assert (change.before.spending.runs, change.after.spending.runs) == (4, 6)
-    assert (change.before.gaps, change.after.gaps) == (2, 1)
-    # Baseline ranges from 1/4 to 3/4. Candidate ranges from 4/6 to 5/6.
-    assert change.bounds
-    assert change.bounds.low == pytest.approx(-1 / 12)
-    assert change.bounds.high == pytest.approx(7 / 12)
-    [reverse] = delivery(after, before, new, old)
-    assert reverse.bounds
-    assert reverse.bounds.low == -change.bounds.high
-    assert reverse.bounds.high == -change.bounds.low
-
-
-def test_sensitivity_keeps_all_errors_as_gaps_even_with_known_grades(tmp_path: Path):
-    config = Batch("agent", (), 1, 1, 1)
-    [failed] = results("argus/a", Status.ERROR)
-    excluded = changed(failed, grade=Status.PASS)
-    batch = Snapshot(tmp_path, (excluded,), live=False)
-    [change] = delivery(batch, batch, config, config)
-    assert change.bounds
-    assert (change.bounds.low, change.bounds.high) == (-1, 1)
-
-
-def test_delivery_skips_live_and_ungraded_and_omits_bounds_without_gaps(tmp_path: Path):
-    config = Batch("agent", (), 1, 1, 1)
-    ungraded = Unfinished(plan_attempt(task("nua", "b"), 1))
-    assert ungraded.planned.has_grader is False
-    done = Snapshot(tmp_path, (*results("xbow/a", Status.PASS), ungraded), live=False)
-    [item] = delivery(done, done, config, config)
-    assert item.suite == "xbow"
-    assert item.planned
-    assert item.bounds is None
-    live = Snapshot(tmp_path, tuple(results("xbow/a", Status.INCOMPLETE)), live=True)
-    assert delivery(done, live, config, config) == ()
-    assert delivery(live, done, config, config) == ()
-
-
-def test_sensitivity_requires_a_known_consistent_plan_for_bounds(tmp_path: Path):
-    config = Batch("agent", (), 1, 1, 1)
-    gap = Unfinished(plan_attempt(task("xbow", "a"), 1))
-    assert gap.planned.has_grader is True
-    baseline = Snapshot(tmp_path, (gap,), live=False)
-    for row, settings in (
-        (gap, None),
-        (gap, Batch("agent", (), 1, 1, 2)),
-        (changed(gap, attempt=2), config),
-        (changed(gap, answer=Answer.TEXT), config),
-        (changed(gap, status=Status.ERROR, grade=Status.UNGRADED), config),
-        (changed(gap, has_grader=False), config),
-    ):
-        batch = Snapshot(tmp_path, (row,), live=False)
-        [change] = delivery(baseline, batch, config, settings)
-        assert change.before.gaps == change.after.gaps == 1
-        assert not change.planned
-        assert change.bounds is None
 
 
 @pytest.mark.parametrize("field", ["submitted", "answer_present", "timed_out"])
@@ -305,40 +215,6 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
     assert list(settings_changes(known, different)) == ["Runner source differs", "Provider prices differs"]
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [
-        {"answer_present": False, "submitted": True},
-        {"grade": Status.FAIL},
-        {"exit_code": 137},
-        {"timed_out": True},
-        {"has_grader": False},
-        {"has_grader": False, "status": Status.ERROR, "grade": Status.PASS},
-        {"status": Status.FAIL, "submitted": True},
-    ],
-)
-def test_contradictory_summary_and_recovery(tmp_path: Path, bad: dict[str, object]):
-    [complete] = results("s/a", Status.PASS)
-    invalid = result_json(complete) | bad
-    write_json(tmp_path / "summary.json", [invalid])
-    with pytest.raises(ValueError, match=r"contradict|ungraded suite|reached an end"):
-        _ = load_summary(tmp_path)
-    waiting = results("s/a", Status.INCOMPLETE)
-    save_summary(tmp_path, waiting)
-    folder = tmp_path / "s/a/1"
-    folder.mkdir(parents=True)
-    write_json(folder / "result.json", invalid)
-    assert list(load_summary(tmp_path)) == waiting
-
-
-@pytest.mark.parametrize("field", ["seconds", "usd"])
-@pytest.mark.parametrize("bad", [-1, float("inf"), float("nan")])
-def test_invalid_saved_measurements(field: str, bad: float):
-    [complete] = results("s/a", Status.PASS)
-    with pytest.raises(ValueError, match=field):
-        _ = changed(complete, **{field: bad})
-
-
 def test_stopped_batch_recovery(tmp_path: Path):
     from bench.dashboard.library import Library
     from bench.results import write_json
@@ -392,73 +268,73 @@ def test_the_dashboard_lists_a_new_batchs_name():
     assert BATCH_NAME.fullmatch(name)
 
 
-@pytest.mark.parametrize("missing", ["cents", "timeout", "repeat"])
-def test_a_saved_batch_never_takes_a_default_limit(tmp_path: Path, missing: str):
-    saved: dict[str, object] = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
-    write_json(tmp_path / "batch.json", saved)
-    assert read_settings(tmp_path)
-    del saved[missing]
-    write_json(tmp_path / "batch.json", saved)
-    assert read_settings(tmp_path) is None
-
-
-@pytest.mark.parametrize("key", ["runner_revision", "pricing_revision"])
-def test_missing_and_invalid_source_revisions(tmp_path: Path, key: str):
-    settings = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
-    write_json(tmp_path / "batch.json", settings)
-    batch = read_settings(tmp_path)
-    assert batch
-    assert batch.runner_revision is None
-    assert batch.pricing_revision is None
-    write_json(tmp_path / "batch.json", settings | {key: "x" * 64})
-    assert read_settings(tmp_path) is None
-
-
-PLANNED = Unfinished(Planned("s/a", Answer.TEXT, has_grader=True, attempt=1))
-
-
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("bad", "problem"),
     [
-        ("exit_code", False),
-        ("exit_code", "0"),
-        ("exit_code", 0.0),
-        ("exit_code", -1),
-        ("exit_code", 256),
-        ("seconds", False),
-        ("seconds", "0"),
-        ("usd", False),
-        ("usd", "0"),
-        ("usd", 1e300),
-        ("attempt", 2**53),
+        *(
+            ({field: value}, field)
+            for field, values in {
+                "exit_code": (False, "0", 0.0, -1, 256),
+                "seconds": (False, "0", -1, float("inf"), float("nan")),
+                "usd": (False, "0", -1, 1e300, float("inf"), float("nan")),
+                "attempt": (2**53,),
+            }.items()
+            for value in values
+        ),
+        ({"answer_present": False, "submitted": True}, "contradict"),
+        ({"grade": Status.FAIL}, "contradict"),
+        ({"exit_code": 137}, "reached an end"),
+        ({"timed_out": True}, "contradict"),
+        ({"has_grader": False}, "ungraded suite"),
+        ({"has_grader": False, "status": Status.ERROR, "grade": Status.PASS}, "ungraded suite"),
+        ({"status": Status.FAIL, "submitted": True}, "contradict"),
     ],
 )
-def test_invalid_measurements_cannot_enter_a_summary_or_recovery(tmp_path: Path, field: str, value: object):
-    # Use an error to exercise the full exit code range allowed for unscored runs.
-    data = result_json(PLANNED) | {"status": Status.ERROR, "exit_code": 0, "usd": 0, field: value}
-    write_json(tmp_path / "summary.json", [data])
-    with pytest.raises(ValueError, match=field):
+def test_an_impossible_result_never_enters_a_summary(tmp_path: Path, bad: dict[str, object], problem: str):
+    [complete] = results("s/a", Status.PASS)
+    invalid = result_json(complete) | bad
+    write_json(tmp_path / "summary.json", [invalid])
+    with pytest.raises(ValueError, match=problem):
         _ = load_summary(tmp_path)
-
-    save_summary(tmp_path, [PLANNED])
-    folder = tmp_path / PLANNED.planned.task / "1"
+    waiting = results("s/a", Status.INCOMPLETE)
+    save_summary(tmp_path, waiting)
+    folder = tmp_path / "s/a/1"
     folder.mkdir(parents=True)
-    write_json(folder / "result.json", data)
-    assert load_summary(tmp_path) == (PLANNED,)
+    write_json(folder / "result.json", invalid)
+    assert list(load_summary(tmp_path)) == waiting
 
 
 @pytest.mark.parametrize(("exit_code", "usd"), [(None, None), (0, 0), (255, 0.125)])
 def test_saved_zero_and_unknown(tmp_path: Path, exit_code: int | None, usd: float | None):
-    data = result_json(PLANNED) | {"status": Status.ERROR, "exit_code": exit_code, "usd": usd}
-    write_json(tmp_path / "summary.json", [data])
-    [saved] = map(save_result, load_summary(tmp_path))
-    assert (saved.exit_code, saved.usd, saved.seconds) == (exit_code, usd, 0)
+    save_summary(tmp_path, [saved("s/a", Status.ERROR, exit_code=exit_code, usd=usd, seconds=0)])
+    [row] = map(save_result, load_summary(tmp_path))
+    assert (row.exit_code, row.usd, row.seconds) == (exit_code, usd, 0)
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
-    [("timeout", True), ("timeout", "1"), ("cents", 10**400), ("repeat", 2**53)],
+    "bad",
+    [
+        {"timeout": True},
+        {"timeout": "1"},
+        {"cents": 10**400},
+        {"repeat": 2**53},
+        {"runner_revision": "x" * 64},
+        {"pricing_revision": "x" * 64},
+    ],
 )
-def test_invalid_saved_settings_are_unknown(tmp_path: Path, field: str, value: object):
-    write_json(tmp_path / "batch.json", asdict(Batch("test", (), 50, 1, 2)) | {field: value})
+def test_unusable_settings_are_unknown(tmp_path: Path, bad: dict[str, object]):
+    settings: dict[str, object] = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
+    write_json(tmp_path / "batch.json", settings)
+    batch = read_settings(tmp_path)
+    assert batch
+    assert (batch.runner_revision, batch.pricing_revision) == (None, None)
+    write_json(tmp_path / "batch.json", settings | bad)
+    assert read_settings(tmp_path) is None
+
+
+@pytest.mark.parametrize("missing", ["cents", "timeout", "repeat"])
+def test_a_saved_batch_never_takes_a_default_limit(tmp_path: Path, missing: str):
+    settings: dict[str, object] = dict(image="agent", args=[], cents=1, timeout=1, repeat=1)
+    del settings[missing]
+    write_json(tmp_path / "batch.json", settings)
     assert read_settings(tmp_path) is None

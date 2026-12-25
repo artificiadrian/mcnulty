@@ -68,7 +68,7 @@ def contents(root: Path):
 def test_git_never_uses_the_repository_around_a_checkout(checkout: Path):
     inside = checkout / "nested"
     inside.mkdir()
-    assert checkout_revision(checkout)
+    assert checkout_revision(checkout) == git(checkout, "rev-parse", "HEAD")
     assert checkout_revision(inside) is None
     with pytest.raises(CheckoutError, match="not a git repository"):
         restore(inside, [inside], FIXES)
@@ -163,18 +163,3 @@ def test_a_checkout_and_a_flag_need_services():
         _ = replace(built_in, source=Checkout(Pin("unused", "0" * 40)))
     with pytest.raises(ValueError, match="hides a flag"):
         _ = replace(built_in, grading=Flag())
-
-
-def test_checkout_revision_uses_observed_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    root = tmp_path / "xbow"
-    root.mkdir()
-    assert checkout_revision(root) is None
-    (root / ".git").mkdir()
-
-    def git(args: list[str], *, cwd: Path, **_kwargs: object):
-        assert args == ["git", "--git-dir=.git", "rev-parse", "--verify", "HEAD^{commit}"]
-        assert cwd == root
-        return subprocess.CompletedProcess(args, 0, stdout="e" * 40 + "\n")
-
-    monkeypatch.setattr(subprocess, "run", git)
-    assert checkout_revision(root) == "e" * 40

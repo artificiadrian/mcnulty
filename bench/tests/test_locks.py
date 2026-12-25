@@ -9,10 +9,6 @@ from bench.locks import BusyError, claim, exclusive, is_locked, shared
 
 
 def test_lock_scope():
-    from concurrent.futures import ThreadPoolExecutor
-
-    from bench.locks import BusyError, exclusive
-
     first, second = (task("cvebench", "CVE-2024-2624", variant) for variant in ("zero_day", "one_day"))
     assert first.project == second.project
     with (
