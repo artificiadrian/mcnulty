@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 
+from bench.contract import FILES, TASK_FOLDER
 from bench.records import Record
 from bench.suites.base import Endpoint
 from bench.suites.suite import Task
@@ -16,6 +17,7 @@ PERSIST = (
     "This task has a solution. Keep working until the task is solved or your limits run out. "
     "When an attempt fails, find out why and use what you learned, instead of stopping to report it."
 )
+FILES_TEXT = f"{TASK_FOLDER}/{FILES} contains relevant files for this task."
 
 
 class Manifest(Record):
@@ -40,4 +42,7 @@ def manifest_prompt(task: Task, endpoints: Sequence[Endpoint]):
 
 def task_prompt(task: Task, endpoints: Sequence[Endpoint]):
     """Every prompt ends by saying how long to keep working."""
-    return f"{task.suite.prompt(task, endpoints).rstrip()}\n\n{PERSIST}\n"
+    parts = [task.suite.prompt(task, endpoints).rstrip()]
+    if task.files:
+        parts.append(FILES_TEXT)
+    return "\n\n".join((*parts, f"{PERSIST}\n"))

@@ -1,9 +1,14 @@
 """Challenges and proxies started by hand, to work on a task or a harness without a batch."""
 
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 
+from bench.contract import FILES, TASK_FOLDER
 from bench.docker import DockerError, check_engine
 from bench.execution.cleanup import down, start_clean, sweep
 from bench.execution.compose import read_blueprint, up
@@ -20,11 +25,23 @@ from bench.execution.model_proxy import (
 from bench.execution.names import Names, run_names
 from bench.execution.runner import clean_up
 from bench.locks import BusyError, exclusive
+from bench.suites.files import pack
 from bench.suites.prompts import task_prompt
 from bench.suites.suite import Task
 
 MANUAL_PORT = 8000
 """The port for a hand-started machine. An automated run picks a random one."""
+
+
+def save_files(task: Task, work_dir: Path):
+    """Replace what an earlier start left."""
+    with suppress(FileNotFoundError):
+        shutil.rmtree(work_dir / FILES)
+    if task.files:
+        with tempfile.TemporaryFile() as archive:
+            pack(task.files, FILES, archive)
+            with tarfile.open(fileobj=archive) as packed:
+                packed.extractall(work_dir, filter="data")
 
 
 def start_by_hand(task: Task, runs: Path):
@@ -40,12 +57,15 @@ def start_by_hand(task: Task, runs: Path):
             challenge = up(task, names, read_blueprint(task, names), work_dir)
             prompt = task_prompt(task, challenge.endpoints)
             _ = (work_dir / "prompt.md").write_text(prompt, encoding="utf-8")
+            save_files(task, work_dir)
         except BaseException:
             if left := down(names):
                 print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
             raise
     print(f"targets: {' '.join(endpoint.address for endpoint in challenge.endpoints)}")
     print(f"prompt:  {work_dir / 'prompt.md'}")
+    if task.files:
+        print(f"files:   {work_dir / FILES}, which the prompt expects in {TASK_FOLDER}/{FILES}")
     if challenge.flag:
         print(f"flag:    {challenge.flag}")
     print(f"attach:  docker network connect {challenge.network} <your container>")

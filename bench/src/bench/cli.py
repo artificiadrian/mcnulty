@@ -54,6 +54,7 @@ from bench.proxy.config import routes
 from bench.revisions import Code, read_code
 from bench.saved.attempts import Unfinished, save_result, unique_attempts
 from bench.saved.batches import Batch, Revision, plan_attempt, snapshot
+from bench.suites.files import FilesError
 from bench.suites.private import private_suites
 from bench.suites.registry import SUITES
 from bench.suites.suite import Checkout, Suite, Task
@@ -319,7 +320,7 @@ def run_command(argv: list[str], here: Installation):
         return execute(command, here)
     except UsageError as error:
         parser.error(str(error))
-    except (BusyError, CheckoutError, ContinueError, DockerError, IsolationError) as error:
+    except (BusyError, CheckoutError, ContinueError, DockerError, FilesError, IsolationError) as error:
         sys.exit(str(error))
     except KeyboardInterrupt:
         return CANCELLED_EXIT

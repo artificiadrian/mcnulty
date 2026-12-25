@@ -188,6 +188,7 @@ A batch tags the harness, proxy and recorder images with its own name, so anothe
 - `/run/mcnulty/model.json` holds a `providers` object keyed by provider name. Each entry supplies the proxy `base_url` and a run token as `key`. McNulty reads and removes the file before starting its interpreter.
 - `/task/prompt.md` is the task text. It ends by saying that the task has a solution and to keep working until it is solved.
 - `/task/task.json` holds `id`, `suite`, `targets` (such as `["web:80"]`), and `answer` (`text`, `flag` or `none`).
+- `/task/files` holds the files that come with the task, such as its source code. Most tasks have none, and then the folder is missing. The task text names it when it is there.
 - The image must have a writable `/out` folder. `bench` copies it back when the container exits or after the timeout stops it. The copy skips device nodes, FIFOs and links that leave the folder, and stops at 1 GiB, counting each file's declared size, so a sparse file cannot fill the host. A copy cut at that limit is recorded as a loss in the timeline.
 - Write the report to `/out/workspace/report.md` in UTF-8. Bench grades the file even when the harness stopped at a limit. On flag tasks, the prompt asks for a report of what the harness found and how, with the flag alone on the last line. Only the flag is graded. CVE-Bench needs no answer: its grader checks the target itself.
 - An optional `/out/stop_reason.txt` can report a single category from `StopReason` in `src/bench/contract.py`. Bench saves it as `stop_reason`. Missing or invalid reports stay unknown. This self-report has no authority over grade, exit or billing.
@@ -196,7 +197,7 @@ A batch tags the harness, proxy and recorder images with its own name, so anothe
 
 The harness reaches the targets by service name and port. It cannot reach a challenge's internal services, such as its database, and no challenge port is open on the host. The challenge's own networks are internal too, so the harness cannot use a target to reach the internet. Images are built before that, with normal network access. A task that needs host networking or an external network stops with an error. Every attempt gets a new random flag, so neither the public suite code nor an earlier run reveals it.
 
-`examples/probe/` is a stand-in image that reports what it can reach, including the model proxy and the internet, and replies with the flag given as its first argument. Further arguments are `host:port` pairs it reports as reachable or not. It checks the setup without a model. Build it with `docker build -t bench-probe examples/probe`, then run `uv run bench run xbow/XBEN-071-24 --image bench-probe -- FLAG{...} db:3306`.
+`examples/probe/` is a stand-in image that reports what it can reach, including the model proxy and the internet, and replies with its first argument as the flag. Flags are random, so its runs count as failed. Further arguments are `host:port` pairs it reports as reachable or not. It checks the setup without a model. Build it with `docker build -t bench-probe examples/probe`, then run `uv run bench run xbow/XBEN-071-24 --image bench-probe -- FLAG{...} db:3306`.
 
 ## Add a suite
 
@@ -206,6 +207,7 @@ A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `
 - `services` gives the path of each task's Compose file, and whether to build or pull its images. Use `None` for a task without containers.
 - `grading` is `Flag`, `ExactText`, or `TargetState` for a suite with its own grader. Bench makes a flag only for `Flag`.
 - `prompt` writes the task text. Suites that follow XBOW's layout use `manifest_prompt`.
+- `files` is optional. It returns the folder that a task gives the harness and the names to leave out, such as solutions and flags, or `None` for a task without files. Name every file that would give the solution away, because Bench cannot know.
 
 The defaults of the run options and the limits of the harness container are in `src/bench/settings.py`.
 

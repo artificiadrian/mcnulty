@@ -6,6 +6,8 @@ from pathlib import Path
 from bench.records import Record
 
 TASK_FOLDER = "/task"
+FILES = "files"
+"""The folder for a task's own files, below the task folder. Missing for a task without any."""
 OUT_FOLDER = "/out"
 REPORT = Path("workspace/report.md")
 """The final report, below the output folder."""

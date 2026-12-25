@@ -21,6 +21,7 @@ from bench.records import frozen
 from bench.revisions import Code
 from bench.saved.batches import Batch, Version
 from bench.suites.base import Pin
+from bench.suites.files import Files
 from bench.suites.grading import Flag
 from bench.suites.prompts import manifest_prompt
 from bench.suites.suite import Checkout, Services, Suite, Task
@@ -52,7 +53,9 @@ services:
 """,
 }
 AGENT = """\
-import pathlib, signal, sys, time, urllib.request
+import os, pathlib, signal, sys, time, urllib.request
+assert os.listdir("/task/files") == ["init.txt"]
+assert pathlib.Path("/task/files/init.txt").read_text() == "read only"
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 while not pathlib.Path("/go").exists():
     time.sleep(0.1)
@@ -96,6 +99,7 @@ def overlap_task(root: Path, commit: str):
         services=Services("tasks/{task}/docker-compose.yml"),
         grading=Flag(),
         prompt=manifest_prompt,
+        files=lambda task: Files(task.folder, without=("*.json", "*.yml", "Dockerfile", "logs", "uploads")),
     )
     return Task(suite, root / "checkout", "task")
 

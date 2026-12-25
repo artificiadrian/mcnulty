@@ -7,6 +7,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from bench.suites.base import Challenge, Endpoint, Fix, Pin, task_id
+from bench.suites.files import Files
 from bench.suites.grading import Flag, Grading, grade_run
 
 TASK = "{task}"
@@ -68,6 +69,8 @@ class Suite:
     grading: Grading
     prompt: Callable[[Task, Sequence[Endpoint]], str]
     """Writes the task text, given the addresses the harness can reach."""
+    files: Callable[[Task], Files | None] | None = None
+    """The files each task gives the harness, or None for a task that gives none."""
 
     def __post_init__(self):
         if isinstance(self.source, Checkout) and self.services is None:
@@ -120,6 +123,10 @@ class Task:
     def project(self):
         """Compose project name of a copy started by hand, and the start of every run's."""
         return f"bench-{self.suite.name}-{self.name.lower()}"
+
+    @property
+    def files(self):
+        return self.suite.files(self) if self.suite.files else None
 
     @property
     def folder(self):

@@ -15,7 +15,7 @@ from bench.capture.events import Finished, HarnessEnded, HarnessStarted, Prepari
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline, follow, target_command, target_events
 from bench.capture.traffic import missed_traffic, traffic_command, traffic_events
-from bench.contract import CANCELLED_EXIT, STOP_REASON, TASK_FOLDER, StopReason, TaskFile
+from bench.contract import CANCELLED_EXIT, FILES, STOP_REASON, TASK_FOLDER, StopReason, TaskFile
 from bench.docker import DockerError, DockerTimeout, docker
 from bench.execution.cleanup import inventory, remove_run
 from bench.execution.compose import create_network, fixed_subnet, read_blueprint, up
@@ -50,6 +50,7 @@ from bench.saved.attempts import (
 from bench.saved.batches import Batch, write_json
 from bench.settings import HARNESS_LIMITS, LOG_OPTIONS
 from bench.suites.base import Challenge
+from bench.suites.files import pack
 from bench.suites.prompts import task_prompt
 from bench.suites.suite import Task
 from bench.verdicts import Grade
@@ -187,6 +188,10 @@ def start_harness(attempt: Attempt, network: str, access: ProxyAccess):
     # Keep the proxy off the task network where the agent scans for targets.
     _ = docker("network", "connect", attempt.names.model, name)
     _ = docker("cp", f"{attempt.run_dir / 'task'}/.", f"{name}:{TASK_FOLDER}", timeout=TRANSFER_SECONDS)
+    if files := attempt.task.files:
+        with tempfile.TemporaryFile() as archive:
+            pack(files, FILES, archive)
+            _ = docker("cp", "-", f"{name}:{TASK_FOLDER}", stdin=archive, timeout=TRANSFER_SECONDS)
     with tempfile.TemporaryDirectory() as work:
         deliver_model_access(
             name, harness_model(attempt.setup.models.providers, access.url, access.token), Path(work)
