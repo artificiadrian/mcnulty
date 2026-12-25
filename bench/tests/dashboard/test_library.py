@@ -24,7 +24,7 @@ from bench.capture import events
 from bench.comparison import Average
 from bench.dashboard import timelines
 from bench.dashboard.digest import Ending, digest
-from bench.dashboard.library import Library
+from bench.dashboard.library import BatchState, Library
 from bench.dashboard.runs import describe_run
 from bench.dashboard.story import tell
 from bench.locks import batch_lock, exclusive
@@ -142,12 +142,20 @@ def test_a_batch_names_what_it_tries(library: Library, tmp_path: Path):
 
 
 def test_unfinished_runs_of_a_live_batch(library: Library):
-    assert next(library.batches()).stopped
     with exclusive(batch_lock(Path(BATCH)), wait=True):
         batch = library.batch(BATCH, None)
-        assert not next(library.batches()).stopped
-    assert batch is not None
-    assert (batch.batch.live, batch.runs[1].status) == (True, "waiting")
+        assert batch
+        assert next(library.batches()).batch == batch.batch
+    assert (batch.batch.state, batch.runs[1].status) == (BatchState.RUNNING, "waiting")
+
+
+@pytest.mark.parametrize("last", [Status.INCOMPLETE, Status.CANCELLED, Status.FAIL])
+def test_the_list_and_the_batch_agree_on_its_state(library: Library, last: Status):
+    save_summary(library.root / BATCH, [result("xbow/a", Status.PASS), result("xbow/b", last)])
+    batch = library.batch(BATCH, None)
+    assert batch
+    assert batch.batch.state is (BatchState.COMPLETED if last is Status.FAIL else BatchState.STOPPED)
+    assert next(library.batches()).batch == batch.batch
 
 
 def test_only_listed_runs_are_found(library: Library):
@@ -170,7 +178,7 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
         seen.append([row["status"] for row in json.loads((folder / "summary.json").read_bytes())])
         batch = Library(tmp_path).batch(folder.name, None)
         assert batch is not None
-        assert batch.batch.live
+        assert batch.batch.state is BatchState.RUNNING
         return result(chosen.id, Status.PASS, attempt)
 
     monkeypatch.setattr(batches, "run_task", run_task)

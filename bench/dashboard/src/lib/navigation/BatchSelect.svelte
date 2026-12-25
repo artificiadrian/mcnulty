@@ -4,6 +4,7 @@
   import { Command, computeCommandScore, Popover } from "bits-ui";
   import { batchTime, limits, percent } from "../ui/format";
   import type { BatchSummary } from "../api/schema";
+  import { batchStates } from "../ui/status";
   import Value from "../ui/Value.svelte";
   import BatchLabel from "./BatchLabel.svelte";
 
@@ -138,10 +139,12 @@
                       {tags[batch.name]}
                     </span>
                   {/if}
-                  {#if batch.live}
-                    <span class="shrink-0 text-xs text-accent">Running</span>
-                  {:else if batch.stopped}
-                    <span class="shrink-0 text-xs text-dim">Stopped early</span>
+                  {#if batch.state !== "completed"}
+                    <span
+                      class={["shrink-0 text-xs", batch.state === "running" ? "text-accent" : "text-dim"]}
+                    >
+                      {batchStates[batch.state]}
+                    </span>
                   {/if}
                   {#if settings}
                     <span class="truncate font-mono text-xs text-dim">{settings.image}</span>

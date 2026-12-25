@@ -35,9 +35,12 @@ const score = z.strictObject({
 });
 export type Score = z.infer<typeof score>;
 
+export const batchState = z.enum(["running", "stopped", "completed"]);
+export type BatchState = z.infer<typeof batchState>;
+
 const batchRow = z.strictObject({
   name: z.string(),
-  live: z.boolean(),
+  state: batchState,
   settings: settings.nullable(),
   scores: z.array(score),
 });
@@ -54,7 +57,6 @@ const spending = z.strictObject({
 const batchSummary = z
   .strictObject({
     batch: batchRow,
-    stopped: z.boolean(),
     counts: z.partialRecord(savedStatus, count),
     spending,
     seconds: z.number().nonnegative(),

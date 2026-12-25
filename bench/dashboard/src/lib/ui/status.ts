@@ -1,4 +1,4 @@
-import type { Ending, Run, Status } from "../api/schema";
+import type { BatchState, Ending, Run, Status } from "../api/schema";
 
 export const statuses = {
   pass: { word: "Solved", color: "text-solved", tint: "bg-solved/15" },
@@ -10,6 +10,12 @@ export const statuses = {
   waiting: { word: "Waiting", color: "text-faint", tint: "bg-faint/10" },
   incomplete: { word: "Not finished", color: "text-faint", tint: "bg-faint/10" },
 } satisfies Record<Status, { word: string; color: string; tint: string }>;
+
+export const batchStates = {
+  running: "Running",
+  stopped: "Stopped early",
+  completed: "Completed",
+} satisfies Record<BatchState, string>;
 
 export const statusOrder = Object.keys(statuses) as readonly Status[];
 

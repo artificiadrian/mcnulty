@@ -5,10 +5,9 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import final
-
-from pydantic import computed_field
 
 from bench.attempts import Result, StopReason, Unfinished, charges_of, evidence_of, save_result
 from bench.comparison import (
@@ -90,11 +89,28 @@ def read_batch(folder: Path):
         return None
 
 
+class BatchState(StrEnum):
+    RUNNING = "running"
+    STOPPED = "stopped"
+    """It ended before all its runs did."""
+    COMPLETED = "completed"
+
+
 class BatchRow(Model):
     name: str
-    live: bool
+    state: BatchState
     settings: Batch | None
     scores: tuple[Score, ...]
+
+
+def describe_batch(batch: Snapshot, settings: Batch | None, suites: tuple[Score, ...]):
+    if batch.live:
+        state = BatchState.RUNNING
+    elif any(row.status in (Status.INCOMPLETE, Status.CANCELLED) for row in batch.rows):
+        state = BatchState.STOPPED
+    else:
+        state = BatchState.COMPLETED
+    return BatchRow(name=batch.folder.name, state=state, settings=settings, scores=suites)
 
 
 class BatchSummary(Model):
@@ -102,13 +118,6 @@ class BatchSummary(Model):
     counts: frozendict[Status, int]
     spending: Spending
     seconds: float
-
-    @computed_field
-    @property
-    def stopped(self) -> bool:
-        return not self.batch.live and any(
-            self.counts.get(status) for status in (Status.INCOMPLETE, Status.CANCELLED)
-        )
 
 
 class BatchDetail(Model):
@@ -194,12 +203,7 @@ class Library:
         for name in names:
             if batch := self.find(name):
                 yield BatchSummary(
-                    batch=BatchRow(
-                        name=name,
-                        live=batch.live,
-                        settings=read_settings(batch.folder),
-                        scores=scores(batch.rows).suites,
-                    ),
+                    batch=describe_batch(batch, read_settings(batch.folder), scores(batch.rows).suites),
                     counts=frozen(Counter(row.status for row in batch.rows)),
                     spending=spending(batch.rows),
                     seconds=sum(evidence.seconds for row in batch.rows if (evidence := evidence_of(row))),
@@ -229,9 +233,7 @@ class Library:
             ]
             comparison = compare(self.side(before, rows), after, scoring)
         return BatchDetail(
-            batch=BatchRow(
-                name=batch.folder.name, live=batch.live, settings=after.settings, scores=scoring.suites
-            ),
+            batch=describe_batch(batch, after.settings, scoring.suites),
             tasks=scoring.tasks,
             cost=frozen(suite_means(after.cost)),
             turns=frozen(suite_means(after.turns)),

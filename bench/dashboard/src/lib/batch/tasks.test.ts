@@ -357,7 +357,7 @@ describe("suiteRows", () => {
   };
   const batch = {
     name: "b",
-    live: false,
+    state: "completed" as const,
     settings: null,
     scores: [score("x"), score("y")],
     tasks: {},

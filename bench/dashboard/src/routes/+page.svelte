@@ -5,7 +5,7 @@
   import OutcomeBar from "#lib/batch/OutcomeBar.svelte";
   import ExperimentDetails from "#lib/batch/ExperimentDetails.svelte";
   import { outcomeSegments } from "#lib/batch/tasks.ts";
-  import { statuses } from "#lib/ui/status.ts";
+  import { batchStates, statuses } from "#lib/ui/status.ts";
   import Search from "@lucide/svelte/icons/search";
   import { snapshot } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -194,15 +194,16 @@
                 {/if}
               </td>
               <td>
-                {#if batch.live}
-                  <span class="flex items-center gap-2 text-accent">
-                    <span class="size-2 rounded-full bg-accent"></span>Running
-                  </span>
-                {:else if batch.stopped}
-                  Stopped early
-                {:else}
-                  <span class="text-dim">Completed</span>
-                {/if}
+                <span
+                  class={[
+                    "flex items-center gap-2",
+                    batch.state === "running" && "text-accent",
+                    batch.state === "completed" && "text-dim",
+                  ]}
+                >
+                  {#if batch.state === "running"}<span class="size-2 rounded-full bg-accent"></span>{/if}
+                  {batchStates[batch.state]}
+                </span>
               </td>
               <td class="text-right">{count(batch.scores.reduce((sum, score) => sum + score.tasks, 0))}</td>
               <td class="text-right">{count(batch.spending.runs)}</td>

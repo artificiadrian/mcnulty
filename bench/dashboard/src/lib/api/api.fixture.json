@@ -1,7 +1,6 @@
 {
   "batchDetail": {
     "batch": {
-      "live": false,
       "name": "20261218-070000-000000",
       "scores": [
         {
@@ -12,7 +11,8 @@
           "tasks": 2
         }
       ],
-      "settings": null
+      "settings": null,
+      "state": "stopped"
     },
     "comparison": {
       "baseline": {
@@ -293,7 +293,6 @@
   "batchList": [
     {
       "batch": {
-        "live": false,
         "name": "20261218-070000-000000",
         "scores": [
           {
@@ -304,7 +303,8 @@
             "tasks": 2
           }
         ],
-        "settings": null
+        "settings": null,
+        "state": "stopped"
       },
       "counts": {
         "incomplete": 1,
@@ -316,12 +316,10 @@
         "runs": 2,
         "unknown": 1,
         "usd": 1.0
-      },
-      "stopped": true
+      }
     },
     {
       "batch": {
-        "live": false,
         "name": "20261218-060000-000000",
         "scores": [
           {
@@ -332,7 +330,8 @@
             "tasks": 2
           }
         ],
-        "settings": null
+        "settings": null,
+        "state": "stopped"
       },
       "counts": {
         "fail": 1,
@@ -344,9 +343,13 @@
         "runs": 2,
         "unknown": 1,
         "usd": 1.0
-      },
-      "stopped": true
+      }
     }
+  ],
+  "batchStates": [
+    "completed",
+    "running",
+    "stopped"
   ],
   "endings": [
     "budget",
