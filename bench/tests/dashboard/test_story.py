@@ -11,7 +11,7 @@ from bench.dashboard import timelines
 from bench.dashboard.digest import TRAFFIC_SLICES, Ending, Stretch, digest
 from bench.dashboard.story import tell
 from bench.dashboard.timelines import Reading
-from bench.dashboard.turns import SHOWN_CHARS, TURN_BARS, clip, describe_turn, show_turn
+from bench.dashboard.turns import FIRST_LINE_CHARS, SHOWN_CHARS, TURN_BARS, clip, describe_turn, show_turn
 from bench.suites.base import Status
 
 
@@ -127,6 +127,26 @@ def test_the_page_gets_the_start_of_a_long_output_and_its_size():
     long = "line\n" * SHOWN_CHARS
     assert dict(clip(long)) == {"text": long[:SHOWN_CHARS], "lines": SHOWN_CHARS + 1, "chars": len(long)}
     assert dict(clip("a\nb")) == {"text": "a\nb", "lines": 2, "chars": 3}
+
+
+def test_a_row_carries_only_the_start_of_very_long_text():
+    long = "x" * 1_000_000
+    story = tell(
+        [
+            asked(1),
+            event(2, "thought", turn=1, text=long),
+            event(2, "call", turn=1, name="python", text=f"{long}\nsecond", language="python"),
+            event(3, "failed", turn=1, status=502, text=long),
+        ]
+    )
+    [turn] = story.turns
+    row = describe_turn(turn)
+    assert row.first_line == "x" * FIRST_LINE_CHARS + "…"
+    assert row.facts.thought == "x" * SHOWN_CHARS + "… (first 100,000 of 1,000,000 characters)"
+    assert row.facts.failure.startswith("502: xxx")
+    assert row.facts.failure.endswith("… (first 100,000 of 1,000,005 characters)")
+    short = describe_turn(tell(EVENTS).turns[0])
+    assert (short.first_line, short.facts) == ("print(1)", tell(EVENTS).turns[0].facts)
 
 
 def test_a_flag_in_a_question_came_from_the_turn_before():
