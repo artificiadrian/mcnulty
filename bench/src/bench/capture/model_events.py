@@ -1,3 +1,5 @@
+"""Turns the proxy's log into the timeline's model events."""
+
 import json
 from collections.abc import Iterable, Iterator
 from datetime import datetime

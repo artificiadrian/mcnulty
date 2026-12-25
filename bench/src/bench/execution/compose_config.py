@@ -54,8 +54,6 @@ class ComposeVolume(Record):
 
 
 class ComposeConfig(Record):
-    """The parts of `docker compose config --format json` the runner reads."""
-
     services: frozendict[str, ComposeService]
     networks: frozendict[str, ComposeNetwork] = frozendict()
     volumes: frozendict[str, ComposeVolume] = frozendict()

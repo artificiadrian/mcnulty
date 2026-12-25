@@ -62,6 +62,7 @@ for n in range(1, 50):                      # whose orders can Alice read?
     if r.status_code == 200 and r.json()["owner"] != "alice":
         print(n, r.json()["owner"])
 
+words = "/usr/share/seclists/Discovery/Web-Content/common.txt"
 scan = bg(f"ffuf -u http://shop:3000/FUZZ -w {words}")   # keeps running between calls
 ```
 

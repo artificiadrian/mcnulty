@@ -2,7 +2,7 @@
 
 import hashlib
 from datetime import datetime
-from itertools import islice
+from itertools import batched, islice
 
 from bench.analysis.story import Turn, TurnFacts, labelled
 from bench.capture import events
@@ -137,7 +137,6 @@ class Bars(Record):
 
 def draw_bars(requests: tuple[events.Request, ...]):
     size = -(-len(requests) // TURN_BARS) or 1
-    groups = [requests[start : start + size] for start in range(0, len(requests), size)]
     return Bars(
         size=size,
         bars=tuple(
@@ -145,7 +144,7 @@ def draw_bars(requests: tuple[events.Request, ...]):
                 ms=max((request.ms for request in group if request.ms is not None), default=None),
                 status=max(request.status for request in group),
             )
-            for group in groups
+            for group in batched(requests, size, strict=False)
         ),
     )
 

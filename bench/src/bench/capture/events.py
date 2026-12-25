@@ -1,5 +1,5 @@
-"""The events of a run's timeline, `events.jsonl`: one model per kind, written by the timeline and the runner
-and read by the dashboard."""
+"""The events of a run's timeline, `events.jsonl`: one model per kind, written by `capture` and the runner
+and read by `analysis` for the dashboard and `bench compare`."""
 
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -69,7 +69,7 @@ class HarnessStarted(Event):
 class HarnessEnded(Event):
     kind: Literal[Kind.HARNESS_ENDED] = Kind.HARNESS_ENDED
     exit_code: int | None
-    """None when the harness never ran."""
+    """None when Bench stopped the harness at its timeout."""
     timed_out: bool
 
 
@@ -190,7 +190,7 @@ class Request(Event):
 
     kind: Literal[Kind.REQUEST] = Kind.REQUEST
     sent: Sent | None
-    """None when the request came before the recorder was ready."""
+    """None when the recorder saw only the response, because the request came too early or was dropped."""
     status: NonNegativeInt
     ms: float | None = Field(ge=0, allow_inf_nan=False)
     type: str

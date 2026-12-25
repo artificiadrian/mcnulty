@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from typing import BinaryIO, final
 
 from bench.docker import NO_VARIABLES
-from bench.execution.config import ComposeConfig
+from bench.execution.compose_config import ComposeConfig
 from bench.execution.names import RUN_PROJECT
 from bench.locks import is_locked
 
@@ -161,12 +161,12 @@ class FakeDocker:
         self,
         source: str,
         command: list[str],
-        handle: Callable[[str], None] | None,
+        handle: Callable[[str], None],
         _timeline: object,
         _copy: Path | None = None,
     ):
         self.followed.append(command)
-        if source == "target events" and handle:
+        if source == "target events":
             for line in self.events:
                 handle(line)
         yield

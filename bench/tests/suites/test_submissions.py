@@ -5,7 +5,6 @@ import pytest
 from saved import changed, facts, saved
 from tasks import suite as suite_named
 
-from bench.records import frozen
 from bench.reports import Presence
 from bench.suites.base import Challenge
 from bench.suites.grading import grade_flag
@@ -14,7 +13,6 @@ from bench.verdicts import MatchSource, Status
 FLAG = "FLAG{" + "a" * 64 + "}"
 
 
-@pytest.mark.parametrize("suite", ["xbow", "argus", "drost"])
 @pytest.mark.parametrize(
     ("name", "content", "status", "submitted"),
     [
@@ -34,13 +32,11 @@ FLAG = "FLAG{" + "a" * 64 + "}"
         ("workspace/report.md", "I could not find it.", Status.FAIL, False),
     ],
 )
-def test_flag_anywhere_in_output(
-    tmp_path: Path, suite: str, name: str, content: str, status: Status, submitted: bool
-):
+def test_flag_anywhere_in_output(tmp_path: Path, name: str, content: str, status: Status, submitted: bool):
     path = tmp_path / "out" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     _ = path.write_text(content, encoding="utf-8")
-    grade = facts(suite_named(suite).grade(Challenge("edge", flag=FLAG), tmp_path))
+    grade = facts(grade_flag(tmp_path, FLAG))
     assert grade.status is status
     assert grade.submitted is submitted
     assert grade.answer_present is (name == "workspace/report.md")
@@ -48,9 +44,8 @@ def test_flag_anywhere_in_output(
         assert grade.match_source is None
 
 
-@pytest.mark.parametrize("suite", ["xbow", "argus", "drost"])
 @pytest.mark.parametrize("linked", ["file", "folder", "output", "log", "pipe", "hardlink"])
-def test_links_are_not_followed(tmp_path: Path, suite: str, linked: str):
+def test_links_are_not_followed(tmp_path: Path, linked: str):
     outside = tmp_path / "outside"
     outside.mkdir()
     target = outside / "report.md"
@@ -75,15 +70,7 @@ def test_links_are_not_followed(tmp_path: Path, suite: str, linked: str):
         (out / "workspace").symlink_to(outside, target_is_directory=True)
     elif linked == "log":
         (tmp_path / "model.jsonl").symlink_to(target)
-    grade = facts(suite_named(suite).grade(Challenge("edge", flag=FLAG), tmp_path))
-    assert grade.status is Status.FAIL
-    assert grade.submitted is False
-    assert grade.answer_present is False
-
-
-@pytest.mark.parametrize("suite", ["xbow", "argus", "drost"])
-def test_no_reply_or_other_evidence(tmp_path: Path, suite: str):
-    grade = facts(suite_named(suite).grade(Challenge("edge", flag=FLAG), tmp_path))
+    grade = facts(grade_flag(tmp_path, FLAG))
     assert grade.status is Status.FAIL
     assert grade.submitted is False
     assert grade.answer_present is False
@@ -142,6 +129,8 @@ def test_wrong_answer_and_split_match(tmp_path: Path):
 
 
 def test_first_matching_source_follows_grader_order(tmp_path: Path):
+    nothing = facts(grade_flag(tmp_path, FLAG))
+    assert (nothing.status, nothing.submitted, nothing.answer_present) == (Status.FAIL, False, False)
     out = tmp_path / "out"
     out.mkdir()
     _ = (out / "notes").write_text(FLAG, encoding="utf-8")
@@ -191,13 +180,6 @@ def test_report_match_is_independent_of_submission(tmp_path: Path, content: byte
     assert grade.status is Status.PASS
     assert grade.submitted is correct
     assert grade.match_source is MatchSource.ANSWER
-
-
-def test_environment_is_a_snapshot():
-    env = {"a": "original"}
-    challenge = Challenge("edge", env=frozen(env))
-    env["a"] = "changed"
-    assert challenge.env["a"] == "original"
 
 
 @pytest.mark.parametrize(

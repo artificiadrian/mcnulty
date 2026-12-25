@@ -1,3 +1,5 @@
+"""A batch's folder: its settings, its summary and the folder of each attempt."""
+
 import json
 import re
 from collections.abc import Iterable

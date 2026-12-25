@@ -13,6 +13,7 @@ from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from saved import facts
 from tasks import CODE, SETUP, installation, planned, suite, task
+from timelines import found
 
 from bench.analysis.scores import scores
 from bench.batch import run_batch
@@ -54,8 +55,7 @@ def test_private_failure(
     folder = tmp_path / BATCH_NAME
     folder.mkdir()
     assert run_batch(folder, [product], BATCH, SETUP) == 1
-    api = Library(tmp_path).run(folder.name, product.id, 1)
-    assert api
+    api = found(Library(tmp_path).run(folder.name, product.id, 1))
     assert api.run.has_flag == built
     attempt = folder / product.id / "1"
     tokens = [arg.partition("=")[2] for call in docker.calls for arg in call.args if "PROXY_TOKEN=" in arg]
@@ -84,11 +84,9 @@ def test_proxy_report_is_independent_of_grading_and_charges(
     folder = tmp_path / BATCH_NAME
     folder.mkdir()
     _ = run_batch(folder, [PRODUCT], BATCH, SETUP)
-    api = Library(tmp_path).run(folder.name, PRODUCT.id, 1)
-    assert api
+    api = found(Library(tmp_path).run(folder.name, PRODUCT.id, 1))
     assert api.run.proxy == (counts if valid_report else None)
-    batch = Library(tmp_path).batch(folder.name, None)
-    assert batch
+    batch = found(Library(tmp_path).batch(folder.name, None))
     assert batch.runs[0].proxy == api.run.proxy
     assert api.image == SETUP.images.harness
     assert api.run.status == (Status.FAIL if valid_ledger else Status.ERROR)
@@ -162,7 +160,7 @@ BROKEN: Mapping[str, Problem] = {"logs harness": 1, "stop proxy": 1, "logs proxy
         (
             {"cp harness:/out": 1, **BROKEN},
             0,
-            ["docker cp", "harness.final.log", "docker stop", "model.final.jsonl"],
+            ["docker cp", "harness.log", "docker stop", "model.final.jsonl"],
         ),
     ],
     ids=["wait", "exit", "transfer", "cleanup", "multiple"],
@@ -384,7 +382,6 @@ def test_offline_lifecycle(
         ("invalid", 0),
         ("unknown", 0),
         ("harness", 0),
-        ("short harness", 0),
     ],
 )
 def test_incomplete_evidence_is_never_scored(
@@ -406,7 +403,6 @@ def test_incomplete_evidence_is_never_scored(
     if failure != "unknown":
         _ = log.write_text(live, encoding="utf-8")
     harness = tmp_path / "harness.log"
-    _ = harness.write_text("live", encoding="utf-8")
 
     docker.exit_code = exit_code
     docker.output = {"workspace/report.md": "42"}
@@ -416,7 +412,7 @@ def test_incomplete_evidence_is_never_scored(
     }  # fmt: skip
     docker.logs = {
         "proxy": finals.get(failure, live).encode(),
-        "harness": b"li" if failure == "short harness" else b"live and more",
+        "harness": b"all of it",
     }
     steps = {"copy": "cp harness:/out", "proxy": "logs proxy", "harness": "logs harness"}
     if failure in steps:
@@ -428,17 +424,14 @@ def test_incomplete_evidence_is_never_scored(
     assert scores([done]).suites[0].scored == 0
     assert result.exit_code == exit_code
     assert result.timed_out == (exit_code is None)
-    assert result.usd == (0.00001 if failure in {"copy", "harness", "short harness"} else None)
+    assert result.usd == (0.00001 if failure in {"copy", "harness"} else None)
     if failure == "unknown":
         assert not log.exists()
         assert "model.final.jsonl" in done.evidence.summary
         assert '"cost": null' in (tmp_path / "model.final.jsonl").read_text(encoding="utf-8")
     else:
         assert log.read_text(encoding="utf-8") == live
-    if failure in {"harness", "short harness"}:
-        assert harness.read_text(encoding="utf-8") == "live"
-    else:
-        assert harness.read_text(encoding="utf-8") == "live and more"
+    assert harness.read_text(encoding="utf-8") == "all of it"
     if failure == "invalid":
         assert "model.final.jsonl" in done.evidence.summary
         assert (tmp_path / "model.final.jsonl").read_text(encoding="utf-8") == live + "{broken\n"

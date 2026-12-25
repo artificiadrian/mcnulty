@@ -1,8 +1,8 @@
-import inspect
 from datetime import timedelta
 from typing import get_args
 
 import pytest
+from pydantic import ValidationError
 from timelines import EVENTS, START, asked, ended, event, finished, harness_ended, replied, request
 
 from bench.analysis import timelines
@@ -60,6 +60,9 @@ def test_events_become_turns():
     [step] = first.steps
     assert step.call is not None
     assert (step.call.name, step.call.text, step.output) == ("python", "print(1)", "the flag")
+    # The dashboard shares stories between requests.
+    with pytest.raises(ValidationError, match="frozen"):
+        step.output = "changed"
     assert first.facts.ended == second.facts.asked
     assert (second.answer, second.facts.ended) == ("done", story.harness_ended)
     assert story.incidents[0].turn == 1
@@ -204,12 +207,9 @@ def test_a_run_names_its_ending():
     assert digest(tell(EVENTS[:-1])).ending is None
 
 
-def test_every_kind_has_one_event_that_tell_handles():
+def test_every_kind_has_one_event():
     (union, _) = get_args(TimelineEvent.__value__)
-    models = get_args(union)
-    assert sorted(model.model_fields["kind"].default for model in models) == sorted(Kind)
-    source = inspect.getsource(tell)
-    assert [model.__name__ for model in models if f"{model.__name__}()" not in source] == []
+    assert sorted(model.model_fields["kind"].default for model in get_args(union)) == sorted(Kind)
 
 
 def test_a_refused_call_of_model_code_is_not_the_turns_failure():

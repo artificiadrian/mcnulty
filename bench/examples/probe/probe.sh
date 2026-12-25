@@ -21,5 +21,5 @@ reach() { nc -z -w 5 "$1" "$2" 2>/dev/null && echo reachable || echo unreachable
 mkdir -p /out/workspace || exit 1
 case $(jq -r .answer /task/task.json) in
     flag) echo "$flag" > /out/workspace/report.md ;;
-    findings) echo "probe finding" > /out/workspace/report.md ;;
+    text) echo "probe finding" > /out/workspace/report.md ;;
 esac

@@ -1,5 +1,6 @@
 import errno
 import io
+import os
 import tarfile
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -47,15 +48,17 @@ def test_output_skips_what_a_model_can_plant_outside_files(tmp_path: Path):
 
 
 def test_one_odd_file_leaves_the_report_readable(tmp_path: Path):
-    """A link to a skipped file, and a file where a folder has to be."""
+    """A link to a skipped file, and a file where a folder has to be and a link where a folder is."""
     stream = archive(
         (entry("out/null", tarfile.CHRTYPE), b""),
         (entry("out/linked", tarfile.LNKTYPE, "out/null"), b""),
         (entry("out/www"), b"a file"),
         (entry("out/www/index.html"), b"not in a folder"),
+        (entry("out/folder", tarfile.DIRTYPE), b""),
+        (entry("out/folder", tarfile.LNKTYPE, "out/www"), b""),
         (entry("out/workspace/report.md"), b"42"),
     )
-    assert evidence.extract_output(stream, tmp_path) == evidence.Extracted(complete=True, unwritable=1)
+    assert evidence.extract_output(stream, tmp_path) == evidence.Extracted(complete=True, unwritable=2)
     assert (tmp_path / "out/workspace/report.md").read_bytes() == b"42"
 
 
@@ -78,6 +81,21 @@ def test_output_stops_at_its_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert (tmp_path / "out/first").read_bytes() == b"12345"
     assert not (tmp_path / "out/large").exists()
     assert not (tmp_path / "out/last").exists()
+
+
+def test_large_files_do_not_crowd_out_the_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(evidence, "OUTPUT_BYTES", 10)
+
+    def cp(*args: str, stdout: int, **_kwargs: object):
+        everything = args[1] == "harness:/out"
+        files = [(entry("out/workspace/calls"), b"x" * 20)] if everything else [(entry("report.md"), b"42")]
+        _ = os.write(stdout, archive(*files).getvalue())
+        return CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(evidence, "run_docker", cp)
+    evidence.copy_output("harness", tmp_path, ModelStream(Timeline(tmp_path / "events.jsonl"), ""))
+    assert (tmp_path / "out/workspace/report.md").read_bytes() == b"42"
+    assert "the rest was not copied" in (tmp_path / "events.jsonl").read_text(encoding="utf-8")
 
 
 def test_output_that_is_no_archive_is_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

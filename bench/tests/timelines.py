@@ -19,6 +19,12 @@ OLDER = "20261218-060000-000000"
 START = datetime(2026, 12, 18, 7, tzinfo=UTC)
 
 
+def found[T](value: T | None) -> T:
+    """What a lookup that must succeed returned."""
+    assert value is not None
+    return value
+
+
 def event(second: float, kind: str, **data: object) -> TimelineEvent:
     time = START + timedelta(seconds=second)
     return EVENT.validate_python({"time": time, "kind": kind, **data})

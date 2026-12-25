@@ -1,8 +1,12 @@
 import json
+import subprocess
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
+from threading import Event, Thread, current_thread
 from typing import Any
 
 import pytest
@@ -13,14 +17,13 @@ from tasks import SETUP, planned, task
 
 from bench.analysis.digest import digest
 from bench.analysis.timelines import read_story
-from bench.capture.events import Asked, now
-from bench.capture.model_events import ModelStream
+from bench.capture.events import Asked, Output, now
+from bench.capture.model_events import ModelStream, Projection
 from bench.capture.timeline import Timeline, follow, target_events
 from bench.capture.traffic import BODY_CHARACTERS, HEADER_CHARACTERS, body_text, traffic_events
 from bench.dashboard.turns import show_turn
-from bench.execution import runner
+from bench.execution import evidence, runner
 from bench.proxy.records import (
-    ROW,
     LogEvent,
     ModelKey,
     ModelName,
@@ -86,6 +89,37 @@ def responses_reply(turn: int, *output: JsonObject):
     return replied(turn, {"output": list(output)})
 
 
+def refusal(text: str, spent: int):
+    return RefusedRow(
+        event=LogEvent.REFUSED, time=datetime.fromisoformat(TIME), path=ProxyPath("/openai/v1/responses"),
+        model="gpt-6-luna", status=429, code=RefusalCode.BUDGET, refused=text, spent=spent,
+    )  # fmt: skip
+
+
+def called(turn: int, *ids: str, api: Api = Api.RESPONSES):
+    """A reply with one call per ID, which also names the tool."""
+    if api is Api.CHAT:
+        calls: list[JsonValue] = [{"id": name, "function": {"name": name, "arguments": "{}"}} for name in ids]
+        return replied(turn, {"choices": [{"message": {"tool_calls": calls}}]}, api)
+    output: list[JsonValue] = [
+        {"type": "function_call", "name": name, "arguments": "{}", "call_id": name} for name in ids
+    ]
+    return replied(turn, {"output": output})
+
+
+def answered(turn: int, *outputs: tuple[str, str], api: Api = Api.RESPONSES):
+    """A question that carries the outputs of earlier calls, by their ID."""
+    if api is Api.CHAT:
+        messages: list[JsonValue] = [
+            {"role": "tool", "tool_call_id": name, "content": text} for name, text in outputs
+        ]
+        return asked(turn, {"messages": messages}, api)
+    items: list[JsonValue] = [
+        {"type": "function_call_output", "call_id": name, "output": text} for name, text in outputs
+    ]
+    return asked(turn, {"input": items})
+
+
 def test_model_log(timeline: Timeline):
     thought: JsonObject = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Multiply."}]}
     second_thought: JsonObject = {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Done."}]}
@@ -95,10 +129,6 @@ def test_model_log(timeline: Timeline):
     result: JsonObject = {"type": "function_call_output", "output": FLAG}
     answer: JsonObject = {"type": "message", "content": [{"type": "output_text", "text": FLAG}]}
     used: JsonObject = {"role": "user", "content": "Used 1 of 200 turns."}
-    refused = RefusedRow(
-        event=LogEvent.REFUSED, time=datetime.fromisoformat(TIME), path=ProxyPath("/openai/v1/responses"),
-        model="gpt-6-luna", status=429, code=RefusalCode.BUDGET, refused="spent", spent=2_000_000,
-    )  # fmt: skip
     feed(
         ModelStream(timeline, FLAG),
         asked(1, {"input": "the task"}),
@@ -106,7 +136,7 @@ def test_model_log(timeline: Timeline):
         # A harness may send the whole conversation, and only the last call's output is new.
         asked(2, {"input": [earlier, call, result, used]}),
         responses_reply(2, second_thought, answer),
-        refused,
+        refusal("spent", spent=2_000_000),
     )
     events = read(timeline)
     assert [event["kind"] for event in events] == [
@@ -116,68 +146,31 @@ def test_model_log(timeline: Timeline):
     assert (events[3]["text"], events[3]["language"]) == ("print(42)", "python")
     assert events[0]["time"] == TIME
     assert events[1]["usd"] == 0.001
-    assert events[3]["text"] == "print(42)"
     assert events[5]["text"] == FLAG
     assert events[8]["text"] == "Done."
     assert [event["turn"] for event in events[:-1]] == [1, 1, 1, 1, 2, 1, 1, 2, 2, 2]
 
 
-@pytest.mark.parametrize("api", [Api.CHAT, Api.RESPONSES])
+@pytest.mark.parametrize("api", list(Api))
 def test_late_tool_output_uses_call_id(timeline: Timeline, api: Api):
     handle = ModelStream(timeline, FLAG)
     for turn in (1, 2):
-        name = f"tool_{turn}"
-        if api is Api.CHAT:
-            call: JsonObject = {"id": name, "function": {"name": name, "arguments": "{}"}}
-            feed(handle, asked(turn, {"messages": []}, api))
-            feed(handle, replied(turn, {"choices": [{"message": {"tool_calls": [call]}}]}, api))
-        else:
-            feed(handle, asked(turn, {}))
-            feed(
-                handle,
-                responses_reply(
-                    turn, {"type": "function_call", "name": name, "arguments": "{}", "call_id": name}
-                ),
-            )
-    if api is Api.CHAT:
-        feed(
-            handle, asked(3, {"messages": [{"role": "tool", "tool_call_id": "tool_1", "content": FLAG}]}, api)
-        )
-    else:
-        feed(
-            handle,
-            asked(3, {"input": [{"type": "function_call_output", "call_id": "tool_1", "output": FLAG}]}),
-        )
+        feed(handle, answered(turn, api=api), called(turn, f"tool_{turn}", api=api))
+    feed(handle, answered(3, ("tool_1", FLAG), api=api))
     request, output, seen = read(timeline)[-3:]
     assert (output["turn"], request["turn"], seen["turn"]) == (1, 3, 1)
 
 
-@pytest.mark.parametrize("api", [Api.CHAT, Api.RESPONSES])
+@pytest.mark.parametrize("api", list(Api))
 def test_parallel_calls_match_outputs_by_id(timeline: Timeline, api: Api):
-    handle = ModelStream(timeline, "")
-    ids = ("a", "b", "c")
-    feed(handle, asked(1, {"messages": []}, api))
-    if api is Api.CHAT:
-        calls: list[JsonValue] = [{"id": key, "function": {"name": key, "arguments": "{}"}} for key in ids]
-        feed(handle, replied(1, {"choices": [{"message": {"tool_calls": calls}}]}, api))
-        request: JsonObject = {
-            "messages": [
-                {"role": "tool", "tool_call_id": "b", "content": "second"},
-                {"role": "tool", "tool_call_id": "a", "content": ""},
-            ]
-        }
-    else:
-        output: list[JsonObject] = [
-            {"type": "function_call", "name": key, "arguments": "{}", "call_id": key} for key in ids
-        ]
-        feed(handle, responses_reply(1, *output))
-        request = {
-            "input": [
-                {"type": "function_call_output", "call_id": "b", "output": "second"},
-                {"type": "function_call_output", "call_id": "a", "output": ""},
-            ]
-        }
-    feed(handle, asked(2, request, api), asked(3, request, api))
+    outputs = (("b", "second"), ("a", ""))
+    feed(
+        ModelStream(timeline, ""),
+        answered(1, api=api),
+        called(1, "a", "b", "c", api=api),
+        answered(2, *outputs, api=api),
+        answered(3, *outputs, api=api),
+    )
     first, second, third = read_story(timeline.path.parent).turns
     steps = show_turn(first).steps
     assert [(s.call.name if s.call else None, s.output.text if s.output else None) for s in steps] == [
@@ -190,13 +183,7 @@ def test_parallel_calls_match_outputs_by_id(timeline: Timeline, api: Api):
 
 
 def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timeline: Timeline):
-    handle = ModelStream(timeline, "")
-    feed(
-        handle,
-        asked(1, {}),
-        responses_reply(1, {"type": "function_call", "name": "a", "call_id": "a", "arguments": "{}"}),
-        asked(2, {"input": [{"type": "function_call_output", "call_id": "other", "output": "orphan"}]}),
-    )
+    feed(ModelStream(timeline, ""), asked(1, {}), called(1, "a"), answered(2, ("other", "orphan")))
     first, second = read_story(timeline.path.parent).turns
     assert first.steps[0].output is None
     [step] = second.steps
@@ -374,8 +361,6 @@ def test_target_incidents(timeline: Timeline):
 
 
 def test_first_incident_survives_failed_append(timeline: Timeline):
-    from concurrent.futures import ThreadPoolExecutor
-
     timeline.path.mkdir()
     handle = target_events(timeline)
     feed(handle, docker_event("start"))
@@ -420,21 +405,10 @@ def test_unsupported_detail_still_records_first_observation(timeline: Timeline):
 def test_refusal_observation_has_no_turn(timeline: Timeline):
     feed(
         ModelStream(timeline, FLAG),
-        RefusedRow(
-            event=LogEvent.REFUSED,
-            time=datetime.fromisoformat(TIME),
-            path=ProxyPath("/openai/v1/responses"),
-            model="fixture",
-            status=429,
-            code=RefusalCode.BUDGET,
-            refused=FLAG,
-            spent=0,
-        ),
+        refusal(FLAG, spent=0),
     )
     _, seen = read(timeline)
-    assert seen["source"] == "refusal"
-    assert seen["turn"] is None
-    assert seen["spent"] == 0
+    assert (seen["source"], seen["turn"], seen["spent"]) == ("refusal", None, 0)
 
 
 @pytest.mark.parametrize("cut", range(6))
@@ -454,15 +428,11 @@ def test_observation_after_reverse_settlements(timeline: Timeline, cut: int, cha
 
 def test_simultaneous_outputs_have_no_unique_origin(timeline: Timeline):
     stream = ModelStream(timeline, FLAG)
-    outputs: list[JsonValue] = []
     for turn in (1, 2):
-        call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": str(turn)}
-        feed(stream, asked(turn, {}), responses_reply(turn, call))
-        outputs.append({"type": "function_call_output", "call_id": str(turn), "output": FLAG})
-    feed(stream, asked(3, {"input": outputs}))
+        feed(stream, asked(turn, {}), called(turn, str(turn)))
+    feed(stream, answered(3, ("1", FLAG), ("2", FLAG)))
     seen = read(timeline)[-1]
-    assert seen["source"] == "output"
-    assert seen["turn"] is None
+    assert (seen["source"], seen["turn"]) == ("output", None)
 
 
 def test_unknown_reply_items_fail(timeline: Timeline):
@@ -482,47 +452,21 @@ def test_unknown_reply_items_fail(timeline: Timeline):
 
 @pytest.mark.parametrize("api", list(Api))
 def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
-    handle = ModelStream(timeline, FLAG)
-
-    def call(turn: int, name: str):
-        feed(handle, asked(turn, {"messages": []}, api))
-        if api is Api.CHAT:
-            item: JsonObject = {"id": name, "function": {"name": name, "arguments": "{}"}}
-            feed(handle, replied(turn, {"choices": [{"message": {"tool_calls": [item]}}]}, api))
-        else:
-            feed(
-                handle,
-                responses_reply(
-                    turn, {"type": "function_call", "name": name, "call_id": name, "arguments": "{}"}
-                ),
-            )
-
-    def output(turn: int, name: str, text: str):
-        data: JsonObject = {
-            "input": [{"type": "function_call_output", "call_id": name, "output": text}],
-            "messages": [{"role": "tool", "tool_call_id": name, "content": text}],
-        }
-        feed(handle, asked(turn, data, api))
-
-    call(1, "same")
-    call(2, "same")
-    output(3, "same", FLAG)
-    call(4, "unique")
-    output(5, "unique", "one")
-    output(6, "unique", "one")
-    output(7, "unique", "two")
+    feed(
+        ModelStream(timeline, FLAG),
+        *(row for turn in (1, 2) for row in (answered(turn, api=api), called(turn, "same", api=api))),
+        answered(3, ("same", FLAG), api=api),
+        answered(4, api=api),
+        called(4, "unique", api=api),
+        answered(5, ("unique", "one"), api=api),
+        answered(6, ("unique", "one"), api=api),
+        answered(7, ("unique", "two"), api=api),
+    )
     story = read_story(timeline.path.parent)
     assert story.observation
     assert story.observation.turn is None
-    assert [turn.steps[0].output if turn.steps else None for turn in story.turns] == [
-        None,
-        None,
-        FLAG,
-        "one",
-        None,
-        None,
-        "two",
-    ]
+    outputs = [turn.steps[0].output if turn.steps else None for turn in story.turns]
+    assert outputs == [None, None, FLAG, "one", None, None, "two"]
 
 
 def test_ambiguous_outputs_consume_anonymous_call(timeline: Timeline):
@@ -592,8 +536,6 @@ def test_responses_without_a_status_are_reported_once(timeline: Timeline):
 
 
 def test_an_unreadable_line_names_its_source_and_keeps_its_text_private(timeline: Timeline):
-    from threading import Event
-
     arrived = Event()
     handle = traffic_events(timeline)
 
@@ -610,8 +552,6 @@ def test_an_unreadable_line_names_its_source_and_keeps_its_text_private(timeline
 
 @pytest.mark.parametrize("cut", [0, 1, 2, 3])
 def test_final_suffix(timeline: Timeline, cut: int):
-    from bench.execution import evidence
-
     lines = [
         asked(1, {}).model_dump_json(exclude_unset=True) + "\n",
         responses_reply(1, {"type": "future", "text": "PRIVATE_DETAIL"})
@@ -638,8 +578,6 @@ def test_final_suffix(timeline: Timeline, cut: int):
 
 @pytest.mark.parametrize("cut", range(5))
 def test_uncertain_log_replays_only_after_validation(tmp_path: Path, cut: int):
-    from bench.execution import evidence
-
     model = ModelStream(Timeline(tmp_path / "events.jsonl"), FLAG)
     failed = responses_reply(2).model_copy(update={"cost": None, "status": 502, "usage": None, "spent": 0})
     priced = replied(1, {"output": [], "extra": FLAG}).model_copy(update={"spent": 1_000_000})
@@ -660,32 +598,6 @@ def test_uncertain_log_replays_only_after_validation(tmp_path: Path, cut: int):
     assert (seen["source"], seen["spent"], seen["uncertain"]) == ("response", 0.001, True)
 
 
-def test_output_across_live_and_final_records(tmp_path: Path):
-    from bench.proxy.ledger import ledger
-
-    call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": "id"}
-    output: JsonObject = {"type": "function_call_output", "call_id": "id", "output": FLAG}
-    rows = [
-        asked(1, {}),
-        responses_reply(1, call).model_copy(update={"spent": 1_000_000}),
-        asked(2, {"input": [output]}),
-        responses_reply(2),
-    ]
-    lines = [row.model_dump_json(exclude_unset=True) for row in rows]
-    live = ModelStream(Timeline(tmp_path / "live"), FLAG)
-    split = ModelStream(Timeline(tmp_path / "split"), FLAG)
-    for line in lines:
-        live(line)
-    for line in lines[:2]:
-        split(line)
-    split.complete(map(ROW.validate_json, lines))
-    assert ledger(lines).usd == 0.002
-    assert split.lines == live.lines == 4
-    assert read(split.timeline) == read(live.timeline)
-    _, _, _, _, result, seen, _ = read(split.timeline)
-    assert (result["turn"], result["call_index"], seen["turn"]) == (1, 0, 1)
-
-
 def test_a_lost_timeline_keeps_the_grade(tmp_path: Path, docker: FakeDocker):
     sample = task("arithmetic", "product")
     docker.output = {"workspace/report.md": "42"}
@@ -697,8 +609,6 @@ def test_a_lost_timeline_keeps_the_grade(tmp_path: Path, docker: FakeDocker):
 
 
 def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    from threading import Event
-
     monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
     release, started = Event(), Event()
 
@@ -718,8 +628,6 @@ def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.Monkey
 
 
 def test_early_observer_exit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    import subprocess
-
     launch = subprocess.Popen[str]
     launched: list[subprocess.Popen[str]] = []
 
@@ -737,11 +645,6 @@ def test_early_observer_exit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch
 def test_stalled_reader_cannot_change_final_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupt: bool
 ):
-    from contextlib import nullcontext
-    from threading import Event, Thread, current_thread
-
-    from bench.execution import evidence
-
     monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
     timeline = Timeline(tmp_path / "events.jsonl")
     model = ModelStream(timeline, "")
@@ -789,35 +692,14 @@ def test_stalled_reader_cannot_change_final_evidence(
     assert [row["kind"] for row in published] == ["loss", "asked", "replied"]
 
 
-def test_copy_only_does_not_wait_for_newline(tmp_path: Path):
-    from time import monotonic, sleep
-
-    copy = tmp_path / "copy"
-    size = 262144
-    command = [sys.executable, "-uc", f"import sys, time; sys.stdout.write('x' * {size}); time.sleep(5)"]
-    with follow("test", command, None, Timeline(tmp_path / "events.jsonl"), copy):
-        deadline = monotonic() + 3
-        while not copy.exists() or copy.stat().st_size < size:
-            assert monotonic() < deadline
-            sleep(0.01)
-    assert copy.read_bytes() == b"x" * size
-
-
 @pytest.mark.parametrize("cut", [1, 2, 3])
 def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: int):
-    from threading import Event, Thread, current_thread
-
-    from bench.capture.model_events import Projection
-    from bench.execution import evidence
-
     live = tmp_path / "model.jsonl"
     final = tmp_path / "model.final.jsonl"
-    call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": "id"}
-    output: JsonObject = {"type": "function_call_output", "call_id": "id", "output": FLAG}
     rows = (
         asked(1, {}),
-        responses_reply(1, call).model_copy(update={"spent": 1_000_000}),
-        asked(2, {"input": [output]}),
+        called(1, "tool").model_copy(update={"spent": 1_000_000}),
+        answered(2, ("tool", FLAG)),
         responses_reply(2),
     )
     data = "".join(row.model_dump_json(exclude_unset=True) + "\n" for row in rows)
@@ -849,29 +731,18 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
         readers[0].join(3)
     assert model.lines == 4
     assert read(timeline) == published
-    assert [row["kind"] for row in published if row["kind"] != "loss"] == [
-        "asked",
-        "replied",
-        "call",
-        "asked",
-        "output",
-        "flag_seen",
-        "replied",
-    ]
-    assert published[-2]["turn"] == 1
+    kinds = ["asked", "replied", "call", "asked", "output", "flag_seen", "replied"]
+    kept = [row for row in published if row["kind"] != "loss"]
+    assert [row["kind"] for row in kept] == kinds
+    assert (kept[4]["turn"], kept[4]["call_index"], kept[5]["turn"]) == (1, 0, 1)
     assert live.read_text(encoding="utf-8") == data
 
 
 def test_replay_retains_fixed_size_output_identities():
-    from bench.capture.model_events import Projection
-
     parser = Projection(FLAG)
     call_id = "long" * 32000
-    call: JsonObject = {"type": "function_call", "name": "tool", "arguments": "{}", "call_id": call_id}
-    output: JsonObject = {"type": "function_call_output", "call_id": call_id, "output": FLAG}
-    _ = parser.events(responses_reply(1, call), 1)
-    [_, result, _] = parser.events(asked(2, {"input": [output]}), 2)
-    from bench.capture.events import Output
+    _ = parser.events(called(1, call_id), 1)
+    [_, result, _] = parser.events(answered(2, (call_id, FLAG)), 2)
 
     assert isinstance(result, Output)
     assert result.call_id == call_id

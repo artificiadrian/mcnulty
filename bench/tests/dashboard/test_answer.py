@@ -1,7 +1,7 @@
 import os
 
 import pytest
-from timelines import BATCH, result
+from timelines import BATCH, found, result
 
 from bench.dashboard.answer import PREVIEW_BYTES, Preview, saved_answer
 from bench.dashboard.library import Library
@@ -21,8 +21,7 @@ def test_saved_answer_is_independent_of_the_timeline(library: Library, task: str
     _ = file.write_bytes(b"")
     assert saved_answer(folder, row, live=False) == Preview(text="", truncated=False)
     _ = file.write_bytes(b"x" * (PREVIEW_BYTES + 1))
-    detail = library.run(BATCH, row.planned.task, 1)
-    assert detail
+    detail = found(library.run(BATCH, row.planned.task, 1))
     assert not detail.timeline
     assert detail.saved_answer == Preview(text="x" * PREVIEW_BYTES, truncated=True)
     assert saved_answer(folder, result("xbow/b", Status.INCOMPLETE), live=True) is None

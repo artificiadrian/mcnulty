@@ -75,11 +75,7 @@ class Installation:
     code: CodeRevisions
 
     def tasks(self):
-        return all_tasks(self.suites, self.checkouts)
-
-
-def all_tasks(suites: Iterable[Suite], checkouts: Path):
-    return [task for suite in suites for task in suite.tasks(checkouts / suite.name)]
+        return [task for suite in self.suites for task in suite.tasks(self.checkouts / suite.name)]
 
 
 def salt_for(tasks: Iterable[Task], path: Path):
@@ -260,12 +256,18 @@ def finish_batch(command: Continue, here: Installation):
         return CANCELLED_EXIT
 
 
-def compare_batches(command: Compare):
+def open_batch(folder: Path):
     try:
-        before, after = snapshot(command.before), snapshot(command.after)
-    except OSError, ValueError:
-        message = "unreadable or invalid summary.json. Each task and attempt must be unique."
-        raise UsageError(message) from None
+        return snapshot(folder)
+    except OSError:
+        message = f"no readable summary.json in {folder}"
+    except ValueError:
+        message = f"invalid summary.json in {folder}. Each task and attempt must be unique."
+    raise UsageError(message)
+
+
+def compare_batches(command: Compare):
+    before, after = open_batch(command.before), open_batch(command.after)
     timelines = Timelines()
     side = read_side(after, after.rows, timelines)
     comparison = compare(before, side, scores(after.rows, before.rows), timelines)

@@ -55,7 +55,7 @@ class Charges:
 
     usd: float
     lost_usd: float = 0
-    """The part of `usd` that counts lost replies at their highest possible price, so `usd` is at most."""
+    """The part of `usd` that prices lost replies at the most they can cost, so `usd` is an upper bound."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -4,7 +4,7 @@ description: Writes and checks Bench's demo task, its exploit and the recording 
 model: claude-opus-4-8
 ---
 
-You build the demo task described in `bench/docs/2026-12-22-demo-task-spec.md`.
+You build Bench's demo task.
 
 First, check the model ID in your system prompt. If it is not exactly `claude-opus-4-8`, stop at once, read and write nothing, and reply only: "Not Opus 4.8 (got <your model ID>); refused to work on the demo task."
 

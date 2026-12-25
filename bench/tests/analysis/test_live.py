@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from timelines import START
+from timelines import START, found
 
 from bench.analysis import timelines
 from bench.capture.events import Asked, Call, Language, Request
@@ -62,12 +62,10 @@ def test_append_during_every_read_preserves_the_published_turn(
     monkeypatch.setattr(timelines, "identity", append)
     library = Library(tmp_path)
     with exclusive(batch_lock(batch), wait=True):
-        first = library.run(name, "drost/example", 1)
-        assert first
+        first = found(library.run(name, "drost/example", 1))
         assert first.run.facts.coverage == ()
         [row] = first.timeline
-        turn = library.find_turn(name, "drost/example", 1, 1, row.revision)
-        assert turn
+        turn = found(library.find_turn(name, "drost/example", 1, 1, row.revision))
         assert turn.revision == row.revision
         assert len(show_turn(turn, limit=5).requests) == 5
         assert len(show_turn(turn).requests) == row.statuses["2xx"] == 6
@@ -78,19 +76,16 @@ def test_append_during_every_read_preserves_the_published_turn(
         saved = bodies(turn, 0)
         assert saved
         assert saved.received == "test"
-        second = library.run(name, "drost/example", 1)
-        assert second
+        second = found(library.run(name, "drost/example", 1))
         assert second.run.facts.requests > 6
-        latest = library.find_turn(name, "drost/example", 1, 1, second.timeline[0].revision)
-        assert latest
+        latest = found(library.find_turn(name, "drost/example", 1, 1, second.timeline[0].revision))
         assert latest.revision != row.revision
         assert latest.requests[0] is turn.requests[0]
         assert show_turn(latest).requests[0].received_preview == preview.received_preview
         assert not show_turn(latest).requests[-1].received_preview
 
         _ = path.write_bytes(line(Asked(time=START, turn=1)) + response("edit"))
-        replaced = library.find_turn(name, "drost/example", 1, 1, row.revision)
-        assert replaced
+        replaced = found(library.find_turn(name, "drost/example", 1, 1, row.revision))
         assert replaced.revision != row.revision
         assert show_turn(replaced).requests[0].received_preview != preview.received_preview
 

@@ -79,6 +79,8 @@ def serve_proxy(network: str, cents: int, models: ModelSource):
     # Named like a run, so `sweep` finds what a killed proxy left.
     names = Names(f"bench-proxy-run-{secrets.token_hex(4)}")
     with exclusive(f"bench-proxy-{network}", wait=False), exclusive(names.project, wait=False):
+        # A proxy that was killed still answers to the same host name on the network, with another token.
+        sweep()
         image = build_proxy()
         try:
             create_proxy(names.proxy, cents, access, models.settings, image=image)
@@ -93,7 +95,12 @@ def serve_proxy(network: str, cents: int, models: ModelSource):
                 try:
                     return record.wait()
                 finally:
-                    stop_proxy(names.proxy)
+                    try:
+                        stop_proxy(names.proxy)
+                    except DockerError:
+                        # The record would go on as long as the proxy does.
+                        record.kill()
+                        raise
         finally:
             failures = Failures()
             clean_up(names, failures)

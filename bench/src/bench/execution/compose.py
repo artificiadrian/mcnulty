@@ -9,7 +9,7 @@ from itertools import groupby
 from pathlib import Path
 
 from bench.docker import docker
-from bench.execution.config import ComposeConfig, ComposeMount, ComposeService, published_endpoints
+from bench.execution.compose_config import ComposeConfig, ComposeMount, ComposeService, published_endpoints
 from bench.execution.flags import flag_for
 from bench.execution.names import Names
 from bench.records import frozen

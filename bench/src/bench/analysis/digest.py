@@ -3,7 +3,7 @@
 from collections import Counter
 from datetime import UTC, datetime
 from enum import StrEnum
-from itertools import groupby
+from itertools import batched, groupby
 
 from bench.analysis.story import Incident, Observation, Story, Turn, count_statuses, errors
 from bench.contract import CANCELLED_EXIT
@@ -106,7 +106,6 @@ class StripPart(Record):
 def strip(turns: tuple[Turn, ...]):
     """The run at a glance: requests and server errors per turn, with neighbours added up in long runs."""
     size = -(-len(turns) // STRIP_COLUMNS) or 1
-    groups = [turns[start : start + size] for start in range(0, len(turns), size)]
     return [
         StripPart(
             first=group[0].facts.number,
@@ -114,7 +113,7 @@ def strip(turns: tuple[Turn, ...]):
             requests=sum(len(turn.requests) for turn in group),
             failed=sum(errors(turn.statuses, 5) for turn in group),
         )
-        for group in groups
+        for group in batched(turns, size, strict=False)
     ]
 
 

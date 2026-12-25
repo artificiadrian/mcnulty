@@ -1,3 +1,5 @@
+"""Locks between Bench processes. They end with their process, so they also show what is live."""
+
 import fcntl
 from contextlib import contextmanager
 from pathlib import Path

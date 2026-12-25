@@ -1,3 +1,5 @@
+"""Runs the Docker command line and turns its failures into errors."""
+
 import os
 import subprocess
 from collections.abc import Mapping

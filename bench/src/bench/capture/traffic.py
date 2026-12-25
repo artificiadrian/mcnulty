@@ -1,3 +1,5 @@
+"""Records the harness's web traffic to the targets."""
+
 import re
 from datetime import UTC, datetime
 

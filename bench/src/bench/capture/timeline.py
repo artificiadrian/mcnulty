@@ -6,7 +6,7 @@ packets and Docker's own events. None of them asks the harness, so code in it ca
 
 import logging
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,20 +66,11 @@ class Timeline:
 FOLLOW_SECONDS = 1
 
 
-def lines_of(output: IO[str], *, whole: bool) -> Iterator[str]:
-    """The output's lines. Unless `whole`, a long line comes in pieces, so it is copied while it grows."""
-    if whole:
-        yield from output
-        return
-    while piece := output.readline(65536):
-        yield piece
-
-
 @contextmanager
 def follow(
     source: str,
     command: list[str],
-    handle: Callable[[str], None] | None,
+    handle: Callable[[str], None],
     timeline: Timeline,
     copy: Path | None = None,
 ):
@@ -103,7 +94,7 @@ def follow(
         output: IO[str] | None = process.stdout
         assert output is not None  # noqa: S101 - PIPE always sets it
         with output:
-            for number, line in enumerate(lines_of(output, whole=handle is not None), 1):
+            for number, line in enumerate(output, 1):
                 if copy:
                     try:
                         with copy.open("a", encoding="utf-8") as file:
@@ -117,7 +108,7 @@ def follow(
                 # A cut in a live stream can leave a partial record for final reconciliation.
                 if timeline.retired():
                     return
-                if handle and line.endswith("\n"):
+                if line.endswith("\n"):
                     try:
                         handle(line)
                     except Exception as error:

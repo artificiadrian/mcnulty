@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 from saved import changed, results, saved
 from tasks import installation, task
+from timelines import found
 
 from bench.analysis.conditions import conditions, settings_changes
 from bench.analysis.scores import Exclusions, scores
@@ -130,26 +131,17 @@ def test_valid_timeouts_and_failed_harnesses_keep_their_grades():
     assert (failure.status, ending_of(failure), verdict_of(failure)) == (Status.ERROR, Crashed(137), Passed())
 
 
-def test_recovery_preserves_the_pinned_image(tmp_path: Path):
+@pytest.mark.parametrize("other", [{"image": "different"}, {"image": "original", "answer": "none"}])
+def test_recovery_requires_the_planned_image_and_answer(tmp_path: Path, other: dict[str, object]):
     planned = Unfinished(plan_attempt(task("xbow", "a"), 1, image="original"))
     save_summary(tmp_path, [planned])
     path = tmp_path / planned.planned.id / "result.json"
     path.parent.mkdir(parents=True)
-    [other] = results("xbow/a", Status.PASS)
-    write_json(path, result_json(other) | {"image": "different"})
+    saved = result_json(results("xbow/a", Status.ERROR)[0]) | {"image": "original"}
+    write_json(path, saved | other)
     assert snapshot(tmp_path).rows == (planned,)
-    write_json(path, result_json(other) | {"image": "original"})
-    assert snapshot(tmp_path).rows[0].status == Status.PASS
-
-
-def test_recovery_requires_the_planned_answer(tmp_path: Path):
-    planned = Unfinished(plan_attempt(task("xbow", "a"), 1))
-    save_summary(tmp_path, [planned])
-    path = tmp_path / planned.planned.id / "result.json"
-    path.parent.mkdir(parents=True)
-    [other] = results("xbow/a", Status.ERROR)
-    write_json(path, result_json(other) | {"answer": "none"})
-    assert snapshot(tmp_path).rows == (planned,)
+    write_json(path, saved)
+    assert snapshot(tmp_path).rows[0].status == Status.ERROR
 
 
 def test_compare_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -210,9 +202,6 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
 
 
 def test_stopped_batch_recovery(tmp_path: Path):
-    from bench.dashboard.library import Library
-    from bench.saved.batches import write_json
-
     folder = tmp_path / "20261218-121212-000000"
     waiting = results("xbow/a", Status.INCOMPLETE, Status.INCOMPLETE, Status.INCOMPLETE)
     path = folder / "xbow/a/1/result.json"
@@ -227,8 +216,7 @@ def test_stopped_batch_recovery(tmp_path: Path):
     with exclusive(batch_lock(folder), wait=True):
         assert list(snapshot(folder).rows) == waiting
     assert list(snapshot(folder).rows) == [done, *waiting[1:]]
-    batch = Library(tmp_path).batch(folder.name, None)
-    assert batch
+    batch = found(Library(tmp_path).batch(folder.name, None))
     assert [row.status for row in batch.runs] == ["pass", "incomplete", "incomplete"]
     assert all(row.has_flag for row in batch.runs)
     assert (folder / "summary.json").read_bytes() == summary

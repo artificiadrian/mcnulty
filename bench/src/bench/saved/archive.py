@@ -11,7 +11,6 @@ CHUNK = 1024 * 1024
 MODEL_LOG = "model.jsonl"
 REJECTED_LOG = "model.final.jsonl"
 LOGS = ("events.jsonl", MODEL_LOG, REJECTED_LOG)
-# Written by or for the harness, which can use the same file names.
 
 
 class ArchiveError(Exception):

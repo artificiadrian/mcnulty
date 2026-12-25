@@ -100,10 +100,15 @@ def plan_options():
     _ = options.add_argument(
         "--exclude", action="append", default=[], metavar="PATTERN", help="leave these tasks out; repeatable"
     )
-    _ = options.add_argument("--repeat", type=int, default=settings.REPEAT, help="runs per task")
+    _ = options.add_argument(
+        "--repeat", type=int, default=settings.REPEAT, help="runs per task (default %(default)s)"
+    )
     _ = options.add_argument("--image", required=True, help="harness Docker image")
     _ = options.add_argument(
-        "--timeout", type=float, default=settings.TIMEOUT_SECONDS, help="harness seconds per task"
+        "--timeout",
+        type=float,
+        default=settings.TIMEOUT_SECONDS,
+        help="harness seconds per task (default %(default)g)",
     )
     _ = options.add_argument(
         "--cents",
@@ -125,16 +130,20 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
 
     fetch = commands.add_parser("fetch", help="check out suites at their pinned commits")
     names = [suite.name for suite in suites if isinstance(suite.source, Checkout)]
-    _ = fetch.add_argument("suites", nargs="*", choices=names, default=names)
+    _ = fetch.add_argument(
+        "suites", nargs="*", choices=names, default=names, help="suites to fetch (default all)"
+    )
 
     listing = commands.add_parser("list", help="print task ids")
-    _ = listing.add_argument("patterns", nargs="*", default=["*"])
+    _ = listing.add_argument(
+        "patterns", nargs="*", default=["*"], help="task ids, suite names, or globs (default all)"
+    )
 
     up = commands.add_parser("up", help="start one challenge to work on it by hand")
-    _ = up.add_argument("task")
+    _ = up.add_argument("task", help="task id")
 
     down = commands.add_parser("down", help="remove tasks started by hand and what killed runs left")
-    _ = down.add_argument("patterns", nargs="+")
+    _ = down.add_argument("patterns", nargs="+", help="task ids, suite names, or globs")
 
     options = plan_options()
     run = commands.add_parser(
@@ -173,7 +182,9 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
     _ = compare.add_argument("after", type=Path, help="folder under runs/")
 
     watch = commands.add_parser("watch", help="open the dashboard of all batches, also while one runs")
-    _ = watch.add_argument("--port", type=int, default=settings.WATCH_PORT)
+    _ = watch.add_argument(
+        "--port", type=int, default=settings.WATCH_PORT, help="port on this machine (default %(default)s)"
+    )
     _ = watch.add_argument("--no-browser", action="store_true", help="only print the address")
 
     proxy = commands.add_parser(

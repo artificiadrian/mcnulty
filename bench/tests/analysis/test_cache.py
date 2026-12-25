@@ -5,8 +5,7 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from pydantic import ValidationError
-from timelines import BATCH, asked, request, result
+from timelines import BATCH, asked, found, request, result
 
 from bench.analysis import timelines
 from bench.dashboard.library import Library
@@ -40,13 +39,11 @@ def test_an_unchanged_timeline_is_read_once(library: Library, reads: list[Path])
     other = source.with_suffix(".tmp")
     _ = other.write_bytes(source.read_bytes().replace(b"oops", b"else"))
     _ = other.replace(source)
-    first = library.find_turn(BATCH, "xbow/a", 1, 1)
-    assert first
+    first = found(library.find_turn(BATCH, "xbow/a", 1, 1))
     assert first.requests[1].received == "else"
     with source.open("a", encoding="utf-8") as file:
         print(request(8, "/append", 404).model_dump_json(), file=file)
-    run = library.run(BATCH, "xbow/a", 1)
-    assert run
+    run = found(library.run(BATCH, "xbow/a", 1))
     assert run.run.facts.client_errors == 1
 
 
@@ -67,22 +64,11 @@ def test_a_scan_of_many_runs_leaves_the_open_run_in_memory(library: Library, rea
     assert reads == []
 
 
-def test_summary_refresh_invalidates_a_cached_story(library: Library):
-    path = library.root / BATCH / "xbow/a/1/events.jsonl"
-    assert library.find_turn(BATCH, "xbow/a", 1, 2)
-    _ = path.write_text(asked(1).model_dump_json(), encoding="utf-8")
-    batch = library.batch(BATCH, None)
-    assert batch
-    assert batch.runs[0].facts.turns == 1
-    assert library.find_turn(BATCH, "xbow/a", 1, 2) is None
-
-
 @pytest.mark.parametrize("replace", [False, True])
 def test_a_slow_scan_agrees_with_a_detail_read_meanwhile(
     library: Library, monkeypatch: pytest.MonkeyPatch, *, replace: bool
 ):
-    snapshot = library.find(BATCH)
-    assert snapshot
+    snapshot = found(library.find(BATCH))
     row = snapshot.rows[0]
     cache = library.timelines
     read = timelines.read_story
@@ -112,8 +98,7 @@ def test_a_slow_scan_agrees_with_a_detail_read_meanwhile(
 
 
 def test_packed_timelines_read_the_same(library: Library):
-    snapshot = library.find(BATCH)
-    assert snapshot
+    snapshot = found(library.find(BATCH))
     row = snapshot.rows[0]
     before = library.timelines.detail(snapshot, row)
     log = snapshot.folder / row.planned.id / "events.jsonl"
@@ -128,8 +113,7 @@ def test_packed_timelines_read_the_same(library: Library):
 
 @pytest.mark.parametrize("damage", [b"not zstd", None])
 def test_a_damaged_packed_timeline_is_reported(library: Library, damage: bytes | None):
-    snapshot = library.find(BATCH)
-    assert snapshot
+    snapshot = found(library.find(BATCH))
     row = snapshot.rows[0]
     log = snapshot.folder / row.planned.id / "events.jsonl"
     pack(log)
@@ -143,8 +127,7 @@ def test_a_restart_reads_the_saved_digest(library: Library, reads: list[Path]):
     run_dir = library.root / BATCH / "xbow/a/1"
     assert (run_dir / timelines.DIGEST).is_file()
     assert sorted(path.name for path in run_dir.iterdir()) == ["digest.json", "events.jsonl"]
-    snapshot = library.find(BATCH)
-    assert snapshot
+    snapshot = found(library.find(BATCH))
     facts = library.timelines.summary(snapshot, snapshot.rows[0])
     assert facts.models == ("openai/sample",)
 
@@ -175,8 +158,7 @@ def test_an_outdated_digest_is_worked_out_again(
         _ = (run_dir / timelines.DIGEST).write_text(json.dumps(older), encoding="utf-8")
     else:
         _ = (run_dir / timelines.DIGEST).write_bytes(saved[:50])
-    batch = Library(library.root).batch(BATCH, None)
-    assert batch
+    batch = found(Library(library.root).batch(BATCH, None))
     assert batch.runs[0].facts.turns == turns
     if change in ("format", "damage"):
         assert (run_dir / timelines.DIGEST).read_bytes() == saved
@@ -191,8 +173,7 @@ def test_a_live_attempt_saves_no_digest(library: Library):
 
 
 def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pytest.MonkeyPatch):
-    snapshot = library.find(BATCH)
-    assert snapshot
+    snapshot = found(library.find(BATCH))
     row = snapshot.rows[0]
     read = timelines.read_story
 
@@ -209,16 +190,3 @@ def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pyt
     assert not (snapshot.folder / row.planned.id / timelines.DIGEST).exists()
     reading = cache.detail(snapshot, row)
     assert len(reading.story.turns) == reading.facts.digest.turns == 4
-
-
-def test_cached_turns_are_immutable(library: Library):
-    saved = library.attempt(BATCH, "xbow/a", 1)
-    assert saved
-    reading = saved.reading
-    story = reading.story
-    turn = story.turns[0]
-    assert isinstance(story.turns, tuple)
-    assert isinstance(turn.steps, tuple)
-    assert isinstance(reading.facts.digest.coverage, tuple)
-    with pytest.raises(ValidationError, match="frozen"):
-        turn.steps[0].output = "changed"

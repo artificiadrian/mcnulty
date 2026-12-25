@@ -208,11 +208,8 @@ def stop_harness(name: str, timeline: Timeline, failures: Failures):
 def wait_for_harness(attempt: Attempt, timeline: Timeline, failures: Failures):
     """Timestamp completion before observer teardown, which can outlast a model call."""
     name = attempt.names.harness
-    log = attempt.run_dir / "harness.log"
-    command = ["sh", "-c", 'exec docker logs -f "$1" 2>&1', "sh", name]
-    live_log = follow(log.name, command, None, timeline, log)
     try:
-        with live_log, record_traffic(attempt.names, timeline, attempt.setup.images.recorder):
+        with record_traffic(attempt.names, timeline, attempt.setup.images.recorder):
             output = docker("wait", name, timeout=attempt.batch.timeout).strip()
             if not output.isascii() or not output.isdecimal() or len(output) > 3 or int(output) > 255:
                 message = "docker wait returned an invalid exit code"

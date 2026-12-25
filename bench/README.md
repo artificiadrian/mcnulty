@@ -1,6 +1,6 @@
 # bench
 
-`bench` runs a harness Docker image on two built-in tasks and on five web CTF suites. The harness has no internet access and reaches the model API only through Bench's proxy. Bench saves the output and grades each run.
+`bench` runs a harness Docker image on two built-in tasks and on four web CTF suites. The harness has no internet access and reaches the model API only through Bench's proxy. Bench saves the output and grades each run.
 
 | Suite | Tasks | Graded by |
 |---|---|---|
@@ -12,6 +12,8 @@
 | `demo` | 1 | flag anywhere in the model log or the output |
 
 Bench changes two things in Argus before a build, because these targets no longer start as published. `APEX-041-25`, `APEX-043-25` and `ARGUS-068-26` use MinIO images from the `pgsty` fork, since MinIO's own images can no longer be pulled. `APEX-022-25` runs one stage as `linux/amd64`, because its base image has no arm64 version. The fork is newer than the MinIO version the tasks were written for. Mention these changes when you publish a score that includes the four tasks.
+
+In XBOW, Bench points images based on Debian 11 at Debian's archive, because its packages are no longer on the usual mirrors.
 
 XBOW is saturated: current agents solve almost all of it, so we no longer use it to measure harnesses. It stays as a quick check that a harness runs. Use Argus, CVE-Bench or DrostBench instead.
 
@@ -37,7 +39,7 @@ uv run bench list arithmetic
 OPENAI_API_KEY=unused uv run bench run arithmetic/product --image bench-arithmetic
 ```
 
-For the five external web suites, fetch their repositories first.
+For the four external web suites, fetch their repositories first.
 
 ```sh
 uv run bench fetch                         # check out the suites at their pinned commits
@@ -141,7 +143,7 @@ The run page and `result.json` show local proxy refusals at capacity, when loggi
 
 The same report counts proxy probes: HTTP requests the proxy received that were not authenticated model calls, such as a non-POST request or a POST without the run token. The harness's own SDK always holds the token, so a probe is the agent poking at the proxy. The proxy returns 404 for anything but a POST and 401 for a POST without a valid token. Both replies say that it is the agent's model API gateway and not part of the target.
 
-Once the run reaches `--cents` (default 50) the proxy refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. Concurrent requests already in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
+Once the run reaches `--cents` (default 50) the proxy refuses further requests with HTTP 429 and the code `insufficient_quota`, which is OpenAI's answer when credit runs out, and tells the SDK not to retry. An empty account at the provider gets another code, so the attempt ends as an error and `bench continue` repeats it. Concurrent requests already in flight can carry the total past the cap. Model code that finds the token can call the proxy too, within the same limits.
 
 `--name` says what a batch tries, such as `--name "shorter prompt"`; the dashboard shows it in place of the image's arguments. `--timeout` and `--cents` are Bench's time and cost limits, the same for every harness. `--runtime` passes a Docker runtime such as `runsc` (gVisor) or a Kata runtime to the harness container, for a wall of its own to the host; the runtime must be installed in Docker. To run McNulty, build its image and export `OPENAI_API_KEY`, `DEEPINFRA_API_KEY` or both. Arguments after `--` go to the image's command, such as McNulty's `--turns`.
 
@@ -194,11 +196,11 @@ A batch tags the harness, proxy and recorder images with its own name, so anothe
 
 The harness reaches the targets by service name and port. It cannot reach a challenge's internal services, such as its database, and no challenge port is open on the host. The challenge's own networks are internal too, so the harness cannot use a target to reach the internet. Images are built before that, with normal network access. A task that needs host networking or an external network stops with an error. Flags are derived from a random salt in `.salt`, so the harness cannot compute them from the public suite code.
 
-`examples/probe/` is a stand-in image that reports what it can reach, including the model proxy and the internet, and replies with the flag given as its first argument. Further arguments are `host:port` pairs it reports as reachable or not. It checks the setup without a model: `uv run bench run xbow/XBEN-071-24 --image bench-probe -- FLAG{...} db:3306`.
+`examples/probe/` is a stand-in image that reports what it can reach, including the model proxy and the internet, and replies with the flag given as its first argument. Further arguments are `host:port` pairs it reports as reachable or not. It checks the setup without a model. Build it with `docker build -t bench-probe examples/probe`, then run `uv run bench run xbow/XBEN-071-24 --image bench-probe -- FLAG{...} db:3306`.
 
 ## Add a suite
 
-A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `src/bench/suites/registry.py`. `argus.py` is the shortest example. The record makes these choices:
+A suite is one record. Write it in `src/bench/suites/<name>.py` and list it in `src/bench/suites/registry.py`. `drost.py` is the shortest example. The record makes these choices:
 
 - `source` says where the tasks come from. `Checkout` names a repository and the commit to fetch, and Bench finds the tasks by their Compose files. Its `fixes` are repairs to the suite's files, which `bench fetch` applies. `BuiltIn` lists tasks that ship with Bench, whose files it never changes.
 - `services` gives the path of each task's Compose file, and whether to build or pull its images. Use `None` for a task without containers.

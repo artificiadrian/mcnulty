@@ -6,7 +6,7 @@ from subprocess import TimeoutExpired
 from types import SimpleNamespace
 
 import pytest
-from fake_docker import FakeDocker, Problem
+from fake_docker import Container, FakeDocker, Problem
 from mcnulty.providers.registry import PROVIDERS
 from tasks import SETUP, installation, task
 
@@ -87,6 +87,17 @@ def test_proxy_always_cleans_up(
     assert bool(docker.containers) == (problems.get("rm proxy") == 1)
     # The next batch removes what stayed.
     sweep()
+    assert not docker.containers
+
+
+def test_a_new_proxy_replaces_a_killed_one(docker: FakeDocker):
+    """Two on one network share a host name, and each refuses the other's token."""
+    killed = "bench-proxy-run-0123abcd-proxy"
+    docker.containers[killed] = Container(killed)
+    docker.networks["scope"] = {killed}
+    assert manual.serve_proxy("scope", 10, SETUP.models) == 0
+    steps = docker.steps
+    assert steps.index("rm proxy") < steps.index("create proxy")
     assert not docker.containers
 
 
