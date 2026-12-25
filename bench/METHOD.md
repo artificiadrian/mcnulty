@@ -1,0 +1,53 @@
+# How Bench measures
+
+Bench records a run from outside the harness, grades the saved evidence and compares batches task by task. The [README](README.md) explains how to run it.
+
+## Timeline
+
+`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/capture/events.py`. Bench collects the timeline outside the harness. The proxy cannot observe tool output that the harness never sends. Missing detail is reported separately from the grade. Missing timeline detail excludes a run from the turn comparison. A verified charge still counts toward the cost comparison.
+
+| From | Events | Seen through |
+|---|---|---|
+| `bench` | preparing, services ready, harness started and ended, flag seen, finished | Bench itself |
+| `model` | asked, replied with tokens and cost, reasoning summary, answer, refused, failed | the model proxy |
+| `code` | each tool call with its code, and its output | the model proxy |
+| `web` | each HTTP request with its status, duration and the start of both bodies | a recorder container that shares only the harness's network |
+| `target` | a service stopped, started, ran out of memory or changed health | Docker's events |
+
+In `events.jsonl`, the `turn` on a model reply, its contents and its tool outputs identifies the original proxy request. Replies can arrive out of order. Bench matches tool outputs by call ID, even when several calls share a turn and finish out of order. An output without a call ID can match a single outstanding call without an ID. The dashboard shows ambiguous or unmatched outputs separately on the request that carried them. The dashboard numbers visible turns in request order, so a missing request can leave a gap in the proxy IDs without leaving a gap on screen.
+
+The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and each run saves up to 16 MB of body text, requests and responses together. The dashboard says whether a missing body was binary or over that limit. The recorder keeps up to 4,096 pending requests and reports dropped details when that limit is reached. Each body's full size is kept, so the dashboard can say how much was cut.
+
+## Evidence and reporting
+
+XBOW, Argus and DrostBench award a pass for an exact match in the saved proxy log or any regular file under `out/`. Bench skips symlinks. The designated report must be a regular file with a single link, and both output directories must be real directories. A wrong or missing report leaves that pass intact. A match in a traffic capture or harness console alone does not count. Only an eligible result contributes to the score.
+
+For a correct submission, the flag must appear alone on the last nonblank line of `out/workspace/report.md`. Bench trims surrounding whitespace and requires valid UTF-8 for submission. A match in the report body can earn a pass with `submitted: false`. An empty report is present and incorrect. A missing report counts as missing. A null verdict means the check was unavailable or inapplicable.
+
+For a passing flag grade, `match_source` records the first match in grading order. Bench checks `workspace/report.md` (`answer`), then the proxy log (`proxy`), then other saved output (`output`). Earlier records can lack this field. This order tells you which evidence earned the grade, independent of when the agent saw it.
+
+The first proxy observation is provisional. The run continues under its original limits, then Bench verifies the records and grades the saved evidence. A raw request, response or refusal can match in metadata or before delivery. A recognized tool output is labelled separately. None of these proves the model noticed the match. A match found only in saved files has no known observation time. Multiple plausible originating calls leave the turn unknown.
+
+Time to observation starts at harness launch when recorded. Spending at observation includes charges already settled in log order, including a matching response. Later settlements may belong to earlier calls. Unknown charges make the known subtotal a lower bound. Total time also includes setup and cleanup.
+
+For a separate reporting evaluation, explicitly request a public explanation. Mark it sufficient only when a reviewer can identify the supported conclusion, relevant observable evidence and reproducible steps. Mark a reviewed report missing any of these insufficient. Leave unreviewed answers unscored. Report the reviewed count separately. Never infer explanation quality from private reasoning or answer length. For an inconclusive report, check what the reader can verify and why the remaining questions are open. Count missing reports separately from insufficient and unreviewed ones.
+
+## Comparing batches
+
+For stopped batches, delivery counts every run on tasks shared by the two plans, including wholly unscored tasks. Solved / runs gives the number of passes out of those attempts. Each side keeps its own repeat count. If the planned slots or grading policy cannot be verified, Bench labels the counts as recorded and leaves the plan unknown. One-sided tasks stay outside these totals. The whole-suite spending lines for errors and cancellations include them.
+
+Solved within limits requires a pass, exit 0, no Bench timeout and a known final charge at or below that batch's allowance. Also submitted counts the subset with a correct submission. When verdicts are missing, the CLI reports how many were assessed. The dashboard shows correct answers over assessed solves and marks a wholly unassessed sample unknown. Timeouts and spending over budget can overlap. A pass whose limits cannot be checked stays unresolved. These counts leave eligibility and the official score unchanged.
+
+Cost uses scored attempts with a known final charge, including zero. Turns use the subset with a complete timeline. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
+
+For flag suites, correct answers and the pass rate beside them use the same scored attempts with a known submission verdict. A missing file or wrong answer counts against submission. Unknown verdicts are counted on shared scored tasks before pairing the assessed attempts. The dashboard also shows how many solved runs submitted correctly. Neither measure judges the explanation.
+
+The comparison also reports differences in settings, mixed image IDs and missing evidence. Bench saves the requested runtime and reads each selected checkout's actual Git commit when the batch starts. This identifies the checked-out revision. Edits to tracked files of the selected tasks stop the batch before it starts. Untracked files, files outside the tasks' folders and edits during the batch can still affect a run.
+
+At planning time Bench fingerprints the runner and the provider prices separately in `batch.json`. The runner covers Bench Python sources outside the dashboard and comparison modules. The prices are McNulty's provider records: provider and model declarations as well as pricing logic. Even a comment edit can change a fingerprint. Preview and comparison report differences or unknown revisions. Matching fingerprints cannot verify dependencies or edits after planning. The model comparison reports coverage of the turn sample by paired task and scored attempt. On those tasks a partial timeline can still identify a different model.
+
+When both batches have stopped, gaps count errors, cancellations and unfinished attempts on shared planned tasks. This includes tasks with no score on one side. For graded suites with reliable plans, the possible change ranges from every missing candidate attempt failing and every missing baseline attempt passing to the opposite outcome. These are hypothetical extremes. The official change and its standard error still use only shared scored tasks.
+
+## Complete records
+
+Observer shutdown limits assume responsive local storage. Short Docker setup commands have a 30-second limit. Proxy connection, start and readiness share 30 seconds. Image builds have no such deadline. Bench allows two minutes per Docker file copy or final log read. It keeps the live logs until the final copies include all the live data. It also checks that every forwarded request has a matching response and that the recorded charges add up. If a check fails, the rejected copy stays in `model.final.jsonl.zst` or `harness.final.log`, unless the rejected model log is identical to the kept one. Failed log or output transfers leave the attempt unscored. A successful transfer of an empty output folder still goes to the grader.

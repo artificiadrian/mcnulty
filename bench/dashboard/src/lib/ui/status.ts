@@ -25,7 +25,7 @@ export function lost(run: Pick<Run, "status">) {
   return failed(run) || errored(run);
 }
 
-/** One term for a run that exited before the first model call; see the README glossary. */
+/** One term for a run that exited before the first model call; see `GLOSSARY.md`. */
 export const startupError = "Startup error";
 
 /** A run that exited non-zero before it ever called the model: a startup or config failure (a stale image,

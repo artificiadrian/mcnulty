@@ -3,11 +3,7 @@
 !bench/pyproject.toml
 !bench/uv.lock
 !bench/src/bench/__init__.py
-!bench/src/bench/proxy/__init__.py
-!bench/src/bench/proxy/config.py
-!bench/src/bench/proxy/records.py
-!bench/src/bench/proxy/server.py
-!bench/src/bench/proxy/upstream.py
+!bench/src/bench/proxy/*.py
 !mcnulty/src/mcnulty/__init__.py
 !mcnulty/src/mcnulty/providers/__init__.py
 !mcnulty/src/mcnulty/providers/access.py

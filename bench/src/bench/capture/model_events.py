@@ -82,8 +82,8 @@ class PythonArguments(Model, extra="forbid", strict=True):
 
 
 RUN = "run"
-"""McNulty's one tool, which takes Python. Bench must not import McNulty, so the root integration test checks
-that the two agree."""
+"""McNulty's one tool, which takes Python. Bench imports only McNulty's provider records, so a test in
+`tests/together` checks that the two agree."""
 
 
 def arguments_text(name: str, arguments: str) -> tuple[str, Language | None]:

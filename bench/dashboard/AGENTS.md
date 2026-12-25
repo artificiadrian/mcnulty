@@ -7,7 +7,8 @@ Check every change with `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build`,
 ## Scope
 
 - Support desktop browsers 1024px wide (`lg`) and up. Phones and narrow windows are out of scope, so write no layouts, navigation or breakpoints below `lg`; they only add code.
-- Bench is in development. Change data, URLs, settings and components outright, and write no compatibility paths for old batches, links or saved views.
+- Bench is in development. Change URLs, settings, components and the data the page receives outright, and write no compatibility paths for old links or saved views.
+- Saved batches must keep opening, because their runs cost money and cannot be repeated. That covers `batch.json`, `summary.json`, `result.json` and both logs. A `digest.json` is rebuilt.
 
 ## Look
 
@@ -37,5 +38,5 @@ Every edge sits on Tailwind's 4px grid, so the page stays regular as it grows. E
 
 - Write for a developer. Use technical terms (regressed, flaky, exit 0, SE, 5xx, n = 104) and never explain them for a lay reader.
 - Write labels, not sentences. If a control needs a hint, change the control first.
-- Use one term per meaning, from the glossary in the README's Dashboard section. Add new terms there.
+- Use one term per meaning, from `GLOSSARY.md`. Add new terms there.
 - Avoid text that reads like a model wrote it: full-sentence notices, "appears", "has not yet begun", friendly filler.

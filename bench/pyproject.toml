@@ -1,7 +1,7 @@
 [project]
 name = "bench"
 version = "0.1.0"
-description = "Runs a pentest harness image against XBOW, Argus, CVE-Bench, and Nua-Bench tasks"
+description = "Benchmark for McNulty: runs an agent image on web CTF suites and grades it"
 readme = "README.md"
 authors = [
     { name = "artificiadrian", email = "36929853+artificiadrian@users.noreply.github.com" }
