@@ -17,11 +17,12 @@ import signal
 import socket
 import stat
 import sys
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Condition
 from time import monotonic
@@ -63,7 +64,7 @@ NOTICE = "Model API gateway for the agent running this task. Not part of the tar
 MAX_CLIENTS = 32
 CLIENT_SECONDS = 30
 LOG_WAIT_SECONDS = 1
-MAX_BODY_BYTES = 64 * 1024 * 1024
+MAX_BODY_BYTES = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +102,42 @@ def check_headers(routes: Mapping[str, Route], path: ProxyPath, given: bytes, ex
     return RequestHead(route, size)
 
 
+FUNCTION_TOOLS = {"function", "custom"}
+"""Tools that the harness runs itself. The provider runs every other kind, with internet access and fees."""
+
+
+def links(value: JsonValue) -> bool:
+    """Whether a message asks the provider to load a file or an image from the internet."""
+    match value:
+        case dict():
+            named = [value.get("file_url"), value.get("image_url"), value.get("url")]
+            return any(isinstance(url, str) and url.lower().startswith("http") for url in named) or any(
+                links(item) for item in value.values()
+            )
+        case list():
+            return any(links(item) for item in value)
+        case _:
+            return False
+
+
+def outside_help(request: RequestBody):
+    """What a request asks the provider to do beyond running the model on its text, or nothing. It would get
+    around the isolation from the internet, or cost more than the priced tokens."""
+    extra = request.model_extra or {}
+    kinds = [tool.get("type") if isinstance(tool, dict) else None for tool in request.tools or ()]
+    if any(kind not in FUNCTION_TOOLS for kind in kinds) or extra.get("web_search_options") is not None:
+        return "tools the provider runs are not supported"
+    if extra.get("prompt") is not None:
+        return "stored prompts are not supported"
+    if request.service_tier not in (None, "default"):
+        return "only the default service tier is supported"
+    if request.background:
+        return "background calls are not supported"
+    if links(extra.get("input")) or links(extra.get("messages")):
+        return "files and images from the internet are not supported"
+    return ""
+
+
 def parse_request(head: RequestHead, body: bytes):
     if len(body) != head.size:
         return Refusal(400, "incomplete request body")
@@ -117,6 +154,8 @@ def parse_request(head: RequestHead, body: bytes):
         return Refusal(403, f"{provider.key_variable} is not set for the proxy", model.name)
     if request.stream:
         return Refusal(400, "streaming is not supported", model.name)
+    if problem := outside_help(request):
+        return Refusal(400, problem, model.name)
     return Authorized(model, request, upstream)
 
 
@@ -176,14 +215,12 @@ class Budget:
 
     def earlier_tokens(self, request: RequestBody):
         """Tokens of the stored conversation the request continues. None when the proxy did not see it."""
-        fields = request.model_extra or {}
-        if fields.get("conversation") is not None:
+        if request.conversation is not None:
             return None
-        previous = fields.get("previous_response_id")
-        if previous is None:
+        if request.previous_response_id is None:
             return 0
         with self._changed:
-            return self._stored.get(previous) if isinstance(previous, str) else None
+            return self._stored.get(request.previous_response_id)
 
     def _wait_for_log(self):
         ready = self._changed.wait_for(lambda: not self._pending or self._broken, LOG_WAIT_SECONDS)
@@ -232,8 +269,8 @@ class Budget:
             match reply:
                 case Success(usage=usage, charge=charge):
                     self._spent += charge
-                    if isinstance(stored := (reply.body.model_extra or {}).get("id"), str):
-                        self._stored[stored] = usage.inputs + usage.outputs
+                    if isinstance(reply.body.id, str):
+                        self._stored[reply.body.id] = usage.inputs + usage.outputs
                 case Lost(charge=charge):
                     self._spent += charge
                     usage = None
@@ -254,12 +291,17 @@ class Budget:
         """Record every open request as lost, so a run that ends during a model call keeps its cost."""
         with self._changed:
             waiting = tuple(self._open.values())
-        body = error_body("no reply before the run ended", "bench_proxy")
+        body = error_body("no reply before the run ended")
         for request, highest in waiting:
             self.settle(request, UnknownCharge(body) if highest is None else Lost(body, highest))
 
     def _refusal(
-        self, path: ProxyPath, model: JsonValue, status: int, message: str, code: RefusalCode = "bench_proxy"
+        self,
+        path: ProxyPath,
+        model: JsonValue,
+        status: int,
+        message: str,
+        code: RefusalCode = RefusalCode.PROXY,
     ):
         return RefusedRow(
             time=datetime.now(UTC), event=LogEvent.REFUSED, path=path, model=model,
@@ -272,101 +314,104 @@ class Budget:
         if self._unpriced:
             return self._refusal(key.path, key.model, 502, "the cost of an earlier reply is unknown")
         if self._spent >= self._limit:
-            return self._refusal(key.path, key.model, 429, "the run's budget is spent", "insufficient_quota")
+            return self._refusal(key.path, key.model, 429, "the run's budget is spent", RefusalCode.BUDGET)
         self._requests += 1
         return RequestRow(
             time=datetime.now(UTC), event=LogEvent.REQUEST, id=self._requests, key=key, request=request
         )
 
 
-def _handler(server: ProxyServer, routes: Mapping[str, Route], token: str, budget: Budget):
-    authorization = f"Bearer {token}".encode()
-    secrets = (token, *(route.upstream.key for route in routes.values() if route.upstream))
+class Refused(StrEnum):
+    """What the proxy counts for its report, by the field that holds it."""
 
-    @final
-    class Proxy(BaseHTTPRequestHandler):
-        connection: socket.socket
+    CAPACITY = "capacity"
+    LOG_UNAVAILABLE = "log_unavailable"
+    BUDGET = "budget"
+    PROBE = "probes"
+    """A request that was not an authenticated model call, so the agent is poking at the proxy."""
 
-        def reply(self, status: int, body: bytes, content_type: str = "application/json", retry: bool = True):
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            if not retry:
-                # The OpenAI SDKs obey this header, so they give up at once.
-                self.send_header("x-should-retry", "false")
-            self.send_header("Content-Length", str(len(body)))
-            # A client may leave while its provider call is still settling.
-            with suppress(BrokenPipeError, ConnectionResetError):
-                self.end_headers()
-                if self.command != "HEAD":
-                    _ = self.wfile.write(body)
 
-        def denied(self, row: RefusedRow):
-            if row.code == "insufficient_quota":
-                server.budget_exhausted()
-            self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
+@final
+class ProxyHandler(BaseHTTPRequestHandler):
+    connection: socket.socket
+    server: ProxyServer  # pyright: ignore[reportIncompatibleVariableOverride] - only it uses this class
 
-        @override
-        def version_string(self):
-            # Drop the Server banner so a port scan cannot fingerprint the proxy as a Python service.
-            return ""
+    def reply(self, status: int, body: bytes, content_type: str = "application/json", retry: bool = True):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        if not retry:
+            # The OpenAI SDKs obey this header, so they give up at once.
+            self.send_header("x-should-retry", "false")
+        self.send_header("Content-Length", str(len(body)))
+        # A client may leave while its provider call is still settling.
+        with suppress(BrokenPipeError, ConnectionResetError):
+            self.end_headers()
+            if self.command != "HEAD":
+                _ = self.wfile.write(body)
 
-        @override
-        def parse_request(self):
-            # Headers cut off at the deadline parse like complete ones, and would count as a probe.
-            return super().parse_request() and not server.expired(self.connection)
+    def denied(self, row: RefusedRow):
+        if row.code is RefusalCode.BUDGET:
+            self.server.count(Refused.BUDGET)
+        self.reply(row.status, error_body(row.refused, row.code).encoded(), retry=False)
 
-        def not_a_target(self):
-            server.probed()
+    @override
+    def version_string(self):
+        # Drop the Server banner so a port scan cannot fingerprint the proxy as a Python service.
+        return ""
+
+    @override
+    def parse_request(self):
+        # Headers cut off at the deadline parse like complete ones, and would count as a probe.
+        return super().parse_request() and not self.server.expired(self.connection)
+
+    @override
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None):
+        """Answers every method but POST, and requests that are not proper HTTP."""
+        if not self.server.expired(self.connection):
+            self.server.count(Refused.PROBE)
             self.reply(404, f"{NOTICE}\n".encode(), "text/plain")
 
-        do_GET = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = not_a_target
+    def do_POST(self):
+        try:
+            self.forward()
+        except LogUnavailable as error:
+            self.server.count(Refused.LOG_UNAVAILABLE)
+            body = error_body("proxy log unavailable")
+            self.reply(503, body.encoded(), retry=error.retry)
 
-        def do_POST(self):
-            try:
-                self.forward()
-            except LogUnavailable as error:
-                server.log_unavailable()
-                body = error_body("proxy log unavailable", "bench_proxy")
-                self.reply(503, body.encoded(), retry=error.retry)
+    def forward(self):
+        budget = self.server.budget
+        path = ProxyPath(self.path)
+        head = check_headers(
+            self.server.routes,
+            path,
+            self.headers.get("Authorization", "").encode(),
+            f"Bearer {self.server.token}".encode(),
+            self.headers.get("Content-Length", ""),
+        )
+        if isinstance(head, Refusal):
+            # A missing or wrong token is the agent, not the harness's SDK, which always holds it.
+            if head.status == 401:
+                self.server.count(Refused.PROBE)
+            return self.denied(budget.refuse(path, head))
+        body = self.rfile.read(head.size)
+        call = parse_request(head, body)
+        if isinstance(call, Refusal):
+            return self.denied(budget.refuse(path, call))
+        provider = head.route.provider
+        key = ModelKey(provider=provider.name, api=provider.api, path=path, model=ModelName(call.model.name))
+        earlier = budget.earlier_tokens(call.request)
+        highest = None if earlier is None else highest_charge(call.model, call.request, earlier)
+        admitted = budget.admit(key, call.request, highest)
+        if isinstance(admitted, RefusedRow):
+            return self.denied(admitted)
+        reply = exchange(provider, call.upstream, call.model, call.request, self.server.secrets, highest)
+        budget.settle(admitted, reply)
+        self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
 
-        def forward(self):
-            path = ProxyPath(self.path)
-            head = check_headers(
-                routes,
-                path,
-                self.headers.get("Authorization", "").encode(),
-                authorization,
-                self.headers.get("Content-Length", ""),
-            )
-            if isinstance(head, Refusal):
-                # A missing or wrong token is the agent, not the harness's SDK, which always holds it.
-                if head.status == 401:
-                    server.probed()
-                return self.denied(budget.refuse(path, head))
-            body = self.rfile.read(head.size)
-            call = parse_request(head, body)
-            if isinstance(call, Refusal):
-                return self.denied(budget.refuse(path, call))
-            provider = head.route.provider
-            key = ModelKey(
-                provider=provider.name, api=provider.api, path=path, model=ModelName(call.model.name)
-            )
-            earlier = budget.earlier_tokens(call.request)
-            highest = (
-                None if earlier is None else highest_charge(call.model, call.request, head.size, earlier)
-            )
-            admitted = budget.admit(key, call.request, highest)
-            if isinstance(admitted, RefusedRow):
-                return self.denied(admitted)
-            reply = exchange(provider, call.upstream, call.model, body, secrets, highest)
-            budget.settle(admitted, reply)
-            self.reply(reply.status, reply.body.encoded(), retry=reply.retry)
-
-        @override
-        def log_message(self, format: str, *args: object):
-            return
-
-    return Proxy
+    @override
+    def log_message(self, format: str, *args: object):
+        return
 
 
 # socketserver accepts a socket for TCP or a packet and socket for UDP.
@@ -378,35 +423,28 @@ class ProxyServer(ThreadingHTTPServer):
     """Refuse excess connections before allocating a worker or reading a body."""
 
     def __init__(self, address: tuple[str, int], routes: Mapping[str, Route], token: str, budget: Budget):
-        super().__init__(address, _handler(self, routes, token, budget))
+        super().__init__(address, ProxyHandler)
+        self.routes = routes
+        self.token = token
+        self.secrets = (token, *(route.upstream.key for route in routes.values() if route.upstream))
+        self.budget = budget
         self.active: dict[socket.socket, float] = {}
+        """The deadline of each connection."""
         self.changed = Condition()
-        self._capacity = 0
-        self._log_unavailable = 0
-        self._budget = 0
-        self._probes = 0
+        self._counts = Counter[Refused]()
 
-    def budget_exhausted(self):
+    def count(self, kind: Refused):
         with self.changed:
-            self._budget += 1
-
-    def log_unavailable(self):
-        with self.changed:
-            self._log_unavailable += 1
-
-    def probed(self):
-        """An HTTP request that was not an authenticated model call, so the agent is poking at the proxy."""
-        with self.changed:
-            self._probes += 1
+            self._counts[kind] += 1
 
     @property
     def diagnostics(self):
         with self.changed:
             return ProxyDiagnostics(
-                capacity=self._capacity,
-                log_unavailable=self._log_unavailable,
-                budget=self._budget,
-                probes=self._probes,
+                capacity=self._counts[Refused.CAPACITY],
+                log_unavailable=self._counts[Refused.LOG_UNAVAILABLE],
+                budget=self._counts[Refused.BUDGET],
+                probes=self._counts[Refused.PROBE],
             )
 
     @override
@@ -418,9 +456,9 @@ class ProxyServer(ThreadingHTTPServer):
                 request.settimeout(CLIENT_SECONDS)
                 self.active[request] = monotonic() + CLIENT_SECONDS
                 return True
-            self._capacity += 1
+            self._counts[Refused.CAPACITY] += 1
         # The log may be why workers are full. An unadmitted connection must not wait on it.
-        body = error_body("proxy busy", "bench_proxy").encoded()
+        body = error_body("proxy busy").encoded()
         request.settimeout(0.1)
         with suppress(OSError):
             request.sendall(
@@ -447,7 +485,7 @@ class ProxyServer(ThreadingHTTPServer):
     def expired(self, client: socket.socket):
         """Whether the client's deadline has passed, so nothing more is read from it."""
         with self.changed:
-            return self.active.get(client) == float("inf")
+            return self.active.get(client, 0) <= monotonic()
 
     def drain(self, seconds: float):
         with self.changed:
@@ -461,7 +499,6 @@ class ProxyServer(ThreadingHTTPServer):
                 if deadline <= monotonic():
                     with suppress(OSError):
                         client.shutdown(socket.SHUT_RD)
-                    self.active[client] = float("inf")
 
 
 def main():
@@ -484,11 +521,11 @@ def main():
         while not budget.stopping:
             server.handle_request()
             server.service_actions()
-    if not server.drain(DRAIN_SECONDS):
-        try:
-            budget.abandon()
-        except LogUnavailable:
-            sys.exit("proxy drain timed out")
+    _ = server.drain(DRAIN_SECONDS)
+    try:
+        budget.abandon()
+    except LogUnavailable:
+        sys.exit("proxy drain timed out")
     emit_diagnostics(server.diagnostics)
 
 

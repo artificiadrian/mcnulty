@@ -8,10 +8,10 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout, suppress
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import StringIO, TextIOWrapper
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from threading import Barrier, Event, Thread
-from typing import override
+from typing import Any, final, override
 from urllib.parse import urlsplit
 
 import pytest
@@ -333,8 +333,7 @@ def test_lost_reply_counts_at_its_highest_price_and_can_be_retried(capsys: pytes
     first, failure, *_ = [ROW.validate_json(line) for line in log.splitlines()]
     assert isinstance(first, RequestRow)
     assert isinstance(failure, ResponseRow)
-    size = len(json.dumps({"model": "gpt-6-luna", "disconnect": True, "max_output_tokens": 1000}))
-    highest = size * 125 + 1000 * 500
+    highest = len(first.request.encoded()) * 125 + 1000 * 500
     assert (failure.id, failure.status, failure.usage) == (first.id, 502, None)
     assert (failure.cost, failure.lost, failure.spent) == (highest, True, highest)
     assert len(seen) == 2
@@ -365,9 +364,9 @@ def test_highest_charge_covers_the_stored_conversation_and_every_choice():
     [luna] = OPENAI.models
     _, qwen = DEEPINFRA.models
     plain = RequestBody.model_validate({"model": "m"})
-    assert highest_charge(luna, plain, 100, 400) == 500 * 125 + 128_000 * 500
+    assert highest_charge(luna, plain, 400) == (len(plain.encoded()) + 400) * 125 + 128_000 * 500
     choices = RequestBody.model_validate({"model": "m", "max_tokens": 10, "n": 3})
-    assert highest_charge(qwen, choices, 100, 0) == 100 * 60 + 30 * 360
+    assert highest_charge(qwen, choices, 0) == len(choices.encoded()) * 60 + 30 * 360
 
 
 def test_stored_conversations_are_priced_from_their_last_reply():
@@ -821,9 +820,12 @@ def test_shutdown_waits_only_for_admitted_calls(reply_in_time: bool, capsys: pyt
             assert server.diagnostics == NO_REFUSALS
     # A reply that arrives after its request was recorded as lost adds no second row.
     verified = ledger(StringIO(capsys.readouterr().out), projected=0)
-    highest = len(json.dumps({"model": "gpt-6-luna"})) * 125 + 128_000 * 500
+    highest = len(b'{"model":"gpt-6-luna"}') * 125 + 128_000 * 500
     lost = 0 if reply_in_time else highest / 1e9
     assert (verified.usd, verified.lost_usd) == (lost or RESPONSE_COST / 1e9, lost)
+
+
+QUICK_DRAIN = "from bench.proxy import server; server.DRAIN_SECONDS = 0.2; server.main()"
 
 
 def test_a_proxy_stopped_during_a_model_call_keeps_the_cost():
@@ -844,7 +846,7 @@ def test_a_proxy_stopped_during_a_model_call_keeps_the_cost():
             "OPENAI_BASE_URL": f"http://127.0.0.1:{upstream}/v1",
         }  # fmt: skip
         process = subprocess.Popen(
-            [sys.executable, "-u", "-m", "bench.proxy.server"],
+            [sys.executable, "-u", "-c", QUICK_DRAIN],
             env=os.environ | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )  # fmt: skip
         try:
@@ -943,3 +945,80 @@ def test_broken_log_stops_forwarding(
             _ = ledger(StringIO(text), projected=0)
     else:
         assert not text
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"tools": [{"type": "function"}, {"type": "web_search"}]}, "tools the provider runs"),
+        ({"tools": [{"type": "mcp", "server_url": "https://example.com"}]}, "tools the provider runs"),
+        ({"tools": ["web_search"]}, "tools the provider runs"),
+        ({"web_search_options": {}}, "tools the provider runs"),
+        ({"prompt": {"id": "stored"}}, "stored prompts"),
+        ({"service_tier": "priority"}, "service tier"),
+        ({"service_tier": "auto"}, "service tier"),
+        ({"background": True}, "background"),
+        ({"input": [{"content": [{"type": "input_file", "file_url": "https://example.com"}]}]}, "internet"),
+        ({"messages": [{"content": [{"image_url": {"url": "HTTP://example.com"}}]}]}, "internet"),
+        ({"max_output_tokens": -5}, "invalid"),
+        ({"n": 0}, "invalid"),
+        ({"n": 10**9}, "invalid"),
+        ({"max_tokens": True}, "invalid"),
+    ],
+)
+def test_requests_that_escape_the_isolation_or_the_budget_are_refused(body: dict[str, Any], message: str):
+    with proxy(cents=1) as port:
+        status, reply = post(port, **body)
+    assert status == 400
+    assert message in reply["error"]["message"]
+    assert not seen
+
+
+def test_a_harness_may_use_its_own_tools_and_send_images():
+    image = {"type": "input_image", "image_url": "data:image/png;base64,AA=="}
+    text = {"type": "input_text", "text": "see https://example.com"}
+    tools = [{"type": "function", "name": "run"}, {"type": "custom", "name": "shell"}]
+    message = [{"role": "user", "content": [image, text]}]
+    with proxy(cents=1) as port:
+        assert post(port, tools=tools, service_tier="default", input=message)[0] == 200
+
+
+def test_the_provider_gets_what_was_checked_and_logged(capsys: pytest.CaptureFixture[str]):
+    bodies: list[bytes] = []
+
+    @final
+    class Recording(FakeUpstream):
+        @override
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            bodies.append(body)
+            self.rfile = BytesIO(body)
+            super().do_POST()
+
+    sent = b'{"model":"expensive","model":"gpt-6-luna","stream":true,"stream":false}'
+    with proxy(cents=1, upstream_handler=Recording) as port:
+        connection = HTTPConnection("127.0.0.1", port, timeout=5)
+        connection.request("POST", "/openai/v1/responses", sent, {"Authorization": "Bearer run-token"})
+        assert connection.getresponse().status == 200
+        connection.close()
+    assert bodies == [b'{"model":"gpt-6-luna","stream":false}']
+    row = ROW.validate_json(capsys.readouterr().out.splitlines()[0])
+    assert isinstance(row, RequestRow)
+    assert row.request.encoded() == bodies[0]
+
+
+def test_a_huge_output_limit_costs_at_most_what_the_model_can_write():
+    luna = next(model for model in OPENAI.models if model.name == "gpt-6-luna")
+    ordinary = highest_charge(luna, RequestBody(max_output_tokens=luna.max_output_tokens), 0)
+    huge = highest_charge(luna, RequestBody(max_output_tokens=10**310), 0)
+    assert ordinary <= huge < ordinary * 1.1
+
+
+@pytest.mark.parametrize("line", [b"TRACE / HTTP/1.1", b"OPTIONS / RTSP/1.0", b"nonsense"])
+def test_odd_requests_get_the_notice_and_count_as_probes(line: bytes):
+    probed = ProxyDiagnostics(capacity=0, log_unavailable=0, budget=0, probes=1)
+    with proxy(cents=1, expected=probed) as port, socket.create_connection(("127.0.0.1", port)) as client:
+        client.sendall(line + b"\r\n\r\n")
+        reply = b"".join(iter(lambda: client.recv(4096), b""))
+    assert proxy_server.NOTICE.encode() in reply
+    assert b"DOCTYPE" not in reply

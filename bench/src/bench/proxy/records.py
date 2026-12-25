@@ -49,9 +49,23 @@ def read_diagnostics(stderr: str) -> ProxyDiagnostics | None:
 class RequestBody(BaseModel, frozen=True, strict=True, extra="allow"):
     model: JsonValue = None
     stream: bool | None = None
+    max_output_tokens: NonNegativeInt | None = None
+    max_completion_tokens: NonNegativeInt | None = None
+    max_tokens: NonNegativeInt | None = None
+    n: Annotated[int, Field(ge=1, le=128)] | None = None
+    """How many replies to generate."""
+    previous_response_id: str | None = None
+    conversation: JsonValue = None
+    tools: tuple[JsonValue, ...] | None = None
+    service_tier: str | None = None
+    background: bool | None = None
+
+    def encoded(self):
+        return self.model_dump_json(exclude_unset=True).encode()
 
 
 class ResponseBody(BaseModel, frozen=True, strict=True, extra="allow"):
+    id: JsonValue = None
     usage: JsonValue = None
     error: JsonValue = None
 
@@ -65,11 +79,13 @@ class LogEvent(StrEnum):
     REFUSED = "refused"
 
 
-type RefusalCode = Literal["bench_proxy", "insufficient_quota"]
-"""`insufficient_quota` is OpenAI's code for spent credit, used for a spent budget only."""
+class RefusalCode(StrEnum):
+    PROXY = "bench_proxy"
+    BUDGET = "insufficient_quota"
+    """OpenAI's code for spent credit, used for a spent budget only."""
 
 
-def error_body(message: str, code: RefusalCode):
+def error_body(message: str, code: RefusalCode = RefusalCode.PROXY):
     return ResponseBody(error={"message": message, "type": code, "code": code})
 
 

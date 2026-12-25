@@ -64,7 +64,8 @@ def create_proxy(
     label: str | None = None,
 ):
     return docker(
-        "create", "--name", name, "--init", "--add-host", "host.docker.internal:host-gateway",
+        "create", "--name", name, "--init", "--memory", "2g",
+        "--add-host", "host.docker.internal:host-gateway",
         *(("--label", label) if label else ()),
         # `-e NAME` copies the variable from docker's environment, which keeps keys off the command line.
         *(arg for variable in settings for arg in ("-e", variable)),

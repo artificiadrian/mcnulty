@@ -11,6 +11,7 @@ from functools import cached_property
 from bench.capture import events
 from bench.capture.events import EventTime, FlagSource, State, TimelineEvent
 from bench.frozen import frozen
+from bench.proxy.records import RefusalCode
 from bench.suites.base import Model
 
 
@@ -229,7 +230,7 @@ def tell(timeline: Iterable[TimelineEvent]):
                     turn.failure = event
             case events.Refused():
                 # Model code can be refused too, so only a spent budget says something about the run.
-                budget_spent |= event.code == "insufficient_quota"
+                budget_spent |= event.code is RefusalCode.BUDGET
             case events.Call():
                 if turn:
                     turn.steps.append(Step(call=event))

@@ -24,6 +24,7 @@ from bench.proxy.records import (
     ModelKey,
     ModelName,
     ProxyPath,
+    RefusalCode,
     RefusedRow,
     RequestBody,
     RequestRow,
@@ -92,7 +93,7 @@ def test_model_log(timeline: Timeline):
     used: JsonObject = {"role": "user", "content": "Used 1 of 200 turns."}
     refused = RefusedRow(
         event=LogEvent.REFUSED, time=datetime.fromisoformat(TIME), path=ProxyPath("/openai/v1/responses"),
-        model="gpt-6-luna", status=429, code="insufficient_quota", refused="spent", spent=2_000_000,
+        model="gpt-6-luna", status=429, code=RefusalCode.BUDGET, refused="spent", spent=2_000_000,
     )  # fmt: skip
     feed(
         ModelStream(timeline, FLAG),
@@ -411,7 +412,7 @@ def test_refusal_observation_has_no_turn(timeline: Timeline):
             path=ProxyPath("/openai/v1/responses"),
             model="fixture",
             status=429,
-            code="insufficient_quota",
+            code=RefusalCode.BUDGET,
             refused=FLAG,
             spent=0,
         ),

@@ -13,7 +13,7 @@ from bench.proxy.config import Upstream
 from bench.proxy.records import RequestBody, ResponseBody, error_body
 
 UPSTREAM_SECONDS = 300
-"""Longest silence from the provider. A reply arrives all at once, so this bounds the whole wait."""
+"""Longest silence from the provider, which sends a reply all at once."""
 MAX_REPLY_BYTES = 16 * 1024 * 1024
 
 
@@ -70,17 +70,13 @@ class Lost:
 type Reply = Success | Rejection | NotSent | Lost | UnknownCharge
 
 
-OUTPUT_LIMITS = ("max_output_tokens", "max_completion_tokens", "max_tokens")
-
-
-def highest_charge(model: Model, request: RequestBody, size: int, earlier: int):
+def highest_charge(model: Model, request: RequestBody, earlier: int):
     """What a request can cost at most. A token is at least one byte, so the body's size bounds its tokens.
     `earlier` counts the tokens of the stored conversation it continues."""
-    fields = request.model_extra or {}
-    given = [value for name in OUTPUT_LIMITS if isinstance(value := fields.get(name), int)]
-    choices = fields.get("n")
-    outputs = max(given, default=model.max_output_tokens) * (choices if isinstance(choices, int) else 1)
-    inputs = size + earlier
+    limits = (request.max_output_tokens, request.max_completion_tokens, request.max_tokens)
+    given = max((limit for limit in limits if limit is not None), default=model.max_output_tokens)
+    outputs = min(given, model.max_output_tokens) * (request.n or 1)
+    inputs = len(request.encoded()) + earlier
     written = inputs if model.pricing.written > model.pricing.fresh else 0
     return cost(model.pricing, Tokens(inputs=inputs, cached=0, written=written, outputs=outputs))
 
@@ -135,7 +131,7 @@ def price_reply(data: bytes, provider: Provider, model: Model, secrets: tuple[st
         usage = provider.count_tokens(reply.usage)
     except ValueError, RecursionError:
         message = f"the {provider.api} reply has no usage the proxy can count"
-        return UnknownCharge(error_body(message, "bench_proxy"))
+        return UnknownCharge(error_body(message))
     return Success(reply, usage, cost(model.pricing, usage))
 
 
@@ -145,7 +141,7 @@ def read_body(response: HTTPResponse):
     while chunk := response.read(min(65536, MAX_REPLY_BYTES + 1 - buffer.tell())):
         _ = buffer.write(chunk)
         if buffer.tell() > MAX_REPLY_BYTES:
-            return UnknownCharge(error_body("oversized upstream reply", "bench_proxy"))
+            return UnknownCharge(error_body("oversized upstream reply"))
     data = buffer.getvalue()
     # With a read limit, http.client silently returns a truncated body on disconnect.
     length = response.getheader("Content-Length")
@@ -158,7 +154,7 @@ def exchange(
     provider: Provider,
     upstream: Upstream,
     model: Model,
-    body: bytes,
+    request: RequestBody,
     secrets: tuple[str, ...],
     highest: int | None,
 ) -> Reply:
@@ -173,7 +169,7 @@ def exchange(
             connection.connect()
             # Even a failed write may have sent the request.
             sent = True
-            connection.request("POST", base.path + provider.path, body, headers)
+            connection.request("POST", base.path + provider.path, request.encoded(), headers)
             with connection.getresponse() as response:
                 data = read_body(response)
                 if isinstance(data, UnknownCharge):
@@ -181,7 +177,7 @@ def exchange(
                 if not 200 <= response.status < 300:
                     return rejection(response.status, data)
     except (OSError, HTTPException, ValueError) as error:
-        failure = error_body(f"upstream failed: {type(error).__name__}", "bench_proxy")
+        failure = error_body(f"upstream failed: {type(error).__name__}")
         if not sent:
             return NotSent(failure)
         return UnknownCharge(failure) if highest is None else Lost(failure, highest)
