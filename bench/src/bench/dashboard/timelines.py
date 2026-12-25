@@ -1,28 +1,26 @@
 """Read the timelines of saved and running attempts, and keep what was read."""
 
-import json
 import logging
 import tempfile
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from compression.zstd import ZstdError
 from contextlib import suppress
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from functools import cache, cached_property
 from pathlib import Path
 from stat import S_ISREG
 from threading import Lock
-from typing import cast, final
+from typing import final
 
 from pydantic import ValidationError
-from pydantic_core import to_jsonable_python
 
 from bench import paths
-from bench.archive import is_file, locate, open_log
+from bench.archive import is_file, locate, open_log, packed
 from bench.attempts import Result, Unfinished
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
-from bench.dashboard.digest import Digest, digest, slice_traffic
+from bench.dashboard.digest import RunFacts, run_facts, slice_traffic
 from bench.dashboard.story import Gap, Story, tell
 from bench.results import (
     Snapshot,
@@ -53,12 +51,12 @@ def read_events(lines: Iterable[bytes], *, live: bool, offset: int = 0) -> Itera
             yield Gap("Timeline incomplete")
 
 
-def read_story(run_dir: Path, *, live: bool = False):
+def read_story(run_dir: Path):
     path = run_dir / "events.jsonl"
     if not is_file(locate(path)):
         return Story(coverage=("Timeline missing",))
     with open_log(path) as file:
-        return tell(read_events(file, live=live))
+        return tell(read_events(file, live=False))
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +82,7 @@ class Reading:
 
     @cached_property
     def facts(self):
-        return digest(self.story)
+        return run_facts(self.story)
 
     @cached_property
     def traffic(self):
@@ -131,20 +129,36 @@ def read_live(path: Path, previous: LiveTimeline | None, revision: str | None):
 
 @dataclass(frozen=True, slots=True)
 class Version:
+    """An attempt's saved timeline, as its file was at one moment. A changed file is another version."""
+
+    run_dir: Path
     source: Source
-    facts: Digest
+
+
+def current(run_dir: Path):
+    return Version(run_dir, identity(locate(run_dir / "events.jsonl")))
+
+
+def read_saved(run_dir: Path):
+    """Read again once if the file changed meanwhile."""
+    for _ in range(2):
+        version = current(run_dir)
+        reading = Reading(read_story(run_dir))
+        if current(run_dir) == version:
+            return version, reading
+    raise OSError
 
 
 DIGEST = "digest.json"
 
 
 class SavedDigest(Model):
-    """A finished run's digest, so opening a batch does not read every timeline again."""
+    """A finished run's facts, so opening a batch does not read every timeline again."""
 
     code: str
-    """The version of the code that worked it out."""
+    """The version of the code that worked them out."""
     source: Source
-    facts: Digest
+    facts: RunFacts
 
 
 @cache
@@ -152,132 +166,120 @@ def digest_code():
     return source_revision(paths.PACKAGE / "dashboard", paths.PACKAGE / "capture/events.py")
 
 
-def load_digest(run_dir: Path, source: Source):
-    path = run_dir / DIGEST
+def load_digest(version: Version):
+    path = version.run_dir / DIGEST
     try:
         saved = SavedDigest.model_validate_json(path.read_bytes()) if is_file(path) else None
     except OSError, ValueError:
         return None
-    return saved.facts if saved and (saved.code, saved.source) == (digest_code(), source) else None
+    return saved.facts if saved and (saved.code, saved.source) == (digest_code(), version.source) else None
 
 
-def save_digest(run_dir: Path, version: Version):
+def save_digest(version: Version, facts: RunFacts):
     """Only speeds up the next read, so a folder that cannot be written is no problem."""
     if (code := digest_code()) is None:
         return
-    # The page's own answers leave some of the facts out.
-    facts = cast("object", to_jsonable_python(dict(version.facts)))
-    data = json.dumps({"code": code, "source": asdict(version.source), "facts": facts})
+    data = SavedDigest(code=code, source=version.source, facts=facts).model_dump_json()
     # Two requests can save at once, so each writes its own file first.
     with (
         suppress(OSError),
-        tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=run_dir, delete_on_close=False) as file,
+        tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=version.run_dir, delete_on_close=False
+        ) as file,
     ):
         _ = file.write(data)
         file.close()
-        _ = Path(file.name).replace(run_dir / DIGEST)
+        _ = Path(file.name).replace(version.run_dir / DIGEST)
 
 
-type Save[T] = Callable[[Path, Version, Reading], T]
+@final
+class Recent[T]:
+    """What was worked out for the versions used last. Requests run in threads, so it locks itself."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.lock = Lock()
+        self.items: OrderedDict[Version, T] = OrderedDict()
+
+    def get(self, version: Version):
+        with self.lock:
+            if version in self.items:
+                self.items.move_to_end(version)
+            return self.items.get(version)
+
+    def keep(self, version: Version, item: T):
+        with self.lock:
+            self.items[version] = item
+            self.items.move_to_end(version)
+            if len(self.items) > self.limit:
+                _ = self.items.popitem(last=False)
+        return item
 
 
-SUMMARY_LIMIT = 4096
+SUMMARIES = 4096
+STORIES = 8
+UNREADABLE = (ValueError, OSError, EOFError, ZstdError)
 
 
-STORY_LIMIT = 8
+def unread(error: Exception, *, live: bool):
+    if isinstance(error, FileNotFoundError):
+        return Reading(Story(coverage=() if live else ("Timeline missing",)))
+    return Reading(Story(coverage=("Timeline unreadable",)))
+
+
+def is_live(batch: Snapshot, row: Result):
+    return batch.live and isinstance(row, Unfinished)
+
+
+def growing(run_dir: Path):
+    """An attempt is packed when it ends, just before the page learns that it did."""
+    return not is_file(packed(run_dir / "events.jsonl"))
 
 
 @final
 class Timelines:
-    """One version per path. Only detail reads affect which stories stay open."""
+    """Only detail reads keep a whole story."""
 
     def __init__(self):
-        self.lock = Lock()
         self.live_lock = Lock()
         self.live: LiveTimeline | None = None
-        self.summaries: OrderedDict[Path, Version] = OrderedDict()
-        self.stories: OrderedDict[Path, Reading] = OrderedDict()
+        self.summaries = Recent[RunFacts](SUMMARIES)
+        self.stories = Recent[Reading](STORIES)
 
-    def summary(self, batch: Snapshot, row: Result) -> Digest:
-        version = None if batch.live and isinstance(row, Unfinished) else self._saved(batch, row)
-        return (version or self._read(batch, row, self.summaries, self._summarize)).facts
-
-    def _saved(self, batch: Snapshot, row: Result):
+    def summary(self, batch: Snapshot, row: Result) -> RunFacts:
+        live = is_live(batch, row)
         try:
             run_dir = attempt_folder(batch.folder, row.planned)
-            path = run_dir / "events.jsonl"
-            stamp = identity(locate(path))
-        except ValueError, OSError:
-            return None
-        with self.lock:
-            if known := self._cached(path, stamp, self.summaries):
-                return known
-        if (facts := load_digest(run_dir, stamp)) is None:
-            return None
-        with self.lock:
-            return self._cached(path, stamp, self.summaries) or self._summarize(path, Version(stamp, facts))
+            if live and growing(run_dir):
+                return self._follow(run_dir).facts
+            version = current(run_dir)
+            if facts := self.summaries.get(version):
+                return facts
+            if facts := load_digest(version):
+                return self.summaries.keep(version, facts)
+            return self._summarize(*read_saved(run_dir))
+        except UNREADABLE as error:
+            return unread(error, live=live).facts
 
     def detail(self, batch: Snapshot, row: Result, revision: str | None = None) -> Reading:
-        return self._read(batch, row, self.stories, self._retain, revision)
-
-    def _cached[T](self, path: Path, stamp: Source, cache: OrderedDict[Path, T]) -> T | None:
-        version = self.summaries.get(path)
-        if version and version.source == stamp and (saved := cache.get(path)):
-            cache.move_to_end(path)
-            return saved
-        return None
-
-    def _read[T](
-        self,
-        batch: Snapshot,
-        row: Result,
-        cache: OrderedDict[Path, T],
-        save: Save[T],
-        revision: str | None = None,
-    ) -> T | Reading:
-        live = batch.live and isinstance(row, Unfinished)
+        live = is_live(batch, row)
         try:
             run_dir = attempt_folder(batch.folder, row.planned)
-            path = run_dir / "events.jsonl"
-            # An attempt is packed when it ends, just before the page learns that it did.
-            if live and locate(path) == path:
-                with self.live_lock:
-                    self.live = read_live(path, self.live, revision)
-                    return self.live.reading
-            for _ in range(2):
-                with self.lock:
-                    stamp = identity(locate(path))
-                    if saved := self._cached(path, stamp, cache):
-                        return saved
-                reading = Reading(read_story(run_dir, live=live))
-                version = Version(stamp, reading.facts)
-                with self.lock:
-                    if identity(locate(path)) != stamp:
-                        continue
-                    kept = self._cached(path, stamp, cache) or save(path, version, reading)
-                if not live:
-                    save_digest(run_dir, version)
-                return kept
-        except FileNotFoundError:
-            return Reading(Story(coverage=() if live else ("Timeline missing",)))
-        except ValueError, OSError, EOFError, ZstdError:
-            pass
-        return Reading(Story(coverage=("Timeline unreadable",)))
+            if live and growing(run_dir):
+                return self._follow(run_dir, revision)
+            if reading := self.stories.get(current(run_dir)):
+                return reading
+            version, reading = read_saved(run_dir)
+            _ = self._summarize(version, reading)
+            return self.stories.keep(version, reading)
+        except UNREADABLE as error:
+            return unread(error, live=live)
 
-    def _summarize(self, path: Path, version: Version, _reading: Reading | None = None):
-        if (old := self.summaries.get(path)) and old.source != version.source:
-            _ = self.stories.pop(path, None)
-        self.summaries[path] = version
-        self.summaries.move_to_end(path)
-        if len(self.summaries) > SUMMARY_LIMIT:
-            oldest = next(key for key in self.summaries if key not in self.stories)
-            del self.summaries[oldest]
-        return version
+    def _follow(self, run_dir: Path, revision: str | None = None):
+        with self.live_lock:
+            self.live = read_live(run_dir / "events.jsonl", self.live, revision)
+            return self.live.reading
 
-    def _retain(self, path: Path, version: Version, reading: Reading):
-        _ = self._summarize(path, version, reading)
-        self.stories[path] = reading
-        self.stories.move_to_end(path)
-        if len(self.stories) > STORY_LIMIT:
-            _ = self.stories.popitem(last=False)
-        return reading
+    def _summarize(self, version: Version, reading: Reading):
+        save_digest(version, reading.facts)
+        return self.summaries.keep(version, reading.facts)

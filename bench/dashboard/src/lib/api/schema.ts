@@ -105,8 +105,6 @@ const runFacts = z.strictObject({
     .nullable(),
   /** Null while the run goes on, after a cancellation, and without a timeline. */
   ending: ending.nullable(),
-  /** The number of turns that printed only what an earlier turn had printed. */
-  repeated: count,
   /** The longest stretch of turns that printed only what earlier turns had printed. */
   longest_repeat: stretch.nullable(),
   turns: count,

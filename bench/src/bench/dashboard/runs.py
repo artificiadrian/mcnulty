@@ -7,7 +7,7 @@ from bench.attempts import Result, charges_of, save_result
 from bench.comparison import (
     task_means,
 )
-from bench.dashboard.digest import Digest
+from bench.dashboard.digest import Digest, RunFacts
 from bench.delivery import over_budget
 from bench.proxy.records import ProxyDiagnostics
 from bench.results import (
@@ -46,15 +46,16 @@ class RunRow(Model):
     proxy: ProxyDiagnostics | None
 
 
-def describe_run(result: Result, facts: Digest, *, live: bool, settings: Batch | None = None):
+def describe_run(result: Result, seen: RunFacts, *, live: bool, settings: Batch | None = None):
     saved = save_result(result)
+    facts = seen.digest
     if saved.coverage:
         facts = facts.model_copy(update={"coverage": facts.coverage + saved.coverage})
     status: Shown = saved.status
     if status is Status.INCOMPLETE and live:
         # One run at a time has started without a saved result.
         status = Progress.RUNNING if facts.started else Progress.WAITING
-    counted = status is Progress.RUNNING and not facts.coverage and not facts.uncertain
+    counted = status is Progress.RUNNING and not facts.coverage and not seen.uncertain
     unfinished = isinstance(status, Progress)
     return RunRow(
         facts=facts,
@@ -65,7 +66,7 @@ def describe_run(result: Result, facts: Digest, *, live: bool, settings: Batch |
         detail="" if unfinished else saved.detail,
         seconds=saved.seconds,
         usd=facts.spent if counted else saved.usd,
-        lost_usd=facts.lost if counted or saved.usd is None else saved.lost_usd,
+        lost_usd=seen.lost if counted or saved.usd is None else saved.lost_usd,
         grade=saved.grade,
         submitted=saved.submitted,
         answer_present=saved.answer_present,

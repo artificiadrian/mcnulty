@@ -65,7 +65,6 @@ function makeRun(facts: Partial<RunDetail>): RunDetail {
     submitted: null,
     proxy: null,
     ending: null,
-    repeated: 0,
     longest_repeat: null,
     turns: 0,
     spent: 0,

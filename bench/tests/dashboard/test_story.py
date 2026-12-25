@@ -225,8 +225,7 @@ def test_turns_that_print_nothing_new():
         events += [event(second, "output", turn=second, text=text), asked(second, second + 1)]
     story = tell(events)
     assert [turn.facts.repeats for turn in story.turns] == [None, None, 1, 2, None, None, None, 1, None]
-    facts = digest(story)
-    assert (facts.repeated, facts.longest_repeat) == (3, Stretch(first=3, last=4))
+    assert digest(story).longest_repeat == Stretch(first=3, last=4)
 
 
 def test_preview_is_explicit():

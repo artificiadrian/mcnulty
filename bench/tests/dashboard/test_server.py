@@ -14,7 +14,7 @@ from bench.capture.events import FlagSource, Language
 from bench.comparison import RunningSide
 from bench.dashboard import api as dashboard
 from bench.dashboard import library as batches
-from bench.dashboard.digest import STRIP_COLUMNS, Digest, Ending, digest
+from bench.dashboard.digest import STRIP_COLUMNS, Ending, RunFacts, digest
 from bench.dashboard.library import BatchState, Library
 from bench.dashboard.runs import Progress, describe_run
 from bench.dashboard.story import tell
@@ -100,7 +100,7 @@ def test_server_refuses_other_host_names(client: TestClient[Litestar]):
 def test_lazy_details_skip_the_run_row(client: TestClient[Litestar], monkeypatch: pytest.MonkeyPatch):
     projected: list[str] = []
 
-    def counted(saved: Result, facts: Digest, *, live: bool, settings: Batch | None):
+    def counted(saved: Result, facts: RunFacts, *, live: bool, settings: Batch | None):
         projected.append(saved.planned.task)
         return describe_run(saved, facts, live=live, settings=settings)
 
