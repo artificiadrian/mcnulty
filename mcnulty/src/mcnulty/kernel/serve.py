@@ -90,6 +90,7 @@ def main():
     helpers = runtime.helpers()
     installed = {**helpers, "exit": sys.exit, "quit": sys.exit}
     # A real module, because pickle and multiprocessing look up the model's functions and classes in it.
+    pipes = [requests.fileno(), replies.fileno()]
 
     def in_worker():
         """Make a forked worker process one that can be stopped and can use the helpers."""
@@ -97,9 +98,9 @@ def main():
             _ = signal.signal(number, signal.SIG_DFL)
         _ = signal.signal(signal.SIGINT, signal.default_int_handler)
         # The controller sees the kernel's end by these pipes closing. Closing the files could wait for a
-        # lock that a thread of the kernel held.
-        for pipe in (requests, replies):
-            os.close(pipe.fileno())
+        # lock that a thread of the kernel held. A worker that forks again has none left to close.
+        while pipes:
+            os.close(pipes.pop())
         runtime.start_loops()
 
     os.register_at_fork(after_in_child=in_worker)
@@ -131,7 +132,7 @@ def main():
                 )
                 runtime.call = None
                 if os.getpid() != owner:
-                    os._exit(0)
+                    os._exit(captured.status)
                 current = describe(namespace)
                 reply = {
                     "call": number,

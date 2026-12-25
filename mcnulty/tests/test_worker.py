@@ -269,6 +269,19 @@ print('left')"""
         assert monotonic() - started < 10
 
 
+def test_a_fork_of_a_fork_has_the_helpers_and_passes_on_its_status(worker: Worker):
+    code = """import os, sys
+def status(child):
+    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+if (child := os.fork()) == 0:
+    if (grandchild := os.fork()) == 0:
+        sys.exit(int(sh('echo 7').stdout))
+    sys.exit(status(grandchild))
+status(child)"""
+    # Python warns about each fork first.
+    assert call(worker, code, 10).output.endswith("\n7\n")
+
+
 def test_traceback_shows_only_model_code(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
         result = call(worker, "def divide():\n    return 1 / 0\ndivide()")
