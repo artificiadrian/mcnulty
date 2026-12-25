@@ -31,6 +31,7 @@ from mcnulty.model import (
     FunctionCallOutput,
     Malformed,
     Message,
+    QuotaExhausted,
     Reply,
     Request,
     RequestFailed,
@@ -38,7 +39,10 @@ from mcnulty.model import (
     Usage,
     decide,
 )
+from mcnulty.providers.access import Access
 from mcnulty.providers.base import Tokens
+from mcnulty.providers.clients import connect
+from mcnulty.providers.deepinfra import client as deepinfra
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.selection import Selection
 from mcnulty.report import prepare
@@ -623,6 +627,34 @@ def test_other_refusals_are_errors(tmp_path: Path, status: int, code: str):
     with refusing_client(status, code, []) as respond, pytest.raises(RequestFailed):
         _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
     assert events_of(tmp_path)[-1]["reason"] == "error"
+
+
+def failing(monkeypatch: pytest.MonkeyPatch, choice: Selection, *replies: httpx2.Response):
+    """The provider's own client, whose requests get these replies and then a spent budget."""
+    spent = {"error": {"message": "refused", "code": "insufficient_quota"}}
+    rest = iter((*replies, httpx2.Response(429, json=spent, headers={"x-should-retry": "false"})))
+    http = httpx2.Client(transport=httpx2.MockTransport(lambda _request: next(rest)))
+    module = openai if choice is MODEL else deepinfra
+    monkeypatch.setattr(module, "OpenAI", partial(OpenAI, http_client=http))
+    return connect(choice.provider, Access(base_url="http://proxy.invalid/v1", key="fixture"))
+
+
+@pytest.mark.parametrize("choice", [MODEL, GPT_OSS], ids=["openai", "deepinfra"])
+def test_a_short_outage_does_not_end_the_run(monkeypatch: pytest.MonkeyPatch, choice: Selection):
+    request = Request(choice.model.name, choice.effort, 100, "", (Message(content="test"),))
+    outage = httpx2.Response(503, headers={"retry-after-ms": "1"})
+    with failing(monkeypatch, choice, *[outage] * 6) as respond, pytest.raises(QuotaExhausted):
+        _ = respond(request)
+    # The run's time limit still ends the waits between the tries.
+    outage = httpx2.Response(503, headers={"retry-after": "30"})
+    started = time.monotonic()
+    with (
+        failing(monkeypatch, choice, outage) as respond,
+        pytest.raises(agent.TimeUp),
+        agent.until(started + 0.5),
+    ):
+        _ = respond(request)
+    assert time.monotonic() - started < 5
 
 
 def test_lost_interpreter_is_an_outcome(tmp_path: Path):

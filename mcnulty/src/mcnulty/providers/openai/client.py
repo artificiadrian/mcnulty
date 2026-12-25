@@ -53,6 +53,9 @@ TOOL_PARAM: FunctionToolParam = {
     "strict": True,
 }
 
+RETRIES = 8
+"""With the SDK's growing waits 30 to 40 seconds, so a short outage does not end a long run."""
+
 
 class UsageDetails(BaseModel, frozen=True, strict=True):
     reasoning_tokens: NonNegativeInt | None = None
@@ -219,5 +222,5 @@ def respond(client: OpenAI, request: Request):
 
 @contextmanager
 def connect(base_url: str, api_key: str) -> Generator[Respond]:
-    with OpenAI(api_key=api_key, base_url=base_url) as client:
+    with OpenAI(api_key=api_key, base_url=base_url, max_retries=RETRIES) as client:
         yield partial(respond, client)
