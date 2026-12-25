@@ -15,11 +15,11 @@ from mcnulty import agent
 from mcnulty.agent import (
     Limits,
     StopReason,
+    Worker,
     budget_used,
     correction,
     instructions,
     next_action,
-    run,
 )
 from mcnulty.kernel.capture import OUTPUT_BYTES
 from mcnulty.model import (
@@ -40,6 +40,7 @@ from mcnulty.providers.base import Tokens
 from mcnulty.providers.deepinfra import client as deepinfra
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.selection import Selection
+from mcnulty.report import prepare
 from mcnulty.tool import RUN, Script
 from mcnulty.worker import Execution, SessionError, session
 from tests.responses import (
@@ -66,6 +67,12 @@ WORKSPACE = Path("/out/workspace")
 
 CUT_OFF = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}
 REFUSED = dict(type="message", content=[dict(type="refusal", refusal="declined")])
+
+
+def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Limits, worker: Worker):
+    """Prepares the folder first, as the entry point does."""
+    prepare(out)
+    return agent.run(respond, selection, task, out, limits, worker)
 
 
 def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -390,35 +397,17 @@ def unexpected_call(_request: Script):
     pytest.fail("Unexpected worker call")
 
 
-def test_answer_never_replaces_a_file(tmp_path: Path):
-    target = tmp_path / "elsewhere.txt"
-    (tmp_path / "workspace").mkdir()
-    (tmp_path / "workspace/report.md").symlink_to(target)
-    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
-        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
-    assert not target.exists()
-    assert events_of(tmp_path)[-1]["reason"] == "error"
-
-
-def test_report_preserves_existing_file(tmp_path: Path):
+def test_a_report_that_is_already_there_is_refused(tmp_path: Path):
     report = tmp_path / "workspace/report.md"
     report.parent.mkdir()
     _ = report.write_bytes(b"keep")
-    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(FileExistsError):
-        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
+    with pytest.raises(FileExistsError):
+        prepare(tmp_path)
     assert report.read_bytes() == b"keep"
-    assert list(report.parent.iterdir()) == [report]
-    assert (tmp_path / "stop_reason.txt").read_bytes() == b"error\n"
-
-
-def test_report_rejects_linked_workspace(tmp_path: Path):
-    other = tmp_path / "other"
-    other.mkdir()
-    (tmp_path / "workspace").symlink_to(other, target_is_directory=True)
-    with client_for({"output": [MESSAGE]}) as respond, pytest.raises(OSError, match="workspace"):
-        _ = run(respond, MODEL, "test", tmp_path, Limits(), unexpected_call)
-    assert not list(other.iterdir())
-    assert events_of(tmp_path)[-1]["reason"] == "error"
+    report.unlink()
+    report.symlink_to(tmp_path / "elsewhere.txt")
+    with pytest.raises(FileExistsError):
+        prepare(tmp_path)
 
 
 def test_interrupted_work_is_preserved_without_a_report(tmp_path: Path):

@@ -15,7 +15,7 @@ from mcnulty.providers.base import Effort, Provider
 from mcnulty.providers.clients import connect
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import Selection, default_selections, select
-from mcnulty.report import check_report_path
+from mcnulty.report import prepare
 from mcnulty.worker import session
 
 DEFAULT_ID = "openai/gpt-6-luna"
@@ -139,8 +139,7 @@ def main():
     _ = signal.signal(signal.SIGINT, terminate)
     _ = signal.signal(signal.SIGTERM, terminate)
     task = read_task(args)
-    args.out.mkdir(parents=True, exist_ok=True)
-    check_report_path(args.out)
+    prepare(args.out)
     provider = args.selection.provider
     access = read_access(provider, Path(HARNESS_MODEL_PATH), os.environ)
     try:

@@ -31,7 +31,7 @@ from mcnulty.model import (
 )
 from mcnulty.providers.base import Model, Pricing
 from mcnulty.providers.selection import Selection
-from mcnulty.report import check_report_path, finish_report, keep_plain_report, report_stop
+from mcnulty.report import finish_report, keep_plain_report, report_stop
 from mcnulty.tool import Script
 from mcnulty.worker import Execution, SessionError
 
@@ -258,21 +258,15 @@ def act(context: Context, state: State, reply: Reply) -> Added | StopReason:
 
 
 def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Limits, worker: Worker):
-    out.mkdir(parents=True, exist_ok=True)
-    if out.is_symlink():
-        raise NotADirectoryError(out)
+    """Work on the task in `out`, which `report.prepare` made ready."""
     start = monotonic()
     system = instructions(selection.model, limits, (out / "workspace").resolve())
     state = State((Message(content=task),))
     reason = StopReason.ERROR
-    began = False
     with trace.opened(out / "trace.jsonl") as stream:
         context = Context(respond, worker, selection, limits, system, out, stream, start)
         trace.start(stream, selection, system, task, limits.model_dump())
         try:
-            check_report_path(out)
-            # From here on, a file at the report path is the model's.
-            began = True
             while True:
                 if limit := limit_reached(context, state):
                     reason = limit
@@ -292,7 +286,7 @@ def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Li
         except KeyboardInterrupt:
             reason = StopReason.CANCELLED
         finally:
-            if began and reason is not StopReason.COMPLETED:
+            if reason is not StopReason.COMPLETED:
                 # The model's draft stays, and the stop reason tells it from a finished report.
                 with suppress(OSError):
                     keep_plain_report(out)

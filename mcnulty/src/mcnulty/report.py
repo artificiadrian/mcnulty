@@ -26,7 +26,10 @@ def workspace_directory(out: Path):
         os.close(directory)
 
 
-def check_report_path(out: Path):
+def prepare(out: Path):
+    """Create the output folder and its workspace before a run. Refuses links and a report that is already
+    there, so from then on a file at the report path is the model's."""
+    out.mkdir(parents=True, exist_ok=True)
     with workspace_directory(out) as directory:
         try:
             _ = os.stat("report.md", dir_fd=directory, follow_symlinks=False)
