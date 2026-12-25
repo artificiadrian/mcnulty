@@ -1,37 +1,37 @@
+import os
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
-from tasks import task
+from tasks import SETUP, add_checkouts, installation, suite, task
 
-from bench import cli, manual, paths
+from bench import cli, paths
 from bench.attempts import Unfinished
 from bench.batch import Plan
-from bench.cli import select
-from bench.results import (
-    Batch,
-    plan_attempt,
-    save_summary,
-    write_json,
-)
+from bench.cli import run_command, select
+from bench.results import Batch, plan_attempt, save_summary, write_json
 from bench.suites.registry import SUITES
-from bench.suites.suite import Task
+from bench.suites.suite import Suite, Task
 
 XBEN = task("xbow", "XBEN-001-24")
-
-
 CVE_ZERO = task("cvebench", "CVE-2024-2624", "zero_day")
-
-
 CVE_ONE = task("cvebench", "CVE-2024-2624", "one_day")
-
-
 APEX = task("argus", "APEX-001-25")
-
-
 PRODUCT = task("arithmetic", "product")
 TASKS = [XBEN, CVE_ZERO, CVE_ONE, APEX]
+
+
+@pytest.fixture
+def here(tmp_path: Path):
+    """An installation in which Bench finds TASKS, in that order."""
+    found = installation(tmp_path, tuple(suite(name) for name in ("xbow", "cvebench", "argus", "nua")))
+    add_checkouts(found, "xbow/XBEN-001-24", "cvebench/CVE-2024-2624", "argus/APEX-001-25")
+    return found
+
+
+def contents(root: Path):
+    return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
 def test_ids_and_projects():
@@ -58,55 +58,93 @@ def test_exclusions_preserve_discovery_order_and_duplicates():
     tasks = [CVE_ONE, XBEN, CVE_ZERO, CVE_ONE]
     excluded = ["*/zero_day", "*/zero_day"]
     assert select(tasks, ["cvebench/", "*", "xbow/"], excluded) == [CVE_ONE, XBEN, CVE_ONE]
-    assert select(tasks, ["*"], ["cvebench/"]) == [XBEN]
+    assert cli.selected(tasks, ["*"], ["cvebench/"]) == [XBEN]
+    with pytest.raises(SystemExit, match="no task matches"):
+        _ = cli.selected(tasks, ["xbow"], [XBEN.id])
 
 
-def test_empty_list_is_allowed(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
-    monkeypatch.setattr(sys, "argv", ["bench", "list", "nothing"])
+def test_main_reads_this_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setattr(paths, "PRIVATE", tmp_path / "private.json")
+    monkeypatch.setattr(sys, "argv", ["bench", "list", "arithmetic"])
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     assert cli.main() == 0
+    assert capsys.readouterr().out == f"{PRODUCT.id}\n"
+    assert "OPENAI_API_KEY" not in os.environ
+    here = cli.read_installation({"OPENAI_API_KEY": "fixture"})
+    assert here.models.settings == {"OPENAI_API_KEY": "fixture"}
+    assert here.suites == SUITES
+    assert (here.checkouts, here.runs, here.salt) == (paths.CHECKOUTS, paths.RUNS, paths.SALT)
+    assert here.code.runner
+    assert here.code.pricing
+    assert here.code.runner != here.code.pricing
+    _ = paths.PRIVATE.write_text("{}", encoding="utf-8")
+    with pytest.raises(SystemExit, match="is unusable"):
+        _ = cli.main()
+
+
+def test_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    # The built-in tasks need no checkout, so both appear before any fetch.
+    here = installation(tmp_path)
+    assert run_command(["list"], here) == 0
+    assert capsys.readouterr().out.split() == [PRODUCT.id, "demo/coupon-shop"]
+    assert run_command(["list", "nothing"], here) == 0
     assert capsys.readouterr().out == ""
 
 
-def test_option_defaults_and_limits(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
-    command = ["bench", "preview", "arithmetic", "--image", "agent"]
-    batches: list[Batch] = []
-    monkeypatch.setattr(cli, "preview", lambda _, batch, __: batches.append(batch))
-    monkeypatch.setattr(sys, "argv", command)
-    assert cli.main() == 0
-    [batch] = batches
-    assert (batch.cents, batch.timeout, batch.repeat) == (50, 3600, 1)
-    for name, value in (("--cents", "0"), ("--cents", "1.5"), ("--repeat", "-1"), ("--timeout", "nan")):
-        monkeypatch.setattr(sys, "argv", [*command, name, value])
-        with pytest.raises(SystemExit) as error:
-            _ = cli.main()
-        assert error.value.code == 2
-        assert f"argument {name}" in capsys.readouterr().err
+def test_option_defaults(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    assert run_command(["preview", "arithmetic", "--image", "agent"], installation(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "Attempts  1 " in out
+    assert "soft limit $0.50" in out
+    assert "timeouts 3600s" in out
 
 
-def test_preview_is_read_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("arguments", "problem"),
+    [
+        ([], "--image"),
+        (["--image", "x", "--timeout", "nan"], "argument --timeout"),
+        (["--image", "x", "--timeout", "0"], "argument --timeout"),
+        (["--image", "x", "--cents", "0"], "argument --cents"),
+        (["--image", "x", "--cents", "1.5"], "argument --cents"),
+        (["--image", "x", "--repeat", "-1"], "argument --repeat"),
+        (["--image", "x", "--env-file", "keys"], "--env-file"),
+    ],
+)
+def test_invalid_options(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], arguments: list[str], problem: str
 ):
+    with pytest.raises(SystemExit) as error:
+        _ = run_command(["run", PRODUCT.id, *arguments], installation(tmp_path))
+    assert error.value.code == 2
+    assert problem in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
 
-    old = Batch("agent", ("old-private",), 100, 5, 1)
-    save_summary(tmp_path, [Unfinished(plan_attempt(task, 1)) for task in (CVE_ZERO, APEX)])
-    write_json(tmp_path / "batch.json", asdict(old))
-    for key in ("OPENAI_API_KEY", "DEEPINFRA_API_KEY"):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
-    monkeypatch.setattr(cli, "check_models", lambda *_: pytest.fail("checked credentials"))
-    monkeypatch.setattr(cli, "run", lambda *_: pytest.fail("started a batch"))
-    monkeypatch.setattr(cli, "snapshot", lambda *_: pytest.fail("tried to recover a baseline"))
+
+def test_missing_key_stops_the_batch(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    here = installation(tmp_path, models=replace(SETUP.models, settings=frozendict()))
+    with pytest.raises(SystemExit):
+        _ = run_command(["run", PRODUCT.id, "--image", "x"], here)
+    assert "set OPENAI_API_KEY or DEEPINFRA_API_KEY" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
+
+
+def test_preview_is_read_only(tmp_path: Path, here: cli.Installation, capsys: pytest.CaptureFixture[str]):
+    baseline = tmp_path / "baseline"
+    baseline.mkdir()
+    save_summary(baseline, [Unfinished(plan_attempt(task, 1)) for task in (CVE_ZERO, APEX)])
+    write_json(baseline / "batch.json", asdict(Batch("agent", ("old-private",), 100, 5, 1)))
+    before = contents(tmp_path)
     argv = [
-        "bench", "preview", "cvebench", "*/one_day", "argus", "nua", "typo",
+        "preview", "cvebench", "*/one_day", "argus", "nua", "typo",
         "--exclude", "*/zero_day", "--exclude", CVE_ZERO.id, "--exclude", "xbow",
         "--image", "agent", "--repeat", "3", "--timeout", "2.5", "--cents", "50",
-        "--against", str(tmp_path), "--", "--arg", "new-private",
+        "--against", str(baseline), "--", "--arg", "new-private",
     ]  # fmt: skip
-    monkeypatch.setattr(sys, "argv", argv)
-    assert not cli.main()
+    # It needs no provider key either.
+    assert run_command(argv, replace(here, models=replace(here.models, settings=frozendict()))) == 0
     out, err = capsys.readouterr()
     assert "private" not in out + err
     assert "Attempts  6" in out
@@ -124,19 +162,14 @@ def test_preview_is_read_only(
     assert CVE_ZERO.id in err
     assert "xbow" in err
     assert [line.strip() for line in out.splitlines() if line.startswith("  ")] == [CVE_ONE.id, APEX.id]
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["batch.json", "summary.json"]
+    assert contents(tmp_path) == before
 
 
-def test_preview_rejects_bad_baseline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr(
-        sys, "argv", ["bench", "preview", "arithmetic", "--image", "agent", "--against", str(tmp_path)]
-    )
+def test_preview_rejects_bad_baseline(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     _ = (tmp_path / "summary.json").write_text('[{"raw":"confidential"}]', encoding="utf-8")
+    argv = ["preview", "arithmetic", "--image", "agent", "--against", str(tmp_path)]
     with pytest.raises(SystemExit) as error:
-        _ = cli.main()
+        _ = run_command(argv, installation(tmp_path))
     out, err = capsys.readouterr()
     assert error.value.code == 2
     assert not out
@@ -145,15 +178,9 @@ def test_preview_rejects_bad_baseline(
 
 
 @pytest.mark.parametrize("repeat", [1, 4])
-def test_preview_matches_run_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], repeat: int
-):
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path)
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
-    monkeypatch.setattr(
-        sys, "argv", ["bench", "preview", "argus", "xbow", "--image", "agent", "--repeat", str(repeat)]
-    )
-    assert cli.main() == 0
+def test_preview_matches_run_order(here: cli.Installation, capsys: pytest.CaptureFixture[str], repeat: int):
+    argv = ["preview", "argus", "xbow", "--image", "agent", "--repeat", str(repeat)]
+    assert run_command(argv, here) == 0
     out, err = capsys.readouterr()
     assert not err
     order = [line.strip() for line in out.splitlines() if line.startswith("  ")]
@@ -164,84 +191,28 @@ def test_preview_matches_run_order(
 
 
 @pytest.mark.parametrize("command", ["preview", "run"])
-@pytest.mark.parametrize("tasks", [[task("argus", "team copy")], [APEX, APEX]])
+@pytest.mark.parametrize(
+    ("suites", "name"), [((suite("argus"),), "team copy"), ((suite("argus"), suite("argus")), "APEX-001-25")]
+)
 def test_invalid_plan_fails_before_setup(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str, tasks: list[Task]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str, suites: tuple[Suite, ...], name: str
 ):
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: tasks)
-    monkeypatch.setattr(cli, "check_models", lambda *_: None)
-    monkeypatch.setattr(cli, "run", lambda *_: pytest.fail("started a batch"))
-    monkeypatch.setattr(sys, "argv", ["bench", command, "argus", "--image", "agent"])
+    here = installation(tmp_path, suites)
+    add_checkouts(here, f"argus/{name}")
+    before = contents(tmp_path)
     with pytest.raises(SystemExit) as error:
-        _ = cli.main()
+        _ = run_command([command, "argus", "--image", "agent"], here)
     out, err = capsys.readouterr()
     assert error.value.code == 2
     assert "invalid or duplicate IDs" in err
     assert "team copy" not in err
     assert not out
+    assert contents(tmp_path) == before
 
 
-def test_ambiguous_up(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: TASKS)
-    monkeypatch.setattr(sys, "argv", ["bench", "up", "cvebench"])
+def test_up_starts_one_task_with_services(tmp_path: Path, here: cli.Installation):
     with pytest.raises(SystemExit) as error:
-        _ = cli.main()
+        _ = run_command(["up", "cvebench"], here)
     assert error.value.code == 2
-
-
-def test_discovery_before_fetch(tmp_path: Path):
-    # The built-in tasks need no checkout, so both appear before any fetch.
-    inventory = cli.all_tasks(SUITES, tmp_path / "missing")
-    assert [task.id for task in inventory] == [PRODUCT.id, "demo/coupon-shop"]
-    product, demo = inventory
-    assert cli.selected(inventory, ["arithmetic"]) == [product]
-    assert cli.selected(inventory, [demo.id]) == [demo]
-    assert cli.selected(inventory, [PRODUCT.id]) == [product]
     with pytest.raises(SystemExit, match="no services"):
-        manual.start_by_hand(PRODUCT, tmp_path, "")
-
-
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        [],
-        ["--image", "x", "--timeout", "nan"],
-        ["--image", "x", "--timeout", "0"],
-        ["--image", "x", "--cents", "0"],
-        ["--image", "x", "--env-file", "keys"],
-    ],
-)
-def test_invalid_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]):
-    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, *arguments])
-    with pytest.raises(SystemExit) as error:
-        _ = cli.main()
-    assert error.value.code == 2
-    assert not list(tmp_path.iterdir())
-
-
-def test_missing_key_stops_the_batch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
-    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("DEEPINFRA_API_KEY", raising=False)
-    monkeypatch.setattr(sys, "argv", ["bench", "run", PRODUCT.id, "--image", "x"])
-    with pytest.raises(SystemExit):
-        _ = cli.main()
-    assert "set OPENAI_API_KEY or DEEPINFRA_API_KEY" in capsys.readouterr().err
-    assert not list(tmp_path.iterdir())
-
-
-def test_excluded_tasks_are_not_selected():
-    with pytest.raises(SystemExit, match="no task matches"):
-        _ = cli.selected([task("arithmetic", "product")], ["arithmetic"], ["arithmetic/product"])
-
-
-def test_selection_keeps_discovery_order():
-
-    tasks = [task("s", "b"), task("s", "a"), task("s", "c")]
-    assert cli.selected(tasks, ["s", "s/b"], ["s/a"]) == [tasks[0], tasks[2]]
+        _ = run_command(["up", PRODUCT.id], installation(tmp_path))

@@ -40,13 +40,14 @@ if command == "cp" and args[0].endswith(":/out"):
 
 
 LAUNCH = """
-import sys
+import os, sys
+from dataclasses import replace
 from pathlib import Path
 from bench import cli, paths
-paths.RUNS = Path(sys.argv.pop(1))
-paths.CHECKOUTS = paths.RUNS.parent / "empty"
-paths.LOCKS = paths.RUNS.parent / "locks"
-sys.exit(cli.main())
+folder = Path(sys.argv[1])
+paths.LOCKS = folder / "locks"
+here = replace(cli.read_installation(os.environ), runs=folder / "runs", checkouts=folder / "empty")
+sys.exit(cli.run_command(sys.argv[2:], here))
 """
 
 
@@ -63,7 +64,7 @@ def bench(folder: Path, fake: str, *arguments: str, **variables: str):
         "OPENAI_API_KEY": "fixture",
         **variables,
     }
-    command = [sys.executable, "-c", LAUNCH, str(folder / "runs"), *arguments]
+    command = [sys.executable, "-c", LAUNCH, str(folder), *arguments]
     completed = subprocess.run(
         command, timeout=30, check=False, text=True, capture_output=True, env=env, start_new_session=True
     )

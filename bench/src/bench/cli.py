@@ -6,7 +6,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, MutableMapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,7 +58,7 @@ from bench.suites.suite import Checkout, Suite, Task
 
 
 class UsageError(Exception):
-    """The command cannot run as typed. `main` reports it with the command's usage."""
+    """The command cannot run as typed. `run_command` reports it with the command's usage."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,22 +337,31 @@ def execute(command: Command, here: Installation) -> int:
     return 0
 
 
-def main():
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+def read_installation(environ: MutableMapping[str, str]):
+    """The suites, models and folders on this machine. Takes the provider keys out of `environ`."""
     try:
         private = private_suites(paths.PRIVATE)
     except (OSError, ValueError) as error:
         sys.exit(f"{paths.PRIVATE} is unusable: {error}")
-    here = Installation(
+    return Installation(
         suites=(*SUITES, *private),
-        models=take_model_source(PROVIDERS, os.environ),
+        models=take_model_source(PROVIDERS, environ),
         checkouts=paths.CHECKOUTS,
         runs=paths.RUNS,
         salt=paths.SALT,
         code=code_revisions(paths.PACKAGE, paths.PROXY_DOCKERFILE, paths.PROVIDERS),
     )
-    command, parser = read_command(sys.argv[1:], here.suites, here.models.providers)
+
+
+def run_command(argv: list[str], here: Installation):
+    """Run what was typed after `bench` and return its exit code."""
+    command, parser = read_command(argv, here.suites, here.models.providers)
     try:
         return execute(command, here)
     except UsageError as error:
         parser.error(str(error))
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    return run_command(sys.argv[1:], read_installation(os.environ))

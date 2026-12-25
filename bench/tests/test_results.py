@@ -7,9 +7,8 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 from saved import changed, saved
-from tasks import task
+from tasks import installation, task
 
-from bench import cli
 from bench.attempts import (
     Crashed,
     Planned,
@@ -20,6 +19,7 @@ from bench.attempts import (
     save_result,
     verdict_of,
 )
+from bench.cli import run_command
 from bench.conditions import conditions, settings_changes
 from bench.dashboard.library import Library
 from bench.delivery import delivery
@@ -248,13 +248,13 @@ def test_recovery_requires_matching_grader_policy(tmp_path: Path):
         _ = changed(planned, has_grader="false")
 
 
-def test_compare_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+def test_compare_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     for name, batch in (("before", BEFORE), ("after", AFTER)):
         (tmp_path / name).mkdir()
         save_summary(tmp_path / name, batch)
     assert [run.status for run in load_summary(tmp_path / "before")] == [run.status for run in BEFORE]
-    monkeypatch.setattr("sys.argv", ["bench", "compare", str(tmp_path / "before"), str(tmp_path / "after")])
-    assert not cli.main()
+    argv = ["compare", str(tmp_path / "before"), str(tmp_path / "after")]
+    assert run_command(argv, installation(tmp_path)) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared scored tasks (SE across tasks)"
     assert "  Cost unavailable on 2 shared tasks (0/4 → 0/4)" in lines

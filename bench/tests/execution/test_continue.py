@@ -1,14 +1,14 @@
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 from saved import changed, saved
-from tasks import SETUP, task
+from tasks import CODE, SETUP, installation, task
 
 from bench import batch as batches
-from bench import cli
 from bench.attempts import Planned, read_result, result_json
+from bench.cli import run_command
 from bench.execution.runner import Setup
 from bench.locks import batch_lock, exclusive
 from bench.results import (
@@ -20,13 +20,10 @@ from bench.results import (
     read_settings,
     save_summary,
 )
-from bench.revisions import CodeRevisions
 from bench.suites.base import Status
 
 pytestmark = pytest.mark.usefixtures("no_docker")
 PRODUCT = task("arithmetic", "product")
-OLD, NEW = "a" * 64, "b" * 64
-CODE = CodeRevisions(runner=OLD, pricing=OLD)
 
 
 def row(attempt: int, status: Status, image: str | None = "sha256:old", exit_code: int | None = None):
@@ -48,7 +45,9 @@ def stopped(tmp_path: Path):
         path.mkdir(parents=True)
         _ = (path / "result.json").write_text(json.dumps(result_json(done)), encoding="utf-8")
     save_summary(folder, rows)
-    settings = Batch("tag", (), 50, 1, 5, runtime="", runner_revision=OLD, pricing_revision=OLD)
+    settings = Batch(
+        "tag", (), 50, 1, 5, runtime="", runner_revision=CODE.runner, pricing_revision=CODE.pricing
+    )
     _ = (folder / "batch.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
     return folder
 
@@ -88,7 +87,7 @@ def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int])
     assert sorted(path.name for path in replaced.iterdir()) == ["2", "4"]
     settings = read_settings(stopped)
     assert settings
-    assert settings.runner_revision == settings.pricing_revision == OLD
+    assert (settings.runner_revision, settings.pricing_revision) == (CODE.runner, CODE.pricing)
 
 
 def test_a_finished_batch_has_nothing_to_continue(
@@ -136,12 +135,12 @@ def test_a_result_saved_before_a_hard_kill_is_kept(stopped: Path, ran: list[int]
 def test_changed_code_leaves_the_revision_unknown(
     stopped: Path, ran: list[int], capsys: pytest.CaptureFixture[str]
 ):
-    changed = CodeRevisions(runner=NEW, pricing=OLD)
+    changed = replace(CODE, runner="c" * 64)
     _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, "salt", changed)
     assert ran
     settings = read_settings(stopped)
     assert settings
-    assert (settings.runner_revision, settings.pricing_revision) == (None, OLD)
+    assert (settings.runner_revision, settings.pricing_revision) == (None, CODE.pricing)
     assert "code changed" in capsys.readouterr().out
 
 
@@ -184,10 +183,7 @@ def test_a_refused_batch_stays_untouched(
     assert contents(stopped) == before
 
 
-def test_a_running_batch_is_refused(stopped: Path, ran: list[int], monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setattr("sys.argv", ["bench", "continue", str(stopped)])
-    monkeypatch.setattr(cli, "all_tasks", lambda *_args: [PRODUCT])
+def test_a_running_batch_is_refused(stopped: Path, ran: list[int]):
     with exclusive(batch_lock(stopped), wait=False), pytest.raises(SystemExit, match="is active"):
-        _ = cli.main()
+        _ = run_command(["continue", str(stopped)], installation(stopped.parent))
     assert not ran

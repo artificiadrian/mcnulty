@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 from saved import saved
-from tasks import SETUP, task
+from tasks import SETUP, installation, task
 
-from bench import archive, paths
+from bench import archive
 from bench.archive import ArchiveError, locate, open_log, pack, pack_attempt, packed
 from bench.batch import pack_batch
-from bench.cli import pack_batches
+from bench.cli import pack_batches, run_command
 from bench.locks import batch_lock, exclusive
 
 DATA = b'{"kind":"asked"}\n' * 200_000
@@ -157,15 +157,9 @@ def test_a_running_batch_is_skipped(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert names(folder) == ["events.jsonl"]
 
 
-def test_pack_covers_every_batch_by_default(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
-    from bench.cli import main
-
-    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
+def test_pack_covers_every_batch_by_default(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     folders = [attempt(tmp_path / "runs" / name / "suite/a/1", events=DATA) for name in ("one", "two")]
-    monkeypatch.setattr("sys.argv", ["bench", "pack"])
-    assert main() == 0
+    assert run_command(["pack"], installation(tmp_path)) == 0
     assert "Freed 6.8 MB" in capsys.readouterr().out
     assert [names(folder) for folder in folders] == [["events.jsonl.zst"]] * 2
 

@@ -6,7 +6,6 @@ Build the image first: `docker build -t mcnulty:local mcnulty` in the repository
 import json
 import os
 import subprocess
-import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,10 +15,14 @@ from typing import ClassVar
 
 import pytest
 from mcnulty.providers.access import HARNESS_MODEL_PATH
+from mcnulty.providers.registry import PROVIDERS
+from tasks import installation
 
-from bench import cli, paths
 from bench.archive import open_log
+from bench.cli import run_command
 from bench.execution import model_proxy
+from bench.execution.model_proxy import ModelSource
+from bench.frozen import frozen
 from bench.proxy.records import ROW, RequestRow, ResponseBody, ResponseRow
 
 pytestmark = pytest.mark.docker
@@ -126,16 +129,13 @@ def read_log(log: Path):
 
 
 def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(paths, "RUNS", tmp_path / "runs")
-    monkeypatch.setattr(paths, "CHECKOUTS", tmp_path / "empty")
-    monkeypatch.setenv("OPENAI_API_KEY", KEY)
     # The check needs to find the proxy, whose port is random in a real run.
     monkeypatch.setattr(model_proxy, "PROXY_PORTS", (PROXY_PORT,))
     with fake_openai() as port:
-        monkeypatch.setenv("OPENAI_BASE_URL", f"http://host.docker.internal:{port}/v1")
-        argv = ["bench", "run", "arithmetic/product", "--image", IMAGE, "--timeout", "120"]
-        monkeypatch.setattr(sys, "argv", argv)
-        status = cli.main()
+        url = f"http://host.docker.internal:{port}/v1"
+        models = ModelSource(PROVIDERS, frozen({"OPENAI_API_KEY": KEY, "OPENAI_BASE_URL": url}))
+        argv = ["run", "arithmetic/product", "--image", IMAGE, "--timeout", "120"]
+        status = run_command(argv, installation(tmp_path, models=models))
 
     [batch] = (tmp_path / "runs").iterdir()
     run = batch / "arithmetic/product/1"

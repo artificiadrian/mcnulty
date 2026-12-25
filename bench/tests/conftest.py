@@ -29,12 +29,6 @@ def isolated_locks(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: 
         monkeypatch.setattr(paths, "LOCKS", tmp_path / "locks")
 
 
-@pytest.fixture(autouse=True)
-def no_private_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Keep this machine's private suite out of the tests."""
-    monkeypatch.setattr(paths, "PRIVATE", tmp_path / "private.json")
-
-
 @pytest.fixture
 def no_docker(monkeypatch: pytest.MonkeyPatch):
     """Let `run` and `continue_batch` work without Docker. The test replaces `run_task` itself."""
