@@ -2,6 +2,8 @@
 
 import ast
 import inspect
+import re
+import shutil
 import signal
 import sys
 from collections.abc import Coroutine
@@ -100,10 +102,33 @@ def display(value: object, call: CallState):
         print(text)
 
 
+SHELL_WORDS = {"cd", "export", "source", "set"}
+"""Common commands that bash has built in, so they are not on PATH."""
+SHELL_BLOCK = re.compile(r"(for|while|until|if)\b.*(;|\s)(do|then)\b")
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=\S*$")
+
+
+def shell_like(code: str):
+    """Whether code that failed looks like shell commands, judged by its first command."""
+    lines = (line.strip() for line in code.splitlines())
+    told = (line for line in lines if line and not line.startswith("#") and not ASSIGNMENT.match(line))
+    first = next(told, "")
+    if SHELL_BLOCK.match(first):
+        return True
+    word, *rest = first.split() or [""]
+    # A Python name can be a command's name too, as in `file = open(`.
+    python = bool(rest) and rest[0].startswith(("=", ":", ",", "+"))
+    return not python and (word in SHELL_WORDS or shutil.which(word) is not None)
+
+
 def hint(error: BaseException, code: str):
     """A note for mistakes that plain Python habits cause."""
-    if isinstance(error, SyntaxError) and any(line.lstrip()[:1] in ("!", "%") for line in code.splitlines()):
-        error.add_note('Shell and magic lines are not Python; use sh(r"…").')
+    magic = any(line.lstrip()[:1] in ("!", "%") for line in code.splitlines())
+    # `ls -la /tmp` is valid Python, a subtraction and a division, so it fails on the name.
+    if (isinstance(error, SyntaxError) and magic) or (
+        isinstance(error, SyntaxError | NameError) and shell_like(code)
+    ):
+        error.add_note('This runs as Python. Wrap a shell command in sh(r"…").')
     obj = getattr(error, "obj", None) if isinstance(error, AttributeError) else None
     if inspect.iscoroutine(obj):
         error.add_note("This is a coroutine that was never run: await it first.")

@@ -147,6 +147,30 @@ print(a * b)"""
         assert "NameError" in call(worker, "print(a)").message
 
 
+@pytest.mark.parametrize(
+    ("code", "shell"),
+    [
+        ("ls -la /tmp | head", True),
+        ("# list them\nURL=http://shop.test\nls -l $URL", True),
+        ("cd /tmp && ls", True),
+        ("ls install me", True),
+        ("for f in /tmp/*; do echo $f; done", True),
+        ("import os\n!ls", True),
+        ("for", False),
+        ("print('a'", False),
+        ("for f in files\n    print(f)", False),
+        ("ls = [1, 2", False),
+        ("x = 'ls -la", False),
+        ("missing + 1", False),
+    ],
+)
+def test_shell_sent_as_python_gets_a_hint(tmp_path: Path, code: str, shell: bool):
+    with session(tmp_path / "workspace") as worker:
+        message = call(worker, code).message
+        assert "SyntaxError" in message or "NameError" in message
+        assert ("Wrap a shell command in sh(" in message) is shell
+
+
 def test_output_channels(tmp_path: Path):
     with session(tmp_path / "workspace") as worker:
         code = """import os, subprocess
