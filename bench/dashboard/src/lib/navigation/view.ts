@@ -6,7 +6,7 @@ import {
   type Sort,
   sortNames,
   sorts,
-} from "../batch/tasks";
+} from "#lib/batch/tasks.ts";
 
 /** The turns that the list of a run shows. */
 export type Show = "all" | "trouble";

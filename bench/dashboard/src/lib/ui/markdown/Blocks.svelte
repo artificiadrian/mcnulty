@@ -3,7 +3,7 @@
   import CodeBlock from "./CodeBlock.svelte";
   import Inlines from "./Inlines.svelte";
   import type { Block } from "./parse";
-  import SourceText from "./SourceText.svelte";
+  import ExactText from "#lib/ui/ExactText.svelte";
   import Table from "./Table.svelte";
 
   /** `tight` for the blocks of a list item. */
@@ -51,7 +51,7 @@
     {:else if block.type === "rule"}
       <hr class="border-line" />
     {:else}
-      <SourceText text={block.text} />
+      <ExactText text={block.text} />
     {/if}
   {/each}
 </div>

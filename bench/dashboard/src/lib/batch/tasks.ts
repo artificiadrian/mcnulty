@@ -4,7 +4,7 @@ import { loopLength } from "#lib/outcome/repeats.ts";
 import { splitTask } from "#lib/outcome/task.ts";
 import { sentence } from "#lib/ui/format.ts";
 import { matcher } from "#lib/ui/search.ts";
-import { endings, errored, failed, lost, refusals, statuses } from "../ui/status";
+import { endings, errored, failed, lost, refusals, statuses } from "#lib/outcome/status.ts";
 
 export interface Task extends TaskScore {
   id: string;

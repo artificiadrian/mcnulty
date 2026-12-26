@@ -2,8 +2,8 @@
   import Search from "@lucide/svelte/icons/search";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { Popover } from "bits-ui";
-  import { plural } from "../ui/format";
-  import { here, setView } from "../navigation/here.svelte";
+  import { plural } from "#lib/ui/format.ts";
+  import { here, setView } from "#lib/navigation/here.svelte.ts";
   import { type Filter, filterNames, filters, needsBaseline } from "./tasks";
 
   let {

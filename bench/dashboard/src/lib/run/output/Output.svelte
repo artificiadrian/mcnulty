@@ -1,10 +1,10 @@
 <script lang="ts">
-  import type { RunDetail } from "../api/schema";
-  import { duration, money } from "../ui/format";
-  import AgentText from "../ui/markdown/AgentText.svelte";
-  import { resultText, statuses } from "../ui/status";
-  import Value from "../ui/Value.svelte";
-  import { secondsBetween } from "./turns";
+  import type { RunDetail } from "#lib/api/schema.ts";
+  import { duration, money } from "#lib/ui/format.ts";
+  import AgentText from "#lib/ui/markdown/AgentText.svelte";
+  import { resultText, statuses } from "#lib/outcome/status.ts";
+  import Value from "#lib/ui/Value.svelte";
+  import { secondsBetween } from "#lib/run/turns.ts";
 
   let { run }: { run: RunDetail } = $props();
   const sources = { answer: "report.md", proxy: "proxy log", output: "other output" };

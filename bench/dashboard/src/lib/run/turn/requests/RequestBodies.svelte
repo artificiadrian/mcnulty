@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { askRequest, paths } from "../../api/client";
-  import type { Bodies, Omission, Request } from "../../api/schema";
-  import { bytes } from "../../ui/format";
-  import { requestColors, requestKind } from "#lib/run/turn/requests/requests.ts";
-  import LongText from "./LongText.svelte";
+  import { askRequest, paths } from "#lib/api/client.ts";
+  import type { Bodies, Omission, Request } from "#lib/api/schema.ts";
+  import { bytes } from "#lib/ui/format.ts";
+  import { requestColors, requestKind } from "./requests";
+  import LongText from "#lib/ui/LongText.svelte";
 
   /**
    * An opened request's bodies, loaded once. While a run is live its turn's `revision` keeps changing: loaded

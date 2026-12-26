@@ -1,10 +1,10 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { batchTime } from "./batches";
+  import { batchTime } from "#lib/batches/batches.ts";
   import { batchPath, runPath } from "./here.svelte";
   import { noTurn } from "./view";
-  import BatchLabel from "./BatchLabel.svelte";
-  import StatusMark from "../ui/StatusMark.svelte";
+  import BatchLabel from "#lib/batches/BatchLabel.svelte";
+  import StatusMark from "#lib/outcome/StatusMark.svelte";
 
   /** The batch to go back to and the other attempts at this task. */
   let { batch, task, attempt }: { batch: string; task: string; attempt: number } = $props();

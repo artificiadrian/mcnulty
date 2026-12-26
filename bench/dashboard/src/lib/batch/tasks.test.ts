@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { down, makeRun } from "#lib/outcome/made-up.ts";
-import { gradeNote, submission } from "../ui/status";
+import { gradeNote, submission } from "#lib/outcome/status.ts";
 import { find, start, tasks } from "./made-up";
 import { arrange, countTasks, endingOf, groupByChange, groupTasks, mainRun, stableOrder } from "./tasks";
 

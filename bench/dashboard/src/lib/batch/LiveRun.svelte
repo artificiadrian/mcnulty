@@ -2,10 +2,10 @@
   import { clock, plural } from "#lib/ui/format.ts";
   import { runCost } from "#lib/outcome/cost.ts";
   import { splitTask } from "#lib/outcome/task.ts";
-  import { runPath } from "../navigation/here.svelte";
-  import type { Run } from "../api/schema";
-  import StatusMark from "../ui/StatusMark.svelte";
-  import Value from "../ui/Value.svelte";
+  import { runPath } from "#lib/navigation/here.svelte.ts";
+  import type { Run } from "#lib/api/schema.ts";
+  import StatusMark from "#lib/outcome/StatusMark.svelte";
+  import Value from "#lib/ui/Value.svelte";
   import Strip from "./Strip.svelte";
 
   let { batch, run, now }: { batch: string; run: Run | undefined; now: number } = $props();

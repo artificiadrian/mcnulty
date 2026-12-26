@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { batchPath, here, setView } from "./here.svelte";
-  import BatchSelect from "./BatchSelect.svelte";
+  import BatchSelect from "#lib/batches/BatchSelect.svelte";
 
   let { batch, baseline = false }: { batch: string; baseline?: boolean } = $props();
 

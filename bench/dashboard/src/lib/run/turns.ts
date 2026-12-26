@@ -1,7 +1,7 @@
 import type { Run, StatusCounts, Stretch, Turn } from "#lib/api/schema.ts";
 import { loopLength, shortestLoop } from "#lib/outcome/repeats.ts";
 import { atMost, money } from "#lib/ui/format.ts";
-import { lost } from "../ui/status";
+import { lost } from "#lib/outcome/status.ts";
 
 export interface Span {
   start: number;

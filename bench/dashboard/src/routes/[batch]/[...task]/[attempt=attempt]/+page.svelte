@@ -5,15 +5,15 @@
   import { runCost } from "#lib/outcome/cost.ts";
   import { splitTask } from "#lib/outcome/task.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
-  import AnswerMark from "#lib/ui/AnswerMark.svelte";
-  import Fact from "#lib/ui/Fact.svelte";
+  import FlagMark from "#lib/outcome/FlagMark.svelte";
+  import Fact from "#lib/run/header/Fact.svelte";
   import Notice from "#lib/ui/Notice.svelte";
-  import RunDetails from "#lib/run/RunDetails.svelte";
-  import RunEvidence from "#lib/run/RunEvidence.svelte";
-  import RunTimeline from "#lib/run/RunTimeline.svelte";
-  import StatusMark from "#lib/ui/StatusMark.svelte";
+  import Details from "#lib/run/details/Details.svelte";
+  import Output from "#lib/run/output/Output.svelte";
+  import Timeline from "#lib/run/timeline/Timeline.svelte";
+  import StatusMark from "#lib/outcome/StatusMark.svelte";
   import Transcript from "#lib/run/transcript/Transcript.svelte";
-  import TurnList from "#lib/run/TurnList.svelte";
+  import TurnList from "#lib/run/turn-list/TurnList.svelte";
   import Value from "#lib/ui/Value.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
   import {
@@ -24,7 +24,7 @@
     resultText,
     statuses,
     submission,
-  } from "#lib/ui/status.ts";
+  } from "#lib/outcome/status.ts";
   import { firstTurn, foldRepeats } from "#lib/run/turns.ts";
   import { loopLength } from "#lib/outcome/repeats.ts";
   import { panels, type Show } from "#lib/navigation/view.ts";
@@ -194,7 +194,7 @@
         {/if}
         {#if origin != null}
           <button type="button" class="flex items-center gap-1 hover:underline" onclick={() => jump(origin)}>
-            <AnswerMark /> Flag first observed · Turn {origin}
+            <FlagMark /> Flag first observed · Turn {origin}
           </button>
         {:else if loop && !live}
           <button type="button" class="hover:underline" onclick={() => jump(loop.first)}>
@@ -214,12 +214,12 @@
       </p>
     {/if}
     {#if section === "output"}
-      <RunEvidence {run} />
+      <Output {run} />
     {:else if section === "details"}
-      <RunDetails {run} />
+      <Details {run} />
     {:else if turns.length}
       <section aria-label="Timeline" class="shrink-0 border-b border-line bg-panel px-6 py-2">
-        <RunTimeline {run} now={clock.now} selected={current} onselect={jump} />
+        <Timeline {run} now={clock.now} selected={current} onselect={jump} />
       </section>
 
       <div class="flex min-h-0 flex-1">

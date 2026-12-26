@@ -1,18 +1,18 @@
 <script lang="ts">
-  import { statuses } from "../ui/status";
+  import { statuses } from "#lib/outcome/status.ts";
   import ArrowDownRight from "@lucide/svelte/icons/arrow-down-right";
   import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
-  import { duration, money, percent } from "../ui/format";
-  import { here, runPath, setView } from "../navigation/here.svelte";
-  import type { Comparison, Run } from "../api/schema";
-  import { endingOf, groupByChange, groups, mainRun, type Sort, sorts, type Task } from "./tasks";
-  import RunFacts from "./RunFacts.svelte";
-  import StatusMark from "../ui/StatusMark.svelte";
-  import Strip from "./Strip.svelte";
-  import TargetDown from "../ui/TargetDown.svelte";
-  import Tip from "../ui/Tip.svelte";
-  import Value from "../ui/Value.svelte";
+  import { duration, money, percent } from "#lib/ui/format.ts";
+  import { here, runPath, setView } from "#lib/navigation/here.svelte.ts";
+  import type { Comparison, Run } from "#lib/api/schema.ts";
+  import { endingOf, groupByChange, groups, mainRun, type Sort, sorts, type Task } from "#lib/batch/tasks.ts";
+  import RunFacts from "#lib/batch/RunFacts.svelte";
+  import StatusMark from "#lib/outcome/StatusMark.svelte";
+  import Strip from "#lib/batch/Strip.svelte";
+  import TargetDown from "#lib/outcome/TargetDown.svelte";
+  import Tip from "#lib/ui/Tip.svelte";
+  import Value from "#lib/ui/Value.svelte";
 
   let {
     batch,

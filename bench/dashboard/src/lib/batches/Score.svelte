@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { percent } from "../ui/format";
-  import Value from "../ui/Value.svelte";
+  import { percent } from "#lib/ui/format.ts";
+  import Value from "#lib/ui/Value.svelte";
 
   /** A suite's score, with its standard error if given. `class` styles the score alone. */
   let {

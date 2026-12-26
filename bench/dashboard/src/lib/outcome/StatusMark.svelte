@@ -6,7 +6,7 @@
   import Square from "@lucide/svelte/icons/square";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import X from "@lucide/svelte/icons/x";
-  import type { Status } from "../api/schema";
+  import type { Status } from "#lib/api/schema.ts";
   import { statuses } from "./status";
 
   /** `quiet` hides the word from screen readers, for a mark beside its own word. `class` sizes the tile. */

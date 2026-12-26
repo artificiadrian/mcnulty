@@ -1,5 +1,5 @@
-import type { Ending, Run, Status } from "../api/schema";
-import { count } from "./format";
+import type { Ending, Run, Status } from "#lib/api/schema.ts";
+import { count } from "#lib/ui/format.ts";
 
 export const statuses = {
   pass: { word: "Solved", color: "text-solved", tint: "bg-solved/15" },

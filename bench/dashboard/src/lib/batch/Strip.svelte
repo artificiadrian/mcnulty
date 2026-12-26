@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Run } from "../api/schema";
+  import type { Run } from "#lib/api/schema.ts";
   import { stripColumns, stripIndex, stripPaths } from "./strip";
 
   /** A run in small: one bar per turn (several turns in long runs), its height the number of requests. */

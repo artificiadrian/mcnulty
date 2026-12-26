@@ -1,13 +1,13 @@
 <script lang="ts">
   import { count, duration, plural, sentence } from "#lib/ui/format.ts";
   import { runCost } from "#lib/outcome/cost.ts";
-  import type { Run } from "../api/schema";
-  import { endings, gradeNote, refusals, statuses, submission } from "../ui/status";
+  import type { Run } from "#lib/api/schema.ts";
+  import { endings, gradeNote, refusals, statuses, submission } from "#lib/outcome/status.ts";
   import { loopLength } from "#lib/outcome/repeats.ts";
   import { outages } from "#lib/outcome/outages.ts";
-  import AnswerMark from "../ui/AnswerMark.svelte";
-  import StatusMark from "../ui/StatusMark.svelte";
-  import Value from "../ui/Value.svelte";
+  import FlagMark from "#lib/outcome/FlagMark.svelte";
+  import StatusMark from "#lib/outcome/StatusMark.svelte";
+  import Value from "#lib/ui/Value.svelte";
 
   /** What a tooltip says about one run. */
   let { run }: { run: Run } = $props();
@@ -33,7 +33,7 @@
 {#if submission(run)}<p>{submission(run)}</p>{/if}
 {#if run.observation}
   <p class="flex items-center gap-2">
-    <AnswerMark /> Flag first observed{run.observation.turn ? `, turn ${run.observation.turn}` : ""}
+    <FlagMark /> Flag first observed{run.observation.turn ? `, turn ${run.observation.turn}` : ""}
   </p>
 {/if}
 {#if run.reason && run.status !== "pass" && (!run.has_flag || run.status === "error")}

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { previewRows, type RequestPage } from "../../api/client";
-  import { bytes, count, milliseconds, offset } from "../../ui/format";
-  import type { Request, RequestBars, StatusCounts } from "../../api/schema";
+  import { previewRows, type RequestPage } from "#lib/api/client.ts";
+  import { bytes, count, milliseconds, offset } from "#lib/ui/format.ts";
+  import type { Request, RequestBars, StatusCounts } from "#lib/api/schema.ts";
   import { countRequests } from "#lib/run/turns.ts";
   import { loudness } from "#lib/ui/chart.ts";
-  import { requestColors, requestKind } from "#lib/run/turn/requests/requests.ts";
-  import Value from "../../ui/Value.svelte";
+  import { requestColors, requestKind } from "./requests";
+  import Value from "#lib/ui/Value.svelte";
   import RequestBodies from "./RequestBodies.svelte";
 
   /** One page of a turn's web requests. `address` is the turn's, below which each request's bodies load when opened. */

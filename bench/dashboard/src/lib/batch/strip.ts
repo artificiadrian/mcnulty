@@ -1,4 +1,4 @@
-import type { Stretch, StripPart } from "../api/schema";
+import type { Stretch, StripPart } from "#lib/api/schema.ts";
 import { loopLength } from "#lib/outcome/repeats.ts";
 import { loudness } from "#lib/ui/chart.ts";
 

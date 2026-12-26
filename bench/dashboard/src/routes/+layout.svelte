@@ -6,7 +6,7 @@
   import BatchNav from "#lib/navigation/BatchNav.svelte";
   import LoadingLine from "#lib/navigation/LoadingLine.svelte";
   import Wordmark from "#lib/navigation/Wordmark.svelte";
-  import RunNav from "#lib/navigation/RunNav.svelte";
+  import RunCrumb from "#lib/navigation/RunCrumb.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -47,7 +47,7 @@
         <a href={resolve("/")} class="shrink-0 hover:text-ink">Experiments</a>
         <span aria-hidden="true" class="text-faint">/</span>
         {#if run}
-          <RunNav {...run} />
+          <RunCrumb {...run} />
         {:else}
           <BatchNav batch={page.params.batch} />
         {/if}

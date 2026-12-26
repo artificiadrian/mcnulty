@@ -3,10 +3,10 @@
   import Search from "@lucide/svelte/icons/search";
   import { Command, Popover } from "bits-ui";
   import { batchTime, limits, batchStates, batchArgs, batchText, batchTitle, sharedStarts } from "./batches";
-  import type { BatchSummary } from "../api/schema";
-  import Value from "../ui/Value.svelte";
-  import { matcher } from "../ui/search";
-  import Score from "../batch/Score.svelte";
+  import type { BatchSummary } from "#lib/api/schema.ts";
+  import Value from "#lib/ui/Value.svelte";
+  import { matcher } from "#lib/ui/search.ts";
+  import Score from "./Score.svelte";
   import BatchLabel from "./BatchLabel.svelte";
 
   /** Picks a batch from a list that filters as one types. */

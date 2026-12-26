@@ -1,11 +1,11 @@
 <script lang="ts">
   import { type Snippet, tick } from "svelte";
-  import CutNote from "../CutNote.svelte";
-  import FoldToggle from "../FoldToggle.svelte";
+  import CutNote from "#lib/ui/CutNote.svelte";
+  import FoldToggle from "#lib/ui/FoldToggle.svelte";
   import { opening } from "./opening";
   import Markdown from "./Markdown.svelte";
   import RawSwitch from "./RawSwitch.svelte";
-  import SourceText from "./SourceText.svelte";
+  import ExactText from "#lib/ui/ExactText.svelte";
 
   /** Markdown that the agent wrote, under its title, with a switch to the exact characters. */
   let {
@@ -59,7 +59,7 @@
   <div bind:this={frame} class="scroll-mt-8 overflow-clip rounded-md border border-line bg-page">
     <div class={["overflow-clip", long && !whole && "max-h-90"]}>
       <div bind:clientHeight={height} class="px-3 py-2">
-        {#if raw}<SourceText text={shown} />{:else}<Markdown text={shown} />{/if}
+        {#if raw}<ExactText text={shown} />{:else}<Markdown text={shown} />{/if}
       </div>
     </div>
     {#if cut && (whole || !long)}<CutNote {cut} />{/if}

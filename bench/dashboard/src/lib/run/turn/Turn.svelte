@@ -1,14 +1,14 @@
 <script lang="ts">
   import { isHttpError } from "@sveltejs/kit";
   import { untrack } from "svelte";
-  import { askTurn, paths, type RequestPage, previewRows } from "../../api/client";
-  import { bytes, clock, compact, count, cutOf, duration, lineCount, offset } from "../../ui/format";
-  import type { Turn, TurnDetail } from "../../api/schema";
+  import { askTurn, paths, type RequestPage, previewRows } from "#lib/api/client.ts";
+  import { bytes, clock, compact, count, cutOf, duration, lineCount, offset } from "#lib/ui/format.ts";
+  import type { Turn, TurnDetail } from "#lib/api/schema.ts";
   import { missingReply, seconds, turnCost, turnSpans } from "#lib/run/turns.ts";
-  import AnswerMark from "../../ui/AnswerMark.svelte";
-  import Value from "../../ui/Value.svelte";
-  import LongText from "./LongText.svelte";
-  import RequestList from "./RequestList.svelte";
+  import FlagMark from "#lib/outcome/FlagMark.svelte";
+  import Value from "#lib/ui/Value.svelte";
+  import LongText from "#lib/ui/LongText.svelte";
+  import Requests from "./requests/Requests.svelte";
 
   /** One turn of the transcript. Its calls, outputs and requests load once it comes near the view. */
   let {
@@ -141,7 +141,7 @@
   <header class="sticky top-0 z-10 flex h-8 items-center gap-3 border-b border-line bg-raised px-4 text-xs">
     <h2 class="font-semibold text-ink">Turn {turn.number}</h2>
     {#if answer}
-      <p class="flex items-center gap-2 text-ink"><AnswerMark />Flag origin</p>
+      <p class="flex items-center gap-2 text-ink"><FlagMark />Flag origin</p>
     {/if}
     {#if turn.repeats !== null}
       {@const first = turn.repeats}
@@ -262,7 +262,7 @@
       </section>
     {/if}
     {#if current && current.value.chart.bars.length}
-      <RequestList
+      <Requests
         requests={current.value.requests}
         chart={current.value.chart}
         statuses={current.statuses}

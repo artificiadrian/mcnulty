@@ -1,7 +1,7 @@
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 import { page } from "$app/state";
-import type { Run } from "../api/schema";
+import type { Run } from "#lib/api/schema.ts";
 import { formatView, readView, type View } from "./view";
 
 /** The view in the current address. */

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { runPath } from "../navigation/here.svelte";
-  import type { Run } from "../api/schema";
+  import { runPath } from "#lib/navigation/here.svelte.ts";
+  import type { Run } from "#lib/api/schema.ts";
   import { loudness } from "#lib/ui/chart.ts";
   import RunFacts from "./RunFacts.svelte";
-  import Tip from "../ui/Tip.svelte";
+  import Tip from "#lib/ui/Tip.svelte";
 
   /** Every run as one bar, in the order they ran. `shown` is null without a filter. */
   let {

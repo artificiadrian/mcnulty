@@ -1,8 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import CutNote from "../../ui/CutNote.svelte";
-  import FoldToggle from "../../ui/FoldToggle.svelte";
-  import { lineCount } from "../../ui/format";
+  import CutNote from "./CutNote.svelte";
+  import FoldToggle from "./FoldToggle.svelte";
+  import { lineCount } from "./format";
   import { colorPython } from "./python";
 
   /**

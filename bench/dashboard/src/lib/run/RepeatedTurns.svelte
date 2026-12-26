@@ -1,8 +1,8 @@
 <script lang="ts">
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import type { HTMLButtonAttributes } from "svelte/elements";
-  import { duration } from "../ui/format";
-  import Value from "../ui/Value.svelte";
+  import { duration } from "#lib/ui/format.ts";
+  import Value from "#lib/ui/Value.svelte";
   import { groupSeconds, type TurnGroup } from "./turns";
 
   /** The row that opens and closes a stretch of repeated output. `now` is null for a run that has ended. */

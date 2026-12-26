@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import fixture from "../api/api.fixture.json";
-import { batchList } from "../api/schema";
-import { matcher } from "../ui/search";
+import fixture from "#lib/api/api.fixture.json";
+import { batchList } from "#lib/api/schema.ts";
+import { matcher } from "#lib/ui/search.ts";
 import { argPairs, batchText, batchTitle, limits, sharedStarts } from "./batches";
 
 const [first, second] = batchList.parse(fixture.batchList);

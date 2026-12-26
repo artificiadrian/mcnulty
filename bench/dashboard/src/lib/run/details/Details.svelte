@@ -1,10 +1,10 @@
 <script lang="ts">
-  import type { RunDetail } from "../api/schema";
-  import { count, duration } from "../ui/format";
-  import TargetDown from "../ui/TargetDown.svelte";
-  import Value from "../ui/Value.svelte";
-  import { measured } from "../ui/status";
-  import { secondsBetween } from "./turns";
+  import type { RunDetail } from "#lib/api/schema.ts";
+  import { count, duration } from "#lib/ui/format.ts";
+  import TargetDown from "#lib/outcome/TargetDown.svelte";
+  import Value from "#lib/ui/Value.svelte";
+  import { measured } from "#lib/outcome/status.ts";
+  import { secondsBetween } from "#lib/run/turns.ts";
   import { outages } from "#lib/outcome/outages.ts";
 
   let { run }: { run: RunDetail } = $props();

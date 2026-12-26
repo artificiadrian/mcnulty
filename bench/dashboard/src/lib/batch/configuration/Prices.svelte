@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { Version } from "../api/schema";
-  import { count } from "../ui/format";
-  import Value from "../ui/Value.svelte";
+  import type { Version } from "#lib/api/schema.ts";
+  import { count } from "#lib/ui/format.ts";
+  import Value from "#lib/ui/Value.svelte";
 
   let { prices }: { prices: Version["prices"] } = $props();
 

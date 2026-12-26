@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
-  import { paths } from "../../api/client";
-  import type { RunDetail } from "../../api/schema";
+  import { paths } from "#lib/api/client.ts";
+  import type { RunDetail } from "#lib/api/schema.ts";
   import { toggleFold, type TurnGroup } from "#lib/run/turns.ts";
   import { topItem } from "./top";
-  import FoldRow from "../FoldRow.svelte";
-  import TurnPanel from "./TurnPanel.svelte";
+  import RepeatedTurns from "#lib/run/RepeatedTurns.svelte";
+  import Turn from "#lib/run/turn/Turn.svelte";
 
   /** Every turn of a run in one scroll. Stretches of repeated output fold, as in the list beside it. */
   let {
@@ -159,7 +159,7 @@
     {#each groups as part (part.first)}
       {@const open = !part.loop || folds.has(part.first)}
       {#if part.loop}
-        <FoldRow
+        <RepeatedTurns
           group={part}
           {open}
           now={live ? now : null}
@@ -170,7 +170,7 @@
       {/if}
       {#if open}
         {#each part.turns as turn (turn.number)}
-          <TurnPanel
+          <Turn
             {turn}
             address={paths.turn(name, turn.number)}
             root={box ?? null}

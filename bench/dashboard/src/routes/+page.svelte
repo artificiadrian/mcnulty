@@ -2,11 +2,11 @@
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import LoadingLine from "#lib/navigation/LoadingLine.svelte";
   import Wordmark from "#lib/navigation/Wordmark.svelte";
-  import OutcomeBar from "#lib/batch/OutcomeBar.svelte";
-  import ExperimentDetails from "#lib/batch/ExperimentDetails.svelte";
+  import OutcomeBar from "#lib/outcome/OutcomeBar.svelte";
+  import ExperimentDetails from "#lib/experiments/ExperimentDetails.svelte";
   import { outcomeSegments } from "#lib/outcome/segments.ts";
-  import { batchStates, batchText, batchTitle, sharedStarts, batchTime } from "#lib/navigation/batches.ts";
-  import { statuses } from "#lib/ui/status.ts";
+  import { batchStates, batchText, batchTitle, sharedStarts, batchTime } from "#lib/batches/batches.ts";
+  import { statuses } from "#lib/outcome/status.ts";
   import Search from "@lucide/svelte/icons/search";
   import { snapshot } from "$app/navigation";
   import { batchPath } from "#lib/navigation/here.svelte.ts";

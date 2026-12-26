@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { batchPath, here, runPath, setView } from "../navigation/here.svelte";
+  import { batchPath, here, runPath, setView } from "#lib/navigation/here.svelte.ts";
   import { count, duration, plural } from "#lib/ui/format.ts";
   import { runCost, totalCost } from "#lib/outcome/cost.ts";
-  import { gradeNote, resultText } from "../ui/status";
-  import type { Run } from "../api/schema";
-  import { attemptId, errorGroups } from "./errors/errors";
-  import Notice from "../ui/Notice.svelte";
-  import StatusMark from "../ui/StatusMark.svelte";
-  import Value from "../ui/Value.svelte";
+  import { gradeNote, resultText } from "#lib/outcome/status.ts";
+  import type { Run } from "#lib/api/schema.ts";
+  import { attemptId, errorGroups } from "./errors";
+  import Notice from "#lib/ui/Notice.svelte";
+  import StatusMark from "#lib/outcome/StatusMark.svelte";
+  import Value from "#lib/ui/Value.svelte";
 
   let { batch, errors }: { batch: string; errors: Run[] } = $props();
   const issue = $derived(here.view.issue);

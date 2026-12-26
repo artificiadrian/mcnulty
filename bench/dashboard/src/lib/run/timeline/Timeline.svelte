@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { clock, count, duration } from "../ui/format";
-  import type { RunDetail, Turn } from "../api/schema";
-  import { binRequests, coverage, ticks, turnAt } from "./timeline/scale";
-  import { countRequests, groupSpan, seconds, serverErrors, turnSpans } from "./turns";
+  import { clock, count, duration } from "#lib/ui/format.ts";
+  import type { RunDetail, Turn } from "#lib/api/schema.ts";
+  import { binRequests, coverage, ticks, turnAt } from "./scale";
+  import { countRequests, groupSpan, seconds, serverErrors, turnSpans } from "#lib/run/turns.ts";
   import { findOutages } from "#lib/outcome/outages.ts";
   import { loopLength } from "#lib/outcome/repeats.ts";
   import { loudness } from "#lib/ui/chart.ts";
-  import Value from "../ui/Value.svelte";
-  import Tip from "../ui/Tip.svelte";
+  import Value from "#lib/ui/Value.svelte";
+  import Tip from "#lib/ui/Tip.svelte";
 
   /** The whole run on one time axis. A click selects the turn at that time. */
   let {

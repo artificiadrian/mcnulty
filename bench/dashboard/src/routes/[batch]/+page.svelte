@@ -8,19 +8,19 @@
 <script lang="ts">
   import { askBatch, paths } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
-  import { batchTime, batchStates } from "#lib/navigation/batches.ts";
+  import { batchTime, batchStates } from "#lib/batches/batches.ts";
   import { plural } from "#lib/ui/format.ts";
   import { sections } from "#lib/navigation/view.ts";
   import { batchPath, here, setView } from "#lib/navigation/here.svelte.ts";
-  import Errors from "#lib/batch/Errors.svelte";
-  import Configuration from "#lib/batch/Configuration.svelte";
+  import Errors from "#lib/batch/errors/Errors.svelte";
+  import Configuration from "#lib/batch/configuration/Configuration.svelte";
   import LiveRun from "#lib/batch/LiveRun.svelte";
   import Notice from "#lib/ui/Notice.svelte";
   import RunChart from "#lib/batch/RunChart.svelte";
   import BatchNav from "#lib/navigation/BatchNav.svelte";
-  import BatchSummary from "#lib/batch/BatchSummary.svelte";
+  import Summary from "#lib/batch/summary/Summary.svelte";
   import TaskFilters from "#lib/batch/TaskFilters.svelte";
-  import TaskTable from "#lib/batch/TaskTable.svelte";
+  import TaskTable from "#lib/batch/task-table/TaskTable.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
   import { arrange, countTasks, groupTasks, runMatch, stableOrder } from "#lib/batch/tasks.ts";
   import { afterNavigate, beforeNavigate, invalidate } from "$app/navigation";
@@ -170,7 +170,7 @@
         <strong class="font-semibold text-ink">Provisional comparison</strong> · {batch.comparison.running} running
       </p>
     {/if}
-    <BatchSummary {batch} now={clock.now} />
+    <Summary {batch} now={clock.now} />
     {#if !missing}
       <details bind:open={timeline} class="border-b border-line bg-panel px-6">
         <summary class="cursor-pointer py-2 text-xs">Run timeline</summary>

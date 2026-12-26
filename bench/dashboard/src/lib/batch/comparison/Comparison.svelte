@@ -1,9 +1,9 @@
 <script lang="ts">
-  import type { Comparison } from "../api/schema";
-  import { atMost, count, money, percent, plural, signed } from "../ui/format";
-  import { statuses } from "../ui/status";
+  import type { Comparison } from "#lib/api/schema.ts";
+  import { atMost, count, money, percent, plural, signed } from "#lib/ui/format.ts";
+  import { statuses } from "#lib/outcome/status.ts";
   import Delivery from "./Delivery.svelte";
-  import Value from "../ui/Value.svelte";
+  import Value from "#lib/ui/Value.svelte";
 
   let { comparison }: { comparison: Comparison } = $props();
 

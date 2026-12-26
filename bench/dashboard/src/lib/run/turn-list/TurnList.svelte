@@ -1,15 +1,15 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
-  import { duration } from "../ui/format";
-  import type { RunDetail, Turn } from "../api/schema";
-  import { findProblems, summarize } from "./turn-list/summary";
-  import { toggleFold, type TurnGroup, turnSeconds } from "./turns";
-  import type { Show } from "../navigation/view";
-  import AnswerMark from "../ui/AnswerMark.svelte";
-  import TargetDown from "../ui/TargetDown.svelte";
-  import Value from "../ui/Value.svelte";
-  import FoldRow from "./FoldRow.svelte";
+  import { duration } from "#lib/ui/format.ts";
+  import type { RunDetail, Turn } from "#lib/api/schema.ts";
+  import { findProblems, summarize } from "./summary";
+  import { toggleFold, type TurnGroup, turnSeconds } from "#lib/run/turns.ts";
+  import type { Show } from "#lib/navigation/view.ts";
+  import FlagMark from "#lib/outcome/FlagMark.svelte";
+  import TargetDown from "#lib/outcome/TargetDown.svelte";
+  import Value from "#lib/ui/Value.svelte";
+  import RepeatedTurns from "#lib/run/RepeatedTurns.svelte";
 
   /** The outline of the transcript: one row per turn, with the turn at the top of the transcript marked. */
   let {
@@ -109,7 +109,7 @@
             class="flex w-3 shrink-0"
             title={turn.number === run.observation?.turn ? "Origin of first flag observation" : undefined}
           >
-            {#if run.has_flag && turn.number === run.observation?.turn}<AnswerMark />{/if}
+            {#if run.has_flag && turn.number === run.observation?.turn}<FlagMark />{/if}
           </span>
           <span
             class={[
@@ -142,7 +142,7 @@
         {@const open = !part.loop || folds.has(part.first)}
         {#if part.loop}
           <li>
-            <FoldRow
+            <RepeatedTurns
               group={part}
               {open}
               now={live ? now : null}

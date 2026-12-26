@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { BatchDetail } from "../api/schema";
-  import { duration, money } from "../ui/format";
-  import Value from "../ui/Value.svelte";
+  import type { BatchDetail } from "#lib/api/schema.ts";
+  import { duration, money } from "#lib/ui/format.ts";
+  import Value from "#lib/ui/Value.svelte";
   import Prices from "./Prices.svelte";
 
   let { batch }: { batch: BatchDetail } = $props();

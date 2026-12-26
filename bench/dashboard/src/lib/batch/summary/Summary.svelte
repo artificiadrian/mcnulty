@@ -1,15 +1,15 @@
 <script lang="ts">
-  import type { BatchDetail, Run } from "../api/schema";
+  import type { BatchDetail, Run } from "#lib/api/schema.ts";
   import { count, elapsed, money, percent, plural, signed } from "#lib/ui/format.ts";
   import { totalCost } from "#lib/outcome/cost.ts";
-  import { statuses } from "../ui/status";
-  import StatusMark from "../ui/StatusMark.svelte";
-  import Value from "../ui/Value.svelte";
+  import { statuses } from "#lib/outcome/status.ts";
+  import StatusMark from "#lib/outcome/StatusMark.svelte";
+  import Value from "#lib/ui/Value.svelte";
   import { runSegments } from "#lib/outcome/segments.ts";
-  import { submissions, suiteRows } from "./summary/summary";
-  import Score from "./Score.svelte";
-  import OutcomeBar from "./OutcomeBar.svelte";
-  import ComparisonDetails from "./ComparisonDetails.svelte";
+  import { submissions, suiteRows } from "./summary";
+  import Score from "#lib/batches/Score.svelte";
+  import OutcomeBar from "#lib/outcome/OutcomeBar.svelte";
+  import Comparison from "#lib/batch/comparison/Comparison.svelte";
 
   let { batch, now }: { batch: BatchDetail; now: number } = $props();
 
@@ -156,4 +156,4 @@
     </tbody>
   </table>
 </section>
-{#if comparison}<ComparisonDetails {comparison} />{/if}
+{#if comparison}<Comparison {comparison} />{/if}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { colorPython } from "../../run/transcript/python";
+  import { colorPython } from "#lib/ui/python.ts";
 
   let { text, python }: { text: string; python: boolean } = $props();
 
