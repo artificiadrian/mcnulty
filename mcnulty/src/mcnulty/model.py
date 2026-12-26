@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ValidationError
 
 from mcnulty.providers.base import Effort, Tokens
-from mcnulty.tool import RUN, Script
+from mcnulty.tool import COMPACT, RUN, Compact, Script, Tool
 
 SHOWN_PROBLEMS = 3
 NAME_CHARACTERS = 40
@@ -30,6 +30,13 @@ class FunctionCallOutput(Item, frozen=True):
     type: Literal["function_call_output"] = "function_call_output"
     call_id: str
     output: str
+
+
+class ToolOffer(Item, frozen=True):
+    """Adds a tool from here on, and the next reply must call it."""
+
+    type: Literal["tool_offer"] = "tool_offer"
+    tool: Tool
 
 
 class Reasoning(Item, frozen=True):
@@ -59,7 +66,7 @@ class Refusal(Item, frozen=True):
     text: str
 
 
-type Input = Message | FunctionCallOutput
+type Input = Message | FunctionCallOutput | ToolOffer
 type Output = Reasoning | FunctionCall | OutputText | Refusal
 
 
@@ -118,7 +125,7 @@ class Reply(BaseModel, frozen=True):
     output: tuple[Output, ...]
     usage: Usage | None
     """None if missing or invalid."""
-    result: Call | Answer | Malformed | Failure
+    result: Call | Compact | Answer | Malformed | Failure
     details: BaseModel
 
 
@@ -143,6 +150,12 @@ class Request:
     instructions: str
     conversation: Conversation
 
+    @property
+    def offered(self):
+        """The tool the reply must call, or None when it may call `run` or answer."""
+        offers = (entry.tool for entry in reversed(self.conversation) if isinstance(entry, ToolOffer))
+        return next(offers, None)
+
 
 def describe(error: ValidationError):
     """What is wrong with a call's arguments or the options, one part per field."""
@@ -162,22 +175,31 @@ def refused(output: tuple[Output, ...]):
     return any(isinstance(item, Refusal) for item in output)
 
 
-def decide(output: tuple[Output, ...]) -> Call | Answer | Malformed | Failure:
-    """Result of a completed reply: one tool call or a final answer."""
+def decide(
+    output: tuple[Output, ...], offered: Tool | None = None
+) -> Call | Compact | Answer | Malformed | Failure:
+    """Result of a completed reply: one call of the offered tool, or else a `run` call or a final answer."""
     if refused(output):
         return StopReason.REFUSAL
     calls = [item for item in output if isinstance(item, FunctionCall)]
+    if not calls and offered:
+        return Malformed(f"Your reply did not call {offered.name}.")
     if not calls:
         text = "".join(item.text for item in output if isinstance(item, OutputText))
         return Answer(text) if text.strip() else UNANSWERED
     call = calls[0]
     if len(calls) != 1:
         return Malformed(f"Your reply held {len(calls)} tool calls, and only one is allowed.")
-    if call.name != RUN.name:
+    wanted = offered or RUN
+    if offered and call.name != offered.name:
+        return Malformed(f"Your reply called {call.name[:NAME_CHARACTERS]!r} instead of {offered.name}.")
+    if call.name != wanted.name:
         return Malformed(f"There is no tool named {call.name[:NAME_CHARACTERS]!r}.")
     if not call.call_id:
         return Malformed("Your tool call had no ID.")
     try:
+        if wanted is COMPACT:
+            return Compact.model_validate_json(call.arguments)
         request = Script.model_validate_json(call.arguments)
     except ValidationError as error:
         return Malformed(f"The arguments of your tool call were invalid. {describe(error)}.")

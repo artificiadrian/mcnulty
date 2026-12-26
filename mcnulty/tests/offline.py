@@ -57,9 +57,23 @@ def call(code: str) -> dict[str, object]:
     return {"output": [CALL | {"arguments": json.dumps({"code": code, "timeout": None})}]}
 
 
+NOTES: dict[str, object] = {
+    "output": [CALL | {"name": "compact", "arguments": json.dumps({"notes": "The job runs.", "keep": [1]})}]
+}
+COMPACTION = (
+    call(CHECK),
+    call("job = bg('sleep 300')"),
+    *[call("pass")] * 3,
+    NOTES,
+    call("print(value, job.done, 'value = 6 * 7' in Path('calls/0001.py').read_text())"),
+)
+"""Names, jobs and files outlive the conversation."""
+
+
 if __name__ == "__main__":
     os.environ["OPENAI_API_KEY"] = "fixture"
     task = Path("/task/instructions.md").read_text(encoding="utf-8")
-    replies = openai_client(call(CHECK), call(SECOND[task]), {"output": [MESSAGE]})
+    calls = COMPACTION if task == "compact" else (call(CHECK), call(SECOND[task]))
+    replies = openai_client(*calls, {"output": [MESSAGE]})
     with patch.object(openai, "OpenAI", return_value=replies):
         cli.main()

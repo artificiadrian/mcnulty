@@ -26,6 +26,13 @@ def call_file(root: Path, number: int):
     return root / "calls" / f"{number:04d}.out"
 
 
+def save_code(path: Path, code: str):
+    """Keep a call's code beside its output, so the model can open it once its context was shortened."""
+    with suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ = path.write_text(code, encoding="utf-8")
+
+
 def open_transcript(path: Path):
     """The call's output file, or None when it cannot be written, such as on a full disk. Saving is best
     effort: the call runs either way."""

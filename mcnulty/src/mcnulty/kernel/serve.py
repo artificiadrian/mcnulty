@@ -3,8 +3,8 @@
 Each request arrives on stdin as one line: the call's time limit in seconds, a space and the base64 code.
 Each reply leaves on stdout as one JSON line: the call's number and exit status, the start and end of its
 output with the number of bytes cut between them, the names the namespace holds when they changed, a
-reminder when the call rebuilt something that exists and the state of background jobs. Every call's full
-output is kept in a file under the starting directory.
+reminder when the call rebuilt something that exists and the state of background jobs. Every call's code
+and full output are kept in files under the starting directory.
 
 Two asyncio event loops run on their own threads for the whole task. The model loop runs top-level `await`
 and `bg` tasks, which keep running between calls. The helper loop runs every command, from `sh`, `ash` and
@@ -28,7 +28,7 @@ from pathlib import Path
 from types import FrameType, ModuleType
 
 from mcnulty.kernel.background import Jobs
-from mcnulty.kernel.capture import call_file, capture
+from mcnulty.kernel.capture import call_file, capture, save_code
 from mcnulty.kernel.execution import execute
 from mcnulty.kernel.helpers import helpers
 from mcnulty.kernel.linux import prepare_linux
@@ -131,11 +131,13 @@ def main():
                 sys.stdout, sys.stderr = streams
                 for name, value in installed.items():
                     setattr(builtins, name, value)
+                file = call_file(origin, number)
+                save_code(file.with_suffix(".py"), code)
                 reminders.begin(namespace)
                 captured = capture(
                     partial(execute, code, namespace, runtime, call),
                     int(seconds),
-                    call_file(origin, number),
+                    file,
                     runtime.watchdog,
                     null,
                 )

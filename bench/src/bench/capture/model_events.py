@@ -83,16 +83,29 @@ class PythonArguments(Record, extra="forbid", strict=True):
     timeout: int | None = None
 
 
+class CompactArguments(Record, extra="forbid", strict=True):
+    notes: str
+    keep: tuple[int, ...]
+
+    @property
+    def text(self):
+        return f"{self.notes}\n\nCalls kept: {', '.join(map(str, self.keep)) or 'none'}"
+
+
+COMPACT = "compact"
+"""McNulty's tool that shortens its context to notes and chosen calls."""
 RUN = "run"
-"""McNulty's one tool, which takes Python. Bench imports only McNulty's provider records, so a test in
+"""McNulty's main tool, which takes Python. Bench imports only McNulty's provider records, so a test in
 `tests/together` checks that the two agree."""
 
 
 def arguments_text(name: str, arguments: str) -> tuple[str, Language | None]:
-    """The code a call sends. Unknown tools and bad arguments stay as sent, without a language."""
-    if name != RUN:
-        return arguments, None
+    """The code or notes a call sends. Unknown tools and bad arguments stay as sent, without a language."""
     try:
+        if name == COMPACT:
+            return CompactArguments.model_validate_json(arguments).text, None
+        if name != RUN:
+            return arguments, None
         return PythonArguments.model_validate_json(arguments).code, Language.PYTHON
     except ValidationError:
         return arguments, None

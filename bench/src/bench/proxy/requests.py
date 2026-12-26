@@ -77,7 +77,8 @@ INPUT_ITEMS = {
     "message", "reasoning", "function_call", "function_call_output", "custom_tool_call",
     "custom_tool_call_output",
 }  # fmt: skip
-"""Types of the Responses API's input items. Others can add tools that the provider runs."""
+"""Types of the Responses API's input items. Others can add tools that the provider runs. `additional_tools`
+is checked by what it adds."""
 PARTS = {
     "text", "input_text", "output_text", "summary_text", "reasoning_text", "refusal", "image_url",
     "input_image", "file", "input_file",
@@ -86,9 +87,16 @@ PARTS = {
 can name a file by its web address in a field that nobody checks."""
 
 
+def own_tools(tools: JsonValue):
+    """Whether the harness runs every one of these tools itself."""
+    return isinstance(tools, list) and all(type_of(tool) in FUNCTION_TOOLS for tool in tools)
+
+
 def known_item(item: JsonValue):
     """Only a message may leave out its type. An item with nothing but an ID refers to stored text."""
     kind = type_of(item)
+    if kind == "additional_tools":
+        return isinstance(item, dict) and own_tools(item.get("tools"))
     return kind in INPUT_ITEMS or (kind is None and isinstance(item, dict) and "role" in item)
 
 
@@ -128,7 +136,7 @@ def outside_help(request: RequestBody, api: Api):
     fields = request.model_dump(exclude_none=True)
     if unknown := sorted(fields.keys() - FIELDS[api]):
         return f"not supported: {', '.join(unknown)}"
-    if any(type_of(tool) not in FUNCTION_TOOLS for tool in request.tools or ()):
+    if not own_tools(list(request.tools or ())):
         return "tools the provider runs are not supported"
     if request.service_tier not in (None, "default"):
         return "only the default service tier is supported"

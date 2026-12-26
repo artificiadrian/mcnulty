@@ -72,7 +72,7 @@ REFUSED = dict(type="message", content=[dict(type="refusal", refusal="declined")
 def run(respond: Respond, selection: Selection, task: str, out: Path, limits: Limits, worker: Worker):
     """Prepares the folder first, as the entry point does."""
     prepare(out)
-    return agent.run(respond, selection, task, out, limits, worker)
+    return agent.run(respond, selection, task, out, limits, worker, selection.model.compact_at)
 
 
 def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -282,7 +282,7 @@ def test_openai_malformed_reply(tmp_path: Path, changes: dict[str, object], prob
     assert [request.previous_response_id for request in sent] == [None, "good", "good"]
     assert sent[2].input[:2] == sent[1].input
     assert sent[2].input[0]["call_id"] == "call_test"
-    assert sent[2].input[2]["content"].startswith(problem)
+    assert str(sent[2].input[2]["content"]).startswith(problem)
     with client_for(changes, changes, changes) as respond:
         assert run(respond, MODEL, "test", tmp_path / "three", Limits(), unexpected_call) == "malformed"
     assert not (tmp_path / "three/workspace/report.md").exists()

@@ -189,6 +189,34 @@ def test_parallel_calls_match_outputs_by_id(timeline: Timeline, api: Api):
     assert not show_turn(third).steps
 
 
+def test_a_shortened_context_keeps_every_output(timeline: Timeline):
+    """McNulty asks for notes with the last output and then starts a conversation without a previous reply."""
+    output: JsonObject = {"type": "function_call_output", "call_id": "one", "output": "door"}
+    offer: JsonObject = {"type": "additional_tools", "role": "developer", "tools": [{"type": "function"}]}
+    question: JsonObject = {"type": "message", "role": "user", "content": "Call compact now."}
+    fresh: JsonObject = {"type": "message", "role": "user", "content": "Your context was shortened."}
+    notes: JsonObject = {
+        "type": "function_call", "call_id": "two", "name": "compact",
+        "arguments": '{"notes": "a door", "keep": []}',
+    }  # fmt: skip
+    feed(
+        ModelStream(timeline, ""),
+        called(1, "one"),
+        asked(2, {"input": [output, offer, question]}),
+        responses_reply(2, notes),
+        asked(3, {"input": [fresh]}),
+        called(3, "three"),
+        answered(4, ("three", "key")),
+    )
+    rows = read(timeline)
+    assert [(row["turn"], row["text"]) for row in rows if row["kind"] == "output"] == [
+        (1, "door"),
+        (3, "key"),
+    ]
+    [shown] = [row for row in rows if row["kind"] == "call" and row["name"] == "compact"]
+    assert (shown["turn"], shown["text"]) == (2, "a door\n\nCalls kept: none")
+
+
 def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timeline: Timeline):
     feed(ModelStream(timeline, ""), asked(1, {}), called(1, "a"), answered(2, ("other", "orphan")))
     first, second = read_story(timeline.path.parent).turns

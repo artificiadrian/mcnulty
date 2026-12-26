@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Literal
 
-from openai import BadRequestError, OpenAI, OpenAIError, RateLimitError
+from openai import BadRequestError, OpenAI, OpenAIError, RateLimitError, omit
 from openai.types.responses import (
     EasyInputMessageParam,
     FunctionToolParam,
@@ -17,6 +17,7 @@ from openai.types.responses import (
     ResponseOutputRefusal,
     ResponseReasoningItem,
 )
+from openai.types.responses.response_input_param import AdditionalTools
 from openai.types.responses.response_input_param import FunctionCallOutput as FunctionCallOutputParam
 from pydantic import AliasPath, BaseModel, Field, NonNegativeInt, ValidationError
 
@@ -34,21 +35,27 @@ from mcnulty.model import (
     RequestFailed,
     Respond,
     StopReason,
+    ToolOffer,
     Usage,
     cut_off,
     decide,
     latest,
 )
 from mcnulty.providers.openai.provider import count_tokens
-from mcnulty.tool import RUN
+from mcnulty.tool import RUN, Tool
 
-TOOL_PARAM: FunctionToolParam = {
-    "type": "function",
-    "name": RUN.name,
-    "description": RUN.description,
-    "parameters": RUN.parameters,
-    "strict": True,
-}
+
+def tool_param(tool: Tool) -> FunctionToolParam:
+    return {
+        "type": "function",
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": tool.parameters,
+        "strict": True,
+    }
+
+
+TOOL_PARAM = tool_param(RUN)
 
 RETRIES = 8
 """So a short outage does not end a long run: refused at once each time, a request fails after 30 to 40
@@ -84,6 +91,9 @@ def item_param(item: Input) -> ResponseInputItemParam:
             return FunctionCallOutputParam(
                 type="function_call_output", call_id=item.call_id, output=item.output
             )
+        case ToolOffer():
+            # Changing `tools` instead would lose the cache, and newer models would drop their reasoning.
+            return AdditionalTools(type="additional_tools", role="developer", tools=[tool_param(item.tool)])
 
 
 def text_details(message: ResponseOutputMessage):
@@ -131,7 +141,7 @@ def details_of(item: Output):
     return None
 
 
-def completed_result(output: tuple[Output, ...]):
+def completed_result(output: tuple[Output, ...], offered: Tool | None):
     # Keep every part in the trace, but only finished answer text can become the report.
     items = [(item, details_of(item)) for item in output]
     final = any(text and text.phase == "final_answer" for _, text in items)
@@ -142,7 +152,7 @@ def completed_result(output: tuple[Output, ...]):
     ]
     if any(text and text.status != "completed" for _, text in kept):
         return cut_off(output)
-    return decide(tuple(item for item, _ in kept))
+    return decide(tuple(item for item, _ in kept), offered)
 
 
 def usage_of(response: Response):
@@ -157,12 +167,14 @@ def usage_of(response: Response):
 
 def send(client: OpenAI, request: Request):
     previous, inputs = latest(request.conversation)
+    offered = request.offered
     response = client.responses.create(
         model=request.model,
         instructions=request.instructions,
         tools=[TOOL_PARAM],
         input=[item_param(item) for item in inputs],
         previous_response_id=previous.id if previous else None,
+        tool_choice={"type": "function", "name": offered.name} if offered else omit,
         parallel_tool_calls=False,
         reasoning={"effort": request.effort.value, "summary": "auto"},
         max_output_tokens=request.max_output_tokens,
@@ -180,7 +192,7 @@ def send(client: OpenAI, request: Request):
     readable = usage is not None and not unknown
     match response.status:
         case "completed" if readable:
-            result = completed_result(output)
+            result = completed_result(output, offered)
         case "incomplete" if readable and cut == "max_output_tokens":
             result = cut_off(output)
         case "incomplete":

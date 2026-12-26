@@ -1,0 +1,244 @@
+"""Whole runs whose context grows long, with simulated replies."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from mcnulty import agent
+from mcnulty.agent import SHORTEN, SHORTENED, Limits
+from mcnulty.model import StopReason
+from mcnulty.providers.openai.client import tool_param
+from mcnulty.report import prepare
+from mcnulty.tool import COMPACT, Compact, Script
+from mcnulty.worker import Execution, session
+from tests.responses import (
+    CALL,
+    CHAT_CALL,
+    CHAT_MESSAGE,
+    CHAT_TOOL_CALL,
+    GPT_OSS,
+    MESSAGE,
+    MODEL,
+    USAGE,
+    ChatRequest,
+    OpenAIRequest,
+    chat,
+    chat_client_for,
+    client_for,
+)
+
+LONG = USAGE | {"input_tokens": 1000}
+NOTES = {"notes": "The login works, see call 1.", "keep": [1]}
+
+
+def call(code: str = "print(42)", *, long: bool = False) -> dict[str, object]:
+    turn: dict[str, object] = {"output": [CALL | {"arguments": json.dumps({"code": code, "timeout": None})}]}
+    return turn | ({"usage": LONG} if long else {})
+
+
+def compact(arguments: object = NOTES) -> dict[str, object]:
+    return {"output": [CALL | {"name": "compact", "arguments": json.dumps(arguments)}]}
+
+
+CALLS = [call("def login():\n    return 1"), *[call(f"login() + {n}") for n in range(2, 6)]]
+"""Five short calls, so the next long one asks for notes."""
+DONE: dict[str, object] = {"output": [MESSAGE]}
+
+
+def counting():
+    number = 0
+
+    def work(request: Script):
+        nonlocal number
+        number += 1
+        return Execution(number, f"output {number} of {len(request.code)}\n", state=f"defined: n{number}")
+
+    return work
+
+
+def events_of(tmp_path: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in (tmp_path / "trace.jsonl").read_text("utf-8").splitlines()]
+
+
+def run(tmp_path: Path, *turns: dict[str, object], limits: Limits | None = None, compact_at: int = 500):
+    """Returns the outcome, the requests and the trace's events."""
+    sent: list[OpenAIRequest] = []
+    prepare(tmp_path)
+    with client_for(*turns, sent=sent) as respond:
+        reason = agent.run(respond, MODEL, "find it", tmp_path, limits or Limits(), counting(), compact_at)
+    events = events_of(tmp_path)
+    assert len(sent) == len(turns)
+    return reason, sent, events
+
+
+def texts(request: OpenAIRequest):
+    return [str(item["content"]) for item in request.input if item["type"] == "message"]
+
+
+def asks_for_notes(request: OpenAIRequest):
+    return request.tool_choice == {"type": "function", "name": "compact"}
+
+
+def test_a_long_context_starts_over(tmp_path: Path):
+    reason, sent, events = run(tmp_path, *CALLS, call("second = 6", long=True), compact(), call(), DONE)
+    assert reason is StopReason.COMPLETED
+    # The request for notes continues the old conversation and holds the last output.
+    asking = sent[6]
+    assert asks_for_notes(asking)
+    assert asking.previous_response_id == "resp_test"
+    output, used, offer, question = asking.input
+    assert output["output"] == "[call 6]\noutput 6 of 10\n\n[defined: n6]"
+    assert used["content"] == "Used 6 of 200 turns."
+    assert offer == {"type": "additional_tools", "role": "developer", "tools": [tool_param(COMPACT)]}
+    assert question["content"] == SHORTEN
+    # The new one starts with the task and refers to nothing earlier.
+    fresh = sent[7]
+    assert fresh.previous_response_id is None
+    assert fresh.tool_choice is None
+    task, message = texts(fresh)
+    assert task == "find it"
+    assert message.startswith(SHORTENED)
+    assert "The login works, see call 1." in message
+    assert "The interpreter holds defined: n6" in message
+    assert "def login():\n    return 1" in message
+    assert "output 1 of 25" in message
+    assert message.endswith("Used 7 of 200 turns.")
+    assert sent[8].previous_response_id == "resp_test"
+    assert events[0]["compact_at"] == 500
+    assert events[-1]["turn"] == 9
+    assert events[-1]["tokens"] == 8 * 110 + 1010
+
+
+def test_short_runs_send_what_they_always_sent(tmp_path: Path):
+    _, sent, _ = run(tmp_path, *CALLS, call(), DONE)
+    assert [request.tool_choice for request in sent] == [None] * 7
+    assert [item["type"] for item in sent[-1].input] == ["function_call_output", "message"]
+
+
+def test_new_notes_replace_the_old_ones(tmp_path: Path):
+    again = compact({"notes": "Only this matters.", "keep": []})
+    more = [call(f"later({n})", long=True) for n in range(5)]
+    _, sent, _ = run(tmp_path, *CALLS, call(long=True), compact(), *more, again, DONE)
+    # Five calls lie between two requests for notes, however long the context is.
+    assert [number for number, request in enumerate(sent) if asks_for_notes(request)] == [6, 12]
+    _, message = texts(sent[-1])
+    assert "Only this matters." in message
+    assert "The login works" not in message
+    assert "call 1, exit 0, set login: def login(): return 1" in message
+    assert "=== " in message
+    assert "output 1 of 25" not in message
+
+
+BAD = [
+    pytest.param(compact({"notes": " ", "keep": []}), "the notes are empty", id="empty"),
+    pytest.param(
+        compact({"notes": "x", "keep": ["1"]}), "keep.0: Input should be a valid integer", id="keep"
+    ),
+    pytest.param(call(), "Your reply called 'run' instead of compact.", id="other-tool"),
+    pytest.param(DONE, "Your reply did not call compact.", id="text"),
+    pytest.param(
+        DONE | {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}},
+        "Your reply was cut off at the output limit.",
+        id="cut",
+    ),
+]
+
+
+@pytest.mark.parametrize(("bad", "problem"), BAD)
+def test_bad_notes_are_asked_for_once_more(tmp_path: Path, bad: dict[str, object], problem: str):
+    reason, sent, events = run(tmp_path, *CALLS, call(long=True), bad, compact(), DONE)
+    assert reason is StopReason.COMPLETED
+    assert asks_for_notes(sent[7])
+    assert problem in texts(sent[7])[-1]
+    assert texts(sent[8])[1].startswith(SHORTENED)
+    [message] = [event["message"] for event in events if event["event"] == "rejected"]
+    assert problem in str(message)
+
+
+@pytest.mark.parametrize(("bad", "problem"), BAD)
+def test_failed_notes_lose_nothing(tmp_path: Path, bad: dict[str, object], problem: str):
+    """The run goes on with its whole conversation and asks again after five more calls. The failures do not
+    add up to the malformed replies that end a run."""
+    later = [call(long=True) for _ in range(5)]
+    turns = (*CALLS, call(long=True), bad, bad, *later, bad, compact(), DONE)
+    reason, sent, _ = run(tmp_path, *turns)
+    assert reason is StopReason.COMPLETED
+    whole = sent[8]
+    assert not asks_for_notes(whole)
+    assert whole.previous_response_id == "resp_test"
+    assert [item["type"] for item in whole.input] == ["function_call_output", "message"]
+    assert problem not in str(whole.input)
+    assert [number for number, request in enumerate(sent) if asks_for_notes(request)] == [6, 7, 13, 14]
+
+
+def test_no_notes_without_a_turn_to_use_them(tmp_path: Path):
+    reason, sent, _ = run(tmp_path, *CALLS, call(long=True), call(), limits=Limits(turns=7))
+    assert reason is StopReason.TURN_LIMIT
+    assert not any(map(asks_for_notes, sent))
+
+
+def test_a_spent_limit_ends_the_run_during_the_notes(tmp_path: Path):
+    prepare(tmp_path)
+    _ = (tmp_path / "workspace/report.md").write_text("draft", "utf-8")
+    refused = StopReason.COST_LIMIT
+    with client_for(*CALLS, call(long=True)) as respond:
+        reason = agent.run(
+            lambda request: refused if request.offered else respond(request),
+            MODEL, "find it", tmp_path, Limits(), counting(), 500,
+        )  # fmt: skip
+    assert reason is refused
+    assert (tmp_path / "workspace/report.md").read_text("utf-8") == "draft"
+
+
+def test_output_cannot_imitate_a_marker(tmp_path: Path):
+    _, sent, _ = run(tmp_path, *CALLS, call(long=True), compact(), DONE)
+    _, message = texts(sent[-1])
+    marks = {line.split()[1] for line in message.splitlines() if line.startswith("=== ")}
+    assert len(marks) == 1
+    assert len(marks.pop()) == 8
+    (tmp_path / "again").mkdir()
+    _, sent, _ = run(tmp_path / "again", *CALLS, call(long=True), compact(), DONE)
+    assert texts(sent[-1])[1] != message
+
+
+def test_deepinfra_gets_the_tool_beside_run(tmp_path: Path):
+    def turn(name: str, arguments: object, tokens: int = 100):
+        function = {"name": name, "arguments": json.dumps(arguments)}
+        usage = {"prompt_tokens": tokens, "completion_tokens": 10}
+        return chat(CHAT_CALL | {"tool_calls": [CHAT_TOOL_CALL | {"function": function}]}, usage=usage)
+
+    script = {"code": "print(1)", "timeout": None}
+    sent: list[ChatRequest] = []
+    turns = (
+        *[turn("run", script)] * 4,
+        turn("run", script, 1000),
+        turn("compact", NOTES),
+        chat(CHAT_MESSAGE),
+    )
+    prepare(tmp_path)
+    with chat_client_for(*turns, sent=sent) as respond:
+        assert agent.run(respond, GPT_OSS, "find it", tmp_path, Limits(), counting(), 500) == "completed"
+    assert [len(request.tools) for request in sent] == [1] * 5 + [2, 1]
+    assert sent[5].messages[-1] == {"role": "user", "content": SHORTEN}
+    assert [message["role"] for message in sent[6].messages] == ["system", "user", "user"]
+
+
+def test_the_interpreter_survives(tmp_path: Path):
+    """With the real interpreter: names stay, and each call's code can be read from its file."""
+    prepare(tmp_path)
+    codes = ["def login():\n    return 'token'", *["pass"] * 4]
+    check = "print(login(), open('calls/0001.py').read())"
+    turns = (*map(call, codes), call("pass", long=True), compact(), call(check), DONE)
+    sent: list[OpenAIRequest] = []
+    with client_for(*turns, sent=sent) as respond, session(tmp_path / "workspace") as work:
+        assert agent.run(respond, MODEL, "find it", tmp_path, Limits(), work, 500) == "completed"
+    assert "The interpreter holds defined: login()" in texts(sent[7])[1]
+    assert sent[8].input[0]["output"] == f"[call 7]\ntoken {codes[0]}\n"
+
+
+def test_the_tool_holds_no_unsupported_schema():
+    schema = Compact.model_json_schema()
+    assert schema["required"] == ["notes", "keep"]
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["keep"]["items"] == {"type": "integer"}

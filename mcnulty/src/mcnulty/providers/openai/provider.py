@@ -50,6 +50,7 @@ PROVIDER = Provider(
             efforts=tuple(Effort),
             # At medium it reasoned little before each call and guessed instead of testing.
             default_effort=Effort.HIGH,
+            compact_at=100_000,
         ),
     ),
 )

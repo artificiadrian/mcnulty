@@ -16,6 +16,7 @@ from openai.types.chat import (
     ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
 )
+from openai.types.shared_params import FunctionDefinition
 from pydantic import AliasPath, BaseModel, Field, NonNegativeFloat, NonNegativeInt
 
 from mcnulty.model import (
@@ -31,17 +32,25 @@ from mcnulty.model import (
     RequestFailed,
     Respond,
     StopReason,
+    ToolOffer,
     Usage,
     cut_off,
     decide,
 )
 from mcnulty.providers.deepinfra.provider import count_tokens
-from mcnulty.tool import RUN
+from mcnulty.tool import RUN, Tool
 
-TOOL_PARAM: ChatCompletionFunctionToolParam = {
-    "type": "function",
-    "function": {"name": RUN.name, "description": RUN.description, "parameters": RUN.parameters},
-}
+
+def tool_param(tool: Tool) -> ChatCompletionFunctionToolParam:
+    function: FunctionDefinition = {
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": tool.parameters,
+    }
+    return {"type": "function", "function": function}
+
+
+TOOL_PARAM = tool_param(RUN)
 
 RETRIES = 8
 """So a short outage does not end a long run: refused at once each time, a request fails after 30 to 40
@@ -100,6 +109,9 @@ def messages(instructions: str, conversation: Conversation) -> Iterator[ChatComp
                 yield ChatCompletionToolMessageParam(
                     role="tool", tool_call_id=entry.call_id, content=entry.output
                 )
+            case ToolOffer():
+                # The API has no such item. The request lists the tool beside `run`.
+                pass
             case Reply():
                 yield assistant_message(entry)
 
@@ -138,10 +150,12 @@ def usage_of(completion: ChatCompletion):
 
 
 def send(client: OpenAI, request: Request):
+    offered = request.offered
     completion = client.chat.completions.create(
         model=request.model,
         messages=list(messages(request.instructions, request.conversation)),
-        tools=[TOOL_PARAM],
+        # DeepInfra documents no way to require a tool, so the conversation asks for it.
+        tools=[TOOL_PARAM, tool_param(offered)] if offered else [TOOL_PARAM],
         # DeepInfra's docs do not list this parameter, so a reply can still hold several calls.
         parallel_tool_calls=False,
         reasoning_effort=request.effort.value,
@@ -161,7 +175,7 @@ def send(client: OpenAI, request: Request):
         case ["content_filter"]:
             result = StopReason.REFUSAL
         case ["stop" | "tool_calls"] if usage is not None and not unknown:
-            result = decide(output)
+            result = decide(output, offered)
         case _:
             result = StopReason.ERROR
     return Reply(

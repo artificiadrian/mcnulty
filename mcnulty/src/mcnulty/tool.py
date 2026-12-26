@@ -1,8 +1,8 @@
-"""The one tool the model has: what the model reads about it and the arguments it sends."""
+"""The model's tools, `run` and at times `compact`: what it reads about them and the arguments it sends."""
 
 from dataclasses import dataclass
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 CALL_SECONDS = 300
 MAX_CALL_SECONDS = 86_400
@@ -53,3 +53,28 @@ Make HTTP requests with httpx or requests. Targets often use self-signed certifi
 verify=False.""",
     parameters=Script.model_json_schema(),
 )
+
+
+# A docstring here would reach the model as the schema's description.
+class Compact(BaseModel, frozen=True, extra="forbid", strict=True):
+    notes: str = Field(description="Everything you need to continue without your earlier reasoning.")
+    keep: list[int] = Field(
+        description="Numbers of the calls to keep with code and output, such as working code or output you "
+        + "still need. Functions they use from other calls are added for you. May be empty."
+    )
+
+    @field_validator("notes")
+    @classmethod
+    def check_notes(cls, notes: str):
+        if not notes.strip():
+            message = "the notes are empty"
+            raise ValueError(message)
+        return notes
+
+
+COMPACT = Tool(
+    name="compact",
+    description="Shorten your context to the task, your notes and the calls you keep.",
+    parameters=Compact.model_json_schema(),
+)
+"""Offered only when the context has grown long."""

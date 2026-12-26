@@ -37,6 +37,11 @@ def parse(body: dict[str, Any], path: str = RESPONSES, model: str = "gpt-6-luna"
         ({"service_tier": "auto"}, "service tier"),
         ({"background": True}, "background"),
         ({"input": [{"type": "additional_tools", "tools": [{"type": "web_search"}]}]}, "as input"),
+        ({"input": [{"type": "additional_tools"}]}, "as input"),
+        (
+            {"input": [{"type": "additional_tools", "tools": [{"type": "function"}, {"type": "mcp"}]}]},
+            "as input",
+        ),
         ({"input": [{"type": "configuration_update"}]}, "as input"),
         ({"input": [{"type": ["message"]}]}, "as input"),
         ({"input": [{"id": "msg_1"}]}, "as input"),
@@ -122,3 +127,12 @@ def test_a_harness_may_send_a_reply_back():
         {"type": "function_call_output", "call_id": "c", "output": [{"type": "input_text", "text": "a"}]},
     ]
     assert parse({"input": items}).model.name == "gpt-6-luna"
+
+
+def test_a_harness_may_add_its_own_tool_later():
+    added = {
+        "type": "additional_tools",
+        "role": "developer",
+        "tools": [{"type": "function", "name": "compact"}],
+    }
+    assert parse({"input": [added]}).model.name == "gpt-6-luna"

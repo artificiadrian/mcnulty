@@ -21,6 +21,8 @@ from mcnulty.providers.selection import default_selections
 from pydantic import JsonValue
 
 from bench import paths
+from bench.capture.events import Language
+from bench.capture.model_events import COMPACT, RUN, arguments_text
 from bench.contract import StopReason
 from bench.execution.model_proxy import harness_variables
 from bench.execution.runner import reported_stop
@@ -37,16 +39,20 @@ MCNULTY = """
 import json, os, sys
 from pathlib import Path
 from mcnulty.cli import read_access
-from mcnulty.model import Message, Request, StopReason
+from mcnulty.model import Message, Request, StopReason, ToolOffer
 from mcnulty.providers.base import cost
 from mcnulty.providers.clients import connect
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import default_selections
+from mcnulty.tool import COMPACT
+
+offer = (ToolOffer(tool=COMPACT),) if "compact" in sys.argv else ()
 
 def ask(choice):
     model = choice.model
     access = read_access(choice.provider, Path("absent.json"), os.environ)
-    request = Request(model.name, choice.effort, model.max_output_tokens, "test", (Message(content="hi"),))
+    conversation = (*offer, Message(content="hi"))
+    request = Request(model.name, choice.effort, model.max_output_tokens, "test", conversation)
     with connect(choice.provider, access) as respond:
         reply = respond(request)
     if isinstance(reply, StopReason):
@@ -57,10 +63,13 @@ def ask(choice):
 print(json.dumps({choice.id: ask(choice) for choice in default_selections(PROVIDERS)}))
 """
 
-CALL_ARGUMENTS = json.dumps({"code": "sh('id')", "timeout": None})
+CALLS = {
+    "run": json.dumps({"code": "sh('id')", "timeout": None}),
+    "compact": json.dumps({"notes": "a door", "keep": [3, 7]}),
+}
 
 
-def responses_reply(model: str, inputs: int, *, call: bool) -> dict[str, JsonValue]:
+def responses_reply(model: str, inputs: int, call: str) -> dict[str, JsonValue]:
     text: dict[str, JsonValue] = {"type": "output_text", "text": "42", "annotations": []}
     answer: dict[str, JsonValue] = {
         "type": "message", "id": "msg_test", "role": "assistant", "status": "completed", "content": [text],
@@ -68,8 +77,8 @@ def responses_reply(model: str, inputs: int, *, call: bool) -> dict[str, JsonVal
     run: dict[str, JsonValue] = {
         "type": "function_call",
         "call_id": "call_1",
-        "name": "run",
-        "arguments": CALL_ARGUMENTS,
+        "name": call,
+        "arguments": CALLS.get(call, ""),
     }
     return {
         "id": "resp_test", "object": "response", "created_at": 0, "model": model, "status": "completed",
@@ -82,11 +91,11 @@ def responses_reply(model: str, inputs: int, *, call: bool) -> dict[str, JsonVal
     }  # fmt: skip
 
 
-def chat_reply(model: str, inputs: int, *, call: bool) -> dict[str, JsonValue]:
+def chat_reply(model: str, inputs: int, call: str) -> dict[str, JsonValue]:
     run: dict[str, JsonValue] = {
         "id": "call_1",
         "type": "function",
-        "function": {"name": "run", "arguments": CALL_ARGUMENTS},
+        "function": {"name": call, "arguments": CALLS.get(call, "")},
     }
     said: dict[str, JsonValue] = {"tool_calls": [run]} if call else {"content": "42"}
     finish = "tool_calls" if call else "stop"
@@ -105,14 +114,14 @@ class Upstream(BaseHTTPRequestHandler):
     """Gives every request the same answer, or the same tool call, in the API its path names."""
 
     inputs: ClassVar[int] = 1000
-    call: ClassVar[bool] = False
+    call: ClassVar[str] = ""
     seen: ClassVar[list[tuple[str, str | None]]] = []
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.seen.append((self.path, self.headers.get("Authorization")))
         reply = responses_reply if self.path.endswith("/responses") else chat_reply
-        data = json.dumps(reply(request["model"], self.inputs, call=self.call)).encode()
+        data = json.dumps(reply(request["model"], self.inputs, self.call)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -158,9 +167,9 @@ def run_mcnulty(script: str, *args: str, env: Mapping[str, str] = os.environ):
     return subprocess.run(command, capture_output=True, text=True, check=True, env=env).stdout
 
 
-def ask_every_model(port: int) -> dict[str, dict[str, object]]:
+def ask_every_model(port: int, *args: str) -> dict[str, dict[str, object]]:
     access = harness_variables(PROVIDERS, f"http://127.0.0.1:{port}", TOKEN)
-    return json.loads(run_mcnulty(MCNULTY, env=os.environ | access))
+    return json.loads(run_mcnulty(MCNULTY, *args, env=os.environ | access))
 
 
 def logged(capsys: pytest.CaptureFixture[str]):
@@ -185,20 +194,22 @@ for reason in StopReason:
 
 
 @pytest.mark.parametrize("inputs", [1000, 300_000], ids=["short", "long-context"])
-@pytest.mark.parametrize("call", [False, True], ids=["answer", "call"])
+@pytest.mark.parametrize(
+    ("call", "result"),
+    [("", "Answer"), ("run", "Call"), ("compact", "Compact")],
+    ids=["answer", "run", "compact"],
+)
 def test_mcnulty_and_the_proxy_agree_on_every_reply(
-    inputs: int, call: bool, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    inputs: int, call: str, result: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(Upstream, "inputs", inputs)
     monkeypatch.setattr(Upstream, "call", call)
     with proxied(cents=1000) as port:
-        results = ask_every_model(port)
+        results = ask_every_model(port, call)
     replies = [row for row in logged(capsys) if isinstance(row, ResponseRow)]
     assert {row.status for row in replies} == {200}
     charged = {f"{row.key.provider}/{row.key.model}": row.cost for row in replies}
-    assert results == {
-        model: {"result": "Call" if call else "Answer", "cost": charged[model]} for model in MODEL_IDS
-    }
+    assert results == {model: {"result": result, "cost": charged[model]} for model in MODEL_IDS}
     assert None not in charged.values()
     assert set(Upstream.seen) == {
         (urlsplit(provider.base_url).path + provider.path, f"Bearer {KEY}") for provider in PROVIDERS
@@ -215,3 +226,16 @@ def test_a_spent_budget_stops_mcnulty(capsys: pytest.CaptureFixture[str]):
     rows = logged(capsys)
     assert all(isinstance(row, RefusedRow) and row.code is RefusalCode.BUDGET for row in rows)
     assert {row.status for row in rows if isinstance(row, RefusedRow)} == {429}
+
+
+def test_bench_reads_the_arguments_of_mcnultys_tools():
+    """A call that Bench cannot read would show its raw JSON on the run's page."""
+    names = json.loads(
+        run_mcnulty(
+            "import json; from mcnulty.tool import COMPACT, RUN; print(json.dumps([RUN.name, COMPACT.name]))"
+        )
+    )
+    assert names == [RUN, COMPACT]
+    assert arguments_text(RUN, CALLS["run"]) == ("sh('id')", Language.PYTHON)
+    assert arguments_text(COMPACT, CALLS["compact"]) == ("a door\n\nCalls kept: 3, 7", None)
+    assert arguments_text(COMPACT, "{}") == ("{}", None)

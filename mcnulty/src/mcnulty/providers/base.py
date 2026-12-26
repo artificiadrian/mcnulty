@@ -61,6 +61,9 @@ class Model:
     """Accepted reasoning efforts."""
     default_effort: Effort
     """One of `efforts`, used when none is given."""
+    compact_at: int
+    """Tokens of context after which the conversation is shortened, unless the caller sets another number.
+    This plus the longest reply must fit the context window."""
 
 
 class Tokens(BaseModel, frozen=True, strict=True):

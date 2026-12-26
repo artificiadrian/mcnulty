@@ -46,7 +46,8 @@ class OpenAIRequest(BaseModel, frozen=True):
     max_output_tokens: int
     previous_response_id: str | None = None
     service_tier: str | None = None
-    input: tuple[dict[str, str], ...]
+    input: tuple[dict[str, object], ...]
+    tool_choice: dict[str, str] | None = None
 
 
 def openai_client(*turns: dict[str, object], sent: list[OpenAIRequest] | None = None):
@@ -118,7 +119,7 @@ def chat_client_for(
             sent.append(body)
         assert body.messages[0]["role"] == "system"
         assert body.model == GPT_OSS.model.name
-        assert body.tools == (deepinfra.TOOL_PARAM,)
+        assert body.tools[0] == deepinfra.TOOL_PARAM
         assert not body.parallel_tool_calls
         assert body.reasoning_effort == GPT_OSS.effort
         assert body.max_tokens == GPT_OSS.model.max_output_tokens

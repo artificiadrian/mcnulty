@@ -33,6 +33,8 @@ PROVIDER = Provider(
             efforts=(Effort.LOW, Effort.MEDIUM, Effort.HIGH),
             # At medium it planned too little to follow up on what it found.
             default_effort=Effort.HIGH,
+            # The window holds 131,072 tokens, and a reply can take half of it.
+            compact_at=60_000,
         ),
         Model(
             name="Qwen/Qwen4-35B-A3B",
@@ -40,6 +42,7 @@ PROVIDER = Provider(
             max_output_tokens=65_536,
             efforts=(Effort.NONE, Effort.LOW, Effort.HIGH, Effort.XHIGH),
             default_effort=Effort.HIGH,
+            compact_at=100_000,
         ),
     ),
 )

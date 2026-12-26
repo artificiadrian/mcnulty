@@ -56,7 +56,14 @@ def opened(path: Path):
             stream.close()
 
 
-def start(stream: TextIO, selection: Selection, instructions: str, task: str, limits: dict[str, object]):
+def start(
+    stream: TextIO,
+    selection: Selection,
+    instructions: str,
+    task: str,
+    limits: dict[str, object],
+    compact_at: int,
+):
     record(
         stream,
         0,
@@ -64,6 +71,7 @@ def start(stream: TextIO, selection: Selection, instructions: str, task: str, li
         model=selection.id,
         effort=selection.effort,
         limits=limits,
+        compact_at=compact_at,
         instructions=instructions,
         tools=[asdict(RUN)],
         task=task,
