@@ -105,9 +105,10 @@
       frame = requestAnimationFrame(() => {
         // Turns that load change the height, and the browser scrolls to keep its place. Only the reader leaves the end.
         if (gliding) return;
-        if (following && performance.now() - acted > 1000 && !atEnd()) {
-          toEnd(true);
-          return;
+        if (following && performance.now() - acted > 1000) {
+          // Its scroll can also end a pixel short of the end, which needs no glide.
+          toEnd(!atEnd());
+          if (gliding) return;
         }
         const top = pinned ?? measure();
         if (top) onscrolled(top, atEnd());
