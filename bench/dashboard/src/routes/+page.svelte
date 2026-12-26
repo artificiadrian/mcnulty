@@ -7,13 +7,15 @@
   import { outcomeSegments } from "#lib/outcome/segments.ts";
   import { batchStates, batchText, batchTitle, sharedStarts, batchTime } from "#lib/batches/batches.ts";
   import { statuses } from "#lib/outcome/status.ts";
-  import Search from "@lucide/svelte/icons/search";
   import { snapshot } from "$app/navigation";
   import { batchPath } from "#lib/navigation/here.svelte.ts";
   import { matcher } from "#lib/ui/search.ts";
   import { charge } from "#lib/outcome/cost.ts";
   import { count, elapsed } from "#lib/ui/format.ts";
   import Notice from "#lib/ui/Notice.svelte";
+  import LiveDot from "#lib/ui/LiveDot.svelte";
+  import SearchField from "#lib/ui/SearchField.svelte";
+  import TextButton from "#lib/ui/TextButton.svelte";
   import Value from "#lib/ui/Value.svelte";
   import type { PageProps } from "./$types";
 
@@ -47,16 +49,13 @@
         <span class="text-lg font-semibold text-dim" aria-live="polite">
           {query ? `${count(visible.length)} of ${count(batches.length)}` : count(batches.length)}
         </span>
-        <label class="relative ml-auto">
-          <Search class="pointer-events-none absolute top-2 left-2 size-4 text-dim" />
-          <input
-            type="search"
-            aria-label="Find experiments"
+        <div class="ml-auto">
+          <SearchField
+            label="Find experiments"
             placeholder="Name, suite, image, arguments or date"
             bind:value={query}
-            class="h-8 w-72 rounded-md border border-line bg-raised pr-3 pl-8 text-xs text-ink placeholder:text-dim hover:border-edge"
           />
-        </label>
+        </div>
         <a
           href={batchPath(newest.name)}
           class="rounded-md bg-raised px-3 text-xs/8 font-medium text-ink inset-ring inset-ring-selected hover:bg-selected"
@@ -184,7 +183,7 @@
                     batch.state === "completed" && "text-dim",
                   ]}
                 >
-                  {#if batch.state === "running"}<span class="size-2 rounded-full bg-accent"></span>{/if}
+                  {#if batch.state === "running"}<LiveDot />{/if}
                   {batchStates[batch.state]}
                 </span>
               </td>
@@ -239,9 +238,7 @@
       </table>
     {:else}
       <Notice title="No matching experiments">
-        <button type="button" class="text-accent hover:underline" onclick={() => (query = "")}>
-          Clear search
-        </button>
+        <TextButton tone="accent" onclick={() => (query = "")}>Clear search</TextButton>
       </Notice>
     {/if}
   {:else}

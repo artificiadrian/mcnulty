@@ -5,6 +5,7 @@
   import { plural } from "#lib/ui/format.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import { type Filter, filterNames, needsBaseline } from "#lib/navigation/view.ts";
+  import Toggle from "#lib/ui/Toggle.svelte";
   import { filters } from "./tasks";
 
   let {
@@ -36,22 +37,18 @@
 </script>
 
 {#snippet option(name: Filter)}
-  <button
-    type="button"
+  <Toggle
+    pressed={selected === name}
+    count={counts[name]}
+    roomy
     title={filters[name].hint || undefined}
-    aria-pressed={selected === name}
     onclick={() => {
       open = false;
       void setView({ filter: name });
     }}
-    class={[
-      "flex h-7 shrink-0 items-center justify-between gap-2 rounded-md px-2 text-xs -outline-offset-2",
-      selected === name ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
-    ]}
   >
     {filters[name].label}
-    <span class={selected === name ? "text-accent" : "text-text"}>{counts[name]}</span>
-  </button>
+  </Toggle>
 {/snippet}
 
 <div class="flex h-12 items-center gap-2 whitespace-nowrap">

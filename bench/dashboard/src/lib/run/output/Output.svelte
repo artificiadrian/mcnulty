@@ -3,6 +3,7 @@
   import { duration, money } from "#lib/ui/format.ts";
   import AgentText from "#lib/ui/markdown/AgentText.svelte";
   import { resultText, statuses } from "#lib/outcome/status.ts";
+  import Scroller from "#lib/ui/Scroller.svelte";
   import Value from "#lib/ui/Value.svelte";
   import { secondsBetween } from "#lib/run/turns.ts";
 
@@ -17,8 +18,8 @@
   const discovered = $derived(secondsBetween(run.harness_started, seen?.time ?? null));
 </script>
 
-<section aria-label="Run evidence" class="min-h-0 flex-1 scroll-stable overflow-y-auto">
-  <div class="min-h-full divide-y divide-line border-r border-line">
+<Scroller label="Run evidence">
+  <div class="divide-y divide-line">
     {#if result && detailed}
       <div class="px-6 py-4">
         <h2 class={["mb-2 font-medium", error ? statuses.error.color : "text-ink"]}>
@@ -71,7 +72,7 @@
       {/if}
     </div>
   </div>
-</section>
+</Scroller>
 
 {#snippet path()}<span class="font-mono text-xs text-dim">out/workspace/report.md</span>{/snippet}
 {#snippet truncated()}<span class="text-xs text-text">Preview truncated</span>{/snippet}

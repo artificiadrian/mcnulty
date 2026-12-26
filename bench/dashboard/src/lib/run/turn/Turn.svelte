@@ -6,6 +6,7 @@
   import type { Turn, TurnDetail } from "#lib/api/schema.ts";
   import { missingReply, seconds, turnCost, turnSpans } from "#lib/run/turns.ts";
   import FlagMark from "#lib/outcome/FlagMark.svelte";
+  import Frame from "#lib/ui/Frame.svelte";
   import Value from "#lib/ui/Value.svelte";
   import LongText from "#lib/ui/LongText.svelte";
   import Requests from "./requests/Requests.svelte";
@@ -240,9 +241,7 @@
           <h3 class="font-medium text-ink">Model reply</h3>
           {#if lines > 1}<span class="text-dim">{count(lines)} lines</span>{/if}
         </header>
-        <div class="overflow-clip rounded-md border border-line bg-page">
-          <LongText text={detail.answer} strong />
-        </div>
+        <Frame><LongText text={detail.answer} strong /></Frame>
       </section>
     {/if}
     {#if detail?.packages.length}

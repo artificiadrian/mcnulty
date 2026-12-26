@@ -14,6 +14,7 @@
   import StatusMark from "#lib/outcome/StatusMark.svelte";
   import Transcript from "#lib/run/transcript/Transcript.svelte";
   import TurnList from "#lib/run/turn-list/TurnList.svelte";
+  import Tab from "#lib/ui/Tab.svelte";
   import Value from "#lib/ui/Value.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
   import {
@@ -168,17 +169,9 @@
     <div class="flex h-10 shrink-0 items-center gap-5 border-b border-line px-6">
       <div role="group" aria-label="Run sections" class="flex h-full shrink-0 gap-5">
         {#each panels as item (item)}
-          <button
-            type="button"
-            aria-pressed={section === item}
-            class={[
-              "h-full border-b-2 text-sm",
-              section === item ? "border-accent text-ink" : "border-transparent text-dim hover:text-ink",
-            ]}
-            onclick={() => void setView({ panel: item })}
-          >
+          <Tab selected={section === item} onclick={() => void setView({ panel: item })}>
             {item[0]?.toUpperCase()}{item.slice(1)}
-          </button>
+          </Tab>
         {/each}
       </div>
       <div class="ml-auto flex flex-wrap items-center justify-end gap-x-4 text-xs text-text">

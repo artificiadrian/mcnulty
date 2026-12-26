@@ -3,7 +3,7 @@
   import CutNote from "./CutNote.svelte";
   import FoldToggle from "./FoldToggle.svelte";
   import { lineCount } from "./format";
-  import { colorPython } from "./python";
+  import ExactText from "./ExactText.svelte";
 
   /**
    * Long text starts folded, so the parts after it stay near. The frame around it is the caller's.
@@ -32,16 +32,11 @@
   const long = $derived(lines > most + 4 || text.length > 4000);
   const shown = $derived(long && !whole ? text.split("\n").slice(0, most).join("\n").slice(0, 3000) : text);
   const hidden = $derived(lines - lineCount(shown));
-  const pieces = $derived(python ? colorPython(shown) : [{ text: shown, color: "" }]);
 </script>
 
-<pre
-  bind:this={block}
-  class={[
-    // The turn's header sticks above the text.
-    "scroll-mt-8 px-3 py-2 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap",
-    strong && !python ? "text-ink" : "text-text",
-  ]}>{#each pieces as { text, color }, index (index)}{#if color}<span class={color}>{text}</span
-      >{:else}{text}{/if}{/each}</pre>
+<!-- The turn's header sticks above the text. -->
+<div bind:this={block} class={["scroll-mt-8 px-3 py-2", strong && !python ? "text-ink" : "text-text"]}>
+  <ExactText text={shown} {python} />
+</div>
 {#if cut && (whole || !long)}<CutNote {cut} />{/if}
 {#if long}<FoldToggle open={whole} {hidden} {cut} onclick={toggle} />{/if}
