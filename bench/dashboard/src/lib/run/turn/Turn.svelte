@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { RequestPage } from "#lib/api/client.ts";
   import type { Turn } from "#lib/api/schema.ts";
+  import type { Compacted } from "#lib/run/compactions.ts";
   import { missingReply, seconds, turnSpans } from "#lib/run/turns.ts";
   import { duration } from "#lib/ui/format.ts";
   import Frame from "#lib/ui/Frame.svelte";
@@ -27,6 +28,7 @@
     live,
     harnessEnd,
     flag,
+    compacted,
     onjump,
   }: {
     turn: Turn;
@@ -39,6 +41,8 @@
     harnessEnd: number | null;
     /** Whether this turn produced the first observed flag. */
     flag: boolean;
+    /** The input tokens around this turn, if it shortened the context. */
+    compacted?: Compacted;
     onjump: (turn: number) => void;
   } = $props();
 
@@ -67,7 +71,7 @@
   {@attach loader.watch(root)}
   class="mb-2 border-y border-line bg-panel [contain-intrinsic-size:auto_--spacing(60)] [content-visibility:auto]"
 >
-  <TurnHeader {turn} {spans} {start} {live} {harnessEnd} {flag} {onjump} />
+  <TurnHeader {turn} {spans} {start} {live} {harnessEnd} {flag} {compacted} {onjump} />
 
   <div class="grid grid-cols-1 content-start gap-3 px-4 py-3">
     {#if turn.failure}<ModelError failure={turn.failure} body={detail?.error ?? null} />{/if}
@@ -75,7 +79,7 @@
     {#if !loader.message && !current && hasMore(turn)}
       <div class="grid h-14" aria-hidden="true"><Frame /></div>
     {/if}
-    {#if detail?.compaction}<Compaction compaction={detail.compaction} />{/if}
+    {#if detail?.compaction}<Compaction compaction={detail.compaction} {onjump} />{/if}
     {#each detail?.steps as step, index (index)}<ToolCall {step} {running} />{/each}
     {#if detail && turn.answered}<ModelReply text={detail.answer} />{/if}
     {#if detail?.packages.length}<Packages packages={detail.packages} since={turn.asked} />{/if}

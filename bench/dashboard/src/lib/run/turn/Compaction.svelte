@@ -1,21 +1,33 @@
 <script lang="ts">
   import type { TurnDetail } from "#lib/api/schema.ts";
   import { cutOf } from "#lib/ui/format.ts";
-  import Frame from "#lib/ui/Frame.svelte";
-  import LongText from "#lib/ui/LongText.svelte";
+  import AgentText from "#lib/ui/markdown/AgentText.svelte";
+  import TextButton from "#lib/ui/TextButton.svelte";
 
-  /** What the model kept when it shortened its context: its notes and the numbers of some calls. */
-  let { compaction }: { compaction: NonNullable<TurnDetail["compaction"]> } = $props();
+  /** What the model took into its new context: its notes, and the calls it asked to keep. */
+  let {
+    compaction,
+    onjump,
+  }: { compaction: NonNullable<TurnDetail["compaction"]>; onjump: (turn: number) => void } = $props();
 
   const { notes, kept } = $derived(compaction);
 </script>
 
-<section aria-label="Context shortened" class="text-xs">
-  <Frame>
-    <h3 class="px-3 pt-2 font-medium text-ink">Context shortened</h3>
-    <LongText text={notes.text} lines={notes.lines} cut={cutOf(notes)} strong />
-    <p class="px-3 pb-2 text-dim">
-      Calls kept: {kept.map(({ call }) => call).join(", ") || "none"}
-    </p>
-  </Frame>
+<section aria-label="Compacted" class="grid grid-cols-1 gap-2">
+  <AgentText title="Notes" text={notes.text} cut={cutOf(notes)} />
+  <div class="flex flex-wrap gap-x-3 text-xs/5 text-dim">
+    <!-- McNulty keeps more than the model asks for, and Bench does not record what. -->
+    <h3 class="font-medium text-ink" title="McNulty also keeps its last 5 calls">Kept on request</h3>
+    {#each kept as { call, turn }, index (index)}
+      {#if turn === null}
+        <span title="Turn unknown">Call {call}</span>
+      {:else}
+        <TextButton tone="accent" underlined title="Turn {turn}" onclick={() => onjump(turn)}>
+          Call {call}
+        </TextButton>
+      {/if}
+    {:else}
+      <span>None chosen</span>
+    {/each}
+  </div>
 </section>
