@@ -1,5 +1,12 @@
 import type { Turn, TurnDetail } from "#lib/api/schema.ts";
 
+/** A model error's message on one line. An error page can be long, and the raw body holds all of it. */
+export function errorLine(message: string) {
+  const most = 300;
+  const line = message.trim().replace(/\s+/g, " ");
+  return line.length > most ? `${line.slice(0, most)}…` : line;
+}
+
 /** Whether loading the turn will bring a call, an output, a reply or a compaction. */
 export function hasMore(turn: Pick<Turn, "first_line" | "compaction" | "answered" | "output_count">) {
   return turn.first_line !== "" || turn.compaction !== null || turn.answered || turn.output_count > 0;
