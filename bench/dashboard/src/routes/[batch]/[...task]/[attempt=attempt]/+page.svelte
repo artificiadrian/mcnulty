@@ -3,6 +3,7 @@
   import { poll } from "#lib/api/poll.svelte.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import { panels, type Show } from "#lib/navigation/view.ts";
+  import { unfinished as isUnfinished } from "#lib/outcome/status.ts";
   import { splitTask } from "#lib/outcome/task.ts";
   import Details from "#lib/run/details/Details.svelte";
   import Header from "#lib/run/header/Header.svelte";
@@ -22,7 +23,7 @@
 
   const run = $derived(data.run);
   const live = $derived(run.status === "running");
-  const unfinished = $derived(live || run.status === "waiting");
+  const unfinished = $derived(isUnfinished(run));
   const clock = new Clock(() => live);
   poll(
     () => data.address,

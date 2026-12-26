@@ -83,5 +83,5 @@
       </button>
     {/if}
   </div>
-  <Totals {run} {total} {unfinished} />
+  {#if run.status !== "waiting"}<Totals {run} {total} {unfinished} />{/if}
 </section>

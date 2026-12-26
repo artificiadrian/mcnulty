@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { RunDetail } from "#lib/api/schema.ts";
+  import { unfinished } from "#lib/outcome/status.ts";
   import AgentText from "#lib/ui/markdown/AgentText.svelte";
 
   /** The report file that the agent saved, or why there is none to show. */
@@ -27,7 +28,7 @@
       {:else if answer}
         Empty file
       {:else}
-        {run.status === "waiting" || run.status === "running" ? "Pending" : "No saved report"}
+        {unfinished(run) ? "Pending" : "No saved report"}
       {/if}
     </p>
   {/if}

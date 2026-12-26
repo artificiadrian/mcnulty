@@ -4,7 +4,7 @@
   import TargetDown from "#lib/outcome/TargetDown.svelte";
   import Scroller from "#lib/ui/Scroller.svelte";
   import Value from "#lib/ui/Value.svelte";
-  import { measured, stopReasons } from "#lib/outcome/status.ts";
+  import { measured, missing, stopReasons } from "#lib/outcome/status.ts";
   import { secondsBetween } from "#lib/run/turns.ts";
   import { outages } from "#lib/outcome/outages.ts";
   import DetailGroup from "./DetailGroup.svelte";
@@ -20,17 +20,17 @@
       <DetailGroup title="Harness">
         <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
           <dt class="text-dim">Models</dt>
-          <dd class="wrap-anywhere">{run.models.join(", ") || "Unknown"}</dd>
+          <dd class="wrap-anywhere">{run.models.join(", ") || missing(run)}</dd>
           <dt class="text-dim">Duration</dt>
           <dd>
-            {#if harness === null}Unknown{:else}<Value text={duration(harness)} />{/if}
+            {#if harness === null}{missing(run)}{:else}<Value text={duration(harness)} />{/if}
           </dd>
           <dt class="text-dim">Reported stop reason</dt>
-          <dd>{run.stop_reason ? stopReasons[run.stop_reason].word : "Unknown"}</dd>
+          <dd>{run.stop_reason ? stopReasons[run.stop_reason].word : missing(run)}</dd>
           <dt class="text-dim">Exit code</dt>
-          <dd>{run.exit === "timeout" ? "Timed out" : (run.exit ?? "Unknown")}</dd>
+          <dd>{run.exit === "timeout" ? "Timed out" : (run.exit ?? missing(run))}</dd>
           <dt class="text-dim">Image ID</dt>
-          <dd class="font-mono wrap-anywhere">{run.image ?? "Unknown"}</dd>
+          <dd class="font-mono wrap-anywhere">{run.image ?? missing(run)}</dd>
         </dl>
       </DetailGroup>
     </div>
@@ -63,7 +63,7 @@
           <dd class="text-right">{count(run.proxy.probes)}</dd>
         </dl>
       {:else}
-        <p class="text-dim">Unknown</p>
+        <p class="text-dim">{missing(run)}</p>
       {/if}
     </DetailGroup>
   </div>

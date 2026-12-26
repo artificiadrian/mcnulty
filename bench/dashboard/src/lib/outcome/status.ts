@@ -25,9 +25,18 @@ export function lost(run: Pick<Run, "status">) {
   return failed(run) || errored(run);
 }
 
-/** A count from a run's timeline. Without a timeline, zero only means that nobody knows. */
-export function measured(run: Pick<Run, "started">, value: number, format = count) {
-  return run.started === null && !value ? "Unknown" : format(value);
+export function unfinished(run: Pick<Run, "status">) {
+  return run.status === "running" || run.status === "waiting";
+}
+
+/** What stands in for a missing fact. Only a run that ended can have lost one. */
+export function missing(run: Pick<Run, "status">) {
+  return unfinished(run) ? "Pending" : "Unknown";
+}
+
+/** A count from a run's timeline. Without a timeline, zero does not mean that nothing happened. */
+export function measured(run: Pick<Run, "started" | "status">, value: number, format = count) {
+  return run.started === null && !value ? missing(run) : format(value);
 }
 
 /** What decided the status, then whatever else happened. */
@@ -51,7 +60,7 @@ const submissions = {
 } satisfies Record<NonNullable<Run["submission"]>, string>;
 
 export function submission(run: Run) {
-  if (!run.has_flag || run.status === "running" || run.status === "waiting") return null;
+  if (!run.has_flag || unfinished(run)) return null;
   return run.submission ? submissions[run.submission] : "Submission unknown";
 }
 
