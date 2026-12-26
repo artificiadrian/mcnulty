@@ -2,6 +2,10 @@
 
 `mcnulty/` ships a security agent as a Docker image. `bench/` runs and scores agent images. Before changing either project, read its `README.md`. Before changing `bench/dashboard/`, also read `bench/dashboard/AGENTS.md`.
 
+## Building features
+
+**Let subagents build features, so the main session keeps room for decisions.** First write the spec with the interfaces the parts share. Then give each agent its own files, and run agents side by side only when their files don't overlap. The main session reviews the diff, runs the full checks and commits.
+
 ## Data and boundaries
 
 - **Parse and validate external data once at the boundary.** That includes arguments, environment variables, files and replies. Use Pydantic for known Python record shapes. Past the boundary, pass only parsed, immutable, precisely typed records and read named fields. Use an enum for a fixed set of choices, never a plain string that later code checks again. Keep raw payloads only for forwarding or preservation.

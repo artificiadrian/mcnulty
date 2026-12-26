@@ -20,6 +20,14 @@ Check every change with `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build`,
 - Use Lucide icons, imported one at a time from `@lucide/svelte/icons/<name>`. Draw chart marks in SVG.
 - Add no keyboard shortcuts.
 
+## Components
+
+- **Name a component after what it shows**, such as `Compaction`, `CallOutput` or `ModelError`, never after its look or place. The markup of a page then reads as an outline of what is on it.
+- **Let a component own its look.** It holds its classes, states and spacing inside. Callers pass data and say what it is, such as `failed` or `quiet`, never classes that restyle it. A caller may only place it, with width, margin or position.
+- **Build large components from small ones.** A component that shows several things, such as a turn, only arranges them and passes each its data. Give a part its own component when it has a name of its own, its own state or loading, or a second use. Leave plain markup without any of these where it is, because a wrapper adds only a hop.
+- **Share one component for one look.** Before writing classes for a frame, heading, row or button, look in `src/lib/ui/` and extend what is there. Copied class lists drift apart.
+- **Keep logic out of the markup.** Put calculations in plain functions in a `.ts` file with tests, and loading or timers in a `.svelte.ts` class, so a component only draws.
+
 ## Geometry
 
 Every edge sits on Tailwind's 4px grid, so the page stays regular as it grows. ESLint (`no-restricted-classes`) enforces most of this.
