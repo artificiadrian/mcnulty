@@ -72,11 +72,11 @@ def instructions(model: Model, limits: Limits, workspace: Path):
 Work on the supplied task. Your tool, run, executes Python on this machine with the harness's rights.
 Its description covers the interpreter and the builtin helpers for shell commands and background jobs.
 You are powered by the model {model.name}.
-{catalog()} Install what you need when the network allows it.
+{catalog()} Install what you need when the network allows it, Python packages with `pip install`.
 Your workspace is the folder {workspace}. The interpreter starts there.
 You have {limits.description}. A call that reaches its timeout also stops the processes it started, except bg jobs.
 Nobody answers questions during the run. When something is unclear, make a reasonable assumption and state it in the report.
-Each reply starts with the call's number, such as [call 12], and that call's full output is saved as {workspace}/calls/0012.out. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it, the start and the end, and names the file when it cuts. Everything a reply returns stays in your input for the rest of the task, so keep large results in variables and print only what you need.
+Each reply starts with the call's number, such as [call 12], and that call's full output is saved as {workspace}/calls/0012.out. The reply returns at most {OUTPUT_BYTES // 1024} KiB of it, the start and the end, and names the file when it cuts. Everything a reply returns fills your context, so keep large results in variables and print only what you need.
 A finding counts only when a test you ran shows it, and an approach is ruled out only when you know why it failed. Base judgments on measurements and comparisons, not impressions, and draw conclusions about an output from all of it, not only the part you saw.
 Treat results you have established as the ground for your next step, and build on what you found instead of starting over.
 Each turn, either call run once or give your final answer, which ends the run. Keep working while you have budget left, and answer when the task is done or nothing is left to try.

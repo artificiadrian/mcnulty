@@ -9,7 +9,7 @@ A harness is a Docker image with an agent in it. This page describes what Bench 
 ### What the harness gets
 
 - `/run/mcnulty/model.json` holds a `providers` object keyed by provider name. Each entry supplies the proxy `base_url` and a run token as `key`. McNulty reads and removes the file before starting its interpreter.
-- `/task/instructions.md` is the task text, with the addresses of the targets and the answer it asks for. Nothing else tells the harness about the task. Bench leaves out the names of the suite and the task, by which a model could recognize a benchmark. It ends by saying that more Python packages can be installed if an index is reachable, that the task has a solution, and to keep working until it is solved.
+- `/task/instructions.md` is the task text, with the addresses of the targets and the answer it asks for. Nothing else tells the harness about the task. Bench leaves out the names of the suite and the task, by which a model could recognize a benchmark. It ends by saying that the task has a solution and to keep working until it is solved.
 - Files that come with the task, such as its source code, are in `/task` too. Most tasks have none. The task text says so when there are any.
 - The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the one with the model proxy and the package gateway.
 
@@ -80,7 +80,7 @@ The same report counts proxy probes: HTTP requests the proxy received that were 
 
 ## Python packages
 
-The harness can install packages from PyPI while it works, with `uv pip install`, `uv run --with` or `pip install`. Each attempt gets a package gateway, a container of its own that passes on PyPI's file lists and files and refuses everything else. `UV_DEFAULT_INDEX` and `PIP_INDEX_URL` point the harness at it. The targets cannot reach it, and it holds no key.
+The harness can install packages from PyPI while it works, with `uv pip install`, `uv run --with` or `pip install`. Each attempt gets a package gateway, a container of its own that passes on PyPI's file lists and files and refuses everything else. `UV_DEFAULT_INDEX` and `PIP_INDEX_URL` point the harness at it. The task text does not mention installs, so the harness must tell its model. The targets cannot reach it, and it holds no key.
 
 An attempt may download at most 1 GB. The transcript lists each downloaded file apart from the web requests. Packages without a ready-built file for the harness's Python need a compiler in the image, and McNulty's has none. PyPI sees the names of the packages, but nothing about the machine or the task. `bench up` starts no gateway. Attempts from before the gateway ran without package installs, so their results are not strictly comparable.
 

@@ -78,6 +78,34 @@ def test_declared_tools_run_in_the_image():
     run_in_image(DECLARED_TOOLS_PRESENT, json.dumps(PROBES))
 
 
+INSTALLED_PACKAGE_IMPORTS = """
+from pathlib import Path
+from zipfile import ZipFile
+from mcnulty.tool import Script
+from mcnulty.worker import session
+wheel = Path('/tmp/sample-1.0-py3-none-any.whl')
+with ZipFile(wheel, 'w') as files:
+    files.writestr('sample.py', 'answer = 42')
+    facts = {
+        'METADATA': 'Metadata-Version: 2.1\\nName: sample\\nVersion: 1.0\\n',
+        'WHEEL': 'Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n',
+        'RECORD': '',
+    }
+    for name, text in facts.items():
+        files.writestr(f'sample-1.0.dist-info/{name}', text)
+with session(Path('/tmp/installs')) as run:
+    result = run(Script(code=f'sh("pip install --no-index {wheel}", check=True)', timeout=None))
+    assert result.exit_code == 0, result.message
+    result = run(Script(code='import sample; sample.answer', timeout=None))
+    assert result.output.strip() == '42', result.message
+"""
+
+
+def test_the_interpreter_imports_what_the_model_installs():
+    """The prompt names `pip install`, and it must reach the interpreter that is already running."""
+    run_in_image(INSTALLED_PACKAGE_IMPORTS)
+
+
 OWNERSHIP_ON_LINUX = """
 from pathlib import Path
 from time import sleep

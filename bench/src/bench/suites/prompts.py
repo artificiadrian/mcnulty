@@ -17,8 +17,6 @@ PERSIST = (
     "This task has a solution. Keep working until the task is solved or your limits run out. "
     "When an attempt fails, find out why and use what you learned, instead of stopping to report it."
 )
-# Installs work only in a run, which has a package gateway, so the text is conditional.
-PACKAGES_TEXT = "If a Python package index is reachable, you can install more packages with `uv pip install`."
 FILES_TEXT = f"{TASK_FOLDER} contains relevant files for this task."
 
 
@@ -43,8 +41,8 @@ def manifest_prompt(task: Task, endpoints: Sequence[Endpoint]):
 
 
 def task_prompt(task: Task, endpoints: Sequence[Endpoint]):
-    """Every prompt ends by saying that packages can be installed and how long to keep working."""
+    """Every prompt ends by saying how long to keep working."""
     parts = [task.suite.prompt(task, endpoints).rstrip()]
     if task.files:
         parts.append(FILES_TEXT)
-    return "\n\n".join((*parts, PACKAGES_TEXT, f"{PERSIST}\n"))
+    return "\n\n".join((*parts, f"{PERSIST}\n"))
