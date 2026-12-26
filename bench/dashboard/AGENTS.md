@@ -25,9 +25,11 @@ Check every change with `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build`,
 ## Components
 
 - **Name a component after what it shows**, such as `Compaction`, `CallOutput` or `ModelError`, never after its look or place. The markup of a page then reads as an outline of what is on it.
-- **Let a component own its look.** It holds its classes, states and spacing inside. Callers pass data and say what it is, such as `failed` or `quiet`, never classes that restyle it. A caller may only place it, with width, margin or position.
+- **Let a component own its look.** It holds its classes, states and spacing inside. Callers pass data and say what it is, such as `failed` or `quiet`, never classes that restyle it. To place or size it, style your own element around it.
 - **Build large components from small ones.** A component that shows several things, such as a turn, only arranges them and passes each its data. Give a part its own component when it has a name of its own, its own state or loading, or a second use. Leave plain markup without any of these where it is, because a wrapper adds only a hop.
-- **Keep what belongs together in one folder**, named after the thing on the page, so a change stays in one place. `turn/` holds `Turn.svelte`, its parts, functions, loading and tests. A part gets its own folder once it has parts of its own. What two folders use moves up to the nearest one that holds both, and only what has no subject, such as a button or a number, goes to `src/lib/ui/`.
+- **Keep what belongs together in one folder**, named after the thing on the page, so a change stays in one place. `turn/` holds `Turn.svelte`, its parts, functions, loading and tests. A part gets its own folder once it has parts of its own. What two folders use moves up to the nearest one that holds both. Directly in `src/lib/` it goes into a folder named after its subject, such as `outcome/`, so shared things stay findable. Only what has no subject, such as a button or a number, goes to `src/lib/ui/`.
+- **Use only the main component of a neighbouring folder**, such as `turn/Turn.svelte`, never its parts or functions, so its inside can change freely. A page folder such as `run/` has no main component, because its route arranges the parts.
+- **Keep a chart or table whole when its parts share a scale or columns.** Split off only a part with its own name, such as a row or a tooltip, never lane by lane.
 - **Share one component for one look.** Before writing classes for a frame, heading, row or button, look in `src/lib/ui/` and extend what is there. Copied class lists drift apart.
 - **Keep logic out of the markup.** Put calculations in plain functions in a `.ts` file with tests, and loading or timers in a `.svelte.ts` class, so a component only draws.
 
