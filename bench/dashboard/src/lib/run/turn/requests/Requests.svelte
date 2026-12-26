@@ -78,9 +78,8 @@
 {/snippet}
 
 <section aria-label="Requests">
-  <PartHeading title="Requests" over="list">
+  <PartHeading title="Requests" over="list" hint="Approximate turn, assigned by time">
     <span class="text-dim">{count(total)}</span>
-    <span class="text-dim" title="Assigned to turns by time">Approximate turn</span>
     {#each Object.entries(statuses) as [name, times] (name)}
       <span class="ml-2 text-dim">{name}</span>
       <span class={name === "5xx" ? "text-trouble" : "text-text"}>{count(times)}</span>
