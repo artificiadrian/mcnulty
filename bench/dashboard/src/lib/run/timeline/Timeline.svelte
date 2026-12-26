@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { clock } from "#lib/ui/format.ts";
+  import { clock, plural } from "#lib/ui/format.ts";
   import type { RunDetail, Turn } from "#lib/api/schema.ts";
+  import { labelStretch, outline, placeLabels, sideOf, type LabelSize } from "./marks";
   import { binRequests, coverage, requestPaths, spanPath, ticks, turnAt } from "./scale";
+  import { compactions } from "#lib/run/compactions.ts";
   import { groupSpan, turnSpans } from "#lib/run/turns.ts";
   import { findOutages } from "#lib/outcome/outages.ts";
   import { loopLength } from "#lib/outcome/repeats.ts";
@@ -24,6 +26,11 @@
   const bar = 12;
   const height = 80;
   const slice = 4;
+  const labels = {
+    flag: { room: 190, gap: 9 },
+    repeats: { room: 220, gap: 6 },
+    compacted: { room: 72, gap: 6 },
+  } satisfies Record<string, LabelSize>;
 
   let width = $state(0);
   let pointer = $state.raw<{ turn: number; x: number; y: number } | null>(null);
@@ -53,9 +60,13 @@
   const at = (moment: number) => (moment - span.start) * scale;
 
   const barOf = (lane: number) => ({ top: lane + (row - bar) / 2, height: bar });
+  const compacted = $derived(compactions(turns));
+  const isCompacted = (number: number) => compacted.some(({ turn }) => turn === number);
+  // A compaction runs no code, so it only has the outline that replaces its model block.
+  const working = $derived(spans.filter((turn) => !isCompacted(turn.number)));
   const model = $derived(
     spanPath(
-      spans.map((turn) => turn.model),
+      working.map((turn) => turn.model),
       span.start,
       scale,
       barOf(lanes.model),
@@ -63,12 +74,31 @@
   );
   const code = $derived(
     spanPath(
-      spans.map((turn) => turn.code).filter(({ start, end }) => end > start),
+      working.map((turn) => turn.code).filter(({ start, end }) => end > start),
       span.start,
       scale,
       barOf(lanes.code),
     ),
   );
+  /** The label of the flag or, without one, of the repeated output. */
+  const landmark = $derived.by(() => {
+    const label = answer
+      ? { x: at(answer.time), ...labels.flag }
+      : loop && { x: at(loop.start), ...labels.repeats };
+    return label && { ...label, side: sideOf(label.x, label.room, width) };
+  });
+  const breaks = $derived.by(() => {
+    const blocks = spans
+      .filter((turn) => isCompacted(turn.number))
+      .map((turn) => ({ turn: turn.number, ...outline(turn.model, span.start, scale, barOf(lanes.model)) }));
+    const sides = placeLabels(
+      blocks.map((block) => block.right),
+      labels.compacted.room,
+      landmark ? [labelStretch(landmark.x, landmark.room, landmark.side)] : [],
+      width,
+    );
+    return blocks.map((block, index) => ({ ...block, side: sides[index] ?? null }));
+  });
   const requests = $derived(requestPaths(bins, slice, barOf(lanes.requests)));
 
   function point(event: PointerEvent & { currentTarget: SVGSVGElement }) {
@@ -106,7 +136,10 @@
       {height}
       class="block cursor-pointer overflow-visible"
       role="img"
-      aria-label="Model time, code time, requests and target outages of {turns.length} turns"
+      aria-label="Model time, code time, requests and target outages of {plural(
+        turns.length,
+        'turn',
+      )}{compacted.length ? `, ${plural(compacted.length, 'compaction')}` : ''}"
       onpointermove={point}
       onpointerdown={point}
       onpointerleave={() => (pointer = null)}
@@ -120,8 +153,8 @@
         {@const left = at(loop.start)}
         <rect x={left} width={Math.max(3, at(loop.end) - left)} {height} class="fill-repeat/15" />
         <!-- The flag uses the same line. -->
-        {#if !answer}
-          <MarkLabel x={left} y={lanes.answer + 12} room={220} gap={6} {width}>
+        {#if !answer && landmark}
+          <MarkLabel {...landmark} y={lanes.answer + 12}>
             Repeated output, turns {loop.first} to {loop.last}
           </MarkLabel>
         {/if}
@@ -144,14 +177,36 @@
           class="fill-down"
         />
       {/each}
+      {#each breaks as mark (mark.turn)}
+        <rect
+          x={mark.left}
+          y={mark.top}
+          width={mark.width}
+          height={mark.height}
+          class="fill-none stroke-dim"
+        />
+        <!-- Without its label, the line stays out of the row where another label can stand. -->
+        <path
+          d="M{mark.right} {mark.side ? lanes.answer + 3 : lanes.model}V{height}"
+          class="stroke-dim"
+          stroke-dasharray="3 2"
+        />
+        {#if mark.side}
+          <MarkLabel x={mark.right} y={lanes.answer + 12} gap={labels.compacted.gap} side={mark.side}>
+            Compacted
+          </MarkLabel>
+        {/if}
+      {/each}
       {#if answer}
         {@const x = at(answer.time)}
         <g data-observation class:cursor-default={answer.turn === null}>
           <path d="M{x} {lanes.answer + 10}V{height}" class="stroke-solved" />
           <path d="M{x - 5} {lanes.answer + 3}h10l-5 7z" class="fill-solved" />
-          <MarkLabel {x} y={lanes.answer + 12} room={190} gap={9} {width}>
-            Flag observed{answer.turn ? `, turn ${answer.turn}` : ""}
-          </MarkLabel>
+          {#if landmark}
+            <MarkLabel {...landmark} y={lanes.answer + 12}>
+              Flag observed{answer.turn ? `, turn ${answer.turn}` : ""}
+            </MarkLabel>
+          {/if}
         </g>
       {/if}
     </svg>
@@ -171,6 +226,7 @@
   <Tip x={pointer.x} y={pointer.y}>
     <TurnTip
       turn={hovered}
+      compacted={compacted.find(({ turn }) => turn === hovered.number)}
       spans={spanOf(hovered)}
       since={span.start}
       outages={outages.filter((outage) => turnAt(turns, outage.start)?.number === hovered.number)}
