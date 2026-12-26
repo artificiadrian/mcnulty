@@ -52,7 +52,7 @@
     {:else}
       <span class="min-w-0 flex-1 truncate text-dim">Unmatched response</span>
     {/if}
-    <span class="w-20 shrink-0 text-right text-dim" title="Saved text previews">
+    <span class="hidden w-20 shrink-0 text-right text-dim xl:block" title="Saved text previews">
       {previewLabel(request)}
     </span>
     <span class="w-16 shrink-0 text-right text-dim" title="Response body">
