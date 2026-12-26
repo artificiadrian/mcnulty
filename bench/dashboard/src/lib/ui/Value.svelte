@@ -13,7 +13,7 @@
 -->
 <span>
   {#each parts as { part, unit }, index (index)}{#if !unit}{part}{:else}<span
-        class="pointer-events-none opacity-60"
+        class="pointer-events-none opacity-80"
       >
         {part}
       </span>{/if}{/each}

@@ -15,7 +15,7 @@
       x="{(100 * start) / total}%"
       width="{(100 * size) / total}%"
       height="100%"
-      class={["fill-current stroke-page", statuses[status].color]}
+      class={["fill-current stroke-page", statuses[status].mark]}
     />
   {/each}
 </svg>

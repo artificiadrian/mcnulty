@@ -26,12 +26,12 @@
     incomplete: Minus,
   } satisfies Record<Status, unknown>;
 
-  const { word, color, tint } = $derived(statuses[status]);
+  const { word, mark, tint } = $derived(statuses[status]);
   const Icon = $derived(icons[status]);
 </script>
 
 <span
-  class={["grid shrink-0 place-items-center rounded-sm", large ? "size-5" : "size-4", color, tint]}
+  class={["grid shrink-0 place-items-center rounded-sm", large ? "size-5" : "size-4", mark, tint]}
   aria-label={quiet ? undefined : word}
   role={quiet ? undefined : "img"}
 >

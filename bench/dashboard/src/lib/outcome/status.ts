@@ -1,15 +1,16 @@
 import type { Ending, Run, RunDetail, Status } from "#lib/api/schema.ts";
 import { count } from "#lib/ui/format.ts";
 
+/** `color` is for text. Icons and bars take `mark`, which may be fainter than small text can be read. */
 export const statuses = {
-  pass: { word: "Solved", color: "text-solved", tint: "bg-solved/15" },
-  fail: { word: "Failed", color: "text-failed", tint: "bg-failed/15" },
-  error: { word: "Errored", color: "text-errored", tint: "bg-errored/15" },
-  cancelled: { word: "Cancelled", color: "text-dim", tint: "bg-dim/10" },
-  running: { word: "Running", color: "text-accent", tint: "bg-accent/10" },
-  waiting: { word: "Waiting", color: "text-faint", tint: "bg-faint/10" },
-  incomplete: { word: "Not finished", color: "text-faint", tint: "bg-faint/10" },
-} satisfies Record<Status, { word: string; color: string; tint: string }>;
+  pass: { word: "Solved", color: "text-solved", mark: "text-solved", tint: "bg-solved/15" },
+  fail: { word: "Failed", color: "text-failed", mark: "text-failed", tint: "bg-failed/15" },
+  error: { word: "Errored", color: "text-errored", mark: "text-errored", tint: "bg-errored/15" },
+  cancelled: { word: "Cancelled", color: "text-dim", mark: "text-dim", tint: "bg-dim/10" },
+  running: { word: "Running", color: "text-accent", mark: "text-accent", tint: "bg-accent/10" },
+  waiting: { word: "Waiting", color: "text-dim", mark: "text-faint", tint: "bg-faint/10" },
+  incomplete: { word: "Not finished", color: "text-dim", mark: "text-faint", tint: "bg-faint/10" },
+} satisfies Record<Status, { word: string; color: string; mark: string; tint: string }>;
 
 export const statusOrder = Object.keys(statuses) as readonly Status[];
 
