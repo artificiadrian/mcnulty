@@ -128,6 +128,11 @@ class Reply(BaseModel, frozen=True):
     result: Call | Compact | Answer | Malformed | Failure
     details: BaseModel
 
+    @property
+    def reasoning(self):
+        """What the model thought and wrote besides a call."""
+        return "\n\n".join(item.text for item in self.output if isinstance(item, Reasoning | OutputText))
+
 
 type Conversation = tuple[Input | Reply, ...]
 

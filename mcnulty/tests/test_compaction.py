@@ -2,11 +2,12 @@
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from mcnulty import agent
-from mcnulty.agent import SHORTEN, SHORTENED, Limits
+from mcnulty.agent import SEARCH, SHORTEN, SHORTENED, Limits
 from mcnulty.model import StopReason
 from mcnulty.providers.openai.client import tool_param
 from mcnulty.report import prepare
@@ -98,7 +99,7 @@ def test_a_long_context_starts_over(tmp_path: Path):
     assert fresh.tool_choice is None
     task, message = texts(fresh)
     assert task == "find it"
-    assert message.startswith(SHORTENED)
+    assert message.startswith(f"{SHORTENED}\n\n{SEARCH}\n\n")
     assert "The login works, see call 1." in message
     assert "The interpreter holds defined: n6" in message
     assert "def login():\n    return 1" in message
@@ -114,6 +115,7 @@ def test_short_runs_send_what_they_always_sent(tmp_path: Path):
     _, sent, _ = run(tmp_path, *CALLS, call(), DONE)
     assert [request.tool_choice for request in sent] == [None] * 7
     assert [item["type"] for item in sent[-1].input] == ["function_call_output", "message"]
+    assert list((tmp_path / "workspace").iterdir()) == [tmp_path / "workspace/report.md"]
 
 
 def test_new_notes_replace_the_old_ones(tmp_path: Path):
@@ -235,6 +237,73 @@ def test_the_interpreter_survives(tmp_path: Path):
         assert agent.run(respond, MODEL, "find it", tmp_path, Limits(), work, 500) == "completed"
     assert "The interpreter holds defined: login()" in texts(sent[7])[1]
     assert sent[8].input[0]["output"] == f"[call 7]\ntoken {codes[0]}\n"
+
+
+def test_the_model_searches_what_it_no_longer_sees(tmp_path: Path):
+    """With the real interpreter, in another folder and after the model used the module's name."""
+    prepare(tmp_path)
+    thought = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [{"type": "summary_text", "text": "Try the login."}],
+    }
+    middle = "print('a' * 9000 + ' needle ' + 'b' * 9000)"
+    first = call(middle)
+    first["output"] = [thought, *cast("list[object]", first["output"])]
+    turns = (
+        first,
+        call("history = 1; import os; os.chdir('/')"),
+        *[call()] * 2,
+        call(long=True),
+        compact({"notes": "First notes.", "keep": []}),
+        call("import history; history.find('needle|Try|First')"),
+        *[call()] * 3,
+        call(long=True),
+        compact({"notes": "Second notes.", "keep": []}),
+        call("history.notes()"),
+        call("history.call(1)"),
+        DONE,
+    )
+    sent: list[OpenAIRequest] = []
+    with client_for(*turns, sent=sent) as respond, session(tmp_path / "workspace") as work:
+        assert agent.run(respond, MODEL, "find it", tmp_path, Limits(), work, 500) == "completed"
+    outputs = [str(request.input[0].get("output")) for request in sent]
+    assert outputs[7].splitlines()[1:5] == [
+        "call 1 reasoning: Try the login.",
+        "call 1 code: print('a' * 9000 + ' needle ' + 'b' * 9000)",
+        f"call 1 output: {'a' * 39} needle {'b' * 73}",
+        "call 5 notes: First notes.",
+    ]
+    assert SEARCH in texts(sent[12])[1]
+    notes = "--- notes after call 5\nFirst notes.\n--- notes after call 10\nSecond notes."
+    assert outputs[13].startswith(f"[call 11]\n{notes}\n")
+    assert outputs[14].startswith(
+        f"[call 12]\n--- call 1, exit 0\n--- reasoning\nTry the login.\n--- code\n{middle}"
+    )
+    assert "bytes cut" in outputs[14]
+
+
+def test_deepinfra_reasoning_is_saved(tmp_path: Path):
+    usage = {"prompt_tokens": 1000, "completion_tokens": 10}
+    function = {"name": "compact", "arguments": json.dumps(NOTES)}
+    notes = CHAT_CALL | {"tool_calls": [CHAT_TOOL_CALL | {"function": function}]}
+    turns = (*[chat(CHAT_CALL, usage=usage)] * 5, chat(notes), chat(CHAT_MESSAGE))
+    prepare(tmp_path)
+    with chat_client_for(*turns) as respond:
+        assert agent.run(respond, GPT_OSS, "find it", tmp_path, Limits(), counting(), 500) == "completed"
+    saved = (tmp_path / "workspace/calls/0005.json").read_text("utf-8")
+    assert saved == '{"exit": 0, "reasoning": "Multiply."}'
+
+
+def test_the_models_own_history_file_stays(tmp_path: Path):
+    prepare(tmp_path)
+    own = tmp_path / "workspace/history.py"
+    _ = own.write_text("mine = 1\n", "utf-8")
+    sent: list[OpenAIRequest] = []
+    with client_for(*CALLS, call(long=True), compact(), DONE, sent=sent) as respond:
+        assert agent.run(respond, MODEL, "find it", tmp_path, Limits(), counting(), 500) == "completed"
+    assert own.read_text("utf-8") == "mine = 1\n"
+    assert SEARCH not in texts(sent[-1])[1]
 
 
 def test_the_tool_holds_no_unsupported_schema():

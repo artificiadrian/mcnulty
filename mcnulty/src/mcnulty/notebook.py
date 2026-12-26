@@ -29,6 +29,8 @@ class Cell:
     output: str
     """As the model saw it, without the status lines."""
     exit_code: int
+    reasoning: str = ""
+    """What the model thought and wrote before the call, as far as the provider returned it."""
 
 
 @dataclass(frozen=True, slots=True)

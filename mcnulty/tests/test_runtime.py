@@ -156,7 +156,8 @@ def test_runtime(tmp_path: Path, task: str, status: int):
         assert events[-1]["reason"] == "interpreter_lost"
     else:
         outputs = [str(event["output"]) for event in events if event["event"] == "tool_result"]
-        assert outputs[-1] == ("42 False True\n" if task == "compact" else "42\n")
+        shortened = ["42 False True\n", "call 1 code: value = 6 * 7\n"]
+        assert outputs[-2:] == shortened if task == "compact" else outputs[-1] == "42\n"
         assert "Your context was shortened." in str(events) or task != "compact"
         assert events[-1]["reason"] == "completed"
         assert (out / "workspace/report.md").read_text(encoding="utf-8") == "42"

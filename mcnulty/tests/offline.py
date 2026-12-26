@@ -66,6 +66,7 @@ COMPACTION = (
     *[call("pass")] * 3,
     NOTES,
     call("print(value, job.done, 'value = 6 * 7' in Path('calls/0001.py').read_text())"),
+    call("import history; history.find('^value = 6')"),
 )
 """Names, jobs and files outlive the conversation."""
 
