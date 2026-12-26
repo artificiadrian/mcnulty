@@ -7,6 +7,7 @@
   import { topItem } from "./top";
   import RepeatedTurns from "#lib/run/RepeatedTurns.svelte";
   import Turn from "#lib/run/turn/Turn.svelte";
+  import Scroller from "#lib/ui/Scroller.svelte";
 
   /** Every turn of a run in one scroll. Stretches of repeated output fold, as in the list beside it. */
   let {
@@ -36,8 +37,7 @@
   } = $props();
 
   let box = $state<HTMLElement>();
-
-  let content: HTMLElement;
+  let content = $state<HTMLElement>();
   /** A jump holds its turn at the top while the turns around it load and change height, until the reader acts. */
   let pinned: number | null = null;
   /** When the reader last scrolled or pressed in the transcript. Clicks elsewhere, such as on Follow newest, do not count. */
@@ -98,7 +98,7 @@
 
   $effect(() => {
     const target = box;
-    if (!target) return;
+    if (!target || !content) return;
     let frame = 0;
     const handle = () => {
       cancelAnimationFrame(frame);
@@ -153,36 +153,33 @@
   });
 </script>
 
-<!-- Turns stand apart on the page colour. -->
-<div bind:this={box} class="min-h-0 flex-1 scroll-stable overflow-y-auto bg-page">
-  <div bind:this={content} class="min-h-full border-r border-line">
-    {#each groups as part (part.first)}
-      {@const open = !part.loop || folds.has(part.first)}
-      {#if part.loop}
-        <RepeatedTurns
-          inside="transcript"
-          group={part}
-          {open}
-          now={live ? now : null}
-          marker={open ? undefined : part.first}
-          onclick={() => toggleFold(folds, part.first)}
+<Scroller bind:box bind:content>
+  {#each groups as part (part.first)}
+    {@const open = !part.loop || folds.has(part.first)}
+    {#if part.loop}
+      <RepeatedTurns
+        inside="transcript"
+        group={part}
+        {open}
+        now={live ? now : null}
+        marker={open ? undefined : part.first}
+        onclick={() => toggleFold(folds, part.first)}
+      />
+    {/if}
+    {#if open}
+      {#each part.turns as turn (turn.number)}
+        <Turn
+          {turn}
+          address={paths.turn(name, turn.number)}
+          root={box ?? null}
+          {start}
+          {now}
+          {live}
+          harnessEnd={run.harness_ended}
+          flag={run.has_flag && turn.number === run.observation?.turn}
+          onjump={(number: number) => void jump(number)}
         />
-      {/if}
-      {#if open}
-        {#each part.turns as turn (turn.number)}
-          <Turn
-            {turn}
-            address={paths.turn(name, turn.number)}
-            root={box ?? null}
-            {start}
-            {now}
-            {live}
-            harnessEnd={run.harness_ended}
-            flag={run.has_flag && turn.number === run.observation?.turn}
-            onjump={(number: number) => void jump(number)}
-          />
-        {/each}
-      {/if}
-    {/each}
-  </div>
-</div>
+      {/each}
+    {/if}
+  {/each}
+</Scroller>

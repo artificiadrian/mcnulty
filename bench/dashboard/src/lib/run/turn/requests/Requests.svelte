@@ -1,12 +1,15 @@
 <script lang="ts">
   import { previewRows, type RequestPage } from "#lib/api/client.ts";
-  import { bytes, count, milliseconds, offset } from "#lib/ui/format.ts";
   import type { Request, RequestBars, StatusCounts } from "#lib/api/schema.ts";
+  import PartHeading from "#lib/run/turn/PartHeading.svelte";
   import { countRequests } from "#lib/run/turns.ts";
-  import { loudness } from "#lib/ui/chart.ts";
-  import { requestColors, requestKind } from "./requests";
-  import Value from "#lib/ui/Value.svelte";
-  import RequestBodies from "./RequestBodies.svelte";
+  import { count } from "#lib/ui/format.ts";
+  import Frame from "#lib/ui/Frame.svelte";
+  import Toggle from "#lib/ui/Toggle.svelte";
+  import OpenedRequest from "./OpenedRequest.svelte";
+  import RequestRow from "./RequestRow.svelte";
+  import { identify } from "./requests";
+  import ResponseTimes from "./ResponseTimes.svelte";
 
   /** One page of a turn's web requests. `address` is the turn's, below which each request's bodies load when opened. */
   let {
@@ -33,7 +36,6 @@
 
   const portion = 100;
   const whole: RequestPage = { first: 0, limit: portion, errorsOnly: false };
-  const barHeight = 28;
 
   /** While a run is live, a late request can shift the others. The row tells whether an index still means the same one. */
   let selection = $state.raw<{ index: number; row: string | null } | null>(null);
@@ -43,59 +45,23 @@
   });
   const open = $derived(opened?.index ?? null);
 
-  function identify({ time, status, ms }: Request) {
-    return [time, status, ms].join();
-  }
-
   function select(index: number) {
     const row = requests.find((request) => request.index === index);
     selection = open === index ? null : { index, row: row ? identify(row) : null };
   }
 
-  let width = $state(0);
-
-  function previewLabel(request: Request) {
-    if (request.sent_preview) return request.received_preview ? "Both" : "Request";
-    if (request.received_preview) return "Response";
-    return request.received_bytes || request.sent?.bytes ? "No preview" : "";
-  }
-
-  function splitUrl(url: string) {
-    const at = url.indexOf("?");
-    return at < 0 ? { path: url, query: "" } : { path: url.slice(0, at), query: url.slice(at) };
-  }
-  const total = $derived(countRequests(statuses));
-  const errors = $derived(countRequests(statuses, 4));
-  const cut = $derived(page.limit === previewRows && total > page.limit);
-  const rest = $derived((page.errorsOnly ? errors : total - page.first) - requests.length);
-  const slowest = $derived(chart.bars.reduce((max, bar) => Math.max(max, bar.ms ?? 0), 1));
-  const hosts = $derived(new Set(requests.flatMap(({ sent }) => (sent ? [sent.host] : []))).size);
-  const pitch = $derived(Math.min(10, width / chart.bars.length));
-
-  const bars = $derived.by(() => {
-    const paths = { calm: "", refused: "", failed: "" };
-    chart.bars.forEach(({ ms, status }, index) => {
-      const height = Math.max(2, loudness(ms ?? 0, slowest) * barHeight);
-      const bar = pitch > 3 ? pitch - 1.5 : pitch * 0.75;
-      paths[requestKind(status)] +=
-        `M${(index * pitch).toFixed(2)} ${(barHeight - height).toFixed(1)}h${bar.toFixed(2)}V${barHeight}h-${bar.toFixed(2)}z`;
-    });
-    return paths;
-  });
-
-  function show(event: MouseEvent & { currentTarget: SVGSVGElement }) {
-    const bar = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left) / pitch);
-    if (!chart.bars[bar]) return;
-    const index = bar * chart.size;
+  /** Opens a request that may be on another page. */
+  function pick(index: number) {
     if (page.errorsOnly || index < page.first || index >= page.first + page.limit)
       onpage({ ...whole, first: index < portion ? 0 : index });
     select(index);
   }
 
-  /** Bring a request that was opened from the bars into view. */
-  function reveal(element: HTMLElement) {
-    element.scrollIntoView({ block: "nearest" });
-  }
+  const total = $derived(countRequests(statuses));
+  const errors = $derived(countRequests(statuses, 4));
+  const cut = $derived(page.limit === previewRows && total > page.limit);
+  const rest = $derived((page.errorsOnly ? errors : total - page.first) - requests.length);
+  const hosts = $derived(new Set(requests.flatMap(({ sent }) => (sent ? [sent.host] : []))).size);
 </script>
 
 {#snippet turnTo(next: RequestPage, label: string)}
@@ -112,8 +78,7 @@
 {/snippet}
 
 <section aria-label="Requests">
-  <header class="flex h-7 items-center gap-2 text-xs">
-    <h3 class="font-medium text-ink">Requests</h3>
+  <PartHeading title="Requests" over="list">
     <span class="text-dim">{count(total)}</span>
     <span class="text-dim" title="Assigned to turns by time">Approximate turn</span>
     {#each Object.entries(statuses) as [name, times] (name)}
@@ -121,120 +86,38 @@
       <span class={name === "5xx" ? "text-trouble" : "text-text"}>{count(times)}</span>
     {/each}
     {#if !cut && errors && errors < total}
-      <button
-        type="button"
-        aria-pressed={page.errorsOnly}
-        onclick={() => onpage({ ...whole, errorsOnly: !page.errorsOnly })}
-        disabled={loading}
-        class={[
-          "ml-auto h-6 rounded-sm px-2",
-          page.errorsOnly ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink",
-        ]}
-      >
-        Errors only <span class={page.errorsOnly ? "text-accent" : "text-text"}>{count(errors)}</span>
-      </button>
-    {/if}
-  </header>
-
-  {#if !cut && total >= 12}
-    <div class="mb-2 flex gap-2 text-xs/4 text-dim">
-      <div class="min-w-0 flex-1" bind:clientWidth={width}>
-        <!-- The rows below are buttons for the same requests. -->
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-        <svg
-          {width}
-          height={barHeight}
-          class="block cursor-pointer"
-          role="img"
-          aria-label="Response time of each request in order, the longest {milliseconds(slowest)}"
-          onclick={show}
+      <div class="ml-auto">
+        <Toggle
+          pressed={page.errorsOnly}
+          disabled={loading}
+          onclick={() => onpage({ ...whole, errorsOnly: !page.errorsOnly })}
         >
-          <rect {width} height={barHeight} class="fill-transparent" />
-          <path d={bars.calm} class="fill-faint" />
-          <path d={bars.refused} class="fill-text" />
-          <path d={bars.failed} class="fill-trouble" />
-          {#if open !== null}
-            <rect
-              x={Math.floor(open / chart.size) * pitch - 1}
-              width={pitch}
-              height={barHeight}
-              class="fill-accent/40"
-            />
-          {/if}
-        </svg>
+          Errors only <span class={page.errorsOnly ? "text-accent" : "text-text"}>{count(errors)}</span>
+        </Toggle>
       </div>
-      <span class="w-24 shrink-0">Response time, up to {milliseconds(slowest)}</span>
-    </div>
-  {/if}
+    {/if}
+  </PartHeading>
 
-  <ol class="overflow-hidden rounded-md border border-line bg-page text-xs">
-    {#if page.first}
-      {@render turnTo(whole, "Back to the first request")}
-    {/if}
-    {#each requests as request (request.index)}
-      {@const index = request.index}
-      {@const expanded = open === index}
-      {@const color = requestColors[requestKind(request.status)]}
-      {@const sent = request.sent}
-      <li class="border-line not-first:border-t">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onclick={() => select(index)}
-          class={[
-            "flex h-7 w-full items-center gap-3 px-3 text-left -outline-offset-2 hover:bg-hover",
-            expanded && "bg-raised",
-          ]}
-        >
-          <span class="w-12 shrink-0 text-right text-dim"><Value text={offset(request.time - start)} /></span>
-          <span class={["w-8 shrink-0 font-medium", color]}>
-            {request.status}
-          </span>
-          {#if sent}
-            {@const { path, query } = splitUrl(sent.url)}
-            <span class="w-12 shrink-0 font-mono text-dim">{sent.method}</span>
-            <span class="min-w-0 flex-1 truncate font-mono text-text">
-              {#if hosts > 1}<span class="text-dim">{sent.host}</span>{/if}{path}<span class="text-dim">
-                {query}
-              </span>
-            </span>
-          {:else}
-            <span class="min-w-0 flex-1 truncate text-dim">Unmatched response</span>
-          {/if}
-          <span class="w-20 shrink-0 text-right text-dim" title="Saved text previews">
-            {previewLabel(request)}
-          </span>
-          <span class="w-16 shrink-0 text-right text-dim" title="Response body">
-            {request.received_bytes ? bytes(request.received_bytes) : ""}
-          </span>
-          <span class="w-14 shrink-0 text-right text-dim">
-            {request.ms === null ? "" : milliseconds(request.ms)}
-          </span>
-        </button>
-        {#if expanded}
-          <div {@attach reveal} class="grid gap-3 border-t border-line bg-raised/50 p-3">
-            {#if sent}
-              <p class="font-mono wrap-anywhere text-ink">
-                {sent.method}
-                {sent.host}{sent.url}
-              </p>
-            {:else}
-              <p class="text-dim">Request method and URL unavailable</p>
-            {/if}
-            {#key [request.sent_preview, request.received_preview].join()}
-              <RequestBodies {request} {address} {revision} />
-            {/key}
-          </div>
-        {/if}
-      </li>
-    {/each}
-    {#if cut}
-      {@render turnTo(whole, `${loading ? "Loading" : "Show all"} ${count(total)}`)}
-    {:else if rest > 0}
-      {@render turnTo(
-        { ...page, limit: page.limit + portion },
-        `Show ${count(Math.min(portion, rest))} more of ${count(page.errorsOnly ? errors : total)}`,
-      )}
-    {/if}
-  </ol>
+  {#if !cut && total >= 12}<ResponseTimes {chart} {open} onpick={pick} />{/if}
+
+  <Frame>
+    <ol class="text-xs">
+      {#if page.first}
+        {@render turnTo(whole, "Back to the first request")}
+      {/if}
+      {#each requests as request (request.index)}
+        <RequestRow {request} {start} host={hosts > 1} open={open === request.index} onselect={select}>
+          <OpenedRequest {request} {address} {revision} />
+        </RequestRow>
+      {/each}
+      {#if cut}
+        {@render turnTo(whole, `${loading ? "Loading" : "Show all"} ${count(total)}`)}
+      {:else if rest > 0}
+        {@render turnTo(
+          { ...page, limit: page.limit + portion },
+          `Show ${count(Math.min(portion, rest))} more of ${count(page.errorsOnly ? errors : total)}`,
+        )}
+      {/if}
+    </ol>
+  </Frame>
 </section>

@@ -1,9 +1,7 @@
 <script lang="ts">
   import { askRequest, paths } from "#lib/api/client.ts";
-  import type { Bodies, Omission, Request } from "#lib/api/schema.ts";
-  import { bytes } from "#lib/ui/format.ts";
-  import { requestColors, requestKind } from "./requests";
-  import LongText from "#lib/ui/LongText.svelte";
+  import type { Bodies, Request } from "#lib/api/schema.ts";
+  import MessageBody from "./MessageBody.svelte";
 
   /**
    * An opened request's bodies, loaded once. While a run is live its turn's `revision` keeps changing: loaded
@@ -16,6 +14,7 @@
   );
   let bodies = $state.raw<Bodies>();
   let missing = $state<string>();
+  const failed = $derived(missing === url);
 
   $effect(() => {
     if (bodies || !url) return;
@@ -33,72 +32,25 @@
       gone = true;
     };
   });
-
-  const encoder = new TextEncoder();
-
-  /** JSON bodies read better indented. A cut one no longer parses and stays as it came. */
-  function layOut(text: string, type: string | null) {
-    if (!type?.includes("json")) return text;
-    try {
-      return JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-      return text;
-    }
-  }
-
-  const omissions: Record<Omission, string> = {
-    binary: "Binary, not saved",
-    limit: "Not saved, run's body limit reached",
-  };
 </script>
-
-{#snippet body(text: string | null, total: number, type: string | null, omitted: Omission | null)}
-  {#if !total}
-    <!-- The header already says "no body". -->
-  {:else if text === null}
-    <p class="text-dim">{missing === url ? "Preview unavailable" : "Loading"}</p>
-  {:else if !text}
-    <p class="text-dim">{omitted ? omissions[omitted] : "Not saved"}</p>
-  {:else}
-    {@const kept = encoder.encode(text).length}
-    <div class="overflow-clip rounded-md border border-line bg-page">
-      <LongText
-        text={layOut(text, type)}
-        cut={kept < total ? `${bytes(kept)} of ${bytes(total)}` : undefined}
-      />
-    </div>
-  {/if}
-{/snippet}
 
 <div class={["grid gap-3", request.sent?.bytes && "grid-cols-2"]}>
   {#if request.sent?.bytes}
-    <section aria-label="Request body" class="min-w-0">
-      <header class="flex h-6 items-center gap-2">
-        <h4 class="font-medium text-ink">Request</h4>
-        <span class="text-dim">{bytes(request.sent.bytes)}</span>
-      </header>
-      {@render body(
-        request.sent_preview ? (bodies?.sent ?? null) : "",
-        request.sent.bytes,
-        null,
-        request.sent.omitted,
-      )}
-    </section>
+    <MessageBody
+      title="Request"
+      size={request.sent.bytes}
+      text={request.sent_preview ? (bodies?.sent ?? null) : ""}
+      omitted={request.sent.omitted}
+      {failed}
+    />
   {/if}
-  <section aria-label="Response body" class="min-w-0">
-    <header class="flex h-6 items-center gap-2">
-      <h4 class="font-medium text-ink">Response</h4>
-      <span class={requestColors[requestKind(request.status)]}>{request.status}</span>
-      {#if request.type}<span class="truncate font-mono text-dim">{request.type}</span>{/if}
-      <span class="text-dim">
-        {request.received_bytes ? bytes(request.received_bytes) : "no body"}
-      </span>
-    </header>
-    {@render body(
-      request.received_preview ? (bodies?.received ?? null) : "",
-      request.received_bytes,
-      request.type,
-      request.received_omitted,
-    )}
-  </section>
+  <MessageBody
+    title="Response"
+    status={request.status}
+    type={request.type}
+    size={request.received_bytes}
+    text={request.received_preview ? (bodies?.received ?? null) : ""}
+    omitted={request.received_omitted}
+    {failed}
+  />
 </div>
