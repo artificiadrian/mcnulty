@@ -24,6 +24,8 @@ class TurnRow(Record):
     facts: TurnFacts
     revision: str
     first_line: str
+    rejected: bool
+    """The turn asked to shorten its context, and McNulty refused."""
     answered: bool
     output_count: int
     statuses: frozendict[str, int]
@@ -41,12 +43,12 @@ def describe_turn(turn: Turn):
     failure = facts.failure and facts.failure.model_copy(update={"message": shorten(facts.failure.message)})
     call = next((step.call for step in turn.steps if step.call), None)
     code = call.text.strip().split("\n")[0] if call else ""
-    if call and call.name == events.COMPACT:
-        code = "Compaction rejected"
     return TurnRow(
         facts=facts.model_copy(update={"thought": shorten(facts.thought), "failure": failure}),
         revision=turn.revision,
         first_line=code if len(code) <= FIRST_LINE_CHARS else f"{code[:FIRST_LINE_CHARS]}…",
+        # A compaction that worked is no step of its turn.
+        rejected=any(step.call and step.call.name == events.COMPACT for step in turn.steps),
         answered=bool(turn.answers),
         output_count=sum(step.output is not None for step in turn.steps),
         statuses=turn.statuses,

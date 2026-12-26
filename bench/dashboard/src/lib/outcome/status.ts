@@ -1,4 +1,4 @@
-import type { Ending, Run, RunDetail, Status } from "#lib/api/schema.ts";
+import type { Ending, Run, Status } from "#lib/api/schema.ts";
 import { count } from "#lib/ui/format.ts";
 
 /** `color` is for text. Icons and bars take `mark`, which may be fainter than small text can be read. */
@@ -75,7 +75,7 @@ export const endings = {
   harness: { word: "Harness error", hint: "Non-zero exit" },
 } satisfies Record<Ending, { word: string; hint: string }>;
 
-type StopReason = NonNullable<RunDetail["stop_reason"]>;
+type StopReason = NonNullable<Run["stop_reason"]>;
 
 /** Why the harness says it stopped. `fits` names what Bench sees when that is true. */
 export const stopReasons: Record<StopReason, { word: string; fits: readonly Ending[] }> = {
@@ -92,3 +92,8 @@ export const stopReasons: Record<StopReason, { word: string; fits: readonly Endi
   cancelled: { word: "Cancelled", fits: ["time"] },
   error: { word: "Error", fits: ["budget", "model", "startup", "harness"] },
 };
+
+/** What ended a run. A clean stop does not say why, so there the harness's reason counts. */
+export function endingWord(ending: Ending, reported: StopReason | null) {
+  return ending === "stopped" && reported ? stopReasons[reported].word : endings[ending].word;
+}

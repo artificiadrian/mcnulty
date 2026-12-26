@@ -5,7 +5,7 @@ import { splitTask } from "#lib/outcome/task.ts";
 import { sentence } from "#lib/ui/format.ts";
 import { matcher } from "#lib/ui/search.ts";
 import { type Direction, type Filter, filterNames, type Sort } from "#lib/navigation/view.ts";
-import { endings, errored, failed, lost, refusals, statuses } from "#lib/outcome/status.ts";
+import { endings, endingWord, errored, failed, lost, refusals, statuses } from "#lib/outcome/status.ts";
 
 export interface Task extends TaskScore {
   id: string;
@@ -41,7 +41,7 @@ export function endingOf(run: Run) {
   if (errored(run)) return errorLabel(run);
   if (run.timed_out) return endings.time.word;
   if (wrongAnswer(run)) return "Wrong answer";
-  if (lost(run)) return run.ending ? endings[run.ending].word : sentence(run.reason);
+  if (lost(run)) return run.ending ? endingWord(run.ending, run.stop_reason) : sentence(run.reason);
   if (unsubmitted(run)) return "Not submitted";
   return run.over_budget ? "Over budget" : null;
 }

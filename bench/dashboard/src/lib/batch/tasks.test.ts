@@ -18,6 +18,9 @@ import {
 test("the saved answer determines submission independently of model replies and flag observations", () => {
   const run = makeRun("s/test", 1, "fail", { grade: "fail", ending: "reply" });
   expect(endingOf(run)).toBe("Agent finished");
+  const stopped = { ...run, ending: "stopped" as const };
+  expect(endingOf(stopped)).toBe("Stopped");
+  expect(endingOf({ ...stopped, stop_reason: "turn_limit" })).toBe("Turn limit");
   expect(submission(run)).toBe("Submission unknown");
   const missing = { ...run, submission: "missing" as const };
   expect(endingOf(missing)).toBe("Agent finished");

@@ -332,6 +332,7 @@ def test_an_earlier_compaction_can_keep_no_call():
     [turn] = tell([asked(3, 3), earlier_compaction("none")]).turns
     assert turn.compaction
     assert turn.compaction.kept == ()
+    assert not describe_turn(turn).rejected
 
 
 def test_a_compact_call_that_did_not_shorten_the_context_was_rejected():
@@ -340,7 +341,7 @@ def test_a_compact_call_that_did_not_shorten_the_context_was_rejected():
     for calls in ([refused], [earlier_compaction("3, x")], [earlier_compaction("3"), other]):
         [turn] = tell([asked(3, 3), *calls]).turns
         assert turn.compaction is None
-        assert describe_turn(turn).first_line == "Compaction rejected"
+        assert describe_turn(turn).rejected
         assert len(turn.steps) == len(calls)
 
 

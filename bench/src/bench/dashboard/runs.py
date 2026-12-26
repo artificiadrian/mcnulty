@@ -5,7 +5,7 @@ from typing import Literal
 
 from bench.analysis.delivery import over_budget
 from bench.analysis.digest import Digest, RunFacts, StopCause
-from bench.contract import Answer
+from bench.contract import Answer, StopReason
 from bench.proxy.records import ProxyDiagnostics
 from bench.records import Record
 from bench.saved.attempts import Result, charges_of, save_result, submission_of
@@ -30,6 +30,8 @@ class RunRow(Record):
     status: Shown
     reason: str
     detail: str
+    stop_reason: StopReason | None
+    """Why the harness says it stopped. None when it did not say."""
     seconds: float
     usd: float | None
     lost_usd: float
@@ -61,6 +63,7 @@ def describe_run(result: Result, seen: RunFacts, *, live: bool, settings: Batch 
         status=status,
         reason="" if unfinished else saved.reason,
         detail="" if unfinished else saved.detail,
+        stop_reason=saved.stop_reason,
         seconds=saved.seconds,
         usd=facts.spent if counted else saved.usd,
         lost_usd=seen.lost if counted or saved.usd is None else saved.lost_usd,

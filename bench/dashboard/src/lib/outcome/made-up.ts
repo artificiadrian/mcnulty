@@ -17,6 +17,7 @@ const plain: Run = {
   observation: null,
   grade: null,
   ending: null,
+  stop_reason: null,
   incidents: [],
   strip: [],
 };

@@ -2,7 +2,7 @@
   import { count, duration, plural, sentence } from "#lib/ui/format.ts";
   import { runCost } from "#lib/outcome/cost.ts";
   import type { Run } from "#lib/api/schema.ts";
-  import { endings, gradeNote, refusals, statuses, submission } from "#lib/outcome/status.ts";
+  import { endingWord, gradeNote, refusals, statuses, submission } from "#lib/outcome/status.ts";
   import { loopLength } from "#lib/outcome/repeats.ts";
   import { outages } from "#lib/outcome/outages.ts";
   import FlagMark from "#lib/outcome/FlagMark.svelte";
@@ -23,7 +23,7 @@
 </p>
 <p class="text-dim">
   Attempt {run.attempt}, {statuses[run.status].word.toLowerCase()}{#if run.timed_out}, out of time{:else if run.ending && run.status !== "pass"},
-    {endings[run.ending].word.toLowerCase()}{/if}
+    {endingWord(run.ending, run.stop_reason).toLowerCase()}{/if}
 </p>
 {#if run.model_errors}<p class="text-failed">{plural(run.model_errors, "failed model call")}</p>{/if}
 {#if refused}<p>{plural(refused, "proxy refusal")}</p>{/if}

@@ -95,6 +95,20 @@ export type Incident = z.infer<typeof incident>;
 export const ending = z.enum(["reply", "stopped", "time", "budget", "model", "startup", "harness"]);
 export type Ending = z.infer<typeof ending>;
 
+export const stopReason = z.enum([
+  "completed",
+  "turn_limit",
+  "time_limit",
+  "cost_limit",
+  "context_limit",
+  "interpreter_lost",
+  "refusal",
+  "incomplete",
+  "malformed",
+  "cancelled",
+  "error",
+]);
+
 /** Which record held the flag first. */
 export const flagSource = z.enum(["request", "response", "output", "refusal"]);
 
@@ -139,6 +153,8 @@ const run = z
     status,
     reason: z.string(),
     detail: z.string(),
+    /** Why the harness says it stopped. */
+    stop_reason: stopReason.nullable(),
     seconds: z.number(),
     usd: z.number().nullable(),
     /** The part of `usd` that counts lost replies at their highest possible price. */
@@ -300,6 +316,8 @@ export const turn = z
     facts: turnFacts,
     revision: z.string().min(1),
     first_line: z.string(),
+    /** The turn asked to shorten its context, and McNulty refused. */
+    rejected: z.boolean(),
     output_count: count,
     answered: z.boolean(),
     statuses: statusCounts,
@@ -308,19 +326,6 @@ export const turn = z
 export type Turn = z.infer<typeof turn>;
 
 export const matchSource = z.enum(["answer", "proxy", "output"]);
-export const stopReason = z.enum([
-  "completed",
-  "turn_limit",
-  "time_limit",
-  "cost_limit",
-  "context_limit",
-  "interpreter_lost",
-  "refusal",
-  "incomplete",
-  "malformed",
-  "cancelled",
-  "error",
-]);
 
 export const runDetail = z
   .strictObject({
@@ -339,7 +344,6 @@ export const runDetail = z
       ])
       .nullable(),
     match_source: matchSource.nullable(),
-    stop_reason: stopReason.nullable(),
     timeline: z.array(turn),
     traffic: z.array(trafficSlice),
     attempts: z.array(z.strictObject({ attempt: count, status })),

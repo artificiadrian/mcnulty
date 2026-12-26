@@ -110,7 +110,7 @@ def test_reported_stop_is_separate_from_observed_timeout_and_grade(library: Libr
     detail = found(library.run(BATCH, saved.planned.task, 1))
     assert detail.run.timed_out
     assert detail.exit == "timeout"
-    assert detail.stop_reason == StopReason.COMPLETED
+    assert detail.run.stop_reason == StopReason.COMPLETED
     assert detail.match_source == MatchSource.ANSWER
     assert detail.run.status == Status.PASS
     assert detail.run.submission == "incorrect"

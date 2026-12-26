@@ -16,6 +16,7 @@ export function makeTurn(number: number, facts: Partial<Turn> = {}): Turn {
     exit: null,
     compaction: null,
     first_line: "",
+    rejected: false,
     revision: String(number),
     output_count: 0,
     answered: false,

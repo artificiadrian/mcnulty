@@ -36,13 +36,14 @@ export function titleOf(thought: string) {
   return plainLine(thought.split("\n").find((line) => line.trim()) ?? "");
 }
 
-/** One line on what a turn did: its `title`, else its code. A compaction has a row of its own. */
+/** One line on what a turn did: a failure, else its `title`, else its code. A compaction has a row of its own. */
 export function summarize(
   turn: Turn,
   title: string,
   live: boolean,
 ): { kind: "failure" | "words" | "code" | "state"; text: string } {
   if (turn.failure) return { kind: "failure", text: modelError(turn.failure) };
+  if (turn.rejected) return { kind: "state", text: "Compaction rejected" };
   if (title) return { kind: "words", text: title };
   if (turn.first_line) return { kind: "code", text: turn.first_line };
   if (turn.answered) return { kind: "state", text: "Model reply" };

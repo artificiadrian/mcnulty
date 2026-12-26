@@ -20,7 +20,6 @@ from bench.analysis.digest import TrafficSlice
 from bench.analysis.scores import Score, TaskScore, scores
 from bench.analysis.timelines import Reading, Timelines, digest_code
 from bench.capture.events import HarnessEnded
-from bench.contract import StopReason
 from bench.dashboard.answer import SavedAnswer, saved_answer
 from bench.dashboard.runs import RunRow, Shown, describe_run, shown_status
 from bench.dashboard.turns import TurnRow, describe_turn
@@ -97,7 +96,6 @@ class RunDetail(Record):
     run: RunRow
     saved_answer: SavedAnswer
     match_source: MatchSource | None
-    stop_reason: StopReason | None
     image: str | None
     models: tuple[str, ...]
     harness_started: datetime | None
@@ -181,7 +179,6 @@ class Library:
             ),
             saved_answer=saved_answer(found.batch.folder, result, live=found.batch.live),
             match_source=saved.match_source,
-            stop_reason=saved.stop_reason,
             image=saved.image,
             models=story.models,
             harness_started=story.harness_started,

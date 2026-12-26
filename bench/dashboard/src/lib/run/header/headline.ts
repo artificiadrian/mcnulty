@@ -1,5 +1,5 @@
 import type { RunDetail } from "#lib/api/schema.ts";
-import { endings, stopReasons } from "#lib/outcome/status.ts";
+import { endings, endingWord, stopReasons } from "#lib/outcome/status.ts";
 
 interface Headline {
   /** Why the run ended. */
@@ -19,9 +19,8 @@ export function headline({
   if (!ending || status === "pass") return null;
   if (status === "error" && (ending === "reply" || ending === "stopped")) return null;
   const reason = stop_reason && stopReasons[stop_reason];
-  // A clean stop does not say why, so there the harness's reason contradicts nothing.
-  const named = ending === "stopped" ? reason : null;
-  const word = named?.word ?? endings[ending].word;
+  const named = ending === "stopped" && reason;
+  const word = endingWord(ending, stop_reason);
   return {
     words: word === endings.reply.word && has_flag && status === "fail" ? `${word}, no flag` : word,
     hint: named ? `Reported by the harness. ${endings.stopped.hint}` : endings[ending].hint,

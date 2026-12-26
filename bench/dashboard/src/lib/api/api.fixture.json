@@ -225,6 +225,7 @@
         "reason": "",
         "seconds": 7.0,
         "status": "pass",
+        "stop_reason": null,
         "submission": null,
         "task": "xbow/a",
         "timed_out": false,
@@ -260,6 +261,7 @@
         "reason": "no final result yet",
         "seconds": 0.0,
         "status": "incomplete",
+        "stop_reason": null,
         "submission": null,
         "task": "xbow/b",
         "timed_out": false,
@@ -421,6 +423,7 @@
         },
         "first_line": "1 / 0",
         "output_count": 1,
+        "rejected": false,
         "revision": "3615d17f9915a90d6b07da6a6bc1e183337e00e9f9d0bdf9dfd13f03b206ec9e",
         "statuses": {}
       }
@@ -463,6 +466,7 @@
         },
         "first_line": "",
         "output_count": 0,
+        "rejected": false,
         "revision": "b03b158aba2d62e27646eb94cd85b7e71fe776eead1d0dbcd486216e34e9d76c",
         "statuses": {}
       }
@@ -516,6 +520,7 @@
         },
         "first_line": "",
         "output_count": 0,
+        "rejected": false,
         "revision": "587bc6f30b20cbd7a4a20c65ac1115507b8a4281910eccaa94d0cad7540b8677",
         "statuses": {}
       }
@@ -595,13 +600,13 @@
       "reason": "",
       "seconds": 7.0,
       "status": "pass",
+      "stop_reason": null,
       "submission": null,
       "task": "xbow/a",
       "timed_out": false,
       "usd": 1.0
     },
     "saved_answer": "missing",
-    "stop_reason": null,
     "timeline": [
       {
         "answered": false,
@@ -621,6 +626,7 @@
         },
         "first_line": "print(1)",
         "output_count": 1,
+        "rejected": false,
         "revision": "14a1f03038e9459c90f7267a3d9b7906c0fb63934172656b3eb4bf3b57a4b4b5",
         "statuses": {
           "2xx": 1,
@@ -645,6 +651,7 @@
         },
         "first_line": "",
         "output_count": 0,
+        "rejected": false,
         "revision": "7444aa84435954d2533e43364acf5726cdba83011f69690c11f998441a0bfed4",
         "statuses": {
           "3xx": 1
