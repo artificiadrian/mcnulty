@@ -24,7 +24,7 @@
     <span class="w-10 shrink-0 text-text"><Value text={clock(now - (run.started ?? now))} /></span>
     <span class="w-16 shrink-0 text-text"><Value text={runCost(run)} /></span>
     <span class="w-20 shrink-0 text-text">{plural(run.requests, "request")}</span>
-    <Strip {run} class="h-4 w-20" />
+    <span class="w-20 shrink-0"><Strip {run} /></span>
   </a>
 {:else}
   <p class="flex h-9 items-center text-xs text-dim">Starting the next run</p>

@@ -9,12 +9,12 @@
   import type { Status } from "#lib/api/schema.ts";
   import { statuses } from "./status";
 
-  /** `quiet` hides the word from screen readers, for a mark beside its own word. `class` sizes the tile. */
+  /** `quiet` hides the word from screen readers, for a mark beside its own word. `large` fits a headline. */
   let {
     status,
     quiet = false,
-    class: size = "size-4",
-  }: { status: Status; quiet?: boolean; class?: string } = $props();
+    large = false,
+  }: { status: Status; quiet?: boolean; large?: boolean } = $props();
 
   const icons = {
     pass: Check,
@@ -31,7 +31,7 @@
 </script>
 
 <span
-  class={["grid shrink-0 place-items-center rounded-sm", size, color, tint]}
+  class={["grid shrink-0 place-items-center rounded-sm", large ? "size-5" : "size-4", color, tint]}
   aria-label={quiet ? undefined : word}
   role={quiet ? undefined : "img"}
 >

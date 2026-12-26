@@ -2,9 +2,8 @@
   import type { Run } from "#lib/api/schema.ts";
   import { stripColumns, stripIndex, stripPaths } from "./strip";
 
-  /** A run in small: one bar per turn (several turns in long runs), its height the number of requests. */
-  let { run, class: size }: { run: Pick<Run, "strip" | "observation" | "longest_repeat">; class: string } =
-    $props();
+  /** A run in small: one bar per turn (several turns in long runs), its height the number of requests. As wide as its place. */
+  let { run }: { run: Pick<Run, "strip" | "observation" | "longest_repeat"> } = $props();
 
   const height = 13;
   const mark = 4;
@@ -17,7 +16,7 @@
   viewBox="0 {-mark} {stripColumns * 2} {height + mark}"
   preserveAspectRatio="none"
   shape-rendering="crispEdges"
-  class={["shrink-0", size]}
+  class="h-4 w-full"
   aria-hidden="true"
 >
   <path d={paths.calm} class="fill-faint" />

@@ -148,7 +148,7 @@
         </span>
       {/if}
       {#if strips}
-        <Strip {run} class="h-4 {repeat === 1 ? 'w-40' : 'w-10 2xl:w-16'}" />
+        <span class={["shrink-0", repeat === 1 ? "w-40" : "w-10 2xl:w-16"]}><Strip {run} /></span>
       {/if}
     </a>
   {/each}

@@ -192,7 +192,7 @@
               <td class="text-right">{count(batch.spending.runs)}</td>
               <td class="pl-5!">
                 <span class="sr-only">{outcomes}</span>
-                <OutcomeBar {segments} total={batch.spending.runs} class="h-2" />
+                <OutcomeBar {segments} total={batch.spending.runs} thick />
               </td>
               <td class="text-right">
                 <div class="grid gap-4 xl:grid-cols-3">

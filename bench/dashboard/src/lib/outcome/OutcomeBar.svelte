@@ -5,11 +5,11 @@
   let {
     segments,
     total,
-    class: size = "h-1",
-  }: { segments: ReturnType<typeof outcomeSegments>; total: number; class?: string } = $props();
+    thick = false,
+  }: { segments: ReturnType<typeof outcomeSegments>; total: number; thick?: boolean } = $props();
 </script>
 
-<svg aria-hidden="true" class={["w-full rounded-xs bg-line", size]}>
+<svg aria-hidden="true" class={["w-full rounded-xs bg-line", thick ? "h-2" : "h-1"]}>
   {#each segments as { status, start, size } (status)}
     <rect
       x="{(100 * start) / total}%"

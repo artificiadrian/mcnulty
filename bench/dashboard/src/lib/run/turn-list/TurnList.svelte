@@ -143,14 +143,12 @@
         {#if part.loop}
           <li>
             <RepeatedTurns
+              inside="list"
               group={part}
               {open}
               now={live ? now : null}
-              aria-current={!open && current !== null && part.first <= current && current <= part.last
-                ? "true"
-                : undefined}
+              current={!open && current !== null && part.first <= current && current <= part.last}
               onclick={() => toggleFold(folds, part.first)}
-              class="h-8 pr-3 pl-5"
             />
           </li>
         {/if}

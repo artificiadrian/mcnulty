@@ -160,12 +160,12 @@
       {@const open = !part.loop || folds.has(part.first)}
       {#if part.loop}
         <RepeatedTurns
+          inside="transcript"
           group={part}
           {open}
           now={live ? now : null}
-          data-turn={open ? undefined : part.first}
+          marker={open ? undefined : part.first}
           onclick={() => toggleFold(folds, part.first)}
-          class="mb-2 h-9 border-y border-line px-4"
         />
       {/if}
       {#if open}
@@ -178,7 +178,7 @@
             {now}
             {live}
             harnessEnd={run.harness_ended}
-            answer={run.has_flag && turn.number === run.observation?.turn}
+            flag={run.has_flag && turn.number === run.observation?.turn}
             onjump={(number: number) => void jump(number)}
           />
         {/each}

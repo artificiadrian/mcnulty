@@ -117,7 +117,7 @@
             {#if name.suite}<span class="font-normal text-dim">{name.suite}/</span>{/if}{name.name}
           </span>
           <span class="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
-            <StatusMark status={run.status} quiet class="size-5" />
+            <StatusMark status={run.status} quiet large />
             <span class="font-semibold">{statuses[run.status].word}</span>
             {#if headline}
               <span class="text-text" title={headline.hint}>{headline.word}</span>

@@ -136,7 +136,7 @@
             {/if}
           {:else}
             <td>
-              <Score solved={score.solved} error={score.error} class="text-sm font-semibold text-ink" />
+              <Score solved={score.solved} error={score.error} headline />
             </td>
             <td><Value text="{score.scored}/{score.tasks}" /></td>
             <td>{count(runs.length)}</td>

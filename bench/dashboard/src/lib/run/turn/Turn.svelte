@@ -19,7 +19,7 @@
     now,
     live,
     harnessEnd,
-    answer,
+    flag,
     onjump,
   }: {
     turn: Turn;
@@ -31,7 +31,7 @@
     live: boolean;
     harnessEnd: number | null;
     /** Whether this turn produced the first observed flag. */
-    answer: boolean;
+    flag: boolean;
     onjump: (turn: number) => void;
   } = $props();
 
@@ -140,7 +140,7 @@
 >
   <header class="sticky top-0 z-10 flex h-8 items-center gap-3 border-b border-line bg-raised px-4 text-xs">
     <h2 class="font-semibold text-ink">Turn {turn.number}</h2>
-    {#if answer}
+    {#if flag}
       <p class="flex items-center gap-2 text-ink"><FlagMark />Flag origin</p>
     {/if}
     {#if turn.repeats !== null}
