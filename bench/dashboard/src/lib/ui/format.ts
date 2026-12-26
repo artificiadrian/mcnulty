@@ -1,5 +1,3 @@
-import type { BatchSummary, Run, Settings } from "../api/schema";
-
 export function duration(seconds: number) {
   if (seconds < 9.95) return `${seconds.toFixed(1)}s`;
   const whole = Math.round(seconds);
@@ -42,32 +40,6 @@ function lowerBound(digits: number) {
 const cents = lowerBound(2);
 const mills = lowerBound(3);
 
-type Charged = Pick<Run, "usd" | "lost_usd" | "spent">;
-
-/** What runs cost together: exact, at most when replies were lost, or at least when a charge is unknown. */
-export function totalCost(runs: readonly Charged[]) {
-  return charge({
-    usd: sum(runs.map((run) => run.usd ?? run.spent)),
-    lost_usd: sum(runs.map((run) => run.lost_usd)),
-    unknown: runs.filter((run) => run.usd === null).length,
-  });
-}
-
-export function runCost(run: Charged) {
-  return totalCost([run]);
-}
-
-export function charge({ usd, lost_usd, unknown }: Omit<BatchSummary["spending"], "runs">) {
-  // Without the lost replies' highest prices, a sum with unknown charges is still a lower bound.
-  if (unknown) return money(null, Math.max(0, sum([usd, -lost_usd])));
-  return lost_usd ? atMost(usd) : money(usd);
-}
-
-/** Add in whole nanodollars, so a rounding error cannot lower a bound by a cent. */
-function sum(amounts: number[]) {
-  return amounts.reduce((total, usd) => total + Math.round(usd * 1e9), 0) / 1e9;
-}
-
 export function atMost(usd: number) {
   const step = usd < 1 ? 1000 : 100;
   return `≤$${(Math.ceil(usd * step - 1e-6) / step).toFixed(usd < 1 ? 3 : 2)}`;
@@ -103,14 +75,9 @@ export function bytes(value: number) {
   return `${step && scaled < 100 ? scaled.toFixed(1) : Math.round(scaled)} ${units[step]}`;
 }
 
-/** Command arguments with each flag joined to its value, such as "--turns 300", so batches compare flag by flag. */
-export function argPairs(args: string[]) {
-  return args.reduce<string[]>((pairs, arg) => {
-    const last = pairs.at(-1);
-    if (last && /^--[^ =]+$/.test(last) && !arg.startsWith("--")) pairs[pairs.length - 1] = `${last} ${arg}`;
-    else pairs.push(arg);
-    return pairs;
-  }, []);
+/** How much of a text arrived, such as "100K of 2.5M characters", or undefined when all of it did. */
+export function cutOf({ text, chars }: { text: string; chars: number }) {
+  return chars > text.length ? `${compact(text.length)} of ${compact(chars)} characters` : undefined;
 }
 
 export function plural(value: number, noun: string) {
@@ -129,29 +96,8 @@ export function signed(share: number) {
   return `${share < 0 ? "−" : "+"}${magnitude}`;
 }
 
-const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
-const hour = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-
-/** A batch's name is its start in UTC; the page shows local time. */
-export function batchTime(name: string) {
-  const parts = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(name);
-  if (!parts) return name;
-  const [year = 0, month = 1, date = 1, hours = 0, minutes = 0] = parts.slice(1).map(Number);
-  const start = new Date(Date.UTC(year, month - 1, date, hours, minutes));
-  return `${day.format(start)}, ${hour.format(start)}`;
-}
-
 export function timeOfDay(moment: number) {
   return new Date(moment).toLocaleTimeString("en-GB");
-}
-
-export function limits(settings: Pick<Settings, "cents" | "timeout">) {
-  return `${money(settings.cents / 100)}, ${duration(settings.timeout).replace(/ 00[ms]$/, "")}`;
-}
-
-export function splitTask(task: string) {
-  const slash = task.indexOf("/");
-  return slash < 0 ? { suite: "", name: task } : { suite: task.slice(0, slash), name: task.slice(slash + 1) };
 }
 
 export function sentence(text: string) {

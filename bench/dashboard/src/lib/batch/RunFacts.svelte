@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { count, duration, plural, runCost, sentence } from "../ui/format";
+  import { count, duration, plural, sentence } from "#lib/ui/format.ts";
+  import { runCost } from "#lib/outcome/cost.ts";
   import type { Run } from "../api/schema";
   import { endings, gradeNote, refusals, statuses, submission } from "../ui/status";
-  import { loopLength, outages } from "../run/timeline";
+  import { loopLength } from "#lib/outcome/repeats.ts";
+  import { outages } from "#lib/outcome/outages.ts";
   import AnswerMark from "../ui/AnswerMark.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";

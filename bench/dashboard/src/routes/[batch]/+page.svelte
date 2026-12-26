@@ -8,8 +8,8 @@
 <script lang="ts">
   import { askBatch, paths } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
-  import { batchTime, plural } from "#lib/ui/format.ts";
-  import { batchStates } from "#lib/ui/status.ts";
+  import { batchTime, batchStates } from "#lib/navigation/batches.ts";
+  import { plural } from "#lib/ui/format.ts";
   import { sections } from "#lib/navigation/view.ts";
   import { batchPath, here, setView } from "#lib/navigation/here.svelte.ts";
   import Errors from "#lib/batch/Errors.svelte";

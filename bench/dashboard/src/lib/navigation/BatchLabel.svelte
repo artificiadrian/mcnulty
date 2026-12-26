@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { argPairs, batchTime } from "../ui/format";
+  import { argPairs, batchTime } from "./batches";
   import type { BatchSummary } from "../api/schema";
 
   let { batch, other }: { batch: BatchSummary; other?: string[] } = $props();

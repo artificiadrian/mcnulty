@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { batchTime } from "../ui/format";
+  import { batchTime } from "./batches";
   import { batchPath, runPath } from "./here.svelte";
   import { noTurn } from "./view";
   import BatchLabel from "./BatchLabel.svelte";

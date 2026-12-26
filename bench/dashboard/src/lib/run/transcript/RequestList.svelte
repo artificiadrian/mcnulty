@@ -2,7 +2,9 @@
   import { previewRows, type RequestPage } from "../../api/client";
   import { bytes, count, milliseconds, offset } from "../../ui/format";
   import type { Request, RequestBars, StatusCounts } from "../../api/schema";
-  import { countRequests, loudness, requestColors, requestKind } from "../timeline";
+  import { countRequests } from "#lib/run/turns.ts";
+  import { loudness } from "#lib/ui/chart.ts";
+  import { requestColors, requestKind } from "#lib/run/turn/requests/requests.ts";
   import Value from "../../ui/Value.svelte";
   import RequestBodies from "./RequestBodies.svelte";
 

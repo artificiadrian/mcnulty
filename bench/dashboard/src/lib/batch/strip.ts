@@ -1,5 +1,6 @@
 import type { Stretch, StripPart } from "../api/schema";
-import { loopLength, loudness } from "../run/timeline";
+import { loopLength } from "#lib/outcome/repeats.ts";
+import { loudness } from "#lib/ui/chart.ts";
 
 /** The most parts the server sends. */
 export const stripColumns = 40;

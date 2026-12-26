@@ -1,9 +1,10 @@
 <script lang="ts">
   import { batchPath, here, runPath, setView } from "../navigation/here.svelte";
-  import { count, duration, plural, runCost, totalCost } from "../ui/format";
+  import { count, duration, plural } from "#lib/ui/format.ts";
+  import { runCost, totalCost } from "#lib/outcome/cost.ts";
   import { gradeNote, resultText } from "../ui/status";
   import type { Run } from "../api/schema";
-  import { attemptId, errorGroups } from "./tasks";
+  import { attemptId, errorGroups } from "./errors/errors";
   import Notice from "../ui/Notice.svelte";
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";

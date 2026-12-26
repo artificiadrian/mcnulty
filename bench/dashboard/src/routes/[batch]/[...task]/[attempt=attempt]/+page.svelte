@@ -1,7 +1,9 @@
 <script lang="ts">
   import { askRun } from "#lib/api/client.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
-  import { compact, elapsed, plural, runCost, splitTask } from "#lib/ui/format.ts";
+  import { compact, elapsed, plural } from "#lib/ui/format.ts";
+  import { runCost } from "#lib/outcome/cost.ts";
+  import { splitTask } from "#lib/outcome/task.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import AnswerMark from "#lib/ui/AnswerMark.svelte";
   import Fact from "#lib/ui/Fact.svelte";
@@ -23,7 +25,8 @@
     statuses,
     submission,
   } from "#lib/ui/status.ts";
-  import { firstTurn, foldRepeats, loopLength } from "#lib/run/timeline.ts";
+  import { firstTurn, foldRepeats } from "#lib/run/turns.ts";
+  import { loopLength } from "#lib/outcome/repeats.ts";
   import { panels, type Show } from "#lib/navigation/view.ts";
   import { beforeNavigate } from "$app/navigation";
   import { navigating } from "$app/state";

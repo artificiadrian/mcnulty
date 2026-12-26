@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { BatchDetail, Run } from "../api/schema";
-  import { count, elapsed, money, percent, plural, signed, totalCost } from "../ui/format";
+  import { count, elapsed, money, percent, plural, signed } from "#lib/ui/format.ts";
+  import { totalCost } from "#lib/outcome/cost.ts";
   import { statuses } from "../ui/status";
   import StatusMark from "../ui/StatusMark.svelte";
   import Value from "../ui/Value.svelte";
-  import { runSegments, submissions, suiteRows } from "./tasks";
+  import { runSegments } from "#lib/outcome/segments.ts";
+  import { submissions, suiteRows } from "./summary/summary";
   import Score from "./Score.svelte";
   import OutcomeBar from "./OutcomeBar.svelte";
   import ComparisonDetails from "./ComparisonDetails.svelte";

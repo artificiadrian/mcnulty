@@ -3,7 +3,7 @@
   import type { HTMLButtonAttributes } from "svelte/elements";
   import { duration } from "../ui/format";
   import Value from "../ui/Value.svelte";
-  import { groupSeconds, type TurnGroup } from "./timeline";
+  import { groupSeconds, type TurnGroup } from "./turns";
 
   /** The row that opens and closes a stretch of repeated output. `now` is null for a run that has ended. */
   let {

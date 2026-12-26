@@ -2,9 +2,9 @@
   import { isHttpError } from "@sveltejs/kit";
   import { untrack } from "svelte";
   import { askTurn, paths, type RequestPage, previewRows } from "../../api/client";
-  import { bytes, clock, compact, count, duration, lineCount, offset } from "../../ui/format";
+  import { bytes, clock, compact, count, cutOf, duration, lineCount, offset } from "../../ui/format";
   import type { Turn, TurnDetail } from "../../api/schema";
-  import { missingReply, seconds, turnCost, turnSpans } from "../timeline";
+  import { missingReply, seconds, turnCost, turnSpans } from "#lib/run/turns.ts";
   import AnswerMark from "../../ui/AnswerMark.svelte";
   import Value from "../../ui/Value.svelte";
   import LongText from "./LongText.svelte";
@@ -106,9 +106,6 @@
 
   const open = $derived(live && turn.ended === null);
 
-  function cutOf({ text, chars }: { text: string; chars: number }) {
-    return chars > text.length ? `${compact(text.length)} of ${compact(chars)} characters` : undefined;
-  }
   const spans = $derived(turnSpans(turn, live ? now : null));
   /** Models start a summary with a title in two pairs of asterisks. */
   const thoughts = $derived(

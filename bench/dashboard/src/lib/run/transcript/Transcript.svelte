@@ -3,7 +3,8 @@
   import type { SvelteSet } from "svelte/reactivity";
   import { paths } from "../../api/client";
   import type { RunDetail } from "../../api/schema";
-  import { toggleFold, topItem, type TurnGroup } from "../timeline";
+  import { toggleFold, type TurnGroup } from "#lib/run/turns.ts";
+  import { topItem } from "./top";
   import FoldRow from "../FoldRow.svelte";
   import TurnPanel from "./TurnPanel.svelte";
 

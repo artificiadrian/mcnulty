@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Comparison, Outcomes } from "../api/schema";
-  import { charge, count } from "../ui/format";
+  import { charge } from "#lib/outcome/cost.ts";
+  import { count } from "#lib/ui/format.ts";
   import Value from "../ui/Value.svelte";
 
   let { rows, flags }: { rows: Comparison["delivery"]; flags: boolean } = $props();

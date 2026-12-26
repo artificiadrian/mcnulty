@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { BatchSummary } from "../api/schema";
-  import { count, limits } from "../ui/format";
+  import { count } from "#lib/ui/format.ts";
+  import { limits } from "#lib/navigation/batches.ts";
   import { statuses } from "../ui/status";
   import Value from "../ui/Value.svelte";
   import Score from "./Score.svelte";
-  import type { outcomeSegments } from "./tasks";
+  import type { outcomeSegments } from "#lib/outcome/segments.ts";
 
   let { batch, segments }: { batch: BatchSummary; segments: ReturnType<typeof outcomeSegments> } = $props();
   const settings = $derived(batch.settings);

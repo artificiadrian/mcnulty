@@ -2,13 +2,11 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Search from "@lucide/svelte/icons/search";
   import { Command, Popover } from "bits-ui";
-  import { batchTime, limits } from "../ui/format";
+  import { batchTime, limits, batchStates, batchArgs, batchText, batchTitle, sharedStarts } from "./batches";
   import type { BatchSummary } from "../api/schema";
-  import { batchStates } from "../ui/status";
   import Value from "../ui/Value.svelte";
   import { matcher } from "../ui/search";
   import Score from "../batch/Score.svelte";
-  import { batchArgs, batchText, batchTitle, sharedStarts } from "./batches";
   import BatchLabel from "./BatchLabel.svelte";
 
   /** Picks a batch from a list that filters as one types. */

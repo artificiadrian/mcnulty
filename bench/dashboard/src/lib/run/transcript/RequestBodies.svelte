@@ -2,7 +2,7 @@
   import { askRequest, paths } from "../../api/client";
   import type { Bodies, Omission, Request } from "../../api/schema";
   import { bytes } from "../../ui/format";
-  import { requestColors, requestKind } from "../timeline";
+  import { requestColors, requestKind } from "#lib/run/turn/requests/requests.ts";
   import LongText from "./LongText.svelte";
 
   /**

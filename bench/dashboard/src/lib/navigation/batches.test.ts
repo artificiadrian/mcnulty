@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import fixture from "../api/api.fixture.json";
 import { batchList } from "../api/schema";
 import { matcher } from "../ui/search";
-import { batchText, batchTitle, sharedStarts } from "./batches";
+import { argPairs, batchText, batchTitle, limits, sharedStarts } from "./batches";
 
 const [first, second] = batchList.parse(fixture.batchList);
 if (!first || !second) throw new Error("The fixture holds two batches");
@@ -47,4 +47,19 @@ test("batches that started in the same minute share a start", () => {
   const twin = { ...first, name: `${first.name.slice(0, 13)}59-000000` };
   expect(sharedStarts([first, second]).size).toBe(0);
   expect(sharedStarts([first, second, twin]).size).toBe(1);
+});
+
+test("argPairs joins each flag to its value", () => {
+  expect(argPairs(["--effort", "high", "--verbose", "--turns=3", "x", "--turns", "300"])).toEqual([
+    "--effort high",
+    "--verbose",
+    "--turns=3",
+    "x",
+    "--turns 300",
+  ]);
+});
+
+test("limits leave out empty minutes", () => {
+  expect(limits({ cents: 1000, timeout: 3600 })).toBe("$10.00, 1h");
+  expect(limits({ cents: 1000, timeout: 5400 })).toBe("$10.00, 1h 30m");
 });

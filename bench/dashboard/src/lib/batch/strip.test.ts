@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { stripIndex, stripPaths } from "./strip";
+import fixture from "#lib/api/api.fixture.json";
+import { stripColumns, stripIndex, stripPaths } from "./strip";
 
 describe("strip", () => {
   const parts = [
@@ -20,4 +21,8 @@ describe("strip", () => {
   test("finds the part of a turn", () => {
     expect([stripIndex(parts, 5), stripIndex(parts, null), stripIndex(parts, 7)]).toEqual([1, null, null]);
   });
+});
+
+test("the strip has room for every part the API sends", () => {
+  expect(stripColumns).toBe(fixture.stripColumns);
 });

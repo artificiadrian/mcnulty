@@ -384,11 +384,13 @@ export type Bodies = z.infer<typeof requestBodies>;
 
 /** The start of a long text, with the size of all of it. */
 const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });
+export type Clipped = z.infer<typeof clipped>;
 /** The code's language, declared by the tool: null for unknown tools and malformed arguments. */
 export const language = z.enum(["python"]);
 const call = z.strictObject({ name: z.string(), code: clipped, language: language.nullable() });
 /** McNulty's number of the call and the exit status of a failure, null when its header does not name them. */
 const output = clipped.extend({ call: count.nullable(), exit: count.nullable() });
+export type Output = z.infer<typeof output>;
 const step = z.union([
   z.strictObject({ call, output: output.nullable() }),
   z.strictObject({ call: z.null(), output }),

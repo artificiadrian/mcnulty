@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { clock, plural, runCost, splitTask } from "../ui/format";
+  import { clock, plural } from "#lib/ui/format.ts";
+  import { runCost } from "#lib/outcome/cost.ts";
+  import { splitTask } from "#lib/outcome/task.ts";
   import { runPath } from "../navigation/here.svelte";
   import type { Run } from "../api/schema";
   import StatusMark from "../ui/StatusMark.svelte";

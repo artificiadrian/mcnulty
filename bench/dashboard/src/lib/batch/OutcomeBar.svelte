@@ -1,6 +1,6 @@
 <script lang="ts">
   import { statuses } from "../ui/status";
-  import type { outcomeSegments } from "./tasks";
+  import type { outcomeSegments } from "#lib/outcome/segments.ts";
 
   let {
     segments,

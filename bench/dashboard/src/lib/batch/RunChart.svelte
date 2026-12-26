@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { runPath } from "../navigation/here.svelte";
   import type { Run } from "../api/schema";
-  import { loudness } from "../run/timeline";
+  import { loudness } from "#lib/ui/chart.ts";
   import RunFacts from "./RunFacts.svelte";
   import Tip from "../ui/Tip.svelte";
 

@@ -1,8 +1,10 @@
-import { sentence, splitTask } from "../ui/format";
-import { matcher } from "../ui/search";
-import type { BatchDetail, Ending, Run, Status, TaskScore } from "../api/schema";
-import { endings, errored, failed, lost, refusals, statuses, statusOrder } from "../ui/status";
-import { loopLength, outages } from "../run/timeline";
+import type { BatchDetail, Ending, Run, TaskScore } from "#lib/api/schema.ts";
+import { outages } from "#lib/outcome/outages.ts";
+import { loopLength } from "#lib/outcome/repeats.ts";
+import { splitTask } from "#lib/outcome/task.ts";
+import { sentence } from "#lib/ui/format.ts";
+import { matcher } from "#lib/ui/search.ts";
+import { endings, errored, failed, lost, refusals, statuses } from "../ui/status";
 
 export interface Task extends TaskScore {
   id: string;
@@ -25,34 +27,12 @@ function mean(values: (number | null)[]) {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-function errorLabel(run: Run) {
+export function errorLabel(run: Run) {
   if (run.ending === "startup") return endings.startup.word;
   return (
     sentence(run.reason) ||
     (run.ending === "model" || run.ending === "harness" ? endings[run.ending].word : "No error detail")
   );
-}
-
-export function attemptId(run: Run) {
-  return `${run.task}/${run.attempt}`;
-}
-
-export function errorGroups(runs: Run[], issue: string | null = null) {
-  return [...Map.groupBy(runs, errorLabel)]
-    .flatMap(([label, attempts]) => {
-      // Keep the address valid if a live refresh inserts an earlier attempt with the same cause.
-      const representative = attempts.find((run) => attemptId(run) === issue) ?? attempts[0];
-      if (!representative) return [];
-      return [
-        {
-          label,
-          id: attemptId(representative),
-          attempts,
-          tasks: new Set(attempts.map((run) => run.task)).size,
-        },
-      ];
-    })
-    .sort((a, b) => b.attempts.length - a.attempts.length);
 }
 
 /** The most useful short label beside a result. The tooltip keeps overlapping outcomes. */
@@ -258,7 +238,8 @@ export type Direction = "up" | "down";
 export type Sort = keyof typeof sorts;
 export const sortNames = Object.keys(sorts) as Sort[];
 
-const names = new Intl.Collator("en", { numeric: true });
+/** Orders names with numbers by value, so task 2 comes before task 10. */
+export const names = new Intl.Collator("en", { numeric: true });
 
 function compareKeys(a: Key, b: Key, direction: Direction) {
   // Tasks without a value stay at the end in both directions.
@@ -305,50 +286,4 @@ export function countTasks(tasks: Task[]) {
     Filter,
     number
   >;
-}
-
-export function runSegments(runs: Run[]) {
-  const counts: Partial<Record<Status, number>> = {};
-  for (const { status } of runs) counts[status] = (counts[status] ?? 0) + 1;
-  return outcomeSegments(counts);
-}
-
-/** Non-empty parts of the run strip, in the same order as its legend. */
-export function outcomeSegments(counts: Partial<Record<Status, number>>) {
-  let start = 0;
-  return statusOrder.flatMap((status) => {
-    const size = counts[status] ?? 0;
-    const segment = { status, start, size };
-    start += size;
-    return size ? [segment] : [];
-  });
-}
-
-export function submissions(runs: Run[]) {
-  const solved = runs.filter((run) => run.has_flag && run.status === "pass");
-  if (!solved.length) return null;
-  const assessed = solved.filter((run) => run.submission !== null);
-  return {
-    correct: assessed.filter((run) => run.submission === "correct").length,
-    assessed: assessed.length,
-    unknown: solved.length - assessed.length,
-  };
-}
-
-/** Match the comparison by suite, since a baseline can cover only part of the batch. */
-export function suiteRows({ scores, runs, comparison, cost, turns }: BatchDetail) {
-  const groups = Map.groupBy(runs, (run) => splitTask(run.task).suite);
-  return scores
-    .toSorted((a, b) => names.compare(a.suite, b.suite))
-    .map((score) => {
-      const change = comparison?.suites.find((other) => other.suite === score.suite);
-      const own = groups.get(score.suite) ?? [];
-      return {
-        score,
-        change,
-        runs: own,
-        cost: cost[score.suite],
-        turns: turns[score.suite],
-      };
-    });
 }

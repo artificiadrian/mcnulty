@@ -4,7 +4,8 @@
   import TargetDown from "../ui/TargetDown.svelte";
   import Value from "../ui/Value.svelte";
   import { measured } from "../ui/status";
-  import { secondsBetween, outages } from "./timeline";
+  import { secondsBetween } from "./turns";
+  import { outages } from "#lib/outcome/outages.ts";
 
   let { run }: { run: RunDetail } = $props();
   const harness = $derived(secondsBetween(run.harness_started, run.harness_ended));

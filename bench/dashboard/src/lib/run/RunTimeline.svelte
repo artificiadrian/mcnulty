@@ -1,20 +1,11 @@
 <script lang="ts">
   import { clock, count, duration } from "../ui/format";
   import type { RunDetail, Turn } from "../api/schema";
-  import {
-    binRequests,
-    countRequests,
-    coverage,
-    findOutages,
-    groupSpan,
-    loopLength,
-    loudness,
-    seconds,
-    serverErrors,
-    ticks,
-    turnAt,
-    turnSpans,
-  } from "./timeline";
+  import { binRequests, coverage, ticks, turnAt } from "./timeline/scale";
+  import { countRequests, groupSpan, seconds, serverErrors, turnSpans } from "./turns";
+  import { findOutages } from "#lib/outcome/outages.ts";
+  import { loopLength } from "#lib/outcome/repeats.ts";
+  import { loudness } from "#lib/ui/chart.ts";
   import Value from "../ui/Value.svelte";
   import Tip from "../ui/Tip.svelte";
 

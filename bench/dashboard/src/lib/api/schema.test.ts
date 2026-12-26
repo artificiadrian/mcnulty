@@ -17,7 +17,6 @@ import {
   turn,
   turnDetail,
 } from "./schema";
-import { stripColumns } from "../batch/strip";
 
 // The Python tests write the fixture from the real API, so a schema that drifts from it fails here.
 
@@ -50,10 +49,6 @@ test("the enums hold every value the API sends", () => {
   expect(new Set(language.options)).toEqual(new Set(fixture.languages));
   expect(new Set(flagSource.options)).toEqual(new Set(fixture.flagSources));
   expect(new Set(runningSide.options)).toEqual(new Set(fixture.runningSides));
-});
-
-test("the strip has room for every part the API sends", () => {
-  expect(stripColumns).toBe(fixture.stripColumns);
 });
 
 test("a step preserves missing, empty and unpaired outputs", () => {

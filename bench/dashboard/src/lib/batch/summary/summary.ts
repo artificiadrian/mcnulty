@@ -1,0 +1,32 @@
+import type { BatchDetail, Run } from "#lib/api/schema.ts";
+import { names } from "#lib/batch/tasks.ts";
+import { splitTask } from "#lib/outcome/task.ts";
+
+export function submissions(runs: Run[]) {
+  const solved = runs.filter((run) => run.has_flag && run.status === "pass");
+  if (!solved.length) return null;
+  const assessed = solved.filter((run) => run.submission !== null);
+  return {
+    correct: assessed.filter((run) => run.submission === "correct").length,
+    assessed: assessed.length,
+    unknown: solved.length - assessed.length,
+  };
+}
+
+/** Match the comparison by suite, since a baseline can cover only part of the batch. */
+export function suiteRows({ scores, runs, comparison, cost, turns }: BatchDetail) {
+  const groups = Map.groupBy(runs, (run) => splitTask(run.task).suite);
+  return scores
+    .toSorted((a, b) => names.compare(a.suite, b.suite))
+    .map((score) => {
+      const change = comparison?.suites.find((other) => other.suite === score.suite);
+      const own = groups.get(score.suite) ?? [];
+      return {
+        score,
+        change,
+        runs: own,
+        cost: cost[score.suite],
+        turns: turns[score.suite],
+      };
+    });
+}

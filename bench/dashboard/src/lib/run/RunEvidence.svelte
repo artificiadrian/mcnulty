@@ -4,7 +4,7 @@
   import AgentText from "../ui/markdown/AgentText.svelte";
   import { resultText, statuses } from "../ui/status";
   import Value from "../ui/Value.svelte";
-  import { secondsBetween } from "./timeline";
+  import { secondsBetween } from "./turns";
 
   let { run }: { run: RunDetail } = $props();
   const sources = { answer: "report.md", proxy: "proxy log", output: "other output" };

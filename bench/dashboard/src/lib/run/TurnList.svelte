@@ -3,7 +3,8 @@
   import type { SvelteSet } from "svelte/reactivity";
   import { duration } from "../ui/format";
   import type { RunDetail, Turn } from "../api/schema";
-  import { findProblems, summarize, toggleFold, type TurnGroup, turnSeconds } from "./timeline";
+  import { findProblems, summarize } from "./turn-list/summary";
+  import { toggleFold, type TurnGroup, turnSeconds } from "./turns";
   import type { Show } from "../navigation/view";
   import AnswerMark from "../ui/AnswerMark.svelte";
   import TargetDown from "../ui/TargetDown.svelte";
