@@ -15,6 +15,7 @@
     unfinished,
     outputShown,
     onjump,
+    resultCut = $bindable(),
   }: {
     run: RunDetail;
     /** Seconds since the run started, up to now or its end. */
@@ -23,12 +24,22 @@
     unfinished: boolean;
     outputShown: boolean;
     onjump: (turn: number) => void;
+    /** Whether the line with the result had no room for all of it, or lost its line breaks. */
+    resultCut: boolean;
   } = $props();
 
   const task = $derived(splitTask(run.task));
   const ending = $derived(headline(run));
   const last = $derived(run.timeline.at(-1)?.number);
   const result = $derived(resultText(run));
+
+  function watchCut(line: HTMLElement) {
+    // Another result can need another width while the line keeps its size.
+    const broken = result.includes("\n");
+    const observer = new ResizeObserver(() => (resultCut = broken || line.scrollWidth > line.clientWidth));
+    observer.observe(line);
+    return () => observer.disconnect();
+  }
 </script>
 
 <section aria-label="Result" class="flex shrink-0 items-center gap-x-4 border-b border-line px-6">
@@ -78,7 +89,7 @@
         ]}
         onclick={() => void setView({ panel: "output" })}
       >
-        <span class="truncate">{result}</span>
+        <span {@attach watchCut} class="truncate">{result}</span>
         {#if !outputShown}<span class="shrink-0 text-dim">View output →</span>{/if}
       </button>
     {/if}

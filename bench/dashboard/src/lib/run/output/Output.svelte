@@ -6,16 +6,22 @@
   import FlagEvidence from "./FlagEvidence.svelte";
   import Report from "./Report.svelte";
 
-  let { run }: { run: RunDetail } = $props();
+  let {
+    run,
+    resultCut,
+  }: {
+    run: RunDetail;
+    /** Whether the page header could not show the whole result. */
+    resultCut: boolean;
+  } = $props();
+
   const error = $derived(run.status === "error");
   const result = $derived(resultText(run));
-  /** The page header shows the result on one line, with room for about 75 characters in the narrowest window. */
-  const detailed = $derived(error || result.includes("\n") || result.length > 72);
 </script>
 
 <Scroller label="Run evidence">
   <div class="divide-y divide-line">
-    {#if result && detailed}
+    {#if result && (error || resultCut)}
       <div class="px-6 py-4">
         <h2 class={["mb-2 font-medium", error ? statuses.error.color : "text-ink"]}>
           {error ? "Error detail" : "Result detail"}
