@@ -14,7 +14,7 @@ from typing import final
 from mcnulty.kernel.jobs import running_loop
 from mcnulty.kernel.labels import cut
 from mcnulty.kernel.processes import Snapshot, processes, reap, stop_new_children
-from mcnulty.kernel.shell import Result, Shell
+from mcnulty.kernel.shell import CommandFailed, Result, Shell
 from mcnulty.kernel.streams import LINGER_SECONDS, SILENCE, SINK
 from mcnulty.kernel.watchdog import CallTimeout, Watchdog
 
@@ -112,7 +112,9 @@ class Runtime:
             future.add_done_callback(call.pending.discard)
         return future
 
-    def ran(self, cmd: str, result: Result):
+    def ran(self, cmd: str, result: Result, *, check: bool):
+        if check and result.returncode:
+            raise CommandFailed(cmd, result)
         # A command of a job, or of a task that an earlier call left, is not this call's.
         call = self.call if SINK.get() is None else None
         if result.returncode and call and CALL.get() in (None, call.number):

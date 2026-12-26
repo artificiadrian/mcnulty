@@ -4,20 +4,40 @@ import asyncio
 import os
 import shlex
 import shutil
-from collections.abc import Mapping, Sequence
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, cast, final, override
+from typing import BinaryIO, ClassVar, Concatenate, cast, final, override
 
-from mcnulty.kernel.labels import size
+from mcnulty.kernel.labels import cut, size
 from mcnulty.kernel.processes import Process, kill_group
 from mcnulty.kernel.streams import LINGER_SECONDS
 
 CAPTURE_BYTES = 4 * 1024 * 1024
 """Per stream of an `sh` result and per job read, so a retained result cannot fill memory."""
+ERROR_COMMAND_CHARACTERS = 200
+ERROR_OUTPUT_CHARACTERS = 2000
+ALWAYS = {
+    "shell": "a command always runs in bash",
+    "capture_output": "both streams are always captured",
+    "text": "output is always text; for bytes, write to a file",
+    "universal_newlines": "output is always text; for bytes, write to a file",
+}
+"""What the helpers do anyway, by the `subprocess.run` argument that asks for it."""
 
 
+def of_output[**P, T](method: Callable[Concatenate[str, P], T]):
+    """A str method as a method of Result."""
+
+    def call(self: Result, *args: P.args, **kwargs: P.kwargs):
+        return method(self.output, *args, **kwargs)
+
+    return call
+
+
+@final
 @dataclass(frozen=True, slots=True)
 class Result:
     """What `sh`, `ash` and a job's `read` return. Each stream keeps at most CAPTURE_BYTES."""
@@ -33,6 +53,39 @@ class Result:
     def output(self):
         """Both streams."""
         return self.stdout + self.stderr
+
+    @property
+    def exit_code(self):
+        return self.returncode
+
+    def __bool__(self):
+        # Without it, __len__ would make a silent command false.
+        return True
+
+    __len__ = of_output(str.__len__)
+    __contains__ = of_output(str.__contains__)
+    __getitem__ = of_output(str.__getitem__)
+    # Lines or characters: a loop does not say which. Unset, __getitem__ would yield characters.
+    __iter__: ClassVar[None] = None
+
+    count = of_output(str.count)
+    endswith = of_output(str.endswith)
+    find = of_output(str.find)
+    index = of_output(str.index)
+    lower = of_output(str.lower)
+    lstrip = of_output(str.lstrip)
+    partition = of_output(str.partition)
+    removeprefix = of_output(str.removeprefix)
+    removesuffix = of_output(str.removesuffix)
+    replace = of_output(str.replace)
+    rpartition = of_output(str.rpartition)
+    rsplit = of_output(str.rsplit)
+    rstrip = of_output(str.rstrip)
+    split = of_output(str.split)
+    splitlines = of_output(str.splitlines)
+    startswith = of_output(str.startswith)
+    strip = of_output(str.strip)
+    upper = of_output(str.upper)
 
     @override
     def __str__(self):
@@ -59,6 +112,22 @@ class Result:
         if self.problem:
             text += ("" if not text or text.endswith("\n") else "\n") + f"[{self.problem}]"
         return text.removesuffix("\n")
+
+
+@final
+class CommandFailed(subprocess.CalledProcessError):
+    """Raised for `check=True`. Its text has the end of the output, because a traceback shows nothing else."""
+
+    def __init__(self, cmd: str, result: Result):
+        super().__init__(cast("int", result.returncode), cmd, result.stdout, result.stderr)
+        self.result = result
+
+    @override
+    def __str__(self):
+        text = self.result.output.rstrip()
+        end = text if len(text) <= ERROR_OUTPUT_CHARACTERS else "…" + text[-ERROR_OUTPUT_CHARACTERS:]
+        head = f"{self.result.problem}: {cut(cast('str', self.cmd), ERROR_COMMAND_CHARACTERS)!r}"
+        return f"{head}\n{end}" if end else head
 
 
 @final
@@ -121,6 +190,13 @@ class Place:
 
 
 HERE = Place()
+
+
+def refuse_false(**asked: bool):
+    for name, value in asked.items():
+        if not value:
+            message = f"{name}={value!r} is not supported: {ALWAYS[name]}"
+            raise TypeError(message)
 
 
 def bash():

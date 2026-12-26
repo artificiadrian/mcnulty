@@ -22,8 +22,8 @@ def age(seconds: float):
     return f"{seconds / 60:.0f} min"
 
 
-def cut(text: str):
-    return text if len(text) <= LABEL_CHARACTERS else text[: LABEL_CHARACTERS - 1] + "…"
+def cut(text: str, characters: int = LABEL_CHARACTERS):
+    return text if len(text) <= characters else text[: characters - 1] + "…"
 
 
 def short(value: object):

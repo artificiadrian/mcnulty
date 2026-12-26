@@ -63,10 +63,10 @@ Run Python code in the task's persistent interpreter. Imports, variables, functi
 and the environment persist across calls, and one call can run any amount of code. Top-level await works; \
 use it instead of asyncio.run. The reply shows the printed output and the value of a final expression. When \
 a call fails or times out, it also names what the call had saved. These helpers are builtins:
-- sh(cmd, timeout=None, cwd=None, env=None, input=None) runs a fresh bash in the current directory and \
-environment and returns a Result with .stdout, .stderr and .returncode. env adds variables and input goes \
-to stdin. As the final expression it shows the output. In async code use await ash(...) the same way. Pass \
-commands as raw strings, r"...", so backslashes reach bash.
+- sh(cmd, timeout=None, cwd=None, env=None, input=None, check=False) runs a fresh bash in the current \
+directory and environment and returns a Result with .stdout, .stderr and .returncode. env adds variables \
+and input goes to stdin. As the final expression it shows the output. In async code use await ash(...) the \
+same way. Pass commands as raw strings, r"...", so backslashes reach bash.
 - bg(cmd, cwd=None, env=None) or bg(coroutine) starts a job that keeps running after the call, with output \
 in bg/ in your workspace. A job has .done, .read() for new output, .result(), .wait(timeout=None) and \
 .kill(), and can be awaited. wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs \

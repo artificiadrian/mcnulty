@@ -908,6 +908,66 @@ def test_commands_take_the_forms_of_subprocess(worker: Worker, tmp_path: Path):
     assert "input takes text or bytes, not int" in shown("sh('cat', input=1)")
 
 
+def test_commands_take_the_arguments_of_subprocess_run(worker: Worker):
+    def shown(code: str):
+        return call(worker, code, 10).output
+
+    same = "shell=True, capture_output=True, text=True, universal_newlines=True"
+    assert shown(f"sh('echo a', {same})") == "a\n"
+    assert shown(f"await ash('echo a', {same})") == "a\n"
+    assert "text=False is not supported: output is always text" in shown("sh('true', text=False)")
+    assert "shell=False is not supported: a command always runs in bash" in shown("sh('true', shell=False)")
+    refused = shown("await ash('true', capture_output=False)")
+    assert "capture_output=False is not supported: both streams are always captured" in refused
+    assert "sh() got an unexpected keyword argument 'bufsize'" in shown("sh('true', bufsize=1)")
+
+
+def test_check_raises_what_went_wrong(worker: Worker):
+    def shown(code: str):
+        return call(worker, code, 10).output
+
+    assert shown("sh('echo fine', check=True)") == "fine\n"
+    # The traceback says it all, so the reply has no line about a failed command.
+    failed = "CommandFailed: exit 7: 'echo out; echo err >&2; exit 7'\nout\nerr\n"
+    assert shown("sh('echo out; echo err >&2; exit 7', check=True)").endswith(failed)
+    assert shown("await ash('echo out; echo err >&2; exit 7', check=True)").endswith(failed)
+    stopped = shown("sh('echo start; sleep 30', timeout=1, check=True)")
+    assert stopped.endswith(
+        f"CommandFailed: stopped after 1 seconds; exit {-signal.SIGKILL}: 'echo start; sleep 30'\nstart\n"
+    )
+    code = """import pickle, subprocess
+try:
+    sh('seq 5000; echo err >&2; exit 3', check=True)
+except subprocess.CalledProcessError as error:
+    e = pickle.loads(pickle.dumps(error))
+e.returncode, e.cmd, len(e.stdout), e.stderr, len(str(e)) < 2100, str(e)[-8:]"""
+    assert shown(code) == "(3, 'seq 5000; echo err >&2; exit 3', 23893, 'err\\n', True, '5000\\nerr')\n"
+
+
+def test_a_result_reads_as_its_text(worker: Worker):
+    def shown(code: str):
+        return call(worker, code, 10).output
+
+    assert (
+        shown("r = sh('echo Out; echo err >&2')\n'Out' in r, 'err' in r, 'no' in r")
+        == "(True, True, False)\n"
+    )
+    assert shown("len(r), r[:3], r[-1], r.exit_code") == "(8, 'Out', '\\n', 0)\n"
+    assert shown("r.strip(), r.split(), r.splitlines()") == "('Out\\nerr', ['Out', 'err'], ['Out', 'err'])\n"
+    assert shown("r.split('\\n', maxsplit=1), r.find('err')") == "(['Out', 'err\\n'], 4)\n"
+    assert shown("r.startswith('Out'), r.endswith('err\\n')") == "(True, True)\n"
+    assert (
+        shown("r.replace('err', 'x'), r.lower(), r.upper()")
+        == "('Out\\nx\\n', 'out\\nerr\\n', 'OUT\\nERR\\n')\n"
+    )
+    assert shown("r == sh('echo Out; echo err >&2'), r == str(r), len({r, r})") == "(True, False, 1)\n"
+    assert shown("r") == "Out\nerr\n"
+    assert shown("empty = sh('true')\nbool(empty), len(empty)") == "(True, 0)\n"
+    assert shown("j = bg('echo job')\nwait(j)\n'job' in j.read()") == "True\n"
+    assert "'Result' object is not iterable" in shown("for line in r: pass")
+    assert "wait() takes jobs, not <Result" in shown("wait(r)")
+
+
 def test_jobs_take_the_forms_of_subprocess(worker: Worker):
     def shown(code: str):
         return call(worker, code, 10).output
