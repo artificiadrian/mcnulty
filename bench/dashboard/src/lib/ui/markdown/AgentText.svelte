@@ -2,10 +2,11 @@
   import { type Snippet, tick } from "svelte";
   import CutNote from "#lib/ui/CutNote.svelte";
   import FoldToggle from "#lib/ui/FoldToggle.svelte";
+  import Frame from "#lib/ui/Frame.svelte";
   import { opening } from "./opening";
   import Markdown from "./Markdown.svelte";
-  import RawSwitch from "./RawSwitch.svelte";
   import ExactText from "#lib/ui/ExactText.svelte";
+  import Toggle from "#lib/ui/Toggle.svelte";
 
   /** Markdown that the agent wrote, under its title, with a switch to the exact characters. */
   let {
@@ -35,7 +36,7 @@
   let raw = $state(false);
   let whole = $derived(open);
   let height = $state(0);
-  let frame: HTMLElement;
+  let block: HTMLElement;
 
   const start = $derived(opening(text));
   const long = $derived(start !== text || height > fold + spare);
@@ -45,7 +46,7 @@
   async function toggle() {
     whole = !whole;
     await tick();
-    if (!whole) frame.scrollIntoView({ block: "nearest" });
+    if (!whole) block.scrollIntoView({ block: "nearest" });
   }
 </script>
 
@@ -53,16 +54,18 @@
   <header class={["mb-1 flex min-h-6 items-center gap-3", level === 3 && "text-xs"]}>
     <svelte:element this={`h${level}`} class="font-medium text-ink">{title}</svelte:element>
     {@render facts?.()}
-    <span class="ml-auto"><RawSwitch bind:raw /></span>
+    <div class="ml-auto"><Toggle pressed={raw} onclick={() => (raw = !raw)}>Raw</Toggle></div>
   </header>
   <!-- The turn's header sticks above the text. -->
-  <div bind:this={frame} class="scroll-mt-8 overflow-clip rounded-md border border-line bg-page">
-    <div class={["overflow-clip", long && !whole && "max-h-90"]}>
-      <div bind:clientHeight={height} class="px-3 py-2">
-        {#if raw}<ExactText text={shown} />{:else}<Markdown text={shown} />{/if}
+  <div bind:this={block} class="scroll-mt-8">
+    <Frame>
+      <div class={["overflow-clip", long && !whole && "max-h-90"]}>
+        <div bind:clientHeight={height} class="px-3 py-2">
+          {#if raw}<ExactText text={shown} />{:else}<Markdown text={shown} />{/if}
+        </div>
       </div>
-    </div>
-    {#if cut && (whole || !long)}<CutNote {cut} />{/if}
-    {#if long}<FoldToggle open={whole} {cut} onclick={toggle} />{/if}
+      {#if cut && (whole || !long)}<CutNote {cut} />{/if}
+      {#if long}<FoldToggle open={whole} {cut} onclick={toggle} />{/if}
+    </Frame>
   </div>
 </section>
