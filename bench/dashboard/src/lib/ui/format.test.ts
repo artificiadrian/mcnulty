@@ -1,5 +1,16 @@
 import { expect, test } from "vitest";
-import { bytes, clock, count, duration, milliseconds, money, offset, plural, signed } from "./format";
+import {
+  bytes,
+  clock,
+  count,
+  duration,
+  milliseconds,
+  money,
+  offset,
+  plural,
+  signed,
+  valueParts,
+} from "./format";
 
 test.each([
   [0, "0 B"],
@@ -46,4 +57,9 @@ test("unknown charges never round a lower bound upward or an observed charge to 
   expect(money(null, 0.0099)).toBe("≥$0.009");
   expect(money(null, 0.00001345)).toBe("≥$0.00");
   expect(money(0.00001345)).toBe("<$0.001");
+});
+
+test("only a value with digits has units", () => {
+  expect(valueParts("Unknown")).toEqual([{ part: "Unknown", unit: false }]);
+  expect(valueParts("≥$1.20").map(({ part, unit }) => (unit ? `(${part})` : part))).toEqual(["(≥$)", "1.20"]);
 });

@@ -115,3 +115,10 @@ export const openLines = 18;
 export function startsFolded(text: string, lines = lineCount(text)) {
   return lines > openLines + 4 || text.length > 4000;
 }
+
+/** Splits a value into its digits and the units and signs around them. Text without a digit has no units. */
+export function valueParts(text: string) {
+  if (!/\d/.test(text)) return [{ part: text, unit: false }];
+  const parts = text.split(/([\d.,]+)/).filter(Boolean);
+  return parts.map((part) => ({ part, unit: !/^[\d.,]+$/.test(part) }));
+}

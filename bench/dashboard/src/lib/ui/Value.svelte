@@ -1,8 +1,10 @@
 <script lang="ts">
-  /** A formatted value whose units and signs recede, so the digits carry the reading. */
+  import { valueParts } from "./format";
+
+  /** A formatted value whose units and signs recede, so the digits carry the reading. A word stands out as it is. */
   let { text }: { text: string } = $props();
 
-  const parts = $derived(text.split(/([\d.,]+)/).filter(Boolean));
+  const parts = $derived(valueParts(text));
 </script>
 
 <!--
@@ -10,7 +12,7 @@
   covers a table row, so clicks must pass through them.
 -->
 <span>
-  {#each parts as part, index (index)}{#if /^[\d.,]+$/.test(part)}{part}{:else}<span
+  {#each parts as { part, unit }, index (index)}{#if !unit}{part}{:else}<span
         class="pointer-events-none opacity-60"
       >
         {part}
