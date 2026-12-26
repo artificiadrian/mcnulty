@@ -66,6 +66,7 @@
     {#if turn.repeats !== null && !inLoop}
       <span class="shrink-0 text-repeat">= {turn.repeats}</span>
     {/if}
+    {#if turn.exit !== null}<span class="shrink-0 text-dim">exit {turn.exit}</span>{/if}
     {#if problem?.down}<TargetDown />{/if}
     {#if problem?.errors}<span class="shrink-0 text-trouble">5xx {problem.errors}</span>{/if}
     <span class="w-11 shrink-0 text-right text-dim"><Value text={duration(turnSeconds(turn, now))} /></span>
