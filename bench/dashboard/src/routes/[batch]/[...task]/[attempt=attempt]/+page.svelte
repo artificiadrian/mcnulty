@@ -90,7 +90,7 @@
       </section>
 
       <div class="flex min-h-0 flex-1">
-        <section aria-label="Turns" class="flex min-h-0 w-md shrink-0 flex-col border-r border-line 2xl:w-xl">
+        <section aria-label="Turns" class="flex min-h-0 w-80 shrink-0 flex-col border-r border-line xl:w-md">
           <TurnList
             {run}
             {groups}
