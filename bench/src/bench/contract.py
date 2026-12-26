@@ -1,4 +1,4 @@
-"""What a harness image receives and leaves behind. The README describes it for people who build one."""
+"""What a harness image receives and leaves behind. `HARNESS.md` describes it for people who build one."""
 
 from enum import StrEnum
 from pathlib import Path

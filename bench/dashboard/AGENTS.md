@@ -2,6 +2,8 @@
 
 A SvelteKit static page that `pnpm build` writes to `../src/bench/page/`. `bench watch` serves it with data from `src/bench/dashboard/`, which reads runs through `src/bench/analysis/`. Test it only with made-up runs, never real ones (see the root `AGENTS.md`).
 
+`bench watch` always shows the real runs in `bench/runs/`. To see the page with made-up runs, build a temporary folder as the `library` fixture in `bench/tests/conftest.py` does, and serve `make_app(folder)` from `bench/src/bench/dashboard/api.py` with `uvicorn`. Run `pnpm build` first, and open it as `localhost`, because the server refuses other host names.
+
 Check every change with `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build`, then screenshot the changed states.
 
 ## Scope
@@ -25,6 +27,7 @@ Check every change with `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build`,
 - **Name a component after what it shows**, such as `Compaction`, `CallOutput` or `ModelError`, never after its look or place. The markup of a page then reads as an outline of what is on it.
 - **Let a component own its look.** It holds its classes, states and spacing inside. Callers pass data and say what it is, such as `failed` or `quiet`, never classes that restyle it. A caller may only place it, with width, margin or position.
 - **Build large components from small ones.** A component that shows several things, such as a turn, only arranges them and passes each its data. Give a part its own component when it has a name of its own, its own state or loading, or a second use. Leave plain markup without any of these where it is, because a wrapper adds only a hop.
+- **Keep what belongs together in one folder**, named after the thing on the page, so a change stays in one place. `turn/` holds `Turn.svelte`, its parts, functions, loading and tests. A part gets its own folder once it has parts of its own. What two folders use moves up to the nearest one that holds both, and only what has no subject, such as a button or a number, goes to `src/lib/ui/`.
 - **Share one component for one look.** Before writing classes for a frame, heading, row or button, look in `src/lib/ui/` and extend what is there. Copied class lists drift apart.
 - **Keep logic out of the markup.** Put calculations in plain functions in a `.ts` file with tests, and loading or timers in a `.svelte.ts` class, so a component only draws.
 

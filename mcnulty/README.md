@@ -10,15 +10,21 @@ The model keeps its report in `workspace/report.md` in the mounted folder, and a
 
 Options: `--model` (`openai/gpt-6-luna` by default, `deepinfra/openai/gpt-oss-120b` or `deepinfra/Qwen/Qwen4-35B-A3B`), `--effort`, `--turns` (default 200), `--minutes`, `--usd`, `--compact-at` and `--out` (default `/out`). The task is the first argument, `-` for stdin, or the file `--prompt` names.
 
-Long runs get expensive because the model rereads its whole conversation each turn. After 100,000 tokens (60,000 for gpt-oss-120b), McNulty asks it for notes and for the calls worth keeping. The conversation then starts over with the task, those notes, the chosen calls with the functions they use, and the last five calls. Every other call shrinks to one line. The interpreter and all files stay as they were. To look things up, the model can import `history`, a short module that McNulty then adds to the workspace. It opens earlier calls and searches their code, full output, reasoning and notes. `--compact-at` sets another number of tokens, and a very high one turns this off.
+Long runs get expensive because the model rereads its whole conversation each turn. After 100,000 tokens (60,000 for gpt-oss-120b), McNulty asks it for notes and for the calls worth keeping, through a second tool, `compact`, that it offers only then. The conversation then starts over with the task, those notes, the chosen calls with the functions they use, and the last five calls. Every other call shrinks to one line or stays only in its file. The interpreter and all files stay as they were.
 
-Model code can read the key you pass. For anything beyond a quick local test, keep the key in a proxy and the run on an internal network that holds only the target:
+To look things up, the model can import `history`, a short module that McNulty then adds to the workspace. It opens earlier calls and searches their code, full output, reasoning and notes. `--compact-at` sets another number of tokens, and a very high one turns this off.
+
+Model code can read the key you pass. For anything beyond a quick local test, keep the key in a proxy and the run on an internal network that holds only the target. Run these from `mcnulty/`, with `OPENAI_API_KEY` or `DEEPINFRA_API_KEY` exported for the proxy:
 
 ```sh
-docker network create --internal scope
+docker network create --internal \
+  --opt com.docker.network.bridge.gateway_mode_ipv4=isolated \
+  --opt com.docker.network.bridge.gateway_mode_ipv6=isolated scope
 docker network connect scope my-app
 uv run --project ../bench bench proxy --network scope --cents 300 > model.jsonl
 ```
+
+Without the two options, the container can still reach services on your machine. They need Docker Engine 28 or newer.
 
 `bench proxy` prints a token and the base URL, and writes a record of each model call to `model.jsonl`. In another terminal:
 

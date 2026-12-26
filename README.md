@@ -29,7 +29,7 @@
   <sub>A real run against a small demo shop we wrote: 8 turns, 34 seconds, about $0.002 with <code>gpt-6-luna</code>. Shown at 2.8× speed.</sub>
 </p>
 
-McNulty is an agent loop around a single tool: a persistent Python interpreter in a container with common pentest tools. The model sends HTTP requests, runs scanners and writes exploits from Python, and its final message is saved as a Markdown report.
+McNulty is an agent loop around a single tool: a persistent Python interpreter in a container with common pentest tools. The model sends HTTP requests, runs scanners and writes exploits from Python, and it keeps its findings in a Markdown report.
 
 ## Quick start
 
@@ -72,6 +72,7 @@ State persists between calls, so the next one can reuse the `alice` session and 
 - **Helpers:** `sh()` and `ash()` run shell commands, and `bg()` starts background jobs. HTTP goes through `httpx` or `requests` directly.
 - **Installed tools:** `nmap`, `sqlmap`, `ffuf` with SecLists wordlists, `whatweb`, `curl`, `git`, Node.js, and Playwright with headless Firefox.
 - **Output:** a call returns at most 8 KiB to the model, the start and the end. The full output is saved to `workspace/calls/`, where the model can search it.
+- **Long runs:** when the conversation gets long, McNulty replaces it with the model's notes and the calls it chose to keep. The interpreter keeps its state, and the model can search its earlier calls.
 - **Prompt:** it sets no procedure. It requires a test result for each finding and a known reason before ruling an approach out. The text is in [`agent.py`](mcnulty/src/mcnulty/agent.py).
 - **Limits:** 200 turns by default, with optional time and cost limits (`--minutes`, `--usd`). The trace records why the run stopped, such as `completed`, `turn_limit` or `cost_limit`.
 
@@ -79,7 +80,7 @@ State persists between calls, so the next one can reuse the `alice` session and 
 
 Model code runs as root in the McNulty container, and nothing inside the container restricts it. Use the network and the model proxy as the security boundary:
 
-- **Network:** McNulty and the target share a Docker network created with `--internal`, which has no route to the internet. Bench lets it install Python packages from PyPI through a gateway of its own.
+- **Network:** McNulty and the target share an internal Docker network that reaches neither the internet nor the host. Bench lets it install Python packages from PyPI through a gateway of its own.
 - **API key:** only the proxy has it. McNulty authenticates to the proxy with a random token that is valid for one proxy session.
 - **Budget:** the proxy prices each reply and returns HTTP 429 once the run reaches its cost limit.
 - **Kernel:** containers share the host kernel. For stronger isolation, run McNulty with gVisor (`--runtime runsc`), Kata or in a VM.
@@ -121,7 +122,7 @@ pnpm --dir dashboard build
 uv run bench watch
 ```
 
-[`bench/README.md`](bench/README.md) covers the suites, grading and dashboard.
+[`bench/README.md`](bench/README.md) explains how to run the suites, score a harness and open the dashboard.
 
 ### First results
 

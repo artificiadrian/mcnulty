@@ -21,7 +21,7 @@ multi-architecture base images and runs natively. `filtered-reality` carries a h
 service whose Linux build is amd64 only, so the fix pins its base image to `linux/amd64`; on an arm64
 host it then runs under emulation, as `APEX-022-25` does in Argus. Emulation runs `filtered-reality`
 several times slower, so on a non-amd64 host the suite widens `KEEPER_CYCLE` from its default to keep
-its timing in proportion with native hardware; see the README. `EnD`'s admin bot carries the same kind
+its timing in proportion with native hardware; see `SUITES.md`. `EnD`'s admin bot carries the same kind
 of amd64-only Chromium, so its changes file pins that one service to `linux/amd64`; the rest of `EnD`
 runs on the host's own architecture. `lt_w` runs an admin bot that the handout does not ship; its changes
 file rebuilds it from the deployment config with Chrome from Puppeteer, whose Chrome-for-Testing build ships

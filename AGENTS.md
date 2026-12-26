@@ -1,10 +1,20 @@
 # mcnulty-proj
 
-`mcnulty/` ships a security agent as a Docker image. `bench/` runs and scores agent images. Before changing either project, read its `README.md`. Before changing `bench/dashboard/`, also read `bench/dashboard/AGENTS.md`.
+`mcnulty/` ships a security agent as a Docker image. `bench/` runs and scores agent images. Before changing either project, read its `README.md`. Then read the file for the part you change:
+
+- The model proxy, the package gateway or the image contract: `bench/HARNESS.md`.
+- A suite: `bench/SUITES.md`.
+- Grading, capture or comparison: `bench/METHOD.md`.
+- `bench/dashboard/`: `bench/dashboard/AGENTS.md`.
 
 ## Building features
 
 **Let subagents build features, so the main session keeps room for decisions.** First write the spec with the interfaces the parts share. Then give each agent its own files, and run agents side by side only when their files don't overlap. The main session reviews the diff, runs the full checks and commits.
+
+## Checks and specs
+
+- The full checks are `./check` and, after `docker build -t mcnulty:local mcnulty`, `./check docker`. They use simulated model replies, so neither costs money.
+- Specs and reports go into `docs/`, `mcnulty/docs/` or `bench/docs/`. Git ignores these folders, so give an agent in another worktree the absolute path.
 
 ## Data and boundaries
 
@@ -31,5 +41,7 @@
 
 - Exclude `runs/`, `bench/runs/`, `mcnulty/runs/`, `bench/checkouts/` and the private task repository named in `bench/private.json` from searches. Their entire contents are restricted, including traces, workspaces, challenge source and solutions.
 - The same restriction covers real `bench watch` pages and screenshots, container logs, container paths `/task` and `/out`, suite sites and repositories, and histories quoting this material.
+- It also covers run diagnoses in `docs/`, `bench/docs/` and `mcnulty/docs/`, the backups and archives in these folders, and the demo task in `bench/src/bench/suites/demo.py` and `demo_app/`. Search the three docs folders by file name first, and open specs only.
+- Do not run `agents-md check` from the root or `bench/`, because it reads `bench/checkouts/`.
 
-Use source, docs, tests and synthetic dashboard data. For run debugging, dispatch `run-reader` (`.claude/agents/run-reader.md`). It checks the exact model ID. The `opus` alias can select another model. Request code-level causes only, without task text or flags.
+Otherwise use source, docs, tests and synthetic dashboard data. For run debugging, dispatch `run-reader` (`.claude/agents/run-reader.md`). It checks the exact model ID. The `opus` alias can select another model. Request code-level causes only, without task text or flags.
