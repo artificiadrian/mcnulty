@@ -1,10 +1,12 @@
 <script lang="ts">
-  import Search from "@lucide/svelte/icons/search";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { Popover } from "bits-ui";
   import { plural } from "#lib/ui/format.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import { type Filter, filterNames, needsBaseline } from "#lib/navigation/view.ts";
+  import Popup from "#lib/ui/Popup.svelte";
+  import SearchField from "#lib/ui/SearchField.svelte";
+  import TextButton from "#lib/ui/TextButton.svelte";
   import Toggle from "#lib/ui/Toggle.svelte";
   import { filters } from "./tasks";
 
@@ -23,6 +25,8 @@
   } = $props();
 
   let open = $state(false);
+  // The address follows a moment after each key. Read back too early, it would undo the key and move the caret.
+  let typed = $derived(here.view.query);
   const selected = $derived(here.view.filter);
   const primary = $derived<Filter[]>(
     compared ? ["all", "worse", "better", "mixed"] : ["all", "failed", "mixed", "error"],
@@ -68,31 +72,17 @@
           {extra ? filters[selected].label : "More filters"}{#if extra}<span>{counts[selected]}</span>{/if}
           <ChevronDown class="size-3" />
         </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content
-            strategy="fixed"
-            align="start"
-            sideOffset={4}
-            class="z-50 max-h-96 w-56 scroll-stable overflow-y-auto rounded-md border border-edge bg-raised shadow-lg"
-          >
-            <div class="grid gap-1 border-r border-line p-1">
-              {#each more as name (name)}{@render option(name)}{/each}
-            </div>
-          </Popover.Content>
-        </Popover.Portal>
+        <Popup>
+          <div class="grid gap-1 border-r border-line p-1">
+            {#each more as name (name)}{@render option(name)}{/each}
+          </div>
+        </Popup>
       </Popover.Root>
     {/if}
   </div>
   <div class="ml-auto flex min-w-0 items-center gap-3 text-xs">
     {#if stale}
-      <button
-        type="button"
-        title="New results, sort again"
-        onclick={onupdate}
-        class="text-accent hover:underline"
-      >
-        Re-sort
-      </button>
+      <TextButton tone="accent" title="New results, sort again" onclick={onupdate}>Re-sort</TextButton>
     {/if}
     {#if matched !== undefined}
       <button
@@ -104,16 +94,17 @@
         <span class="ml-1 text-text underline decoration-edge underline-offset-2">Clear</span>
       </button>
     {/if}
-    <label class="relative min-w-24">
-      <Search class="pointer-events-none absolute top-2 left-2 size-3 text-dim" />
-      <input
-        type="search"
-        value={here.view.query}
-        oninput={(event) => void setView({ query: event.currentTarget.value })}
-        placeholder="Task or error"
-        aria-label="Find a task or error"
-        class="h-7 w-48 max-w-full rounded-md border border-line bg-raised px-3 pl-7 text-xs text-ink placeholder:text-dim hover:border-edge"
-      />
-    </label>
+    <SearchField
+      small
+      label="Find a task or error"
+      placeholder="Task or error"
+      bind:value={
+        () => typed,
+        (query) => {
+          typed = query;
+          void setView({ query });
+        }
+      }
+    />
   </div>
 </div>
