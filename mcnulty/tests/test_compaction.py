@@ -7,8 +7,9 @@ from typing import cast
 import pytest
 
 from mcnulty import agent
-from mcnulty.agent import SEARCH, SHORTEN, SHORTENED, Limits
+from mcnulty.limits import Limits
 from mcnulty.model import StopReason
+from mcnulty.prompts import SEARCH, SHORTEN, SHORTENED
 from mcnulty.providers.openai.client import tool_param
 from mcnulty.report import prepare
 from mcnulty.tool import COMPACT, Compact, Script

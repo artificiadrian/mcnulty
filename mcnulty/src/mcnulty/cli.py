@@ -9,8 +9,9 @@ from types import FrameType
 
 from pydantic import ValidationError
 
-from mcnulty.agent import Limits, run
+from mcnulty.agent import run
 from mcnulty.kernel.linux import PR_SET_DUMPABLE, prctl
+from mcnulty.limits import Limits
 from mcnulty.model import RequestFailed, StopReason, describe
 from mcnulty.providers.access import HARNESS_MODEL_PATH, Access, HarnessModel
 from mcnulty.providers.base import Effort, Provider

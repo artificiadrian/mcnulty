@@ -14,14 +14,9 @@ from openai import OpenAI
 from pydantic import BaseModel
 
 from mcnulty import agent
-from mcnulty.agent import (
-    Limits,
-    Worker,
-    budget_used,
-    correction,
-    instructions,
-)
+from mcnulty.agent import Worker
 from mcnulty.kernel.capture import OUTPUT_BYTES
+from mcnulty.limits import Limits
 from mcnulty.model import (
     Call,
     FunctionCall,
@@ -36,6 +31,7 @@ from mcnulty.model import (
     Usage,
     decide,
 )
+from mcnulty.prompts import budget_used, correction, instructions
 from mcnulty.providers.access import Access
 from mcnulty.providers.base import Tokens
 from mcnulty.providers.clients import connect

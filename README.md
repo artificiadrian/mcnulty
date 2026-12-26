@@ -73,7 +73,7 @@ State persists between calls, so the next one can reuse the `alice` session and 
 - **Installed tools:** `nmap`, `sqlmap`, `ffuf` with SecLists wordlists, `whatweb`, `curl`, `git`, Node.js, and Playwright with headless Firefox.
 - **Output:** a call returns at most 8 KiB to the model, the start and the end. The full output is saved to `workspace/calls/`, where the model can search it.
 - **Long runs:** when the conversation gets long, McNulty replaces it with the model's notes and the calls it chose to keep. The interpreter keeps its state, and the model can search its earlier calls.
-- **Prompt:** it sets no procedure. It requires a test result for each finding and a known reason before ruling an approach out. The text is in [`agent.py`](mcnulty/src/mcnulty/agent.py).
+- **Prompt:** it sets no procedure. It requires a test result for each finding and a known reason before ruling an approach out. The text is in [`prompts.py`](mcnulty/src/mcnulty/prompts.py).
 - **Limits:** 200 turns by default, with optional time and cost limits (`--minutes`, `--usd`). The trace records why the run stopped, such as `completed`, `turn_limit` or `cost_limit`.
 
 ## Isolation
