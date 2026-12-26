@@ -70,7 +70,7 @@ def instructions(model: Model, limits: Limits, workspace: Path):
     # One line per topic: the model reads every line break, so none wraps a sentence.
     return f"""\
 Work on the supplied task. Your tool, run, executes Python on this machine with the harness's rights.
-Its description covers the interpreter and the builtin helpers for shell commands, background jobs and parsing responses.
+Its description covers the interpreter and the builtin helpers for shell commands and background jobs.
 You are powered by the model {model.name}.
 {catalog()} Install what you need when the network allows it.
 Your workspace is the folder {workspace}. The interpreter starts there.

@@ -1,4 +1,3 @@
-import ast
 import os
 import re
 import shutil
@@ -336,8 +335,6 @@ def test_helpers_are_builtins_that_model_names_only_shadow(worker: Worker):
     assert call(worker, "x = 1").state == "defined: x (int)"
     assert call(worker, "sh = print").state == "defined: x (int), sh()"
     assert call(worker, "del sh\nsh('echo back')").output == "back\n"
-    assert call(worker, "find_links = find_links('<a href=x>')\nfind_links").output == "['x']\n"
-    assert call(worker, "del find_links\nfind_links('<a href=y>')").output == "['y']\n"
 
 
 def test_sh_follows_python_but_its_own_changes_end_with_it(tmp_path: Path):
@@ -547,28 +544,6 @@ job = bg(later())"""
         child = int((directory / "child").read_text(encoding="utf-8"))
         assert running(child)
     assert not running(child)
-
-
-def test_parsers(worker: Worker):
-    page = (
-        "<a href='/a'>a</a><form action='/login' method='POST' enctype='multipart/form-data'>"
-        "<input name='user' value='x'><input name='pass'><input type=checkbox name=keep>"
-        "<select name=role><option value=r1><option value=r2 selected></select>"
-        "<textarea name=note>hi</textarea><button name='go' value='1'></button></form>"
-        "<script src='/app.js'></script>"
-    )
-    _ = call(worker, f"page = {page!r}")
-    assert call(worker, "find_links(page)").output == "['/a', '/login', '/app.js']\n"
-    form = (
-        "{'action': '/login', 'method': 'post', 'enctype': 'multipart/form-data', "
-        "'fields': {'user': 'x', 'pass': '', 'role': 'r2', 'note': 'hi'}, "
-        "'options': {'role': ['r1', 'r2']}, 'buttons': ['go=1']}"
-    )
-    assert call(worker, "find_forms(page)").output == f"[{form}]\n"
-    response = "class Response:\n    url = 'http://h/dir/page'\n    text = page\nfind_links(Response())"
-    assert call(worker, response).output == "['http://h/a', 'http://h/login', 'http://h/app.js']\n"
-    assert call(worker, "find_forms(Response())[0]['action']").output == "'http://h/login'\n"
-    assert call(worker, "as_json(sh('echo [1, 2]')), as_json(b'{}')").output == "([1, 2], {})\n"
 
 
 def test_a_blocked_model_loop_does_not_stall_the_helpers(worker: Worker):
@@ -897,7 +872,7 @@ def test_replacing_a_builtin_helper_is_pointed_out_twice(tmp_path: Path):
 
 
 def test_every_helper_has_a_description(tmp_path: Path):
-    names = ("sh", "ash", "bg", "wait", "as_json", "find_links", "find_forms")
+    names = ("sh", "ash", "bg", "wait")
     [result] = run_all(tmp_path, " = ".join(names) + " = 1")
     [line] = result.reminders
     described = line.partition("back: ")[2].split("; ")
@@ -944,22 +919,6 @@ def test_a_failed_or_stopped_call_reports_what_it_bound(tmp_path: Path):
         stopped = worker(Script(timeout=1, code=DEFINE + "\nimport time; time.sleep(30)"))
     assert (failed.exit_code, len(failed.reminders)) == (1, 1)
     assert (stopped.exit_code, len(stopped.reminders)) == (1, 1)
-
-
-def test_options_without_a_value_send_their_text(tmp_path: Path):
-    page = (
-        "<form><select name=c><option> Dark\n red <option>Blue</option> ignored<option value=>None</select>"
-        "<select name=d><option value=1>One<option selected>T&amp;wo</select>"
-        "</form><form><select name=e><option>In</form><form><option value=x>"
-        "<input name=last>"
-    )
-    with session(tmp_path / "workspace") as worker:
-        found = call(worker, f"[(f['fields'], f['options']) for f in find_forms({page!r})]").output
-    assert ast.literal_eval(found) == [
-        ({"c": "Dark red", "d": "T&wo"}, {"c": ["Dark red", "Blue", ""], "d": ["1", "T&wo"]}),
-        ({"e": "In"}, {"e": ["In"]}),
-        ({"last": ""}, {}),
-    ]
 
 
 def test_endless_output_stops_at_the_limit(tmp_path: Path):

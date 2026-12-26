@@ -48,7 +48,6 @@ wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs it
 reply lists running jobs and, once, those that finished. In a coroutine job, run commands with \
 await ash(cmd): a call's timeout spares those, but stops processes the job starts in other ways. Run \
 long CPU-bound work with sh or bg as its own process, because it stalls the interpreter.
-- as_json(), find_links() and find_forms() parse text, bytes, a Result or an HTTP response.
 Make HTTP requests with httpx or requests. Targets often use self-signed certificates, so pass \
 verify=False.""",
     parameters=Script.model_json_schema(),

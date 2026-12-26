@@ -3,7 +3,6 @@
 import asyncio
 
 from mcnulty.kernel.background import Jobs
-from mcnulty.kernel.parsing import as_json, find_forms, find_links
 from mcnulty.kernel.runtime import Runtime, wait_for
 from mcnulty.kernel.shell import Result, checked
 from mcnulty.kernel.streams import SINK
@@ -34,7 +33,4 @@ def helpers(runtime: Runtime, jobs: Jobs) -> dict[str, object]:
         "ash": ash,
         "bg": jobs.bg,
         "wait": jobs.wait,
-        "as_json": as_json,
-        "find_links": find_links,
-        "find_forms": find_forms,
     }
