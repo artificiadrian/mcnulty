@@ -1,6 +1,7 @@
 <script lang="ts">
   import { clock, plural } from "#lib/ui/format.ts";
   import type { RunDetail, Turn } from "#lib/api/schema.ts";
+  import { contextPath } from "./context";
   import { labelStretch, outline, placeLabels, sideOf, type LabelSize } from "./marks";
   import { binRequests, coverage, requestPaths, spanPath, ticks, turnAt } from "./scale";
   import { compactions } from "#lib/run/compactions.ts";
@@ -21,10 +22,10 @@
   }: { run: RunDetail; now: number; selected: number | null; onselect: (turn: number) => void } = $props();
 
   // Each lane is a 16 pixel row, as tall as its label, and draws a 12 pixel bar in the middle.
-  const lanes = { answer: 0, model: 16, code: 32, requests: 48, target: 64 };
+  const lanes = { answer: 0, model: 16, code: 32, context: 48, requests: 64, target: 80 };
   const row = 16;
   const bar = 12;
-  const height = 80;
+  const height = 96;
   const slice = 4;
   const labels = {
     flag: { room: 190, gap: 9 },
@@ -80,6 +81,7 @@
       barOf(lanes.code),
     ),
   );
+  const context = $derived(contextPath(turns, until, span.start, scale, barOf(lanes.context)));
   /** The label of the flag or, without one, of the repeated output. */
   const landmark = $derived.by(() => {
     const label = answer
@@ -125,6 +127,7 @@
   <div class="relative w-14 shrink-0" style:height="{height}px">
     <span class="absolute" style:top="{lanes.model}px">Model</span>
     <span class="absolute" style:top="{lanes.code}px">Code</span>
+    <span class="absolute" style:top="{lanes.context}px">Context</span>
     <span class="absolute" style:top="{lanes.requests}px">Requests</span>
     <span class="absolute" style:top="{lanes.target}px">Target</span>
   </div>
@@ -136,7 +139,7 @@
       {height}
       class="block cursor-pointer overflow-visible"
       role="img"
-      aria-label="Model time, code time, requests and target outages of {plural(
+      aria-label="Model time, code time, context, requests and target outages of {plural(
         turns.length,
         'turn',
       )}{compacted.length ? `, ${plural(compacted.length, 'compaction')}` : ''}"
@@ -163,6 +166,7 @@
       {@render band(selected, "fill-edge/80")}
       <path d={model} class="fill-accent/80" />
       <path d={code} class="fill-code" />
+      <path d={context} class="fill-none stroke-dim" />
       <path d={requests.calm} class="fill-faint" />
       <path d={requests.failed} class="fill-trouble" />
       <path d="M0 {lanes.requests + row - 1.5}H{width}" class="stroke-edge" />

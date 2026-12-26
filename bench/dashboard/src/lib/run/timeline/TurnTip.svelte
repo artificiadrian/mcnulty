@@ -27,7 +27,7 @@
 
   const errors = $derived(serverErrors(turn));
   const requests = $derived(countRequests(turn.statuses));
-  const context = $derived(compacted && contextChange(compacted));
+  const context = $derived(contextChange(compacted ?? { before: turn.input_tokens, after: null }));
 </script>
 
 <p class="font-medium text-ink">Turn {turn.number}{compacted ? ", compacted" : ""}</p>
