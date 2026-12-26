@@ -1,4 +1,5 @@
 import type { Turn } from "#lib/api/schema.ts";
+import { compact } from "#lib/ui/format.ts";
 
 /** A turn that shortened the context, with the input tokens around it. */
 export interface Compacted {
@@ -24,4 +25,10 @@ export function compactions(turns: Turn[]): Compacted[] {
       },
     ];
   });
+}
+
+/** The context around a compaction, such as "66K → 11K", as far as it is known. A turn without a token count has 0. */
+export function contextChange({ before, after }: Pick<Compacted, "before" | "after">) {
+  if (!after) return before ? compact(before) : null;
+  return `${before ? compact(before) : "Unknown"} → ${compact(after)}`;
 }

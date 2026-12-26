@@ -1,10 +1,9 @@
 <script lang="ts">
   import type { Turn } from "#lib/api/schema.ts";
-  import type { Compacted } from "#lib/run/compactions.ts";
+  import { type Compacted, contextChange } from "#lib/run/compactions.ts";
   import type { Outage } from "#lib/outcome/outages.ts";
   import { countRequests, seconds, serverErrors, type turnSpans } from "#lib/run/turns.ts";
   import { clock, count, duration } from "#lib/ui/format.ts";
-  import { contextChange } from "./context";
   import Value from "#lib/ui/Value.svelte";
 
   /** The facts about the turn under the pointer. */

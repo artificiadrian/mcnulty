@@ -1,13 +1,5 @@
 import type { Turn } from "#lib/api/schema.ts";
-import type { Compacted } from "#lib/run/compactions.ts";
-import { compact } from "#lib/ui/format.ts";
 import type { Bar } from "./scale";
-
-/** The context around a compaction, such as "66K → 11K", as far as it is known. A turn without a token count has 0. */
-export function contextChange({ before, after }: Pick<Compacted, "before" | "after">) {
-  if (!after) return before ? compact(before) : null;
-  return `${before ? compact(before) : "Unknown"} → ${compact(after)}`;
-}
 
 /** A step line of each turn's input tokens, from an empty context to the run's largest. It breaks off at a turn without
  * a token count. The last turn lasts until `end`. */
