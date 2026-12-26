@@ -1,5 +1,6 @@
 import type { RunDetail, TrafficSlice, Turn } from "#lib/api/schema.ts";
 import type { Span } from "#lib/run/turns.ts";
+import { loudness } from "#lib/ui/chart.ts";
 
 const second = 1000;
 const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 43200, 86400].map(
@@ -50,4 +51,37 @@ export function binRequests(traffic: TrafficSlice[], { start, end }: Span, slice
 
 export function turnAt(turns: Turn[], moment: number) {
   return turns.findLast((turn) => turn.asked <= moment) ?? turns[0];
+}
+
+/** The part of the chart that a lane fills, in pixels from the top. */
+export interface Bar {
+  top: number;
+  height: number;
+}
+
+/** One block per span, for a chart that begins at `start` and draws `scale` pixels per millisecond. */
+export function spanPath(spans: Span[], start: number, scale: number, { top, height }: Bar) {
+  return spans
+    .map((span) => {
+      // Neighbours stay apart by one pixel as long as both can be seen.
+      const size = Math.max(0.75, (span.end - span.start) * scale - 1).toFixed(2);
+      return `M${((span.start - start) * scale).toFixed(2)} ${top}h${size}v${height}h-${size}z`;
+    })
+    .join("");
+}
+
+/** A column per slice, `slice` pixels wide, with its server errors at the foot in a path of their own. */
+export function requestPaths(bins: ReturnType<typeof binRequests>, slice: number, { top, height }: Bar) {
+  const busiest = Math.max(10, ...bins.map((bin) => bin.requests));
+  const paths = { calm: "", failed: "" };
+  const floor = top + height;
+  bins.forEach((bin, index) => {
+    if (!bin.requests) return;
+    const size = Math.max(2, loudness(bin.requests, busiest) * height);
+    const bad = bin.failed ? Math.max(3, (size * bin.failed) / bin.requests) : 0;
+    const left = index * slice;
+    if (size > bad) paths.calm += `M${left} ${floor - size}h${slice - 1}v${size - bad}h-${slice - 1}z`;
+    if (bad) paths.failed += `M${left} ${floor - bad}h${slice - 1}v${bad}h-${slice - 1}z`;
+  });
+  return paths;
 }

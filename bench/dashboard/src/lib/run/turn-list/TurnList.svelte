@@ -1,15 +1,14 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
-  import { duration } from "#lib/ui/format.ts";
   import type { RunDetail, Turn } from "#lib/api/schema.ts";
-  import { findProblems, summarize } from "./summary";
-  import { toggleFold, type TurnGroup, turnSeconds } from "#lib/run/turns.ts";
+  import { findProblems, flagAt } from "./summary";
+  import { toggleFold, type TurnGroup } from "#lib/run/turns.ts";
   import type { Show } from "#lib/navigation/view.ts";
-  import FlagMark from "#lib/outcome/FlagMark.svelte";
-  import TargetDown from "#lib/outcome/TargetDown.svelte";
-  import Value from "#lib/ui/Value.svelte";
   import RepeatedTurns from "#lib/run/RepeatedTurns.svelte";
+  import Scroller from "#lib/ui/Scroller.svelte";
+  import TurnFilter from "./TurnFilter.svelte";
+  import TurnRow from "./TurnRow.svelte";
 
   /** The outline of the transcript: one row per turn, with the turn at the top of the transcript marked. */
   let {
@@ -37,100 +36,41 @@
     onfollow: (follow: boolean) => void;
   } = $props();
 
-  const live = $derived(run.status === "running");
+  /** Null for a run that has ended. */
+  const until = $derived(run.status === "running" ? now : null);
   const problems = $derived(findProblems(run));
-  const tabs = $derived([
-    { show: "all", label: "All", turns: run.timeline.length },
-    { show: "trouble", label: "Problems", turns: problems.size },
-  ] as const);
 
-  let list: HTMLElement;
+  let list = $state<HTMLElement>();
 
   // Scrolling the transcript moves the mark, which must stay in view.
   $effect(() => {
     void [current, show];
     void tick().then(() => {
-      const row = list.querySelector("[aria-current]")?.getBoundingClientRect();
-      const frame = list.getBoundingClientRect();
-      if (!row || (row.top >= frame.top && row.bottom <= frame.bottom)) return;
+      // Read after the tick, `following` does not run this again when it changes.
+      const row = list?.querySelector("[aria-current]")?.getBoundingClientRect();
+      const frame = list?.getBoundingClientRect();
+      if (!list || !frame || !row || (row.top >= frame.top && row.bottom <= frame.bottom)) return;
       list.scrollTop += following ? row.bottom - frame.bottom : row.top - frame.top - frame.height / 3;
     });
   });
-
-  const tab = "flex h-6 items-center gap-2 rounded-sm px-2 whitespace-nowrap";
 </script>
 
-<div class="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2 text-xs">
-  {#each tabs as { show: name, label, turns } (name)}
-    <button
-      type="button"
-      aria-pressed={show === name}
-      onclick={() => onfilter(name)}
-      class={[tab, show === name ? "bg-selected text-ink" : "text-dim hover:bg-hover hover:text-ink"]}
-    >
-      {label}
-      <span class={[show === name ? "text-accent" : "text-text"]}>{turns}</span>
-    </button>
-  {/each}
-  {#if following !== null}
-    <button
-      type="button"
-      aria-pressed={following}
-      onclick={() => onfollow(!following)}
-      class={[tab, "ml-auto", following ? "text-accent" : "text-dim hover:bg-hover hover:text-ink"]}
-    >
-      <span class={["size-2 rounded-full", following ? "bg-accent" : "bg-faint"]}></span>
-      Follow newest
-    </button>
-  {/if}
-</div>
+{#snippet row(turn: Turn, inLoop: boolean)}
+  <TurnRow
+    {turn}
+    problem={problems.get(turn.number)}
+    now={until}
+    current={turn.number === current}
+    flag={flagAt(run, turn.number)}
+    {inLoop}
+    {onjump}
+  />
+{/snippet}
 
-<div bind:this={list} class="relative min-h-0 flex-1 scroll-stable overflow-y-auto text-xs">
-  <ol class="min-h-full border-r border-line">
-    {#snippet row(turn: Turn, inLoop: boolean)}
-      {@const summary = summarize(turn, live)}
-      {@const seconds = turnSeconds(turn, live ? now : null)}
-      {@const marked = turn.number === current}
-      {@const problem = problems.get(turn.number)}
-      <li>
-        <button
-          type="button"
-          aria-current={marked ? "true" : undefined}
-          onclick={() => onjump(turn.number)}
-          class={[
-            "relative flex h-7 w-full items-center gap-2 px-3 text-left -outline-offset-2",
-            marked
-              ? "bg-selected text-ink before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent"
-              : "hover:bg-hover",
-          ]}
-        >
-          <span class={["w-6 shrink-0 text-right", marked ? "text-ink" : "text-dim"]}>{turn.number}</span>
-          <span
-            class="flex w-3 shrink-0"
-            title={turn.number === run.observation?.turn ? "Origin of first flag observation" : undefined}
-          >
-            {#if run.has_flag && turn.number === run.observation?.turn}<FlagMark />{/if}
-          </span>
-          <span
-            class={[
-              "min-w-0 flex-1 truncate",
-              summary.kind === "failure" && "text-failed",
-              turn.repeats !== null && !marked && "text-dim",
-              summary.kind === "code" && "font-mono text-dim",
-              summary.kind === "state" && (turn.answered ? "font-medium text-ink" : "text-dim"),
-            ]}
-          >
-            {summary.text}
-          </span>
-          {#if turn.repeats !== null && !inLoop}
-            <span class="shrink-0 text-repeat">= {turn.repeats}</span>
-          {/if}
-          {#if problem?.down}<TargetDown />{/if}
-          {#if problem?.errors}<span class="shrink-0 text-trouble">5xx {problem.errors}</span>{/if}
-          <span class="w-11 shrink-0 text-right text-dim"><Value text={duration(seconds)} /></span>
-        </button>
-      </li>
-    {/snippet}
+<TurnFilter turns={run.timeline.length} problems={problems.size} {show} {following} {onfilter} {onfollow} />
+
+<Scroller bind:box={list}>
+  <ol class="text-xs">
     {#if show === "trouble"}
       {#each run.timeline.filter((turn) => problems.has(turn.number)) as turn (turn.number)}
         {@render row(turn, false)}
@@ -146,7 +86,7 @@
               inside="list"
               group={part}
               {open}
-              now={live ? now : null}
+              now={until}
               current={!open && current !== null && part.first <= current && current <= part.last}
               onclick={() => toggleFold(folds, part.first)}
             />
@@ -158,4 +98,4 @@
       {/each}
     {/if}
   </ol>
-</div>
+</Scroller>

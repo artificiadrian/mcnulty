@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { makeRun, makeTurn } from "#lib/run/made-up.ts";
 import { secondsBetween } from "#lib/run/turns.ts";
-import { binRequests, coverage, ticks, turnAt } from "./scale";
+import { binRequests, coverage, requestPaths, spanPath, ticks, turnAt } from "./scale";
 
 describe("coverage", () => {
   test("ends with the harness", () => {
@@ -45,4 +45,28 @@ test("binRequests keeps requests at the edges", () => {
     { requests: 1, failed: 0 },
     { requests: 3, failed: 1 },
   ]);
+});
+
+test("spanPath leaves a pixel between neighbours and keeps the shortest span visible", () => {
+  const spans = [
+    { start: 1000, end: 2000 },
+    { start: 2000, end: 2000 },
+  ];
+  expect(spanPath(spans, 1000, 0.01, { top: 18, height: 12 })).toBe(
+    "M0.00 18h9.00v12h-9.00zM10.00 18h0.75v12h-0.75z",
+  );
+});
+
+test("requestPaths stacks requests on their server errors and leaves empty slices out", () => {
+  const bins = [
+    { requests: 40, failed: 20 },
+    { requests: 0, failed: 0 },
+    { requests: 10, failed: 0 },
+    { requests: 10, failed: 10 },
+  ];
+  expect(requestPaths(bins, 4, { top: 50, height: 12 })).toEqual({
+    calm: "M0 50h3v6h-3zM8 56h3v6h-3z",
+    failed: "M0 56h3v6h-3zM12 56h3v6h-3z",
+  });
+  expect(requestPaths([{ requests: 1, failed: 0 }], 4, { top: 50, height: 12 }).calm).toMatch(/^M0 58\.2/);
 });

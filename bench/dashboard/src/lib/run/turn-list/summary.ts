@@ -1,6 +1,12 @@
 import type { RunDetail, Turn } from "#lib/api/schema.ts";
 import { missingReply, serverErrors } from "#lib/run/turns.ts";
 
+export interface Problem {
+  /** Requests that the target answered with a 5xx status. */
+  errors: number;
+  down: boolean;
+}
+
 /** The turns with a missing reply, a server error, or a service that went down. */
 export function findProblems({
   timeline,
@@ -8,7 +14,7 @@ export function findProblems({
   status,
 }: Pick<RunDetail, "timeline" | "incidents" | "status">) {
   const outages = new Set(incidents.filter((incident) => incident.bad).map((incident) => incident.turn));
-  const problems = new Map<number, { errors: number; down: boolean }>();
+  const problems = new Map<number, Problem>();
   for (const turn of timeline) {
     const errors = serverErrors(turn);
     const down = outages.has(turn.number);
@@ -16,6 +22,12 @@ export function findProblems({
     if (turn.failure || missing || errors || down) problems.set(turn.number, { errors, down });
   }
   return problems;
+}
+
+/** What a turn has to do with the flag. The first observation has an "origin" even when no flag is recorded. */
+export function flagAt({ observation, has_flag }: Pick<RunDetail, "observation" | "has_flag">, turn: number) {
+  if (observation?.turn !== turn) return null;
+  return has_flag ? "observed" : "origin";
 }
 
 /** One line on what a turn did: the model's own words, else its code. */

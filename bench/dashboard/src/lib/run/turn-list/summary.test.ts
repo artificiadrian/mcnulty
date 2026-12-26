@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { makeTurn } from "#lib/run/made-up.ts";
 import { turnCost, turnSeconds, turnSpans } from "#lib/run/turns.ts";
-import { findProblems, summarize } from "./summary";
+import { findProblems, flagAt, summarize } from "./summary";
 
 test("overlapping calls keep their model clocks until each settles", () => {
   const first = makeTurn(1, { replied: null, usd: null });
@@ -49,6 +49,15 @@ test("findProblems", () => {
     [5, { errors: 0, down: true }],
     [6, { errors: 2, down: true }],
   ]);
+});
+
+test("flagAt keeps the origin apart from a recorded flag", () => {
+  const observation = { turn: 2, source: "output", time: 0, spent: 0, uncertain: false } as const;
+  expect(flagAt({ observation, has_flag: true }, 2)).toBe("observed");
+  expect(flagAt({ observation, has_flag: false }, 2)).toBe("origin");
+  expect(flagAt({ observation, has_flag: true }, 1)).toBeNull();
+  expect(flagAt({ observation: { ...observation, turn: null }, has_flag: true }, 2)).toBeNull();
+  expect(flagAt({ observation: null, has_flag: true }, 2)).toBeNull();
 });
 
 test("summarize prefers a failure, then words, then code", () => {
