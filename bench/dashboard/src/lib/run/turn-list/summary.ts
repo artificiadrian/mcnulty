@@ -1,5 +1,6 @@
 import type { RunDetail, Turn } from "#lib/api/schema.ts";
 import { missingReply, serverErrors } from "#lib/run/turns.ts";
+import { plainLine } from "#lib/ui/markdown/plain.ts";
 
 export interface Problem {
   /** Requests that the target answered with a 5xx status. */
@@ -30,14 +31,22 @@ export function flagAt({ observation, has_flag }: Pick<RunDetail, "observation" 
   return has_flag ? "observed" : "origin";
 }
 
-/** One line on what a turn did: the model's own words, else its code. */
+/** The first line of the model's reasoning without its Markdown marks, or empty. */
+export function titleOf(thought: string) {
+  return plainLine(thought.split("\n").find((line) => line.trim()) ?? "");
+}
+
+/** One line on what a turn did: its `title`, else its code. */
 export function summarize(
   turn: Turn,
+  title: string,
   live: boolean,
 ): { kind: "failure" | "words" | "code" | "state"; text: string } {
-  if (turn.failure) return { kind: "failure", text: `${turn.failure.status}: ${turn.failure.message}` };
-  const words = turn.thought.split("\n").find((line) => line.trim());
-  if (words) return { kind: "words", text: words.trim().replace(/^\*\*(.+)\*\*$/, "$1") };
+  if (turn.failure) {
+    const { status, message } = turn.failure;
+    return { kind: "failure", text: `Model error ${status}${message && `: ${message}`}` };
+  }
+  if (title) return { kind: "words", text: title };
   if (turn.compaction) return { kind: "state", text: "Context shortened" };
   if (turn.first_line) return { kind: "code", text: turn.first_line };
   if (turn.answered) return { kind: "state", text: "Model reply" };

@@ -5,7 +5,7 @@
   import { turnSeconds } from "#lib/run/turns.ts";
   import { duration } from "#lib/ui/format.ts";
   import Value from "#lib/ui/Value.svelte";
-  import { type flagAt, type Problem, summarize } from "./summary";
+  import { type flagAt, type Problem, summarize, titleOf } from "./summary";
 
   /** One turn on one line: what it did, what went wrong and how long it took. */
   let {
@@ -29,7 +29,10 @@
     onjump: (turn: number) => void;
   } = $props();
 
-  const summary = $derived(summarize(turn, now !== null));
+  // A live run brings all turns anew each second, and parsing each title again would slow a long list.
+  const thought = $derived(turn.thought);
+  const title = $derived(titleOf(thought));
+  const summary = $derived(summarize(turn, title, now !== null));
 </script>
 
 <li>

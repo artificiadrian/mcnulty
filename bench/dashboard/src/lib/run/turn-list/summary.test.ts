@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { makeTurn } from "#lib/run/made-up.ts";
 import { turnCost, turnSeconds, turnSpans } from "#lib/run/turns.ts";
-import { findProblems, flagAt, summarize } from "./summary";
+import { findProblems, flagAt, summarize, titleOf } from "./summary";
 
 test("overlapping calls keep their model clocks until each settles", () => {
   const first = makeTurn(1, { replied: null, usd: null });
@@ -10,7 +10,7 @@ test("overlapping calls keep their model clocks until each settles", () => {
   expect(timeline.map((turn) => turnSeconds(turn, 25_000))).toEqual([15, 5]);
   expect(turnSpans(first, 28_000).model.end).toBe(28_000);
   expect(findProblems({ status: "running", timeline, incidents: [] }).size).toBe(0);
-  expect(summarize(first, true).text).toBe("Waiting for the model");
+  expect(summarize(first, "", true).text).toBe("Waiting for the model");
   expect(turnCost(first, true)).toBe("Pending");
   const failed = { ...first, replied: 29_000, failure: { status: 502, message: "lost" } };
   expect(turnSeconds(failed, 31_000)).toBe(19);
@@ -21,7 +21,7 @@ test("overlapping calls keep their model clocks until each settles", () => {
 
 test("a missing reply in a finished run is a problem with an unknown charge", () => {
   const turn = makeTurn(1, { replied: null, usd: null });
-  expect(summarize(turn, false).text).toBe("Reply not recorded");
+  expect(summarize(turn, "", false).text).toBe("Reply not recorded");
   expect(turnCost(turn, false)).toBe("Unknown");
   expect(findProblems({ status: "error", timeline: [turn], incidents: [] }).has(1)).toBe(true);
   expect(turnSeconds(turn, null)).toBe(10);
@@ -60,12 +60,24 @@ test("flagAt keeps the origin apart from a recorded flag", () => {
   expect(flagAt({ observation: null, has_flag: true }, 2)).toBeNull();
 });
 
-test("summarize prefers a failure, then words, then code", () => {
+test("summarize prefers a failure, then the title, then code", () => {
   const failure = { status: 502, message: "lost" };
-  const turn = makeTurn(1, { failure, thought: "\n**Look around**\n\nmore", first_line: "ls" });
-  expect(summarize(turn, false)).toEqual({ kind: "failure", text: "502: lost" });
-  expect(summarize({ ...turn, failure: null }, false)).toEqual({ kind: "words", text: "Look around" });
-  expect(summarize({ ...turn, failure: null, thought: "" }, false)).toEqual({ kind: "code", text: "ls" });
-  expect(summarize(makeTurn(1, { compaction: { kept: 2 } }), false).text).toBe("Context shortened");
-  expect(summarize(makeTurn(1, { replied: 0 }), false).text).toBe("Reply without text or code");
+  const turn = makeTurn(1, { failure, first_line: "a*b*c  # `id`" });
+  const failed = { kind: "failure", text: "Model error 502: lost" };
+  expect(summarize(turn, "Look around", false)).toEqual(failed);
+  const silent = { ...turn, failure: { status: 502, message: "" } };
+  expect(summarize(silent, "", false).text).toBe("Model error 502");
+  const answered = { ...turn, failure: null };
+  expect(summarize(answered, "Look around", false)).toEqual({ kind: "words", text: "Look around" });
+  expect(summarize(answered, "", false)).toEqual({ kind: "code", text: "a*b*c  # `id`" });
+  expect(summarize(makeTurn(1, { compaction: { kept: 2 } }), "", false).text).toBe("Context shortened");
+  expect(summarize(makeTurn(1, { replied: 0 }), "", false).text).toBe("Reply without text or code");
+});
+
+test("titleOf takes the marks off the first line with words", () => {
+  expect(titleOf("\n**Look around**\n\nmore")).toBe("Look around");
+  expect(titleOf("## Compare `alice` and **bob**, see [the docs](http://shop/docs)")).toBe(
+    "Compare alice and bob, see the docs",
+  );
+  expect(titleOf(" \n")).toBe("");
 });
