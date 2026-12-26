@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { count, lineCount } from "../../ui/format";
+  import CutNote from "../../ui/CutNote.svelte";
+  import FoldToggle from "../../ui/FoldToggle.svelte";
+  import { lineCount } from "../../ui/format";
   import { colorPython } from "./python";
 
   /**
@@ -41,21 +43,5 @@
     strong && !python ? "text-ink" : "text-text",
   ]}>{#each pieces as { text, color }, index (index)}{#if color}<span class={color}>{text}</span
       >{:else}{text}{/if}{/each}</pre>
-{#if cut && (whole || !long)}
-  <p class="px-3 pb-2 text-xs text-dim">Cut: only the first {cut} were kept</p>
-{/if}
-{#if long}
-  <button
-    type="button"
-    onclick={toggle}
-    class="sticky bottom-0 flex h-7 w-full items-center gap-2 border-t border-line bg-inherit px-3 text-xs text-dim -outline-offset-2 hover:bg-raised hover:text-ink"
-  >
-    {#if whole}
-      Show less
-    {:else}
-      <span class="font-mono text-ink">…</span>
-      {hidden > 0 ? `${count(hidden)} more lines` : "More"}
-      {#if cut}<span>first {cut} kept</span>{/if}
-    {/if}
-  </button>
-{/if}
+{#if cut && (whole || !long)}<CutNote {cut} />{/if}
+{#if long}<FoldToggle open={whole} {hidden} {cut} onclick={toggle} />{/if}

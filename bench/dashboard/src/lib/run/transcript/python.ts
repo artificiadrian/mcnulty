@@ -13,12 +13,17 @@ const highlighter = tagHighlighter([
 /** Python code as pieces of text with their classes. The page shows them as text, never as HTML. */
 export function colorPython(code: string) {
   const pieces: { text: string; color: string }[] = [];
-  highlightCode(
-    code,
-    parser.parse(code),
-    highlighter,
-    (text, color) => pieces.push({ text, color }),
-    () => pieces.push({ text: "\n", color: "" }),
-  );
+  try {
+    highlightCode(
+      code,
+      parser.parse(code),
+      highlighter,
+      (text, color) => pieces.push({ text, color }),
+      () => pieces.push({ text: "\n", color: "" }),
+    );
+  } catch {
+    // Thousands of operators inside each other, such as `not not not`, overflow the stack.
+    return [{ text: code, color: "" }];
+  }
   return pieces;
 }

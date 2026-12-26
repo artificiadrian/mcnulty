@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { RunDetail } from "../api/schema";
   import { duration, money } from "../ui/format";
+  import AgentText from "../ui/markdown/AgentText.svelte";
   import { resultText, statuses } from "../ui/status";
   import Value from "../ui/Value.svelte";
   import { secondsBetween } from "./timeline";
@@ -9,18 +10,21 @@
   const sources = { answer: "report.md", proxy: "proxy log", output: "other output" };
   const answer = $derived(run.saved_answer);
   const error = $derived(run.status === "error");
+  const result = $derived(resultText(run));
+  /** The page header shows the result on one line, with room for about 75 characters in the narrowest window. */
+  const detailed = $derived(error || result.includes("\n") || result.length > 72);
   const seen = $derived(run.observation);
   const discovered = $derived(secondsBetween(run.harness_started, seen?.time ?? null));
 </script>
 
 <section aria-label="Run evidence" class="min-h-0 flex-1 scroll-stable overflow-y-auto">
   <div class="min-h-full divide-y divide-line border-r border-line">
-    {#if resultText(run)}
+    {#if result && detailed}
       <div class="px-6 py-4">
         <h2 class={["mb-2 font-medium", error ? statuses.error.color : "text-ink"]}>
           {error ? "Error detail" : "Result detail"}
         </h2>
-        <pre class="font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap">{resultText(run)}</pre>
+        <pre class="font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap">{result}</pre>
       </div>
     {/if}
     {#if run.match_source || seen}
@@ -43,24 +47,31 @@
       </div>
     {/if}
     <div class="px-6 py-4">
-      <h2 class="mb-2 flex items-center gap-3 font-medium text-ink">
-        Final report
-        <span class="font-mono text-xs text-dim">out/workspace/report.md</span>
-        {#if answer && typeof answer !== "string" && answer.truncated}
-          <span class="text-xs text-text">Preview truncated</span>
-        {/if}
-      </h2>
-      {#if !answer}
-        <p class="text-xs text-dim">
-          {run.status === "waiting" || run.status === "running" ? "Pending" : "No saved report"}
-        </p>
-      {:else if typeof answer === "string"}
-        <p class="text-xs text-dim">{answer === "missing" ? "Missing file" : "File unavailable"}</p>
-      {:else if !answer.text}
-        <p class="text-xs text-dim">Empty file</p>
+      {#if answer && typeof answer !== "string" && answer.text}
+        <AgentText title="Final report" level={2} text={answer.text} open>
+          {#snippet facts()}
+            {@render path()}
+            {#if answer.truncated}{@render truncated()}{/if}
+          {/snippet}
+        </AgentText>
+        {#if answer.truncated}<p class="mt-2">{@render truncated()}</p>{/if}
       {:else}
-        <pre class="font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap text-ink">{answer.text}</pre>
+        <h2 class="mb-2 flex items-center gap-3 font-medium text-ink">Final report {@render path()}</h2>
+        <p class="text-xs text-dim">
+          {#if answer === "missing"}
+            Missing file
+          {:else if answer === "unavailable"}
+            File unavailable
+          {:else if answer}
+            Empty file
+          {:else}
+            {run.status === "waiting" || run.status === "running" ? "Pending" : "No saved report"}
+          {/if}
+        </p>
       {/if}
     </div>
   </div>
 </section>
+
+{#snippet path()}<span class="font-mono text-xs text-dim">out/workspace/report.md</span>{/snippet}
+{#snippet truncated()}<span class="text-xs text-text">Preview truncated</span>{/snippet}

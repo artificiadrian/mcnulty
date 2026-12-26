@@ -24,6 +24,7 @@ test("keeps every character, also of broken code and of text that is not Python"
     "def f(:\n\t'open",
     "<script>alert(1)</script>\r\n",
     "curl -s 'http://a' | jq .",
+    "not ".repeat(25_000),
   ])
     expect(join(code)).toBe(code);
 });
