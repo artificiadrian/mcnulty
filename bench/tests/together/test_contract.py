@@ -237,5 +237,9 @@ def test_bench_reads_the_arguments_of_mcnultys_tools():
     )
     assert names == [RUN, COMPACT]
     assert arguments_text(RUN, CALLS["run"]) == ("sh('id')", Language.PYTHON)
-    assert arguments_text(COMPACT, CALLS["compact"]) == ("a door\n\nCalls kept: 3, 7", None)
-    assert arguments_text(COMPACT, "{}") == ("{}", None)
+    assert arguments_text(COMPACT, CALLS["compact"]) == (
+        "Context shortened\n\na door\n\nCalls kept: 3, 7",
+        None,
+    )
+    for refused in ("{}", '{"notes": " ", "keep": []}'):
+        assert arguments_text(COMPACT, refused) == (refused, None)

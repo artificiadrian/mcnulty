@@ -214,7 +214,7 @@ def test_a_shortened_context_keeps_every_output(timeline: Timeline):
         (3, "key"),
     ]
     [shown] = [row for row in rows if row["kind"] == "call" and row["name"] == "compact"]
-    assert (shown["turn"], shown["text"]) == (2, "a door\n\nCalls kept: none")
+    assert (shown["turn"], shown["text"]) == (2, "Context shortened\n\na door\n\nCalls kept: none")
 
 
 def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timeline: Timeline):

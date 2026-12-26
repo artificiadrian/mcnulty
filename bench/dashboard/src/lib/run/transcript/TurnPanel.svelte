@@ -35,6 +35,9 @@
     onjump: (turn: number) => void;
   } = $props();
 
+  /** McNulty's tool that shortens its context. It returns no output. */
+  const contextTool = "compact";
+
   let near = $state(false);
   const revision = $derived(turn.revision);
   let result = $state.raw<{
@@ -193,24 +196,26 @@
             python={call.language === "python"}
             strong
           />{/if}
-        <div class={["bg-output", call && "border-t border-line"]}>
-          {#if output?.chars}
-            <h3 class="px-3 pt-2 text-xs text-dim">
-              {call ? "Output" : "Unmatched output"} · {compact(output.chars)} characters
-            </h3>
-            <LongText text={output.text} lines={output.lines} cut={cutOf(output)} />
-          {:else}
-            <p class="px-3 py-1 text-xs text-dim">
-              {#if output}
-                No output
-              {:else if open}
-                Running for <Value text={duration(seconds(spans.code))} />
-              {:else}
-                Output not recorded
-              {/if}
-            </p>
-          {/if}
-        </div>
+        {#if output || call?.name !== contextTool}
+          <div class={["bg-output", call && "border-t border-line"]}>
+            {#if output?.chars}
+              <h3 class="px-3 pt-2 text-xs text-dim">
+                {call ? "Output" : "Unmatched output"} · {compact(output.chars)} characters
+              </h3>
+              <LongText text={output.text} lines={output.lines} cut={cutOf(output)} />
+            {:else}
+              <p class="px-3 py-1 text-xs text-dim">
+                {#if output}
+                  No output
+                {:else if open}
+                  Running for <Value text={duration(seconds(spans.code))} />
+                {:else}
+                  Output not recorded
+                {/if}
+              </p>
+            {/if}
+          </div>
+        {/if}
       </section>
     {/each}
     {#if detail && turn.answered}

@@ -84,12 +84,13 @@ class PythonArguments(Record, extra="forbid", strict=True):
 
 
 class CompactArguments(Record, extra="forbid", strict=True):
-    notes: str
+    notes: str = Field(pattern=r"\S")
+    """McNulty refuses blank notes and keeps its context."""
     keep: tuple[int, ...]
 
     @property
     def text(self):
-        return f"{self.notes}\n\nCalls kept: {', '.join(map(str, self.keep)) or 'none'}"
+        return f"Context shortened\n\n{self.notes}\n\nCalls kept: {', '.join(map(str, self.keep)) or 'none'}"
 
 
 COMPACT = "compact"
