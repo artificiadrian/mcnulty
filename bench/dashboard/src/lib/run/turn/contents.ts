@@ -1,10 +1,15 @@
-import type { Turn, TurnDetail } from "#lib/api/schema.ts";
+import type { Output, Turn, TurnDetail } from "#lib/api/schema.ts";
 
 /** A model error's message on one line. An error page can be long, and the raw body holds all of it. */
 export function errorLine(message: string) {
   const most = 300;
   const line = message.trim().replace(/\s+/g, " ");
   return line.length > most ? `${line.slice(0, most)}…` : line;
+}
+
+/** Whether `LongText` folds an output. A test holds the two together. */
+export function folds({ text, lines }: Pick<Output, "text" | "lines">) {
+  return lines > 22 || text.length > 4000;
 }
 
 /** Whether loading the turn will bring a call, an output, a reply or a compaction. */

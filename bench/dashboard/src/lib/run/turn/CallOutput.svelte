@@ -3,6 +3,7 @@
   import { compact, cutOf, duration } from "#lib/ui/format.ts";
   import LongText from "#lib/ui/LongText.svelte";
   import Value from "#lib/ui/Value.svelte";
+  import { folds } from "./contents";
 
   /** What a call printed, or why nothing is here. */
   let {
@@ -16,21 +17,29 @@
     /** For how many seconds the turn's code has run, or null once it ended. */
     running: number | null;
   } = $props();
+
+  const cut = $derived(output ? cutOf(output) : undefined);
 </script>
+
+{#snippet exit()}
+  {#if output && output.exit !== null}<span class="text-text">exit {output.exit}</span>{/if}
+{/snippet}
 
 <!-- The background shows through the sticky "Show less" of the text directly inside. -->
 <div class={["bg-output", matched && "border-t border-line"]}>
   {#if output?.chars}
-    <h3 class="px-3 pt-2 text-xs text-dim">
-      {matched ? "Output" : "Unmatched output"} · {compact(output.chars)} characters
+    <h3 class="flex gap-3 px-3 pt-2 text-xs text-dim">
+      {matched ? "Output" : "Unmatched output"}
+      {@render exit()}
+      {#if cut || folds(output)}<span>{compact(output.chars)} characters</span>{/if}
     </h3>
-    <LongText text={output.text} lines={output.lines} cut={cutOf(output)} />
+    <LongText text={output.text} lines={output.lines} {cut} />
   {:else}
-    <p class="px-3 py-1 text-xs text-dim">
+    <p class="flex gap-3 px-3 py-1 text-xs text-dim">
       {#if output}
-        No output
+        No output {@render exit()}
       {:else if running !== null}
-        Running for <Value text={duration(running)} />
+        <span>Running for <Value text={duration(running)} /></span>
       {:else}
         Output not recorded
       {/if}
