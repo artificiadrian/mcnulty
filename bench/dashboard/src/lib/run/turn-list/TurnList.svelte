@@ -40,11 +40,14 @@
   const until = $derived(run.status === "running" ? now : null);
   const problems = $derived(findProblems(run));
 
+  // The page passes `show` anew with every answer of a live run. Only a changed value may move the list.
+  const filter = $derived(show);
+
   let list = $state<HTMLElement>();
 
   // Scrolling the transcript moves the mark, which must stay in view.
   $effect(() => {
-    void [current, show];
+    void [current, filter];
     void tick().then(() => {
       // Read after the tick, `following` does not run this again when it changes.
       const row = list?.querySelector("[aria-current]")?.getBoundingClientRect();
