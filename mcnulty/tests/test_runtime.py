@@ -49,6 +49,9 @@ PROBES = {
     "ip": "ip -V",
     "ss": "ss -V",
     "node": "node --version",
+    "strings": "strings --version",
+    "file": "file --version",
+    "nc": "nc -h",
 }
 """For each command the prompt names, a command line that exits zero when it runs."""
 

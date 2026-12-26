@@ -29,8 +29,10 @@ ARG SECLISTS_REF=2026.2
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl git libatomic1 tini nmap sqlmap ffuf whatweb iproute2 nodejs \
+        binutils file netcat-openbsd \
     && pip install playwright==1.66.0 requests==2.34.2 httpx==0.29.0 websockets==17.4 \
-        websocket-client==1.9.2 boto3==1.45.5 \
+        websocket-client==1.9.2 boto3==1.45.5 beautifulsoup4==4.15.0 cryptography==51.0.1 \
+        PyJWT==2.15.1 \
     && playwright install --with-deps firefox \
     && install -d /usr/share/seclists/Discovery/Web-Content \
     && for f in common raft-small-directories raft-small-files raft-small-words \

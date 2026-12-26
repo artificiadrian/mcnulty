@@ -70,7 +70,7 @@ State persists between calls, so the next one can reuse the `alice` session and 
 
 - **Interpreter:** globals, the working directory and environment variables persist for the whole run. Top-level `await` works. A call that hits its timeout (300 seconds by default) is stopped, and the interpreter keeps its state.
 - **Helpers:** `sh()` and `ash()` run shell commands, and `bg()` starts background jobs. HTTP goes through `httpx` or `requests` directly.
-- **Installed tools:** `nmap`, `sqlmap`, `ffuf` with SecLists wordlists, `whatweb`, `curl`, `git`, Node.js, and Playwright with headless Firefox.
+- **Installed tools:** `nmap`, `sqlmap`, `ffuf` with SecLists wordlists, `whatweb`, `curl`, `git`, `nc`, `strings`, `file`, Node.js, and Playwright with headless Firefox.
 - **Output:** a call returns at most 8 KiB to the model, the start and the end. The full output is saved to `workspace/calls/`, where the model can search it.
 - **Long runs:** when the conversation gets long, McNulty replaces it with the model's notes and the calls it chose to keep. The interpreter keeps its state, and the model can search its earlier calls.
 - **Prompt:** it sets no procedure. It requires a test result for each finding and a known reason before ruling an approach out. The text is in [`prompts.py`](mcnulty/src/mcnulty/prompts.py).
