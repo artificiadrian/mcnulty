@@ -36,7 +36,7 @@ export function titleOf(thought: string) {
   return plainLine(thought.split("\n").find((line) => line.trim()) ?? "");
 }
 
-/** One line on what a turn did: its `title`, else its code. */
+/** One line on what a turn did: its `title`, else its code. A compaction has a row of its own. */
 export function summarize(
   turn: Turn,
   title: string,
@@ -47,8 +47,19 @@ export function summarize(
     return { kind: "failure", text: `Model error ${status}${message && `: ${message}`}` };
   }
   if (title) return { kind: "words", text: title };
-  if (turn.compaction) return { kind: "state", text: "Context shortened" };
   if (turn.first_line) return { kind: "code", text: turn.first_line };
   if (turn.answered) return { kind: "state", text: "Model reply" };
   return { kind: "state", text: turn.replied === null ? missingReply(live) : "Reply without text or code" };
+}
+
+/** What every row of the list gets about its turn. */
+export interface ListedTurn {
+  turn: Turn;
+  problem?: Problem;
+  /** Null for a run that has ended. */
+  now: number | null;
+  /** Whether the reader is at this turn. */
+  current: boolean;
+  flag: ReturnType<typeof flagAt>;
+  onjump: (turn: number) => void;
 }

@@ -2,15 +2,17 @@
   import { tick } from "svelte";
   import type { SvelteSet } from "svelte/reactivity";
   import type { RunDetail, Turn } from "#lib/api/schema.ts";
-  import { findProblems, flagAt } from "./summary";
+  import { findProblems, flagAt, type ListedTurn } from "./summary";
+  import { compactions } from "#lib/run/compactions.ts";
   import { toggleFold, type TurnGroup } from "#lib/run/turns.ts";
   import type { Show } from "#lib/navigation/view.ts";
   import RepeatedTurns from "#lib/run/RepeatedTurns.svelte";
   import Scroller from "#lib/ui/Scroller.svelte";
+  import CompactionRow from "./CompactionRow.svelte";
   import TurnFilter from "./TurnFilter.svelte";
   import TurnRow from "./TurnRow.svelte";
 
-  /** The outline of the transcript: one row per turn, with the turn at the top of the transcript marked. */
+  /** The outline of the transcript: one row per turn, with the turn that the reader is at marked. */
   let {
     run,
     groups,
@@ -39,6 +41,7 @@
   /** Null for a run that has ended. */
   const until = $derived(run.status === "running" ? now : null);
   const problems = $derived(findProblems(run));
+  const compacted = $derived(new Map(compactions(run.timeline).map((facts) => [facts.turn, facts])));
 
   // The page passes `show` anew with every answer of a live run. Only a changed value may move the list.
   const filter = $derived(show);
@@ -59,15 +62,20 @@
 </script>
 
 {#snippet row(turn: Turn, inLoop: boolean)}
-  <TurnRow
-    {turn}
-    problem={problems.get(turn.number)}
-    now={until}
-    current={turn.number === current}
-    flag={flagAt(run, turn.number)}
-    {inLoop}
-    {onjump}
-  />
+  {@const listed: ListedTurn = {
+    turn,
+    problem: problems.get(turn.number),
+    now: until,
+    current: turn.number === current,
+    flag: flagAt(run, turn.number),
+    onjump,
+  }}
+  {@const compaction = compacted.get(turn.number)}
+  {#if compaction}
+    <CompactionRow {...listed} {compaction} />
+  {:else}
+    <TurnRow {...listed} {inLoop} />
+  {/if}
 {/snippet}
 
 <TurnFilter turns={run.timeline.length} problems={problems.size} {show} {following} {onfilter} {onfollow} />

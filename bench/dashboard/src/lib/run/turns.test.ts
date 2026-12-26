@@ -66,6 +66,17 @@ describe("loops", () => {
     expect(grouped).toHaveLength(turns.length);
     turns.forEach((turn, index) => expect(grouped[index]).toBe(turn));
   });
+
+  test("a compaction stands between the folds around it", () => {
+    const turns = Array.from({ length: 13 }, (_, index) =>
+      makeTurn(index + 1, index === 6 ? { compaction: { kept: 2 } } : { repeats: 1 }),
+    );
+    expect(foldRepeats(turns).map(({ first, last, loop }) => [first, last, loop])).toEqual([
+      [1, 6, true],
+      [7, 7, false],
+      [8, 13, true],
+    ]);
+  });
 });
 
 test("turnSeconds counts an open turn until now", () => {

@@ -70,7 +70,6 @@ test("summarize prefers a failure, then the title, then code", () => {
   const answered = { ...turn, failure: null };
   expect(summarize(answered, "Look around", false)).toEqual({ kind: "words", text: "Look around" });
   expect(summarize(answered, "", false)).toEqual({ kind: "code", text: "a*b*c  # `id`" });
-  expect(summarize(makeTurn(1, { compaction: { kept: 2 } }), "", false).text).toBe("Context shortened");
   expect(summarize(makeTurn(1, { replied: 0 }), "", false).text).toBe("Reply without text or code");
 });
 
