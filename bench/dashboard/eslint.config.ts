@@ -33,6 +33,36 @@ const tailwind = {
   },
 } satisfies Config;
 
+/** The folders of `src/lib/`, from the pages down. Each imports only itself and the rows below its own. */
+const layers = [["experiments", "batch", "run"], ["navigation"], ["batches"], ["outcome"], ["ui", "api"]];
+
+// A later block that sets a rule replaces its options, so each folder gets one block with all its patterns.
+const directions = layers.flatMap((folders, row) =>
+  folders.map((folder): Config => {
+    const allowed = [folder, ...layers.slice(row + 1).flat()];
+    return {
+      files: [`src/lib/${folder}/**/*.{ts,svelte}`],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: `^#lib/(?!(?:${[...allowed, "assets"].join("|")})/)`,
+                message: `Files in ${folder}/ may import only from ${allowed.join("/, ")}/. Move what is shared down.`,
+              },
+              {
+                regex: "(?:^|/)\\.\\.(?:/|$)",
+                message: "Use ./ inside a folder and #lib/ for the rest.",
+              },
+            ],
+          },
+        ],
+      },
+    };
+  }),
+);
+
 export default defineConfig(
   globalIgnores(["node_modules", ".svelte-kit"]),
   tseslint.configs.recommendedTypeChecked,
@@ -57,4 +87,19 @@ export default defineConfig(
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },
   { files: ["src/**/*.svelte", "src/**/*.ts"], ...tailwind },
+  {
+    files: ["src/**/*.svelte"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            'VariableDeclarator[init.callee.name="$props"] > ObjectPattern > Property[key.name="class"]',
+          message:
+            "Take a prop that says what the thing is. To place or size it, callers style their own element.",
+        },
+      ],
+    },
+  },
+  directions,
 );
