@@ -37,8 +37,8 @@ RUN = Tool(
     description="""\
 Run Python code in the task's persistent interpreter. Imports, variables, functions, the current directory \
 and the environment persist across calls, and one call can run any amount of code. Top-level await works; \
-use it instead of asyncio.run. The reply shows the printed output, the value of a final expression and the \
-names you defined. These helpers are builtins:
+use it instead of asyncio.run. The reply shows the printed output and the value of a final expression. When \
+a call fails or times out, it also names what the call had saved. These helpers are builtins:
 - sh(cmd, timeout=None) runs a fresh bash in the current directory and environment and returns a Result \
 with .stdout, .stderr and .returncode. As the final expression it shows the output. In async code use \
 await ash(cmd, timeout=None). Pass commands as raw strings, r"...", so backslashes reach bash.

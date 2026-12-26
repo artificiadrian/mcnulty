@@ -164,10 +164,9 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     kinds = [event["kind"] for event in timeline]
     assert kinds[:3] == ["preparing", "services_ready", "harness_started"]
     assert kinds[-2:] == ["harness_ended", "finished"]
-    # Each output starts with the call's number and ends with the names the interpreter holds when they
-    # changed.
+    # Each output starts with the call's number.
     first, second = [event["text"] for event in timeline if event["kind"] == "output"]
-    assert first.startswith("[call 1]\n\n[defined: ")
+    assert first == "[call 1]\n"
     assert second == "[call 2]\n42\n"
     # Bench declares McNulty's tool name and language separately, so this catches drift.
     assert {event["language"] for event in timeline if event["kind"] == "call"} == {"python"}

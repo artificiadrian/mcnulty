@@ -2,9 +2,9 @@
 
 Each request arrives on stdin as one line: the call's time limit in seconds, a space and the base64 code.
 Each reply leaves on stdout as one JSON line: the call's number and exit status, the start and end of its
-output with the number of bytes cut between them, the names the namespace holds when they changed, a
-reminder when the call rebuilt something that exists and the state of background jobs. Every call's code
-and full output are kept in files under the starting directory.
+output with the number of bytes cut between them, the names a call that failed had saved, all names the
+namespace holds, a reminder when the call rebuilt something that exists and the state of background jobs.
+Every call's code and full output are kept in files under the starting directory.
 
 Two asyncio event loops run on their own threads for the whole task. The model loop runs top-level `await`
 and `bg` tasks, which keep running between calls. The helper loop runs every command, from `sh`, `ash` and
@@ -32,7 +32,7 @@ from mcnulty.kernel.capture import call_file, capture, save_code
 from mcnulty.kernel.execution import execute
 from mcnulty.kernel.helpers import helpers
 from mcnulty.kernel.linux import prepare_linux
-from mcnulty.kernel.names import describe
+from mcnulty.kernel.names import Names
 from mcnulty.kernel.reminders import Reminders
 from mcnulty.kernel.runtime import CallState, Runtime
 from mcnulty.kernel.streams import Router
@@ -118,7 +118,7 @@ def main():
     module = sys.modules["__main__"] = ModuleType("__main__")
     namespace = vars(module)
     reminders = Reminders(builtin)
-    names = ""
+    names = Names()
     # A fork of the kernel can return from model code. Only the kernel answers.
     owner = os.getpid()
     try:
@@ -134,6 +134,7 @@ def main():
                 file = call_file(origin, number)
                 save_code(file.with_suffix(".py"), code)
                 reminders.begin(namespace)
+                names.begin(namespace)
                 captured = capture(
                     partial(execute, code, namespace, runtime, call),
                     int(seconds),
@@ -144,7 +145,7 @@ def main():
                 runtime.call = None
                 if os.getpid() != owner:
                     os._exit(captured.status)
-                current = describe(namespace)
+                changed = names.end(namespace, number, None if captured.status else call.tree)
                 reply = {
                     "call": number,
                     "status": captured.status,
@@ -152,11 +153,11 @@ def main():
                     "tail": text(captured.tail),
                     "cut": captured.cut,
                     "saved": captured.saved,
-                    "names": "" if current == names else current,
+                    "kept": names.saved(namespace, changed) if captured.status else "",
+                    "names": names.inventory(namespace),
                     "reminders": reminders.end(namespace, call.tree),
                     "jobs": jobs.notes(),
                 }
-                names = current
                 _ = replies.write(ENCODE(reply).encode("utf-8", "replace") + b"\n")
                 replies.flush()
     finally:

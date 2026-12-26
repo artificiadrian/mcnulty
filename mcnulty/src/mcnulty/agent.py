@@ -304,7 +304,7 @@ def start_over(context: Context, state: State, compact: Compact):
         SHORTENED,
         SEARCH if searchable else "",
         f"Your notes:\n{compact.notes}",
-        f"The interpreter holds {state.names}" if state.names else "",
+        f"The interpreter holds these names, and dir() lists all. {state.names}" if state.names else "",
         f"Jobs: {state.jobs}" if state.jobs else "",
         f"Your calls:\n\n{notebook(state.cells, compact.keep, mark)}",
         context.spent(state),
@@ -344,7 +344,7 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> State |
         state,
         conversation=(*state.conversation, *added),
         cells=(*state.cells, cell),
-        names=result.state or state.names,
+        names=result.names,
         jobs=result.jobs,
     )
     return with_notes_asked(context, after, reply)

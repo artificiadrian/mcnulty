@@ -53,7 +53,7 @@ def counting():
     def work(request: Script):
         nonlocal number
         number += 1
-        return Execution(number, f"output {number} of {len(request.code)}\n", state=f"defined: n{number}")
+        return Execution(number, f"output {number} of {len(request.code)}\n", names=f"variables: n{number}")
 
     return work
 
@@ -89,7 +89,7 @@ def test_a_long_context_starts_over(tmp_path: Path):
     assert asks_for_notes(asking)
     assert asking.previous_response_id == "resp_test"
     output, used, offer, question = asking.input
-    assert output["output"] == "[call 6]\noutput 6 of 10\n\n[defined: n6]"
+    assert output["output"] == "[call 6]\noutput 6 of 10\n"
     assert used["content"] == "Used 6 of 200 turns."
     assert offer == {"type": "additional_tools", "role": "developer", "tools": [tool_param(COMPACT)]}
     assert question["content"] == SHORTEN
@@ -101,7 +101,7 @@ def test_a_long_context_starts_over(tmp_path: Path):
     assert task == "find it"
     assert message.startswith(f"{SHORTENED}\n\n{SEARCH}\n\n")
     assert "The login works, see call 1." in message
-    assert "The interpreter holds defined: n6" in message
+    assert "The interpreter holds these names, and dir() lists all. variables: n6" in message
     assert "def login():\n    return 1" in message
     assert "output 1 of 25" in message
     assert message.endswith("Used 7 of 200 turns.")
@@ -235,7 +235,7 @@ def test_the_interpreter_survives(tmp_path: Path):
     sent: list[OpenAIRequest] = []
     with client_for(*turns, sent=sent) as respond, session(tmp_path / "workspace") as work:
         assert agent.run(respond, MODEL, "find it", tmp_path, Limits(), work, 500) == "completed"
-    assert "The interpreter holds defined: login()" in texts(sent[7])[1]
+    assert "dir() lists all. functions: login()" in texts(sent[7])[1]
     assert sent[8].input[0]["output"] == f"[call 7]\ntoken {codes[0]}\n"
 
 

@@ -13,7 +13,6 @@ from mcnulty import tool
 from mcnulty import worker as worker_module
 from mcnulty.agent import Worker
 from mcnulty.kernel.capture import HEAD_BYTES, OUTPUT_BYTES, call_file
-from mcnulty.kernel.labels import STATE_CHARACTERS
 from mcnulty.kernel.shell import CAPTURE_BYTES
 from mcnulty.tool import Script
 from mcnulty.worker import SessionError, session
@@ -60,27 +59,73 @@ def test_every_output_is_saved(tmp_path: Path):
     assert (tmp_path / "workspace/calls/0002.out").read_bytes() == b""
 
 
-def test_a_reply_lists_the_names_the_interpreter_holds_when_they_change(tmp_path: Path):
-    code = "import json\npages = [1, 2]\ndef parse(): pass\nclass Form: pass\nlimit = 3\n_hidden = 1"
+def test_only_a_call_that_stopped_early_names_what_it_saved(tmp_path: Path):
+    first = "import json\npages = [1]\ntoken = 'a'\ndef old(): pass"
+    second = """import re
+from base64 import b64encode
+def login(user, *paths, password='x', **rest): pass
+class Form: pass
+pages.append(2)
+_hidden = same = 1
+1 / 0
+later = 1"""
     with session(tmp_path / "workspace") as worker:
-        assert call(worker, "print('none yet')").message == "[call 1]\nnone yet\n"
-        result = call(worker, code)
-        later = call(worker, "pass")
-        changed = call(worker, "limit = 'x'")
-    state = "defined: pages (list of 2), parse(), Form (class), limit (int); imported: json"
-    assert result.message == f"[call 2]\n\n[{state}]"
-    assert later.state == ""
-    assert changed.state == state.replace("limit (int)", "limit (str)")
+        assert call(worker, first).message == "[call 1]\n"
+        failed = call(worker, second)
+        assert call(worker, "1 / 0").kept == ""
+        assert call(worker, "import os; 1 / 0").kept == ""
+        stopped = call(worker, "rows = {'a': 1}\nimport time; time.sleep(20)", 1)
+        assert call(worker, "token = 'b'").message == "[call 6]\n"
+    names = "login(user, *paths, password=…, **rest), Form (class), pages (list of 2), same (int)"
+    assert failed.kept == names
+    assert failed.message.endswith(f"ZeroDivisionError: division by zero\n\n[saved before the stop: {names}]")
+    assert stopped.kept == "rows (dict of 1)"
 
 
-def test_the_name_list_keeps_the_newest_names(tmp_path: Path):
+def test_the_inventory_says_which_call_set_a_name(tmp_path: Path):
+    codes = (
+        "import json\nfrom base64 import b64encode\nrows = [1]\nr = object()\ngone = 1",
+        "def probe(path): return [rows for rows in ()]\ndel gone",
+        "for _ in range(9): r = object()",
+        "rows = 5\n1 / 0\nr = 1",
+    )
     with session(tmp_path / "workspace") as worker:
-        result = call(worker, "for i in range(300): globals()[f'n{i:03d}'] = i\ndel i")
-    earlier, _, rest = result.state.removeprefix("defined: ").partition(" earlier, ")
-    names = rest.split(", ")
-    assert int(earlier) + len(names) == 300
-    assert names[-1] == "n299 (int)"
-    assert len(rest) <= STATE_CHARACTERS
+        results = [call(worker, code) for code in codes]
+    imports = "imports: json, b64encode"
+    assert [result.names for result in results] == [
+        f"variables: rows (list of 1, call 1), r (object, call 1), gone (int, call 1); {imports}",
+        f"functions: probe(path); variables: rows (list of 1, call 1), r (object, call 1); {imports}",
+        f"functions: probe(path); variables: rows (list of 1, call 1), r (object, call 3); {imports}",
+        f"functions: probe(path); variables: rows (int, call 4), r (object, call 3); {imports}",
+    ]
+
+
+def test_the_inventory_keeps_functions_and_the_newest_names(tmp_path: Path):
+    code = "def login(): pass\nfor i in range(20_000): globals()[f'n{i:05d}'] = i\ndel i"
+    with session(tmp_path / "workspace") as worker:
+        names = call(worker, code).names
+    functions, _, variables = names.partition("; variables: ")
+    assert functions == "functions: login()"
+    earlier, _, rest = variables.partition(" earlier, ")
+    shown = rest.split("), ")
+    assert int(earlier) + len(shown) == 20_000
+    assert shown[-1] == "n19999 (int, call 1)"
+    assert len(names) < 4096
+
+
+def test_names_survive_odd_objects_and_free_what_is_deleted(tmp_path: Path):
+    code = """import weakref
+class Odd(list):
+    def __len__(self): raise RuntimeError
+    __class__ = property(lambda self: 1 / 0)
+odd = Odd()
+class Big: pass
+big = Big()
+seen = weakref.ref(big)"""
+    with session(tmp_path / "workspace") as worker:
+        assert "odd" in call(worker, code).names
+        assert call(worker, "del big\nseen() is None").output == "True\n"
+        assert "odd" in call(worker, "odd = Odd()\n1 / 0").kept
 
 
 def test_session(tmp_path: Path):
@@ -324,7 +369,7 @@ def test_a_final_expression_is_shown(worker: Worker):
 def test_sh_returns_streams_and_status_apart_from_the_call(worker: Worker):
     quiet = call(worker, "r = sh('echo out; echo err >&2; exit 7')")
     assert (quiet.output, quiet.exit_code) == ("[sh exit 7: 'echo out; echo err >&2; exit 7']\n", 0)
-    assert "r (Result)" in quiet.state
+    assert "r (Result, call 1)" in quiet.names
     assert call(worker, "r.stdout, r.stderr, r.returncode").output == "('out\\n', 'err\\n', 7)\n"
     assert call(worker, "r").output == "out\nerr\n[exit 7]\n"
     assert call(worker, "repr(r)").output == "'<Result exit 7, 4 B stdout, 4 B stderr>'\n"
@@ -332,8 +377,8 @@ def test_sh_returns_streams_and_status_apart_from_the_call(worker: Worker):
 
 
 def test_helpers_are_builtins_that_model_names_only_shadow(worker: Worker):
-    assert call(worker, "x = 1").state == "defined: x (int)"
-    assert call(worker, "sh = print").state == "defined: x (int), sh()"
+    assert call(worker, "x = 1").names == "variables: x (int, call 1)"
+    assert call(worker, "sh = lambda cmd: cmd").names == "functions: sh(cmd); variables: x (int, call 1)"
     assert call(worker, "del sh\nsh('echo back')").output == "back\n"
 
 
@@ -454,7 +499,7 @@ def test_top_level_await_and_its_timeout(worker: Worker, monkeypatch: pytest.Mon
 def test_a_final_await_reaches_a_task_made_in_the_lines_before(worker: Worker):
     code = "import asyncio\nt = asyncio.create_task(asyncio.sleep(0, 'slept'))\nawait t"
     result = call(worker, code)
-    assert (result.output, result.state) == ("'slept'\n", "defined: t (Task); imported: asyncio")
+    assert (result.output, result.names) == ("'slept'\n", "variables: t (Task, call 1); imports: asyncio")
 
 
 @pytest.mark.parametrize("task", ["asyncio.sleep(0)", "asyncio.create_task(asyncio.sleep(0))"])
@@ -465,7 +510,7 @@ wait(bg(nothing()))
 here = threading.current_thread() is threading.main_thread()
 work = {task}
 await work"""
-    assert call(worker, code).state.startswith("defined: ")
+    assert call(worker, code).exit_code == 0
     assert call(worker, "here").output == "True\n"
 
 

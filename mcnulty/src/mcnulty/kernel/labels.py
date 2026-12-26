@@ -3,7 +3,7 @@
 import reprlib
 
 STATE_CHARACTERS = 600
-"""Per list of names, and for the jobs line. The oldest entries give way first."""
+"""For a list of names in a reply and for the jobs line. The oldest entries give way first."""
 LABEL_CHARACTERS = 40
 SHORT = reprlib.Repr(maxstring=LABEL_CHARACTERS, maxother=LABEL_CHARACTERS, maxlevel=2)
 
@@ -33,12 +33,12 @@ def short(value: object):
         return f"<repr failed: {type(error).__name__}>"
 
 
-def newest(names: list[str]):
+def newest(names: list[str], characters: int = STATE_CHARACTERS):
     kept: list[str] = []
     length = 0
     for name in reversed(names):
         length += len(name) + 2
-        if length > STATE_CHARACTERS:
+        if length > characters:
             break
         kept.append(name)
     hidden = len(names) - len(kept)
