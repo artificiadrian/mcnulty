@@ -17,6 +17,9 @@ from io import StringIO
 from pathlib import Path
 from typing import TextIO, cast, override
 
+__all__ = ["call", "find", "notes"]
+# Without it, help(history) opens with pages about the classes, and a reply cuts the functions.
+
 CALLS = Path(__file__).resolve().parent / "calls"
 SHOWN = 50
 """Entries a list shows. It holds all of them."""
@@ -99,8 +102,11 @@ class Call:
 
 
 def find(pattern: str, flags: int = 0) -> Found[Match]:
-    """Where `pattern` matches in the code, full output, reasoning and notes of earlier calls, oldest first.
-    One entry for each text that matches. `flags` are those of `re`, such as re.IGNORECASE."""
+    """Where a regular expression matches in the code, full output, reasoning and notes of earlier calls,
+    oldest first. Upper and lower case differ unless `flags` holds re.IGNORECASE.
+
+    Each entry is one text that matches, with .number (the call), .where (code, output, reasoning or notes),
+    .text (the first matching line, shortened) and .count (how many matches). Open it with call(number)."""
     wanted = re.compile(pattern, flags | re.MULTILINE)
     found = Found[Match]()
     # The newest call is the one that searches, and its code holds the pattern.
@@ -113,18 +119,20 @@ def find(pattern: str, flags: int = 0) -> Found[Match]:
 
 
 def call(number: int) -> Call:
-    """One call. Printing it shows the start and end of a long output, and .output holds all of it."""
+    """One call, with .code, .output, .exit and .reasoning. Printing it shows the start and end of a long
+    output, and .output holds all of it."""
     known = numbers()
     if number not in known:
         held = f"calls {known[0]} to {known[-1]}" if known else "no calls"
-        message = f"there is no call {number}; {CALLS} holds {held}"
+        message = f"there is no call {number!r}; {CALLS} holds {held}"
         raise LookupError(message)
     status, reasoning = saved(number)
     return Call(number, read(path(number, "py")), status, reasoning, path(number, "out"))
 
 
 def notes() -> Found[Note]:
-    """The notes from each time your context was shortened, oldest first."""
+    """The notes from each time your context was shortened, oldest first, with .number (the last call before)
+    and .text."""
     files = ((number, path(number, "notes.md")) for number in numbers())
     return Found(Note(number, read(file)) for number, file in files if file.is_file())
 

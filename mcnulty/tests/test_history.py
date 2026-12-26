@@ -1,13 +1,14 @@
 """The module with which the model searches its calls, and the files McNulty saves for it."""
 
 import os
+import pydoc
 import re
 from pathlib import Path
 
 import pytest
 
 from mcnulty import archive, history
-from mcnulty.kernel.capture import call_file
+from mcnulty.kernel.capture import HEAD_BYTES, call_file
 from mcnulty.notebook import Cell
 
 LAST = Cell(200, "history.find('x')", "", 0)
@@ -79,6 +80,12 @@ def test_a_call_shows_the_ends_of_its_output(workspace: Path):
     assert shown.endswith(f"{'a' * 2000}\n[… 6000 bytes cut …]\n{'b' * 2000}")
     with pytest.raises(LookupError, match=r"there is no call 7; .* holds calls 1 to 200"):
         _ = history.call(7)
+
+
+def test_help_fits_in_a_reply():
+    text = pydoc.plain(pydoc.render_doc(history))
+    assert len(text.encode()) < HEAD_BYTES
+    assert all(f"    {name}(" in text for name in ("find", "call", "notes"))
 
 
 def test_missing_and_broken_files(workspace: Path):
