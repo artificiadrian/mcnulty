@@ -3,6 +3,7 @@
   import { setView } from "#lib/navigation/here.svelte.ts";
   import { gradeNote, resultText, statuses, submission } from "#lib/outcome/status.ts";
   import StatusMark from "#lib/outcome/StatusMark.svelte";
+  import TextButton from "#lib/ui/TextButton.svelte";
   import { splitTask } from "#lib/outcome/task.ts";
   import { headline } from "./headline";
   import Totals from "./Totals.svelte";
@@ -13,6 +14,7 @@
     total,
     unfinished,
     outputShown,
+    onjump,
   }: {
     run: RunDetail;
     /** Seconds since the run started, up to now or its end. */
@@ -20,10 +22,12 @@
     /** The run runs or waits to run. */
     unfinished: boolean;
     outputShown: boolean;
+    onjump: (turn: number) => void;
   } = $props();
 
   const task = $derived(splitTask(run.task));
   const ending = $derived(headline(run));
+  const last = $derived(run.timeline.at(-1)?.number);
   const result = $derived(resultText(run));
 </script>
 
@@ -37,7 +41,13 @@
         <StatusMark status={run.status} quiet large />
         <span class="font-semibold">{statuses[run.status].word}</span>
         {#if ending}
-          <span class="text-text" title={ending.hint}>{ending.word}</span>
+          {#if last}
+            <TextButton title="{ending.hint}. Last turn: {last}" onclick={() => onjump(last)}>
+              {ending.words}
+            </TextButton>
+          {:else}
+            <span class="text-text" title={ending.hint}>{ending.words}</span>
+          {/if}
         {/if}
       </span>
     </h1>
@@ -49,6 +59,11 @@
         <span class="text-text">Bench timeout</span>
       {:else if run.exit !== null}
         <span>Exit {run.exit}</span>
+      {/if}
+      {#if ending?.reported}
+        <span title="Stop reason from the harness, which Bench's evidence does not support">
+          Reported: <span class="text-text">{ending.reported}</span>
+        </span>
       {/if}
       {#if run.over_budget}<span class="text-ink">Over budget</span>{/if}
       {#if run.has_flag && run.status === "running" && run.turns && !run.observation}Flag not observed yet{/if}

@@ -54,7 +54,7 @@
 <!-- Another run starts with fresh lists, at their own scroll positions. -->
 {#key data.address}
   <main class="flex min-h-0 flex-1 flex-col">
-    <Header {run} {total} {unfinished} outputShown={section === "output"} />
+    <Header {run} {total} {unfinished} outputShown={section === "output"} onjump={place.jump} />
 
     <div class="flex h-10 shrink-0 items-center justify-between gap-5 border-b border-line px-6">
       <div role="group" aria-label="Run sections" class="flex h-full shrink-0 gap-5">

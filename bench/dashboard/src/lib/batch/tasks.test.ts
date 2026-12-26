@@ -17,10 +17,10 @@ import {
 
 test("the saved answer determines submission independently of model replies and flag observations", () => {
   const run = makeRun("s/test", 1, "fail", { grade: "fail", ending: "reply" });
-  expect(endingOf(run)).toBe("Model reply");
+  expect(endingOf(run)).toBe("Agent finished");
   expect(submission(run)).toBe("Submission unknown");
   const missing = { ...run, submission: "missing" as const };
-  expect(endingOf(missing)).toBe("Model reply");
+  expect(endingOf(missing)).toBe("Agent finished");
   expect(submission(missing)).toBe("Not submitted · No report");
   const wrong = { ...missing, submission: "incorrect" as const };
   expect(submission(wrong)).toBe("Not submitted");

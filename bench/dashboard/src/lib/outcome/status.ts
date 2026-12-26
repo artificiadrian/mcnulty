@@ -1,4 +1,4 @@
-import type { Ending, Run, Status } from "#lib/api/schema.ts";
+import type { Ending, Run, RunDetail, Status } from "#lib/api/schema.ts";
 import { count } from "#lib/ui/format.ts";
 
 export const statuses = {
@@ -56,7 +56,7 @@ export function submission(run: Run) {
 }
 
 export const endings = {
-  reply: { word: "Model reply", hint: "Last model turn contains text without a tool call" },
+  reply: { word: "Agent finished", hint: "Last model turn contains text without a tool call" },
   stopped: { word: "Stopped", hint: "Exit 0 after a tool call or without a model reply" },
   time: { word: "Out of time", hint: "--timeout ended the run" },
   budget: { word: "Out of budget", hint: "--cents ended the run" },
@@ -64,3 +64,21 @@ export const endings = {
   startup: { word: "Startup error", hint: "Exited before the first model call" },
   harness: { word: "Harness error", hint: "Non-zero exit" },
 } satisfies Record<Ending, { word: string; hint: string }>;
+
+type StopReason = NonNullable<RunDetail["stop_reason"]>;
+
+/** Why the harness says it stopped. `fits` names what Bench sees when that is true. */
+export const stopReasons: Record<StopReason, { word: string; fits: readonly Ending[] }> = {
+  completed: { word: endings.reply.word, fits: ["reply"] },
+  turn_limit: { word: "Turn limit", fits: [] },
+  time_limit: { word: "Time limit", fits: ["time"] },
+  cost_limit: { word: "Cost limit", fits: ["budget"] },
+  context_limit: { word: "Context limit", fits: [] },
+  interpreter_lost: { word: "Interpreter lost", fits: [] },
+  refusal: { word: "Model refusal", fits: [] },
+  incomplete: { word: "Incomplete reply", fits: [] },
+  malformed: { word: "Malformed replies", fits: [] },
+  // Bench's timeout stops the harness with the same signal as a cancellation.
+  cancelled: { word: "Cancelled", fits: ["time"] },
+  error: { word: "Error", fits: ["budget", "model", "startup", "harness"] },
+};

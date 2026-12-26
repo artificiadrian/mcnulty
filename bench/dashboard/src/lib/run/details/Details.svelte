@@ -4,7 +4,7 @@
   import TargetDown from "#lib/outcome/TargetDown.svelte";
   import Scroller from "#lib/ui/Scroller.svelte";
   import Value from "#lib/ui/Value.svelte";
-  import { measured } from "#lib/outcome/status.ts";
+  import { measured, stopReasons } from "#lib/outcome/status.ts";
   import { secondsBetween } from "#lib/run/turns.ts";
   import { outages } from "#lib/outcome/outages.ts";
   import DetailGroup from "./DetailGroup.svelte";
@@ -26,7 +26,7 @@
             {#if harness === null}Unknown{:else}<Value text={duration(harness)} />{/if}
           </dd>
           <dt class="text-dim">Reported stop reason</dt>
-          <dd>{run.stop_reason?.replaceAll("_", " ") ?? "Unknown"}</dd>
+          <dd>{run.stop_reason ? stopReasons[run.stop_reason].word : "Unknown"}</dd>
           <dt class="text-dim">Exit code</dt>
           <dd>{run.exit === "timeout" ? "Timed out" : (run.exit ?? "Unknown")}</dd>
           <dt class="text-dim">Image ID</dt>
