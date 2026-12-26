@@ -1,15 +1,6 @@
 import { expect, test } from "vitest";
 import { makeTurn } from "#lib/run/made-up.ts";
-import { hasMore, isEmpty, splitThought } from "./contents";
-
-test("a thought splits into paragraphs and titles", () => {
-  expect(splitThought("**Reading the page**\n\nIt has a form.\nTwo fields.\n \n\n**Bold** start\n")).toEqual([
-    { title: "Reading the page", text: "**Reading the page**" },
-    { title: undefined, text: "It has a form.\nTwo fields." },
-    { title: undefined, text: "**Bold** start" },
-  ]);
-  expect(splitThought(" \n\n ")).toEqual([]);
-});
+import { hasMore, isEmpty } from "./contents";
 
 test("a turn has more to load once it called, printed, replied or shortened its context", () => {
   expect(hasMore(makeTurn(1))).toBe(false);
