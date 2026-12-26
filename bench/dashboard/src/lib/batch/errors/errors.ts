@@ -22,3 +22,5 @@ export function errorGroups(runs: Run[], issue: string | null = null) {
     })
     .sort((a, b) => b.attempts.length - a.attempts.length);
 }
+
+export type ErrorGroup = ReturnType<typeof errorGroups>[number];

@@ -110,6 +110,13 @@ export function runMatch(filter: Filter, query: string) {
   };
 }
 
+/** The runs that match the reader's choice. Null means that nothing is left out. */
+export function matchingRuns(tasks: Task[], { filter, query }: Pick<View, "filter" | "query">) {
+  if (filter === "all" && !query) return null;
+  const match = runMatch(filter, query);
+  return new Set(tasks.flatMap((task) => task.runs.filter(match)));
+}
+
 function keeps(filter: Filter, query = "") {
   const test: TaskTest | RunTest = filters[filter];
   const match = runMatch(filter, query);
@@ -260,6 +267,12 @@ export function stableOrder(order: string[], proposed: string[]) {
   const remaining = new Set(proposed);
   const kept = order.filter((id) => remaining.delete(id));
   return [...kept, ...remaining];
+}
+
+/** The tasks with these ids, in this order. An id without a task is left out. */
+export function pickTasks(tasks: Task[], ids: string[]) {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
 }
 
 /** Tasks by how they moved against the baseline, worse ones first. The order inside a group stays. */

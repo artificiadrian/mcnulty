@@ -1,6 +1,7 @@
 import type { BatchDetail, Run } from "#lib/api/schema.ts";
 import { names } from "#lib/batch/tasks.ts";
 import { splitTask } from "#lib/outcome/task.ts";
+import { elapsed } from "#lib/ui/format.ts";
 
 export function submissions(runs: Run[]) {
   const solved = runs.filter((run) => run.has_flag && run.status === "pass");
@@ -29,4 +30,19 @@ export function suiteRows({ scores, runs, comparison, cost, turns }: BatchDetail
         turns: turns[score.suite],
       };
     });
+}
+
+export type SuiteRow = ReturnType<typeof suiteRows>[number];
+
+/** A lower bound when Bench was killed during a run, because that run's time was not saved. */
+export function runTime(runs: Run[], now: number, live: boolean) {
+  const seconds = runs.reduce(
+    (sum, run) =>
+      sum +
+      run.seconds +
+      (run.status === "running" && run.started !== null ? Math.max(0, now - run.started) / 1000 : 0),
+    0,
+  );
+  const cut = runs.some((run) => run.status === "incomplete" && run.started !== null);
+  return `${cut && seconds ? "≥" : ""}${elapsed(seconds, live)}`;
 }

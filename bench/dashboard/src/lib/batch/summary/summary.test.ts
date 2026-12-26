@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Run } from "#lib/api/schema.ts";
 import { makeRun } from "#lib/outcome/made-up.ts";
-import { submissions, suiteRows } from "./summary";
+import { runTime, submissions, suiteRows } from "./summary";
 
 test("submission coverage counts assessed, eligible flag solves only", () => {
   const pass = makeRun("s/test", 1, "pass", { submission: "correct" });
@@ -100,5 +100,21 @@ describe("suiteRows", () => {
     const [x, y] = suiteRows(batch);
     expect(x?.change?.shared).toBe(2);
     expect(y?.change).toBeUndefined();
+  });
+});
+
+describe("runTime", () => {
+  const done = makeRun("s/a", 1, "pass", { seconds: 60 });
+
+  test("a running run counts up to now, and one that has not started counts nothing", () => {
+    const running = makeRun("s/b", 1, "running", { seconds: 0, started: 1000 });
+    expect(runTime([done, running], 31_000, true)).toBe(runTime([{ ...done, seconds: 90 }], 0, true));
+    expect(runTime([done, { ...running, started: null }], 31_000, true)).toBe(runTime([done], 0, true));
+  });
+
+  test("a run that Bench never finished makes the time a lower bound", () => {
+    const cut = makeRun("s/b", 1, "incomplete", { seconds: 0, started: 1000 });
+    expect(runTime([done, cut], 0, false)).toBe(`≥${runTime([done], 0, false)}`);
+    expect(runTime([cut], 0, false)).toBe("Unknown");
   });
 });

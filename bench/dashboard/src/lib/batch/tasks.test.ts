@@ -2,7 +2,18 @@ import { describe, expect, test } from "vitest";
 import { down, makeRun } from "#lib/outcome/made-up.ts";
 import { gradeNote, submission } from "#lib/outcome/status.ts";
 import { find, start, tasks } from "./made-up";
-import { arrange, countTasks, endingOf, groupByChange, groupTasks, mainRun, stableOrder } from "./tasks";
+import {
+  arrange,
+  countTasks,
+  endingOf,
+  groupByChange,
+  groupTasks,
+  mainRun,
+  matchingRuns,
+  pickTasks,
+  stableOrder,
+  type View,
+} from "./tasks";
 
 test("the saved answer determines submission independently of model replies and flag observations", () => {
   const run = makeRun("s/test", 1, "fail", { grade: "fail", ending: "reply" });
@@ -138,6 +149,17 @@ test("a row opens the run its filter asks for, else the first that failed", () =
   expect(mainRun(find("solved"), "unsubmitted")?.attempt).toBe(1);
 });
 
+test("the matching runs are the attempts that a filter or search picks, and null without either", () => {
+  const ids = (choice: Partial<View>) => {
+    const runs = matchingRuns(tasks, { ...start, ...choice });
+    return runs && [...runs].map((run) => `${run.task}/${run.attempt}`);
+  };
+  expect(ids({})).toBeNull();
+  expect(ids({ filter: "failed" })).toEqual(["s/failed/1", "s/failed/2", "s/mixed/2"]);
+  expect(ids({ query: "mixed" })).toEqual(["s/mixed/1", "s/mixed/2"]);
+  expect(ids({ filter: "failed", query: "nothing" })).toEqual([]);
+});
+
 test("saved timeouts and charges include passes without timelines, independent of budget stops", () => {
   const task = {
     ...find("solved"),
@@ -216,4 +238,8 @@ test("a live filter drops obsolete rows and appends new matches without reshuffl
   const first = stableOrder(["old", "a"], ["b", "new", "a"]);
   expect(first).toEqual(["a", "b", "new"]);
   expect(stableOrder(first, ["new", "b"])).toEqual(["b", "new"]);
+});
+
+test("tasks are picked in the order of their ids, without those that are gone", () => {
+  expect(pickTasks(tasks, ["s/mixed", "s/gone", "s/error"])).toEqual([find("mixed"), find("error")]);
 });

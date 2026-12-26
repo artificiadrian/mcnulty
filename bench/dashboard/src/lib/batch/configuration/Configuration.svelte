@@ -2,6 +2,7 @@
   import type { BatchDetail } from "#lib/api/schema.ts";
   import { duration, money } from "#lib/ui/format.ts";
   import Value from "#lib/ui/Value.svelte";
+  import ConfigurationSection from "./ConfigurationSection.svelte";
   import Prices from "./Prices.svelte";
 
   let { batch }: { batch: BatchDetail } = $props();
@@ -14,8 +15,7 @@
 {/snippet}
 
 <section aria-label="Configuration" class="grid max-w-5xl gap-5 px-6 py-5 text-xs">
-  <h2 class="text-sm font-semibold text-ink">Batch settings</h2>
-  <dl class="grid grid-cols-[--spacing(40)_minmax(0,1fr)] gap-x-4 gap-y-3">
+  <ConfigurationSection title="Batch settings">
     {@render row("Batch ID", batch.name)}
     {#if settings}
       {@render row("Image", settings.image)}
@@ -36,30 +36,25 @@
       <dt class="text-dim">Settings</dt>
       <dd>Unknown</dd>
     {/if}
-  </dl>
+  </ConfigurationSection>
   {#if settings}
     {#if settings.revisions.length}
-      <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">Suite commits</h2>
-      <dl class="grid grid-cols-[--spacing(40)_minmax(0,1fr)] gap-x-4 gap-y-3">
+      <ConfigurationSection title="Suite commits">
         {#each settings.revisions as revision, i (i)}
           {@render row(revision.suite, revision.commit)}
         {/each}
-      </dl>
+      </ConfigurationSection>
     {/if}
     {#each settings.versions as version, i (i)}
-      <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">
-        {i ? "Continued with other Bench code" : "Bench code"}
-      </h2>
-      <dl class="grid grid-cols-[--spacing(40)_minmax(0,1fr)] gap-x-4 gap-y-3">
+      <ConfigurationSection title={i ? "Continued with other Bench code" : "Bench code"}>
         {@render row("Commit", version.commit)}
         {#if version.patched}
           {@render row("Local changes", `bench-${version.digest.slice(0, 8)}.patch`)}
         {/if}
-      </dl>
+      </ConfigurationSection>
       <Prices prices={version.prices} />
     {:else}
-      <h2 class="border-t border-line pt-4 text-sm font-semibold text-ink">Bench code and prices</h2>
-      <p class="text-dim">Unknown</p>
+      <ConfigurationSection title="Bench code and prices" />
     {/each}
   {/if}
 </section>
