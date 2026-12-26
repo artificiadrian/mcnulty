@@ -4,7 +4,8 @@
   import { Popover } from "bits-ui";
   import { plural } from "#lib/ui/format.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
-  import { type Filter, filterNames, filters, needsBaseline } from "./tasks";
+  import { type Filter, filterNames, needsBaseline } from "#lib/navigation/view.ts";
+  import { filters } from "./tasks";
 
   let {
     counts,

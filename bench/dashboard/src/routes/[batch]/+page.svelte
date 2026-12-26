@@ -17,7 +17,7 @@
   import LiveRun from "#lib/batch/LiveRun.svelte";
   import Notice from "#lib/ui/Notice.svelte";
   import RunChart from "#lib/batch/RunChart.svelte";
-  import BatchNav from "#lib/navigation/BatchNav.svelte";
+  import BaselineSelect from "#lib/batch/BaselineSelect.svelte";
   import Summary from "#lib/batch/summary/Summary.svelte";
   import TaskFilters from "#lib/batch/TaskFilters.svelte";
   import TaskTable from "#lib/batch/task-table/TaskTable.svelte";
@@ -135,7 +135,7 @@
     {/each}
     {#if section === "compare"}
       <div class="ml-auto flex min-w-0 items-center gap-2">
-        <BatchNav batch={name} baseline />
+        <BaselineSelect batch={name} />
       </div>
     {/if}
     <span class={["shrink-0 text-xs text-dim", section !== "compare" && "ml-auto"]}>

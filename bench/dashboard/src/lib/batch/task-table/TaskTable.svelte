@@ -6,7 +6,8 @@
   import { duration, money, percent } from "#lib/ui/format.ts";
   import { here, runPath, setView } from "#lib/navigation/here.svelte.ts";
   import type { Comparison, Run } from "#lib/api/schema.ts";
-  import { endingOf, groupByChange, groups, mainRun, type Sort, sorts, type Task } from "#lib/batch/tasks.ts";
+  import { endingOf, groupByChange, groups, mainRun, type Task } from "#lib/batch/tasks.ts";
+  import { type Sort, sorts } from "#lib/navigation/view.ts";
   import RunFacts from "#lib/batch/RunFacts.svelte";
   import StatusMark from "#lib/outcome/StatusMark.svelte";
   import Strip from "#lib/batch/Strip.svelte";
@@ -59,7 +60,7 @@
   function sortBy(sort: Sort) {
     const { sort: current, direction } = here.view;
     const turned = direction === "up" ? "down" : "up";
-    void setView({ sort, direction: sort === current ? turned : sorts[sort].first });
+    void setView({ sort, direction: sort === current ? turned : sorts[sort] });
   }
 
   function direction(sort: Sort) {

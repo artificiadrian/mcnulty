@@ -65,3 +65,8 @@ export function sharedStarts(batches: BatchSummary[]) {
   const starts = Map.groupBy(batches, (batch) => batchTime(batch.name));
   return new Set([...starts].flatMap(([time, { length }]) => (length > 1 ? [time] : [])));
 }
+
+/** Names the open batch and its baseline in a list of batches. */
+export function batchTags(batch: string, against: string | null): Record<string, string> {
+  return against ? { [batch]: "Batch", [against]: "Baseline" } : { [batch]: "Batch" };
+}

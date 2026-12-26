@@ -3,7 +3,7 @@
   import "../app.css";
   import favicon from "#lib/assets/favicon.svg";
   import { timeOfDay } from "#lib/ui/format.ts";
-  import BatchNav from "#lib/navigation/BatchNav.svelte";
+  import BatchCrumb from "#lib/navigation/BatchCrumb.svelte";
   import LoadingLine from "#lib/navigation/LoadingLine.svelte";
   import Wordmark from "#lib/navigation/Wordmark.svelte";
   import RunCrumb from "#lib/navigation/RunCrumb.svelte";
@@ -49,7 +49,7 @@
         {#if run}
           <RunCrumb {...run} />
         {:else}
-          <BatchNav batch={page.params.batch} />
+          <BatchCrumb batch={page.params.batch} />
         {/if}
         <a href={resolve("/")} title="All experiments" class="ml-auto shrink-0 pl-4"><Wordmark /></a>
       </nav>

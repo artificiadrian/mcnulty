@@ -4,6 +4,7 @@ import { loopLength } from "#lib/outcome/repeats.ts";
 import { splitTask } from "#lib/outcome/task.ts";
 import { sentence } from "#lib/ui/format.ts";
 import { matcher } from "#lib/ui/search.ts";
+import { type Direction, type Filter, filterNames, type Sort } from "#lib/navigation/view.ts";
 import { endings, errored, failed, lost, refusals, statuses } from "#lib/outcome/status.ts";
 
 export interface Task extends TaskScore {
@@ -203,14 +204,7 @@ export const filters = {
   },
   better: inGroup("better"),
   worse: inGroup("worse"),
-} satisfies Record<string, { label: string; hint: string } & (TaskTest | RunTest)>;
-
-export type Filter = keyof typeof filters;
-export const filterNames = Object.keys(filters) as Filter[];
-
-export function needsBaseline(filter: Filter) {
-  return filter in groups;
-}
+} satisfies Record<Filter, { label: string; hint: string } & (TaskTest | RunTest)>;
 
 type Key = number | string | null;
 
@@ -221,22 +215,18 @@ function trouble(task: Task) {
   return task.rate === null ? null : 0;
 }
 
-/** `first` is the direction that shows the interesting end first. */
-export const sorts = {
-  result: { key: trouble, first: "down" },
-  task: { key: (task) => task.id, first: "up" },
-  repeated: { key: (task) => task.repeated || null, first: "down" },
-  turns: { key: (task) => task.turns, first: "down" },
-  time: { key: (task) => task.seconds, first: "down" },
-  cost: { key: (task) => task.usd ?? null, first: "down" },
+/** What each sort compares. */
+const sortKeys = {
+  result: trouble,
+  task: (task) => task.id,
+  repeated: (task) => task.repeated || null,
+  turns: (task) => task.turns,
+  time: (task) => task.seconds,
+  cost: (task) => task.usd ?? null,
   // Outages first, then 5xx.
-  down: { key: (task) => task.outages + task.serverErrors / 1e6 || null, first: "down" },
-  change: { key: (task) => task.change, first: "up" },
-} satisfies Record<string, { key: (task: Task) => Key; first: Direction }>;
-
-export type Direction = "up" | "down";
-export type Sort = keyof typeof sorts;
-export const sortNames = Object.keys(sorts) as Sort[];
+  down: (task) => task.outages + task.serverErrors / 1e6 || null,
+  change: (task) => task.change,
+} satisfies Record<Sort, (task: Task) => Key>;
 
 /** Orders names with numbers by value, so task 2 comes before task 10. */
 export const names = new Intl.Collator("en", { numeric: true });
@@ -257,7 +247,7 @@ export interface View {
 
 /** The ids of the tasks to show, in order. */
 export function arrange(tasks: Task[], { filter, query, sort, direction }: View) {
-  const { key } = sorts[sort];
+  const key = sortKeys[sort];
   return tasks
     .filter(keeps(filter, query))
     .map((task) => ({ id: task.id, key: key(task) }))

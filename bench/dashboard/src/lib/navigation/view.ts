@@ -1,12 +1,47 @@
-import {
-  type Direction,
-  type Filter,
-  filterNames,
-  needsBaseline,
-  type Sort,
-  sortNames,
-  sorts,
-} from "#lib/batch/tasks.ts";
+/** Which tasks a batch shows, in the order of the menu with more filters. */
+export const filterNames = [
+  "all",
+  "failed",
+  "reply",
+  "stopped",
+  "time",
+  "over",
+  "coverage",
+  "server",
+  "budget",
+  "model",
+  "calls",
+  "proxy",
+  "startup",
+  "harness",
+  "unsubmitted",
+  "mixed",
+  "down",
+  "error",
+  "better",
+  "worse",
+] as const;
+export type Filter = (typeof filterNames)[number];
+
+export function needsBaseline(filter: Filter) {
+  return filter === "better" || filter === "worse";
+}
+
+export type Direction = "up" | "down";
+
+/** The direction in which each sort starts, which shows the interesting end first. */
+export const sorts = {
+  result: "down",
+  task: "up",
+  repeated: "down",
+  turns: "down",
+  time: "down",
+  cost: "down",
+  down: "down",
+  change: "up",
+} as const satisfies Record<string, Direction>;
+export type Sort = keyof typeof sorts;
+const sortNames = Object.keys(sorts) as Sort[];
 
 /** The turns that the list of a run shows. */
 export type Show = "all" | "trouble";
@@ -56,7 +91,7 @@ function normalize(view: View): View {
     issue,
     against: view.against || null,
     filter: needsBaseline(view.filter) ? start.filter : view.filter,
-    ...(view.sort === "change" && { sort: start.sort, direction: sorts[start.sort].first }),
+    ...(view.sort === "change" && { sort: start.sort, direction: sorts[start.sort] }),
   };
 }
 
@@ -76,7 +111,7 @@ export function readView(params: Pick<URLSearchParams, "get">): View {
     filter: oneOf<Filter>(filterNames, params.get("filter"), start.filter),
     query: params.get("query") ?? "",
     sort,
-    direction: oneOf<Direction>(["up", "down"], params.get("direction"), sorts[sort].first),
+    direction: oneOf<Direction>(["up", "down"], params.get("direction"), sorts[sort]),
   });
 }
 
@@ -101,6 +136,6 @@ export function formatView(choices: View): "" | `?${string}` {
   if (view.filter !== start.filter) params.set("filter", view.filter);
   if (view.query) params.set("query", view.query);
   if (view.sort !== start.sort) params.set("sort", view.sort);
-  if (view.direction !== sorts[view.sort].first) params.set("direction", view.direction);
+  if (view.direction !== sorts[view.sort]) params.set("direction", view.direction);
   return params.size ? `?${params}` : "";
 }
