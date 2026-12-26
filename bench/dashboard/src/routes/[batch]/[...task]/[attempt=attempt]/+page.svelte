@@ -33,8 +33,6 @@
   const groups = $derived(foldRepeats(turns));
   const start = $derived(run.started ?? turns[0]?.asked ?? 0);
   const total = $derived(live ? Math.max(0, clock.now - start) / 1000 : run.seconds);
-  /** An unfinished run follows its newest turn until the reader scrolls away. */
-  const following = $derived(unfinished ? here.view.turn === null : null);
   const place = new Place({
     get run() {
       return run;
@@ -42,8 +40,8 @@
     get key() {
       return data.address;
     },
-    get following() {
-      return following;
+    get unfinished() {
+      return unfinished;
     },
   });
   const section = $derived(here.view.panel ?? (!turns.length && !unfinished ? "output" : "transcript"));
@@ -89,7 +87,7 @@
             {groups}
             now={clock.now}
             current={place.current}
-            {following}
+            following={place.following}
             folds={place.folds}
             show={here.view.show}
             onjump={place.jump}
@@ -107,7 +105,7 @@
             {live}
             {start}
             folds={place.folds}
-            {following}
+            following={place.following}
             initial={place.current}
             onscrolled={place.scrolled}
           />
