@@ -11,7 +11,7 @@ from time import monotonic
 from typing import BinaryIO, cast, final, override
 
 from mcnulty.kernel.labels import age, short, size
-from mcnulty.kernel.shell import CAPTURE_BYTES, Result
+from mcnulty.kernel.shell import CAPTURE_BYTES, Result, seconds
 from mcnulty.kernel.streams import LINGER_SECONDS, SAVED_BYTES, SINK
 from mcnulty.kernel.tracebacks import format_error
 
@@ -122,6 +122,27 @@ class Job:
         if running_loop() is None:
             _ = futures.wait([self.future], LINGER_SECONDS)
 
+    # The names of a subprocess.Popen, so habits from there work.
+    kill = terminate = cancel
+
+    @property
+    def returncode(self):
+        """A command's exit status. None while it runs, when it was cancelled and for a coroutine."""
+        ended = self.command and self.done and not self.future.cancelled() and not self.future.exception()
+        return cast("int", self.future.result()) if ended else None
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout: float | str | None = None):
+        """Block until the job ends or `timeout` seconds pass, and return its exit status."""
+        limit = seconds(timeout)
+        if running_loop() is not None:
+            message = "job.wait() would block the event loop, because jobs need it; use `await job`"
+            raise RuntimeError(message)
+        _ = futures.wait([self.future], limit)
+        return self.returncode
+
     def __await__(self) -> Generator[object, None, object]:
         # Shielded, so a waiter's timeout or cancellation leaves the job running.
         return asyncio.shield(asyncio.wrap_future(self.future)).__await__()
@@ -137,8 +158,7 @@ class Job:
         # Advance only once the text exists, so an interrupted read loses nothing.
         for index, data in enumerate(datas):
             self.offsets[index] += len(data)
-        finished = self.command and self.done and not self.future.cancelled() and not self.future.exception()
-        return Result(texts[0], texts[1], cast("int", self.future.result()) if finished else None)
+        return Result(texts[0], texts[1], self.returncode)
 
     def unread(self):
         total = 0

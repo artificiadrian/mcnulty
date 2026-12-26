@@ -1,8 +1,13 @@
 """Runs bash commands for `sh`, `ash` and `bg`."""
 
 import asyncio
+import os
+import shlex
 import shutil
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 from typing import BinaryIO, cast, final, override
 
 from mcnulty.kernel.labels import size
@@ -24,9 +29,14 @@ class Result:
     note: str = ""
     """Why the output is incomplete, such as a timeout. Empty when nothing went wrong."""
 
+    @property
+    def output(self):
+        """Both streams."""
+        return self.stdout + self.stderr
+
     @override
     def __str__(self):
-        return self.stdout + self.stderr
+        return self.output
 
     @override
     def __repr__(self):
@@ -68,11 +78,49 @@ class Kept:
         return self.data.decode(errors="replace")
 
 
-def checked(cmd: object):
-    if not isinstance(cmd, str):
-        message = "sh() and ash() take one command string; for a list of arguments use shlex.join(args)"
-        raise TypeError(message)
-    return cmd
+type Command = str | Sequence[str | os.PathLike[str] | int | float]
+"""A command for bash, or a program and its arguments."""
+
+
+def command(cmd: Command):
+    """The command as bash reads it. A list gets quotes, so no argument is split or expanded."""
+    if isinstance(cmd, str):
+        return cmd
+    kind = type(cast("object", cmd))
+    if kind in (list, tuple):
+        arguments = cast("Sequence[object]", cmd)
+        if arguments and all(isinstance(part, str | os.PathLike | int | float) for part in arguments):
+            return shlex.join(map(str, arguments))
+    message = f"expected a command string or a list of arguments, not {cmd!r}"
+    raise TypeError(message)
+
+
+def seconds(timeout: float | str | None):
+    try:
+        # A number stays as it is, because a stopped command's note shows it.
+        return timeout if timeout is None or isinstance(timeout, int | float) else float(timeout)
+    except (TypeError, ValueError) as error:
+        message = f"timeout takes seconds, such as 30, not {timeout!r}"
+        raise TypeError(message) from error
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where a command runs."""
+
+    cwd: str | Path | None = None
+    """None for the interpreter's current directory."""
+    env: Mapping[str, object] | None = None
+    """Variables added to the interpreter's environment."""
+
+    @property
+    def environment(self):
+        if self.env is None:
+            return None
+        return {**os.environ, **{name: str(value) for name, value in self.env.items()}}
+
+
+HERE = Place()
 
 
 def bash():
@@ -81,6 +129,25 @@ def bash():
         message = "bash is not available on this machine"
         raise FileNotFoundError(message)
     return found
+
+
+def as_input(given: object):
+    if isinstance(given, str):
+        return given.encode()
+    if given is None or isinstance(given, bytes):
+        return given
+    message = f"input takes text or bytes, not {type(given).__name__}"
+    raise TypeError(message)
+
+
+async def feed(stdin: asyncio.StreamWriter | None, given: bytes | None):
+    if stdin is None or given is None:
+        return
+    # A command may exit without reading all of it.
+    with suppress(ConnectionError):
+        stdin.write(given)
+        await stdin.drain()
+    stdin.close()
 
 
 @final
@@ -98,26 +165,48 @@ class Shell:
             {process.group for process in table.values() if not process.zombie}
         )
 
-    async def start(self, cmd: str, stdout: BinaryIO | int, stderr: BinaryIO | int, *, in_job: bool):
-        """A fresh bash in the interpreter's current directory and environment."""
-        # The machine is the boundary. stdin is closed, so an interactive prompt gets end of input and exits.
+    async def start(
+        self,
+        cmd: str,
+        stdout: BinaryIO | int,
+        stderr: BinaryIO | int,
+        place: Place,
+        *,
+        in_job: bool,
+        stdin: int,
+    ):
+        """A fresh bash."""
+        # The machine is the boundary.
         process = await asyncio.create_subprocess_exec(
             bash(),
             "-c",
             cmd,
-            stdin=asyncio.subprocess.DEVNULL,
+            stdin=stdin,
             stdout=stdout,
             stderr=stderr,
+            cwd=place.cwd,
+            env=place.environment,
             start_new_session=True,
         )
         if in_job:
             self.job_groups.add(process.pid)
         return process
 
-    async def run(self, cmd: str, timeout: float | None, in_job: bool) -> Result:
-        """A command still running after `timeout` seconds is stopped with every process in its group."""
+    async def run(
+        self,
+        cmd: str,
+        timeout: float | None,
+        in_job: bool,
+        place: Place = HERE,
+        given: bytes | None = None,
+    ) -> Result:
+        """A command still running after `timeout` seconds is stopped with every process in its group. It
+        reads `given` from its stdin. Without, stdin is closed, so an interactive prompt gets end of input
+        and exits."""
         pipe = asyncio.subprocess.PIPE
-        process = await self.start(cmd, pipe, pipe, in_job=in_job)
+        stdin = asyncio.subprocess.DEVNULL if given is None else pipe
+        process = await self.start(cmd, pipe, pipe, place, in_job=in_job, stdin=stdin)
+        feeding = asyncio.ensure_future(feed(process.stdin, given))
         out, err = Kept(), Kept()
         detached = False
 
@@ -144,6 +233,8 @@ class Shell:
             # Cancelled by the caller's timeout or cancellation: the command goes with it.
             kill_group(process.pid)
             raise
+        finally:
+            _ = feeding.cancel()
         if pending:
             # The readers keep draining and drop what they read, so a lingering writer never blocks.
             detached = True
@@ -152,9 +243,9 @@ class Shell:
             notes.append(f"kept the first {CAPTURE_BYTES} bytes of each stream")
         return Result(out.text(), err.text(), cast("int", process.returncode), "; ".join(notes))
 
-    async def detached(self, cmd: str, logs: tuple[BinaryIO, BinaryIO]) -> int:
+    async def detached(self, cmd: str, place: Place, logs: tuple[BinaryIO, BinaryIO]) -> int:
         """A `bg` command, writing to the job's logs."""
-        process = await self.start(cmd, *logs, in_job=True)
+        process = await self.start(cmd, *logs, place, in_job=True, stdin=asyncio.subprocess.DEVNULL)
         try:
             return await process.wait()
         except BaseException:

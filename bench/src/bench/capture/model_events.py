@@ -80,17 +80,20 @@ class ChatRequest(Record):
 
 class PythonArguments(Record, extra="forbid", strict=True):
     code: str
-    timeout: int | None = None
+    timeout: float | str | None = None
+    """McNulty also reads a number sent as text."""
 
 
 class CompactArguments(Record, extra="forbid", strict=True):
     notes: str = Field(pattern=r"\S")
     """McNulty refuses blank notes and keeps its context."""
-    keep: tuple[int, ...]
+    keep: tuple[int | str, ...] | int | str | None = None
+    """McNulty also reads one number, or numbers sent as text."""
 
     @property
     def text(self):
-        return f"Context shortened\n\n{self.notes}\n\nCalls kept: {', '.join(map(str, self.keep)) or 'none'}"
+        kept = self.keep if isinstance(self.keep, tuple) else () if self.keep is None else (self.keep,)
+        return f"Context shortened\n\n{self.notes}\n\nCalls kept: {', '.join(map(str, kept)) or 'none'}"
 
 
 COMPACT = "compact"

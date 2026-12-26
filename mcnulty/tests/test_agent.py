@@ -204,7 +204,7 @@ def chat_function(**changes: str | None) -> Mapping[str, object]:
 
 
 NOT_JSON = "The arguments of your tool call were invalid. Invalid JSON: "
-WRONG_SHAPE = "The arguments of your tool call were invalid. code: Field required; timeout: Field required."
+WRONG_SHAPE = "The arguments of your tool call were invalid. code: Field required."
 UNANSWERED = "Your reply held neither a tool call nor a final answer."
 SEVERAL = "Your reply held 2 tool calls, and only one is allowed."
 SHORTER = "Your reply was cut off at the output limit. Write a shorter one."

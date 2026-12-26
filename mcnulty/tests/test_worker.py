@@ -890,6 +890,41 @@ def test_wait_variants(worker: Worker):
     assert call(worker, "d = bg('exit 3')\nawait d").output == "3\n"
 
 
+def test_commands_take_the_forms_of_subprocess(worker: Worker, tmp_path: Path):
+    def shown(code: str):
+        return call(worker, code, 10).output
+
+    place = tmp_path / "it's here"
+    place.mkdir()
+    assert shown("sh(['printf', '%s,', 'a b', '$HOME', 3])") == "a b,$HOME,3,\n"
+    assert shown(f"sh('pwd -P', cwd={str(place)!r})") == f"{place.resolve()}\n"
+    assert shown("sh('echo $A $HOME', env={'A': 1, 'HOME': 'h'})") == "1 h\n"
+    assert shown("sh('cat', input='text')") == "text\n"
+    assert shown("await ash(['cat'], input=b'bytes', timeout='5')") == "bytes\n"
+    assert shown("sh('true', input='x' * 1_000_000).returncode") == "0\n"
+    assert shown("sh('echo a; echo b >&2').output") == "'a\\nb\\n'\n"
+    assert "timeout takes seconds, such as 30, not 'soon'" in shown("sh('true', timeout='soon')")
+    assert "expected a command string or a list of arguments, not []" in shown("sh([])")
+    assert "input takes text or bytes, not int" in shown("sh('cat', input=1)")
+
+
+def test_jobs_take_the_forms_of_subprocess(worker: Worker):
+    def shown(code: str):
+        return call(worker, code, 10).output
+
+    assert shown("a = bg(['sh', '-c', 'echo $A; pwd; exit 3'], cwd='/', env={'A': 'x y'}); a.wait()") == "3\n"
+    assert shown("a.read()") == "x y\n/\n[exit 3]\n"
+    assert shown("b = bg('sleep 30'); b.poll(), b.wait(timeout='0.1')") == "(None, None)\n"
+    assert shown("b.kill(); b.done") == "True\n"
+    code = "c, d = bg('true'), bg('true'); wait([c, (d,)], timeout='5'); c.done, d.done"
+    assert shown(code) == "(True, True)\n"
+    assert shown("e = bg('sleep 30'); wait([]); e.done") == "False\n"
+    assert "wait() takes jobs, not 5; pass seconds as timeout=5" in shown("wait(e, 5)")
+    assert "cwd and env are for commands" in shown("async def f(): pass\nbg(f(), cwd='/')")
+    assert "job.wait() would block the event loop" in shown("async def g(): e.wait()\nawait g()")
+    assert shown("e.kill()") == ""
+
+
 def test_a_job_read_returns_the_rest_next_time(worker: Worker):
     start = f"j = bg('head -c {CAPTURE_BYTES + 10} /dev/zero')\nwait(j)\n"
     code = start + "len(j.read().stdout), len(j.read().stdout)"

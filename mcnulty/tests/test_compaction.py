@@ -135,7 +135,7 @@ def test_new_notes_replace_the_old_ones(tmp_path: Path):
 BAD = [
     pytest.param(compact({"notes": " ", "keep": []}), "the notes are empty", id="empty"),
     pytest.param(
-        compact({"notes": "x", "keep": ["1"]}), "keep.0: Input should be a valid integer", id="keep"
+        compact({"notes": "x", "keep": ["one"]}), "keep.0: Input should be a valid integer", id="keep"
     ),
     pytest.param(call(), "Your reply called 'run' instead of compact.", id="other-tool"),
     pytest.param(DONE, "Your reply did not call compact.", id="text"),

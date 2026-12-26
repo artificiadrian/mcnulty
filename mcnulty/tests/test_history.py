@@ -4,11 +4,12 @@ import os
 import pydoc
 import re
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from mcnulty import archive, history
-from mcnulty.kernel.capture import HEAD_BYTES, call_file
+from mcnulty.kernel.capture import HEAD_BYTES, OUTPUT_BYTES, call_file
 from mcnulty.notebook import Cell
 
 LAST = Cell(200, "history.find('x')", "", 0)
@@ -43,19 +44,81 @@ def test_find_reads_every_text_oldest_first(workspace: Path):
         "call 1 reasoning: The login may work.",
         "call 1 code: login()",
         "call 1 output: login: [1mdone (+1 more)",
+        "call 2 output: LOGIN",
         "call 2 notes: No login yet.",
     ]
-    assert repr(history.find("^login", re.IGNORECASE)).splitlines()[-1] == "call 2 output: LOGIN"
+    assert repr(history.find("LOGIN", flags=0)) == "call 2 output: LOGIN"
+    assert repr(history.find(re.compile("LOGIN"))) == "call 2 output: LOGIN"
     assert repr(history.find("absent")) == "nothing found"
-    with pytest.raises(re.PatternError):
-        _ = repr(history.find("("))
+
+
+def test_find_in_chosen_calls_shows_each_match(workspace: Path):
+    load(workspace, Cell(1, "", "a token\nb token", 0), Cell(2, "", "token " * 30, 0))
+    assert repr(history.find("token", calls=1)).splitlines() == [
+        "call 1 output: a token",
+        "call 1 output: b token",
+    ]
+    found = history.find("token", 2)
+    assert len(found) == history.CLOSE.matches
+    assert [match.count for match in found[-2:]] == [1, 11]
+
+
+def test_a_broken_pattern_is_searched_as_text(workspace: Path):
+    load(workspace, Cell(1, "", "see login(x)", 0))
+    remark, line = repr(history.find("login(")).splitlines()
+    assert remark.startswith("[not a regular expression (")
+    assert remark.endswith("), so searched as plain text]")
+    assert line == "call 1 output: see login(x)"
+    assert "plain text" in repr(history.find("absent("))
+
+
+def test_a_call_can_be_named_in_many_ways(workspace: Path):
+    load(workspace, *[Cell(number, f"x{number}", "", 0) for number in range(1, 5)], notes="x4")
+    two, note = history.call(2), history.notes()[0]
+    ways: list[tuple[history.Calls, list[int]]] = [
+        (2, [2]),
+        ("0002", [2]),
+        (two, [2]),
+        (note, [4]),
+        (history.find("x2"), [2]),
+        ([4, "2", (two, [note, 1])], [1, 2, 4]),
+        (range(1, 4), [1, 2, 3]),
+        ((number for number in (3, 3)), [3]),
+        ([], []),
+        (history.find("absent"), []),
+    ]
+    for calls, numbers in ways:
+        found = history.find("x", calls=calls)
+        assert sorted({match.number for match in found}) == numbers
+    assert [match.number for match in history.find("x", 1, [3])] == [1, 3]
+    # A flag is a number, but not a call.
+    assert len(history.find("X", re.IGNORECASE)) == 5
+    assert history.call("2") == history.call(history.find("x2")[0]) == two
+    assert [call.number for call in history.call([3, 1])] == [1, 3]
+    assert [call.number for call in history.call(3, 1)] == [1, 3]
+    wrongs: list[object] = ["two", 1.5, b"2", [1, None]]
+    for wrong in wrongs:
+        with pytest.raises(TypeError, match="is no call; pass a number"):
+            _ = history.find("x", calls=cast("history.Calls", wrong))
+    with pytest.raises(LookupError, match="there is no call 7, 9"):
+        _ = history.find("x", calls=[1, 9, 7])
 
 
 def test_many_matches_are_counted(workspace: Path):
-    load(workspace, *[Cell(number, "token", "", 0) for number in range(100, 160)])
-    lines = repr(history.find("token")).splitlines()
-    assert len(lines) == history.SHOWN + 1
-    assert lines[-1] == "… 10 more, from call 150 on. Narrow the pattern."
+    load(workspace, *[Cell(number, "token" * 20, "", 0) for number in range(100, 190)])
+    found = history.find("token")
+    lines = repr(found).splitlines()
+    left = 90 - (len(lines) - 1)
+    assert len(found) == 90
+    assert lines[-1].startswith(f"… {left} more, from call {190 - left} on.")
+    assert len(repr(found).encode()) < OUTPUT_BYTES
+
+
+def test_several_calls_fit_in_a_reply(workspace: Path):
+    load(workspace, *[Cell(number, "c" * 9000, "o" * 9000, 0, "r" * 9000) for number in range(1, 80)])
+    for calls in (range(1, 3), range(1, 6), range(1, 80)):
+        assert len(repr(history.call(calls)).encode()) < OUTPUT_BYTES
+    assert len(repr(history.call(1)).encode()) < 5000
 
 
 @pytest.mark.parametrize("offset", [-6, -3, 0, 3])
@@ -77,7 +140,7 @@ def test_a_call_shows_the_ends_of_its_output(workspace: Path):
     assert shown.startswith(
         "--- call 1, exit 3\n--- reasoning\nWhy not.\n--- code\nprint()\n--- output, in full in "
     )
-    assert shown.endswith(f"{'a' * 2000}\n[… 6000 bytes cut …]\n{'b' * 2000}")
+    assert shown.endswith(f"{'a' * 2242}\n[… 5516 bytes cut …]\n{'b' * 2242}")
     with pytest.raises(LookupError, match=r"there is no call 7; .* holds calls 1 to 200"):
         _ = history.call(7)
 
@@ -86,6 +149,7 @@ def test_help_fits_in_a_reply():
     text = pydoc.plain(pydoc.render_doc(history))
     assert len(text.encode()) < HEAD_BYTES
     assert all(f"    {name}(" in text for name in ("find", "call", "notes"))
+    assert not re.search(r"^    _\w+\(", text, re.MULTILINE)
 
 
 def test_missing_and_broken_files(workspace: Path):
