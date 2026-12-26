@@ -31,7 +31,7 @@ export class Place {
   });
 
   /** The turn at the top of the transcript. Each run starts at the turn in the address, or where it opens. */
-  #current = $derived.by(() => {
+  #top = $derived.by(() => {
     void this.#key;
     return untrack(() => {
       const { run } = this.#source;
@@ -48,16 +48,18 @@ export class Place {
     return this.#saved === null;
   });
 
+  /**
+   * The turn that the reader is at: the newest while following, else the one at the top of the transcript. Derived, so
+   * that a new answer without a new turn does not move the list.
+   */
+  readonly current = $derived.by(() => (this.following ? this.#source.run.turns : this.#top));
+
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(source: Source) {
     this.#source = source;
     beforeNavigate(() => clearTimeout(this.#timer));
     onDestroy(() => clearTimeout(this.#timer));
-  }
-
-  get current() {
-    return this.#current;
   }
 
   /** Whether the transcript follows the newest turn, until the reader leaves it. Null for a finished run. */
@@ -68,7 +70,7 @@ export class Place {
   /** Open the transcript at a turn. */
   jump = (turn: number) => {
     clearTimeout(this.#timer);
-    this.#current = turn;
+    this.#top = turn;
     this.#follows = false;
     void this.transcript?.jump(turn);
     void setView({ turn, panel: null });
@@ -77,7 +79,7 @@ export class Place {
   /** The address follows the reader, a moment after the scrolling stops. */
   scrolled = (top: number, end: boolean) => {
     clearTimeout(this.#timer);
-    this.#current = top;
+    this.#top = top;
     if (this.following && end) return;
     const key = this.#key;
     this.#timer = setTimeout(() => {
@@ -88,11 +90,11 @@ export class Place {
     }, 300);
   };
 
-  /** Follow the newest turn, or stay at the current one. */
+  /** Follow the newest turn, or stay at the one at the top. */
   follow = (follow: boolean) => {
     // A place saved from scrolling just before must not turn following off again.
     clearTimeout(this.#timer);
     this.#follows = follow;
-    void setView({ turn: follow ? null : this.#current });
+    void setView({ turn: follow ? null : this.#top });
   };
 }

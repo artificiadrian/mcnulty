@@ -18,7 +18,7 @@
     open: boolean;
     now: number | null;
     inside: "transcript" | "list";
-    /** Whether the turn at the top of the transcript is folded in here. */
+    /** Whether the turn that the reader is at is folded in here. */
     current?: boolean;
     /** The turn this row stands for when the transcript looks for the one at its top. */
     marker?: number;
