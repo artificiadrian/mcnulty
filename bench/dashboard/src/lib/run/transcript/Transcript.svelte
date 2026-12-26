@@ -3,6 +3,7 @@
   import type { SvelteSet } from "svelte/reactivity";
   import { paths } from "#lib/api/client.ts";
   import type { RunDetail } from "#lib/api/schema.ts";
+  import { compactions } from "#lib/run/compactions.ts";
   import { toggleFold, type TurnGroup } from "#lib/run/turns.ts";
   import { topItem } from "./top";
   import RepeatedTurns from "#lib/run/RepeatedTurns.svelte";
@@ -35,6 +36,8 @@
     /** The turn at the top, and whether the view reached the end. */
     onscrolled: (turn: number, end: boolean) => void;
   } = $props();
+
+  const compacted = $derived(new Map(compactions(run.timeline).map((facts) => [facts.turn, facts])));
 
   let box = $state<HTMLElement>();
   let content = $state<HTMLElement>();
@@ -180,6 +183,7 @@
           {live}
           harnessEnd={run.harness_ended}
           flag={run.has_flag && turn.number === run.observation?.turn}
+          compacted={compacted.get(turn.number)}
           onjump={(number: number) => void jump(number)}
         />
       {/each}
