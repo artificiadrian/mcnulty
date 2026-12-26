@@ -18,7 +18,7 @@ from bench.dashboard import api as dashboard
 from bench.dashboard import library as batches
 from bench.dashboard.library import BatchState, Library
 from bench.dashboard.runs import Progress, describe_run
-from bench.dashboard.turns import show_turn
+from bench.dashboard.turns import describe_turn, show_turn
 from bench.saved.attempts import Result
 from bench.saved.batches import Batch, save_summary
 from bench.verdicts import MatchSource, Status
@@ -68,7 +68,7 @@ def test_server(client: TestClient[Litestar]):
     assert response.status_code == 200
     [step] = response.json()["steps"]
     assert step["call"]["name"] == "python"
-    assert step["output"] == {"text": "the flag", "lines": 1, "chars": 8}
+    assert step["output"] == {"text": "the flag", "lines": 1, "chars": 8, "call": None, "exit": None}
     assert client.get(f"/api/batches/{BATCH}/runs/xbow/a/1").json()["run"]["task"] == "xbow/a"
     # Bodies load one request at a time.
     turn = response.json()
@@ -161,6 +161,18 @@ def test_a_page_of_requests_keeps_their_positions(client: TestClient[Litestar]):
         assert client.get(f"{root}/turns/1", params=page | wrong).status_code == 400
 
 
+OTHER_TURNS = [
+    asked(1),
+    event(2, "call", turn=1, name="run", text="1 / 0", language="python"),
+    event(3, "output", turn=1, call_index=0, text="[call 1, exit 1]\nZeroDivisionError"),
+    asked(3, 2),
+    event(4, "failed", turn=2, status=502, text='{"error": {"message": "upstream closed the connection"}}'),
+    asked(5, 3),
+    event(6, "compacted", turn=3, notes="a door", keep=[1, 9]),
+]
+"""What the run behind the other responses lacks: a failed call, a failed reply and a compaction."""
+
+
 FIXTURE = Path(__file__).parents[2] / "dashboard/src/lib/api/api.fixture.json"
 
 
@@ -180,6 +192,13 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         "turnDetail": [
             client.get(f"{run}/turns/{number}", params={"revision": rev}).json()
             for number, rev in enumerate(revisions, start=1)
+        ],
+        "otherTurns": [
+            {
+                "row": describe_turn(turn).model_dump(mode="json"),
+                "detail": show_turn(turn).model_dump(mode="json"),
+            }
+            for turn in tell(OTHER_TURNS).turns
         ],
         "requestBodies": client.get(f"{run}/turns/1/requests/1", params={"revision": revisions[0]}).json(),
         "batchStates": sorted(BatchState),

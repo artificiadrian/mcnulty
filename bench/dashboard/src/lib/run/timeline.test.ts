@@ -35,7 +35,9 @@ function makeTurn(number: number, facts: Partial<Turn> = {}): Turn {
     input_tokens: 0,
     output_tokens: 0,
     thought: "",
-    failure: "",
+    failure: null,
+    exit: null,
+    compaction: null,
     first_line: "",
     revision: String(number),
     output_count: 0,
@@ -117,7 +119,7 @@ test("overlapping calls keep their model clocks until each settles", () => {
   expect(findProblems({ status: "running", timeline, incidents: [] }).size).toBe(0);
   expect(summarize(first, true).text).toBe("Waiting for the model");
   expect(turnCost(first, true)).toBe("Pending");
-  const failed = { ...first, replied: 29_000, failure: "502: lost" };
+  const failed = { ...first, replied: 29_000, failure: { status: 502, message: "lost" } };
   expect(turnSeconds(failed, 31_000)).toBe(19);
   expect(turnCost(failed, true)).toBe("Unknown");
   expect(turnCost({ ...failed, usd: 0 }, true)).toBe("$0.00");
@@ -171,7 +173,7 @@ test("binRequests keeps requests at the edges", () => {
 test("findProblems", () => {
   const timeline = [
     makeTurn(1),
-    makeTurn(2, { failure: "429: slow down" }),
+    makeTurn(2, { failure: { status: 429, message: "slow down" } }),
     makeTurn(3, { statuses: { "5xx": 1 } }),
     makeTurn(4, { statuses: { "4xx": 1 } }),
     makeTurn(5),
@@ -254,10 +256,12 @@ test("turnSeconds counts an open turn until now", () => {
 });
 
 test("summarize prefers a failure, then words, then code", () => {
-  const turn = makeTurn(1, { failure: "f", thought: "\n**Look around**\n\nmore", first_line: "ls" });
-  expect(summarize(turn, false)).toEqual({ kind: "failure", text: "f" });
-  expect(summarize({ ...turn, failure: "" }, false)).toEqual({ kind: "words", text: "Look around" });
-  expect(summarize({ ...turn, failure: "", thought: "" }, false)).toEqual({ kind: "code", text: "ls" });
+  const failure = { status: 502, message: "lost" };
+  const turn = makeTurn(1, { failure, thought: "\n**Look around**\n\nmore", first_line: "ls" });
+  expect(summarize(turn, false)).toEqual({ kind: "failure", text: "502: lost" });
+  expect(summarize({ ...turn, failure: null }, false)).toEqual({ kind: "words", text: "Look around" });
+  expect(summarize({ ...turn, failure: null, thought: "" }, false)).toEqual({ kind: "code", text: "ls" });
+  expect(summarize(makeTurn(1, { compaction: { kept: 2 } }), false).text).toBe("Context shortened");
   expect(summarize(makeTurn(1, { replied: 0 }), false).text).toBe("Reply without text or code");
 });
 

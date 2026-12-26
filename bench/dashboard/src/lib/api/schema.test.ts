@@ -14,6 +14,7 @@ import {
   runningSide,
   status,
   stopReason,
+  turn,
   turnDetail,
 } from "./schema";
 import { stripColumns } from "../batch/strip";
@@ -30,6 +31,10 @@ const answers: { name: string; schema: z.ZodType; data: unknown }[] = [
     schema: turnDetail,
     data,
   })),
+  ...fixture.otherTurns.flatMap(({ row, detail }, index) => [
+    { name: `other turn ${index + 1}`, schema: turn, data: row },
+    { name: `other turnDetail ${index + 1}`, schema: turnDetail, data: detail },
+  ]),
 ];
 
 test.for(answers)("$name matches the API", ({ schema, data }) => {
@@ -53,13 +58,14 @@ test("the strip has room for every part the API sends", () => {
 
 test("a step preserves missing, empty and unpaired outputs", () => {
   const call = { name: "echo", code: { text: "ok", lines: 1, chars: 2 }, language: null };
-  const empty = { text: "", lines: 1, chars: 0 };
+  const empty = { text: "", lines: 1, chars: 0, call: 1, exit: null };
   const steps = [
     { call, output: null },
     { call, output: empty },
-    { call: null, output: { text: "ok", lines: 1, chars: 2 } },
+    { call: null, output: { text: "ok", lines: 1, chars: 2, call: null, exit: null } },
   ];
-  const turn = { answer: "", chart: { size: 1, bars: [] }, requests: [], packages: [], steps };
-  expect(turnDetail.parse(turn)).toEqual(turn);
-  expect(turnDetail.safeParse({ ...turn, steps: [{ call: null, output: null }] }).success).toBe(false);
+  const rest = { requests: [], packages: [], error: null, compaction: null };
+  const detail = { answer: "", chart: { size: 1, bars: [] }, steps, ...rest };
+  expect(turnDetail.parse(detail)).toEqual(detail);
+  expect(turnDetail.safeParse({ ...detail, steps: [{ call: null, output: null }] }).success).toBe(false);
 });

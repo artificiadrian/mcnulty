@@ -62,7 +62,7 @@ def ending(story: Story):
         return StopCause.MODEL
     if end.exit_code:
         return StopCause.HARNESS if last else StopCause.STARTUP
-    if last and last.answers and not any(step.call for step in last.steps):
+    if last and last.answers and not last.compaction and not any(step.call for step in last.steps):
         return StopCause.REPLY
     return StopCause.STOPPED
 

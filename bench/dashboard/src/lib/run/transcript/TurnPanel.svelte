@@ -119,13 +119,16 @@
       .map((text) => ({ title: /^\*\*(.+)\*\*$/.exec(text)?.[1], text })),
   );
   const pending = $derived(
-    !message && !current && (turn.first_line !== "" || turn.answered || turn.output_count > 0),
+    !message &&
+      !current &&
+      (turn.first_line !== "" || turn.compaction || turn.answered || turn.output_count > 0),
   );
   const empty = $derived(
     detail &&
       !turn.thought &&
       !turn.answered &&
       !turn.failure &&
+      !turn.compaction &&
       !detail.steps.length &&
       !detail.chart.bars.length &&
       !detail.packages.length,
@@ -167,7 +170,9 @@
     {#if turn.failure}
       <section aria-label="Model error" class="text-failed">
         <h3 class="text-xs/5 font-medium">Model error</h3>
-        <p class="font-mono text-xs wrap-anywhere whitespace-pre-wrap">{turn.failure}</p>
+        <p class="font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+          {turn.failure.status}: {detail?.error?.text ?? turn.failure.message}
+        </p>
       </section>
     {/if}
     {#if thoughts.length}
@@ -179,6 +184,19 @@
     {/if}
     {#if pending}
       <div class="h-14 rounded-md border border-line bg-page" aria-hidden="true"></div>
+    {/if}
+    {#if detail?.compaction}
+      {@const { notes, kept } = detail.compaction}
+      <section
+        aria-label="Context shortened"
+        class="overflow-clip rounded-md border border-line bg-page text-xs"
+      >
+        <h3 class="px-3 pt-2 font-medium text-ink">Context shortened</h3>
+        <LongText text={notes.text} lines={notes.lines} cut={cutOf(notes)} strong />
+        <p class="px-3 pb-2 text-dim">
+          Calls kept: {kept.map(({ call }) => call).join(", ") || "none"}
+        </p>
+      </section>
     {/if}
     {#each detail?.steps as { call, output }, index (index)}
       <section

@@ -1,6 +1,7 @@
 """Fold a run's recorded events into the agent's turns."""
 
 import hashlib
+import re
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Mapping
@@ -8,10 +9,61 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property
 
+from pydantic import Field, ValidationError
+
 from bench.capture import events
 from bench.capture.events import EventTime, FlagSource, State, TimelineEvent
 from bench.proxy.records import RefusalCode
 from bench.records import Record, frozen
+
+# McNulty puts a header above what a `run` call printed, and up to a few footer lines below it.
+HEADER = re.compile(r"\[call (\d{1,9})(?:, exit (\d{1,3}))?\](?:\n|\Z)", re.ASCII)
+FOOTERS = (
+    "jobs",
+    "saved before the stop",
+    "defined",
+    "imported",
+    "already a builtin helper, and del brings it back",
+    "still defined from an earlier call with the same code",
+)
+FOOTER = re.compile(rf"\[(?:{'|'.join(FOOTERS)}): .*\]")
+# Where McNulty cuts a long output, it names the call's own file, so two equal outputs differ there.
+CUT = re.compile(r"^(\[… \d+ bytes cut; .*)/calls/\d+\.out …\]$", re.ASCII | re.MULTILINE)
+# Saved timelines can hold a compaction as the text of an ordinary call.
+COMPACTED_TEXT = re.compile(
+    r"Context shortened\n\n(.+)\n\nCalls kept: (none|-?\d{1,9}(?:, -?\d{1,9})*)", re.ASCII | re.DOTALL
+)
+
+
+class ErrorDetail(Record):
+    message: str = Field(pattern=r"\S")
+
+
+class ErrorBody(Record):
+    """The form of a model error that Bench's proxy and the providers send."""
+
+    error: ErrorDetail
+
+
+class Failure(Record):
+    """Why the model gave no reply."""
+
+    status: int
+    message: str
+    """The readable part of the body, or all of it when it has another form."""
+
+
+def read_failure(event: events.ModelFailed):
+    try:
+        message = ErrorBody.model_validate_json(event.text).error.message
+    except ValidationError:
+        message = event.text
+    return Failure(status=event.status, message=message)
+
+
+class CompactionFacts(Record):
+    kept: int
+    """How many calls the model asked to keep."""
 
 
 class TurnFacts(Record):
@@ -26,15 +78,72 @@ class TurnFacts(Record):
     input_tokens: int = 0
     output_tokens: int = 0
     thought: str = ""
-    failure: str = ""
-    """Why the model gave no reply."""
+    failure: Failure | None = None
     repeats: int | None = None
-    """The first turn with the same output. None for new or empty output."""
+    """The first turn whose code printed the same. None for new or empty output."""
+    exit: int | None = None
+    """The exit status of the last failed call. None when none failed or it is unknown."""
+    compaction: CompactionFacts | None = None
+
+
+class Printed(Record):
+    """An output without McNulty's header."""
+
+    text: str
+    call: int | None = None
+    """McNulty's number of the call, from the header."""
+    exit: int | None = None
+    """The exit status in the header, which names only a failure's."""
+
+
+def read_output(call: events.Call, text: str):
+    header = HEADER.match(text) if call.name == events.RUN else None
+    if header is None:
+        return Printed(text=text)
+    number, status = header.groups()
+    return Printed(text=text[header.end() :], call=int(number), exit=int(status) if status else None)
+
+
+def without_footer(text: str):
+    while True:
+        rest, newline, line = text.rpartition("\n")
+        if not newline or not FOOTER.fullmatch(line):
+            return text
+        text = rest
 
 
 class Step(Record):
     call: events.Call | None = None
-    output: str | None = None
+    output: Printed | None = None
+
+    @property
+    def printed(self):
+        """What the code itself printed."""
+        text = self.output.text if self.output else ""
+        if self.call and self.call.name == events.RUN:
+            text = CUT.sub(r"\1 …]", without_footer(text))
+        return text.strip()
+
+
+class KeptCall(Record):
+    call: int
+    turn: int | None
+    """The visible turn number. None when no output names the call."""
+
+
+class Compaction(Record):
+    notes: str
+    kept: tuple[KeptCall, ...]
+
+
+def read_compaction(call: events.Call):
+    """The compaction that an ordinary call's text describes."""
+    found = COMPACTED_TEXT.fullmatch(call.text) if call.name == events.COMPACT else None
+    if found is None:
+        return None
+    notes, kept = found.groups()
+    keep = () if kept == "none" else tuple(int(number) for number in kept.split(", "))
+    return events.Compacted(time=call.time, turn=call.turn, notes=notes, keep=keep)
 
 
 class Turn(Record):
@@ -43,6 +152,9 @@ class Turn(Record):
     steps: tuple[Step, ...]
     requests: tuple[events.Request, ...]
     packages: tuple[events.Package, ...] = ()
+    error: str | None = None
+    """The whole body of a failed model call."""
+    compaction: Compaction | None = None
 
     @property
     def answer(self):
@@ -55,7 +167,7 @@ class Turn(Record):
 
     @cached_property
     def revision(self):
-        data = self.model_dump_json(include={"answers", "steps", "requests", "packages"})
+        data = self.model_dump_json(exclude={"facts"})
         return hashlib.sha256(data.encode()).hexdigest()
 
 
@@ -82,19 +194,32 @@ class _Turn:
     steps: list[Step] = field(default_factory=list)
     requests: list[events.Request] = field(default_factory=list)
     packages: list[events.Package] = field(default_factory=list)
+    compacted: events.Compacted | None = None
 
     def add_output(self, event: events.Output):
-        calls = [index for index, step in enumerate(self.steps) if step.call]
+        calls = [(slot, step.call, step.output) for slot, step in enumerate(self.steps) if step.call]
         index = event.call_index
-        if index is not None and 0 <= index < len(calls) and self.steps[calls[index]].output is None:
-            slot = calls[index]
-            self.steps[slot] = Step(call=self.steps[slot].call, output=event.text)
+        if index is not None and 0 <= index < len(calls) and calls[index][2] is None:
+            slot, call, _ = calls[index]
+            self.steps[slot] = Step(call=call, output=read_output(call, event.text))
         else:
             # Keep ambiguous outputs separate. Their arrival order does not identify a call.
-            self.steps.append(Step(output=event.text))
+            self.steps.append(Step(output=Printed(text=event.text)))
 
-    def freeze(self, repeats: int | None):
+    def freeze(self, repeats: int | None, numbers: Mapping[int, int]):
+        """`numbers` holds the turn of each of McNulty's calls."""
         charge = self.reply or self.failure
+        steps = tuple(self.steps)
+        compacted = self.compacted
+        calls = [step.call for step in steps if step.call]
+        if len(calls) == 1 and (earlier := read_compaction(calls[0])):
+            compacted = earlier
+            steps = tuple(step for step in steps if not step.call)
+        compaction = compacted and Compaction(
+            notes=compacted.notes,
+            kept=tuple(KeptCall(call=call, turn=numbers.get(call)) for call in dict.fromkeys(compacted.keep)),
+        )
+        exits = [step.output.exit for step in steps if step.output and step.output.exit]
         return Turn(
             facts=TurnFacts(
                 number=self.number,
@@ -105,13 +230,17 @@ class _Turn:
                 input_tokens=self.reply.input_tokens if self.reply else 0,
                 output_tokens=self.reply.output_tokens if self.reply else 0,
                 thought="\n\n".join(self.thoughts),
-                failure=f"{self.failure.status}: {self.failure.text}" if self.failure else "",
+                failure=read_failure(self.failure) if self.failure else None,
                 repeats=repeats,
+                exit=exits[-1] if exits else None,
+                compaction=CompactionFacts(kept=len(compaction.kept)) if compaction else None,
             ),
             answers=tuple(self.answers),
-            steps=tuple(self.steps),
+            steps=steps,
             requests=tuple(self.requests),
             packages=tuple(self.packages),
+            error=self.failure.text if self.failure else None,
+            compaction=compaction,
         )
 
 
@@ -247,6 +376,9 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             case events.Output():
                 if turn:
                     turn.add_output(event)
+            case events.Compacted():
+                if turn:
+                    turn.compacted = event
             case events.Request() | events.Package() | State():
                 traffic.append(event)
 
@@ -292,8 +424,13 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
 
 
 def iter_turns(turns: list[_Turn]):
+    numbers: dict[int, int] = {}
+    for turn in turns:
+        for step in turn.steps:
+            if step.output and step.output.call is not None:
+                _ = numbers.setdefault(step.output.call, turn.number)
     first: dict[tuple[str, ...], int] = {}
     for turn in turns:
-        output = tuple(step.output.strip() for step in turn.steps if step.output is not None)
+        output = tuple(step.printed for step in turn.steps if step.output)
         number = first.setdefault(output, turn.number) if any(output) else None
-        yield turn.freeze(number if number != turn.number else None)
+        yield turn.freeze(number if number != turn.number else None, numbers)

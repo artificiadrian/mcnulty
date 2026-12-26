@@ -370,6 +370,157 @@
     "output",
     "proxy"
   ],
+  "otherTurns": [
+    {
+      "detail": {
+        "answer": "",
+        "chart": {
+          "bars": [],
+          "size": 1
+        },
+        "compaction": null,
+        "error": null,
+        "packages": [],
+        "requests": [],
+        "steps": [
+          {
+            "call": {
+              "code": {
+                "chars": 5,
+                "lines": 1,
+                "text": "1 / 0"
+              },
+              "language": "python",
+              "name": "run"
+            },
+            "output": {
+              "call": 1,
+              "chars": 17,
+              "exit": 1,
+              "lines": 1,
+              "text": "ZeroDivisionError"
+            }
+          }
+        ]
+      },
+      "row": {
+        "answered": false,
+        "facts": {
+          "asked": "2026-12-18T07:00:01Z",
+          "compaction": null,
+          "ended": "2026-12-18T07:00:03Z",
+          "exit": 1,
+          "failure": null,
+          "input_tokens": 0,
+          "number": 1,
+          "output_tokens": 0,
+          "repeats": null,
+          "replied": null,
+          "thought": "",
+          "usd": null
+        },
+        "first_line": "1 / 0",
+        "output_count": 1,
+        "revision": "3615d17f9915a90d6b07da6a6bc1e183337e00e9f9d0bdf9dfd13f03b206ec9e",
+        "statuses": {}
+      }
+    },
+    {
+      "detail": {
+        "answer": "",
+        "chart": {
+          "bars": [],
+          "size": 1
+        },
+        "compaction": null,
+        "error": {
+          "chars": 56,
+          "lines": 1,
+          "text": "{\"error\": {\"message\": \"upstream closed the connection\"}}"
+        },
+        "packages": [],
+        "requests": [],
+        "steps": []
+      },
+      "row": {
+        "answered": false,
+        "facts": {
+          "asked": "2026-12-18T07:00:03Z",
+          "compaction": null,
+          "ended": "2026-12-18T07:00:05Z",
+          "exit": null,
+          "failure": {
+            "message": "upstream closed the connection",
+            "status": 502
+          },
+          "input_tokens": 0,
+          "number": 2,
+          "output_tokens": 0,
+          "repeats": null,
+          "replied": "2026-12-18T07:00:04Z",
+          "thought": "",
+          "usd": null
+        },
+        "first_line": "",
+        "output_count": 0,
+        "revision": "b03b158aba2d62e27646eb94cd85b7e71fe776eead1d0dbcd486216e34e9d76c",
+        "statuses": {}
+      }
+    },
+    {
+      "detail": {
+        "answer": "",
+        "chart": {
+          "bars": [],
+          "size": 1
+        },
+        "compaction": {
+          "kept": [
+            {
+              "call": 1,
+              "turn": 1
+            },
+            {
+              "call": 9,
+              "turn": null
+            }
+          ],
+          "notes": {
+            "chars": 6,
+            "lines": 1,
+            "text": "a door"
+          }
+        },
+        "error": null,
+        "packages": [],
+        "requests": [],
+        "steps": []
+      },
+      "row": {
+        "answered": false,
+        "facts": {
+          "asked": "2026-12-18T07:00:05Z",
+          "compaction": {
+            "kept": 2
+          },
+          "ended": null,
+          "exit": null,
+          "failure": null,
+          "input_tokens": 0,
+          "number": 3,
+          "output_tokens": 0,
+          "repeats": null,
+          "replied": null,
+          "thought": "",
+          "usd": null
+        },
+        "first_line": "",
+        "output_count": 0,
+        "revision": "587bc6f30b20cbd7a4a20c65ac1115507b8a4281910eccaa94d0cad7540b8677",
+        "statuses": {}
+      }
+    }
+  ],
   "requestBodies": {
     "received": "oops",
     "sent": "q=1"
@@ -456,8 +607,10 @@
         "answered": false,
         "facts": {
           "asked": "2026-12-18T07:00:02Z",
+          "compaction": null,
           "ended": "2026-12-18T07:00:05Z",
-          "failure": "",
+          "exit": null,
+          "failure": null,
           "input_tokens": 10,
           "number": 1,
           "output_tokens": 0,
@@ -468,7 +621,7 @@
         },
         "first_line": "print(1)",
         "output_count": 1,
-        "revision": "1066d86634e8def7dffa95057e37b5ac7651b306ee81919f1506340df46414f0",
+        "revision": "14a1f03038e9459c90f7267a3d9b7906c0fb63934172656b3eb4bf3b57a4b4b5",
         "statuses": {
           "2xx": 1,
           "5xx": 1
@@ -478,8 +631,10 @@
         "answered": true,
         "facts": {
           "asked": "2026-12-18T07:00:05Z",
+          "compaction": null,
           "ended": "2026-12-18T07:00:07Z",
-          "failure": "",
+          "exit": null,
+          "failure": null,
           "input_tokens": 10,
           "number": 2,
           "output_tokens": 0,
@@ -490,7 +645,7 @@
         },
         "first_line": "",
         "output_count": 0,
-        "revision": "2b8fdea560a175e356aa415085ec6a6e7b9bcd3b4ae11eaf95fb04193f90a1dc",
+        "revision": "7444aa84435954d2533e43364acf5726cdba83011f69690c11f998441a0bfed4",
         "statuses": {
           "3xx": 1
         }
@@ -558,6 +713,8 @@
         ],
         "size": 1
       },
+      "compaction": null,
+      "error": null,
       "packages": [
         {
           "file": "shape_kit-1.2-py3-none-any.whl",
@@ -615,7 +772,9 @@
             "name": "python"
           },
           "output": {
+            "call": null,
             "chars": 8,
+            "exit": null,
             "lines": 1,
             "text": "the flag"
           }
@@ -633,6 +792,8 @@
         ],
         "size": 1
       },
+      "compaction": null,
+      "error": null,
       "packages": [],
       "requests": [
         {

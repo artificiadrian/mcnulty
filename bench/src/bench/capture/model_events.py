@@ -7,11 +7,14 @@ from hashlib import sha256
 from typing import Annotated, Literal, final
 
 from mcnulty.providers.base import Api, in_usd
-from pydantic import Field, JsonValue, ValidationError
+from pydantic import Field, JsonValue, ValidationError, field_validator
 
 from bench.capture.events import (
+    COMPACT,
+    RUN,
     Asked,
     Call,
+    Compacted,
     FlagSeen,
     FlagSource,
     Language,
@@ -84,32 +87,42 @@ class PythonArguments(Record, extra="forbid", strict=True):
     """McNulty also reads a number sent as text."""
 
 
+def as_integer(value: JsonValue):
+    """The number that text such as "12" can only mean. Anything else stays for the check that follows."""
+    text = value.strip() if isinstance(value, str) else ""
+    return int(text) if text.isascii() and text.isdecimal() else value
+
+
 class CompactArguments(Record, extra="forbid", strict=True):
     notes: str = Field(pattern=r"\S")
     """McNulty refuses blank notes and keeps its context."""
-    keep: tuple[int | str, ...] | int | str | None = None
-    """McNulty also reads one number, or numbers sent as text."""
+    keep: tuple[int, ...] = ()
 
-    @property
-    def text(self):
-        kept = self.keep if isinstance(self.keep, tuple) else () if self.keep is None else (self.keep,)
-        return f"Context shortened\n\n{self.notes}\n\nCalls kept: {', '.join(map(str, kept)) or 'none'}"
+    @field_validator("keep", mode="before")
+    @classmethod
+    def read_keep(cls, value: JsonValue):
+        """McNulty also reads null, one number, or numbers sent as text."""
+        if value is None:
+            return ()
+        return tuple(as_integer(number) for number in (value if isinstance(value, list) else [value]))
 
 
-COMPACT = "compact"
-"""McNulty's tool that shortens its context to notes and chosen calls."""
-RUN = "run"
-"""McNulty's main tool, which takes Python. Bench imports only McNulty's provider records, so a test in
-`tests/together` checks that the two agree."""
+def read_compaction(call: Call):
+    """What a reply's only call did: a compaction, or the call itself when McNulty would refuse it as one."""
+    if call.name != COMPACT:
+        return call
+    try:
+        arguments = CompactArguments.model_validate_json(call.text)
+    except ValidationError:
+        return call
+    return Compacted(time=call.time, turn=call.turn, notes=arguments.notes, keep=arguments.keep)
 
 
 def arguments_text(name: str, arguments: str) -> tuple[str, Language | None]:
-    """The code or notes a call sends. Unknown tools and bad arguments stay as sent, without a language."""
+    """The code a call sends. Other tools and bad arguments stay as sent, without a language."""
+    if name != RUN:
+        return arguments, None
     try:
-        if name == COMPACT:
-            return CompactArguments.model_validate_json(arguments).text, None
-        if name != RUN:
-            return arguments, None
         return PythonArguments.model_validate_json(arguments).code, Language.PYTHON
     except ValidationError:
         return arguments, None
@@ -341,10 +354,12 @@ class Projection:
             )
         )  # fmt: skip
         reply = REPLIES[row.key.api].model_validate(row.response, from_attributes=True)
+        parts = tuple(reply.parts(row.time, row.id))
+        alone = sum(isinstance(part, Call) for part in parts) == 1
         index = 0
-        for part in reply.parts(row.time, row.id):
+        for part in parts:
             if isinstance(part, Call):
                 key = (row.key.api, sha256(part.call_id.encode()).digest() if part.call_id else None)
                 self.calls[key] = None if key in self.calls else (row.id, index)
                 index += 1
-            events.append(part)
+            events.append(read_compaction(part) if alone and isinstance(part, Call) else part)

@@ -224,9 +224,10 @@ export function summarize(
   turn: Turn,
   live: boolean,
 ): { kind: "failure" | "words" | "code" | "state"; text: string } {
-  if (turn.failure) return { kind: "failure", text: turn.failure };
+  if (turn.failure) return { kind: "failure", text: `${turn.failure.status}: ${turn.failure.message}` };
   const words = turn.thought.split("\n").find((line) => line.trim());
   if (words) return { kind: "words", text: words.trim().replace(/^\*\*(.+)\*\*$/, "$1") };
+  if (turn.compaction) return { kind: "state", text: "Context shortened" };
   if (turn.first_line) return { kind: "code", text: turn.first_line };
   if (turn.answered) return { kind: "state", text: "Model reply" };
   return { kind: "state", text: turn.replied === null ? missingReply(live) : "Reply without text or code" };

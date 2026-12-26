@@ -17,6 +17,7 @@ from pydantic import JsonValue
 from tasks import SETUP, planned, task
 
 from bench.analysis.digest import digest
+from bench.analysis.story import Printed
 from bench.analysis.timelines import read_story
 from bench.capture.events import Asked, Output, now
 from bench.capture.model_events import ModelStream, Projection
@@ -213,8 +214,39 @@ def test_a_shortened_context_keeps_every_output(timeline: Timeline):
         (1, "door"),
         (3, "key"),
     ]
-    [shown] = [row for row in rows if row["kind"] == "call" and row["name"] == "compact"]
-    assert (shown["turn"], shown["text"]) == (2, "Context shortened\n\na door\n\nCalls kept: none")
+    assert not [row for row in rows if row["kind"] == "call" and row["name"] == "compact"]
+    [shown] = [row for row in rows if row["kind"] == "compacted"]
+    assert (shown["turn"], shown["notes"], shown["keep"]) == (2, "a door", [])
+
+
+@pytest.mark.parametrize("api", list(Api))
+def test_only_a_valid_compact_call_on_its_own_is_a_compaction(timeline: Timeline, api: Api):
+    def reply(turn: int, *calls: tuple[str, str]):
+        if api is Api.CHAT:
+            chat: list[JsonValue] = [
+                {"id": f"{turn}{name}", "function": {"name": name, "arguments": sent}} for name, sent in calls
+            ]
+            return replied(turn, {"choices": [{"message": {"tool_calls": chat}}]}, api)
+        items: list[JsonObject] = [
+            {"type": "function_call", "call_id": f"{turn}{name}", "name": name, "arguments": sent}
+            for name, sent in calls
+        ]
+        return responses_reply(turn, *items)
+
+    valid, blank = '{"notes": "a door", "keep": ["3", 7]}', '{"notes": " ", "keep": []}'
+    feed(
+        ModelStream(timeline, ""),
+        reply(1, ("compact", valid)),
+        reply(2, ("compact", blank)),
+        reply(3, ("compact", valid), ("run", '{"code": "1"}')),
+    )
+    rows = [row for row in read(timeline) if row["kind"] in {"call", "compacted"}]
+    assert [(row["turn"], row["kind"], row.get("keep"), row.get("text")) for row in rows] == [
+        (1, "compacted", [3, 7], None),
+        (2, "call", None, blank),
+        (3, "call", None, valid),
+        (3, "call", None, "1"),
+    ]
 
 
 def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timeline: Timeline):
@@ -222,7 +254,7 @@ def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timel
     first, second = read_story(timeline.path.parent).turns
     assert first.steps[0].output is None
     [step] = second.steps
-    assert (step.call, step.output) == (None, "orphan")
+    assert (step.call, step.output) == (None, Printed(text="orphan"))
 
 
 def test_idless_calls_from_overlapping_turns_are_ambiguous(timeline: Timeline):
@@ -238,7 +270,7 @@ def test_idless_calls_from_overlapping_turns_are_ambiguous(timeline: Timeline):
     first, second, third = read_story(timeline.path.parent).turns
     assert (first.steps[0].output, second.steps[0].output) == (None, None)
     [step] = third.steps
-    assert (step.call, step.output) == (None, "ambiguous")
+    assert (step.call, step.output) == (None, Printed(text="ambiguous"))
 
 
 def test_chat_model_log(timeline: Timeline):
@@ -501,7 +533,7 @@ def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
     assert story.observation
     assert story.observation.turn is None
     outputs = [turn.steps[0].output if turn.steps else None for turn in story.turns]
-    assert outputs == [None, None, FLAG, "one", None, None, "two"]
+    assert [output and output.text for output in outputs] == [None, None, FLAG, "one", None, None, "two"]
 
 
 def test_ambiguous_outputs_consume_anonymous_call(timeline: Timeline):

@@ -4,7 +4,7 @@ import hashlib
 from datetime import datetime
 from itertools import batched, islice
 
-from bench.analysis.story import Turn, TurnFacts, labelled
+from bench.analysis.story import KeptCall, Printed, Turn, TurnFacts, labelled
 from bench.capture import events
 from bench.records import Record
 
@@ -38,9 +38,13 @@ def shorten(text: str):
 
 def describe_turn(turn: Turn):
     facts = turn.facts
-    code = next((step.call.text.strip().split("\n")[0] for step in turn.steps if step.call), "")
+    failure = facts.failure and facts.failure.model_copy(update={"message": shorten(facts.failure.message)})
+    call = next((step.call for step in turn.steps if step.call), None)
+    code = call.text.strip().split("\n")[0] if call else ""
+    if call and call.name == events.COMPACT:
+        code = "Compaction rejected"
     return TurnRow(
-        facts=facts.model_copy(update={"thought": shorten(facts.thought), "failure": shorten(facts.failure)}),
+        facts=facts.model_copy(update={"thought": shorten(facts.thought), "failure": failure}),
         revision=turn.revision,
         first_line=code if len(code) <= FIRST_LINE_CHARS else f"{code[:FIRST_LINE_CHARS]}…",
         answered=bool(turn.answers),
@@ -74,9 +78,28 @@ class ClippedCall(Record):
     language: events.Language | None
 
 
+class ClippedOutput(Clipped):
+    """An output without McNulty's header, and what the header said."""
+
+    call: int | None
+    exit: int | None
+
+
+def clip_output(output: Printed):
+    start = clip(output.text)
+    return ClippedOutput(
+        text=start.text, lines=start.lines, chars=start.chars, call=output.call, exit=output.exit
+    )
+
+
 class ClippedStep(Record):
     call: ClippedCall | None
-    output: Clipped | None
+    output: ClippedOutput | None
+
+
+class ClippedCompaction(Record):
+    notes: Clipped
+    kept: tuple[KeptCall, ...]
 
 
 class SentPreview(Record):
@@ -163,6 +186,9 @@ class TurnDetail(Record):
     chart: Bars
     requests: tuple[RequestPreview, ...]
     packages: tuple[PackageRow, ...]
+    error: Clipped | None
+    """The body of a failed model call."""
+    compaction: ClippedCompaction | None
 
 
 def bodies(turn: Turn, index: int):
@@ -190,11 +216,15 @@ def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_erro
                 )
                 if step.call
                 else None,
-                output=clip(step.output) if step.output is not None else None,
+                output=clip_output(step.output) if step.output else None,
             )
             for step in turn.steps
         ),
         chart=draw_bars(turn.requests),
         requests=tuple(RequestPreview.of(index, request) for index, request in islice(chosen, limit)),
         packages=tuple(PackageRow(time=row.time, file=row.file, size=row.size) for row in turn.packages),
+        error=clip(turn.error) if turn.error is not None else None,
+        compaction=ClippedCompaction(notes=clip(turn.compaction.notes), kept=turn.compaction.kept)
+        if turn.compaction
+        else None,
     )

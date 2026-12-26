@@ -30,6 +30,7 @@ class Kind(StrEnum):
     REFUSED = "refused"
     CALL = "call"
     OUTPUT = "output"
+    COMPACTED = "compacted"
     REQUEST = "request"
     PACKAGE = "package"
     STATE = "state"
@@ -156,6 +157,13 @@ class Language(StrEnum):
     PYTHON = "python"
 
 
+RUN = "run"
+"""McNulty's main tool, which takes Python. Bench imports only McNulty's provider records, so a test in
+`tests/together` checks that the two agree."""
+COMPACT = "compact"
+"""McNulty's tool that shortens its context to notes and chosen calls."""
+
+
 class Call(TurnEvent):
     choice: int | None = None
     kind: Literal[Kind.CALL] = Kind.CALL
@@ -172,6 +180,15 @@ class Output(TurnEvent):
     """Zero-based call within the originating turn, absent for unmatched observations."""
     call_id: str | None = None
     text: str
+
+
+class Compacted(TurnEvent):
+    """The model shortened its context with the reply's only call."""
+
+    kind: Literal[Kind.COMPACTED] = Kind.COMPACTED
+    notes: str
+    keep: tuple[int, ...]
+    """The numbers of the calls it asked to keep. McNulty also keeps the latest ones."""
 
 
 class Omission(StrEnum):
@@ -241,6 +258,7 @@ type TimelineEvent = Annotated[
     | Refused
     | Call
     | Output
+    | Compacted
     | Request
     | Package
     | State,

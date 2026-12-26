@@ -19,10 +19,12 @@ import pytest
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import default_selections
 from pydantic import JsonValue
+from timelines import START, asked, event
 
 from bench import paths
-from bench.capture.events import Language
-from bench.capture.model_events import COMPACT, RUN, arguments_text
+from bench.analysis.story import Printed, tell
+from bench.capture.events import COMPACT, RUN, Compacted, Language
+from bench.capture.model_events import arguments_text, call, read_compaction
 from bench.contract import StopReason
 from bench.execution.model_proxy import harness_variables
 from bench.execution.runner import reported_stop
@@ -237,9 +239,87 @@ def test_bench_reads_the_arguments_of_mcnultys_tools():
     )
     assert names == [RUN, COMPACT]
     assert arguments_text(RUN, CALLS["run"]) == ("sh('id')", Language.PYTHON)
-    assert arguments_text(COMPACT, CALLS["compact"]) == (
-        "Context shortened\n\na door\n\nCalls kept: 3, 7",
-        None,
-    )
-    for refused in ("{}", '{"notes": " ", "keep": []}'):
-        assert arguments_text(COMPACT, refused) == (refused, None)
+
+
+COMPACT_ARGUMENTS = [
+    CALLS["compact"],
+    '{"notes": "a door"}',
+    '{"notes": "a door", "keep": null}',
+    '{"notes": "a door", "keep": 3}',
+    '{"notes": "a door", "keep": " 3 "}',
+    '{"notes": "a door", "keep": ["3", 7, 7]}',
+    '{"notes": "a door", "keep": "3, 7"}',
+    '{"notes": "a door", "keep": [null]}',
+    '{"notes": "a door", "keep": [true]}',
+    '{"notes": "a door", "keep": [3.0]}',
+    '{"notes": "a door", "keep": [3.5]}',
+    '{"notes": "a door", "keep": [], "more": 1}',
+    '{"notes": " ", "keep": []}',
+    "{}",
+    "notes",
+]
+
+
+def test_bench_and_mcnulty_accept_the_same_compactions():
+    script = """
+import json, sys
+from pydantic import ValidationError
+from mcnulty.tool import Compact
+
+def read(arguments):
+    try:
+        compact = Compact.model_validate_json(arguments)
+    except ValidationError:
+        return None
+    return [compact.notes, compact.keep]
+
+print(json.dumps([read(arguments) for arguments in sys.argv[1:]]))
+"""
+    expected = json.loads(run_mcnulty(script, *COMPACT_ARGUMENTS))
+    read = [read_compaction(call(START, 1, "call_1", COMPACT, arguments)) for arguments in COMPACT_ARGUMENTS]
+    assert expected[0] == ["a door", [3, 7]]
+    assert [[row.notes, list(row.keep)] if isinstance(row, Compacted) else None for row in read] == expected
+
+
+def test_bench_reads_the_lines_mcnulty_adds_to_an_output():
+    """An unread header or footer would hide that a call printed the same again."""
+    script = """
+import json
+from pathlib import Path
+from mcnulty.worker import Execution, KernelReply, execution
+
+def cut(call):
+    reply = {
+        "call": call, "status": 0, "head": "start", "tail": "end", "cut": 9, "saved": "all",
+        "kept": "", "names": "", "jobs": "", "reminders": [],
+    }
+    return execution(KernelReply.model_validate_json(json.dumps(reply)), Path("/out")).message
+
+print(json.dumps([
+    Execution(call=12, output="same").message,
+    Execution(
+        call=13, output="same", exit_code=1, kept="a (int)", jobs="1 nmap running for 3 s",
+        reminders=("already a builtin helper, and del brings it back: sh: Runs a command",
+                   "still defined from an earlier call with the same code: f"),
+    ).message,
+    Execution(call=14, output="").message,
+    cut(15),
+    cut(16),
+]))
+"""
+    messages: list[str] = json.loads(run_mcnulty(script))
+    rows = [
+        row
+        for turn, message in enumerate(messages, 1)
+        for row in (
+            asked(turn, turn),
+            event(turn, "call", turn=turn, name=RUN, text="code", language="python"),
+            event(turn, "output", turn=turn, call_index=0, text=message),
+        )
+    ]
+    first, second, third, long, again = tell(rows).turns
+    assert first.steps[0].output == Printed(text="same", call=12)
+    assert second.steps[0].output
+    assert (second.steps[0].output.call, second.facts.exit, second.facts.repeats) == (13, 1, 1)
+    assert third.steps[0].output == Printed(text="", call=14)
+    assert (long.facts.repeats, again.facts.repeats) == (None, long.facts.number)

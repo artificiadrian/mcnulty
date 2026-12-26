@@ -278,10 +278,14 @@ const turnFacts = z.strictObject({
   input_tokens: count,
   output_tokens: count,
   thought: z.string(),
-  /** Why the model gave no reply. */
-  failure: z.string(),
-  /** The first turn that printed the same output. */
+  /** Why the model gave no reply. `message` is the readable part of the body, which loads with the turn. */
+  failure: z.strictObject({ status: z.number().int(), message: z.string() }).nullable(),
+  /** The first turn whose code printed the same. */
   repeats: count.nullable(),
+  /** The exit status of the last failed call. Null when none failed or it is unknown. */
+  exit: count.nullable(),
+  /** Set when the turn shortened the context, with how many calls the model asked to keep. */
+  compaction: z.strictObject({ kept: count }).nullable(),
 });
 
 /** Requests by the first digit of their status, such as `4xx`. */
@@ -291,7 +295,7 @@ export type StatusCounts = z.infer<typeof statusCounts>;
 const trafficSlice = z.strictObject({ time, requests: count, failed: count });
 export type TrafficSlice = z.infer<typeof trafficSlice>;
 
-const turn = z
+export const turn = z
   .strictObject({
     facts: turnFacts,
     revision: z.string().min(1),
@@ -383,9 +387,11 @@ const clipped = z.strictObject({ text: z.string(), lines: count, chars: count })
 /** The code's language, declared by the tool: null for unknown tools and malformed arguments. */
 export const language = z.enum(["python"]);
 const call = z.strictObject({ name: z.string(), code: clipped, language: language.nullable() });
+/** McNulty's number of the call and the exit status of a failure, null when its header does not name them. */
+const output = clipped.extend({ call: count.nullable(), exit: count.nullable() });
 const step = z.union([
-  z.strictObject({ call, output: clipped.nullable() }),
-  z.strictObject({ call: z.null(), output: clipped }),
+  z.strictObject({ call, output: output.nullable() }),
+  z.strictObject({ call: z.null(), output }),
 ]);
 
 /** Every request of a turn in order. In long turns a bar joins `size` neighbours: the slowest time, the worst status. */
@@ -404,5 +410,14 @@ export const turnDetail = z.strictObject({
   chart: requestBars,
   requests: z.array(request),
   packages: z.array(packageDownload),
+  /** The body of a failed model call. */
+  error: clipped.nullable(),
+  /** The calls the model asked to keep, as it sent them. `turn` is null when no output names the call. */
+  compaction: z
+    .strictObject({
+      notes: clipped,
+      kept: z.array(z.strictObject({ call: z.number(), turn: count.nullable() })),
+    })
+    .nullable(),
 });
 export type TurnDetail = z.infer<typeof turnDetail>;

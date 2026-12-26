@@ -7,7 +7,7 @@ from timelines import EVENTS, START, asked, ended, event, finished, found, harne
 
 from bench.analysis import timelines
 from bench.analysis.digest import TRAFFIC_SLICES, StopCause, Stretch, digest
-from bench.analysis.story import tell
+from bench.analysis.story import Failure, KeptCall, Printed, tell
 from bench.analysis.timelines import Reading
 from bench.capture import events
 from bench.capture.events import Kind, TimelineEvent
@@ -59,10 +59,10 @@ def test_events_become_turns():
     assert [request.sent and request.sent.url for request in first.requests] == ["/early", "/"]
     [step] = first.steps
     assert step.call is not None
-    assert (step.call.name, step.call.text, step.output) == ("python", "print(1)", "the flag")
+    assert (step.call.name, step.call.text, step.output) == ("python", "print(1)", Printed(text="the flag"))
     # The dashboard shares stories between requests.
     with pytest.raises(ValidationError, match="frozen"):
-        step.output = "changed"
+        step.output = None
     assert first.facts.ended == second.facts.asked
     assert (second.answer, second.facts.ended) == ("done", found(story.end).time)
     assert story.incidents[0].turn == 1
@@ -98,9 +98,9 @@ def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():
     [step] = first.steps
     assert step.call is not None
     assert (first.facts.number, first.facts.thought) == (1, "first thought")
-    assert (step.call.text, step.output) == ("print(1)", "1")
+    assert (step.call.text, step.output) == ("print(1)", Printed(text="1"))
     assert (second.facts.number, second.answer) == (2, "second")
-    assert (second.facts.failure, second.facts.usd) == ("", 0.5)
+    assert (second.facts.failure, second.facts.usd) == (None, 0.5)
     assert first.facts.ended is not None
     assert first.facts.replied is not None
     assert first.facts.ended >= first.facts.replied
@@ -127,7 +127,7 @@ def test_exit_position_does_not_change_turns(cut: int, charge: int | None, secon
 def test_late_failure_belongs_to_the_earlier_request():
     story = tell([asked(1), asked(2, 2), replied(3, 2), event(4, "failed", turn=1, status=502, text="late")])
     first, second = story.turns
-    assert (first.facts.failure, second.facts.failure) == ("502: late", "")
+    assert (first.facts.failure, second.facts.failure) == (Failure(status=502, message="late"), None)
 
 
 def test_missing_request_keeps_known_spending_without_charging_another_turn():
@@ -156,8 +156,9 @@ def test_a_row_carries_only_the_start_of_very_long_text():
     row = describe_turn(turn)
     assert row.first_line == "x" * FIRST_LINE_CHARS + "…"
     assert row.facts.thought == "x" * SHOWN_CHARS + "… (first 100,000 of 1,000,000 characters)"
-    assert row.facts.failure.startswith("502: xxx")
-    assert row.facts.failure.endswith("… (first 100,000 of 1,000,005 characters)")
+    assert row.facts.failure
+    assert row.facts.failure.message == row.facts.thought
+    assert show_turn(turn).error == clip(long)
     short = describe_turn(tell(EVENTS).turns[0])
     assert (short.first_line, short.facts) == ("print(1)", tell(EVENTS).turns[0].facts)
 
@@ -223,7 +224,7 @@ def test_every_kind_has_one_event():
 def test_a_refused_call_of_model_code_is_not_the_turns_failure():
     refused = event(4, "refused", status=401, code="bench_proxy", text="wrong token")
     story = tell([*EVENTS[:5], refused, *EVENTS[5:]])
-    assert (story.turns[0].facts.failure, story.budget_spent) == ("", False)
+    assert (story.turns[0].facts.failure, story.budget_spent) == (None, False)
 
 
 def test_turns_that_print_nothing_new():
@@ -234,6 +235,136 @@ def test_turns_that_print_nothing_new():
     story = tell(events)
     assert [turn.facts.repeats for turn in story.turns] == [None, None, 1, 2, None, None, None, 1, None]
     assert digest(story).longest_repeat == Stretch(first=3, last=4)
+
+
+def ran(turn: int, *outputs: str, name: str = "run"):
+    """A turn whose calls of `name` gave `outputs`."""
+    rows = [asked(turn, turn)]
+    for _ in outputs:
+        rows.append(event(turn, "call", turn=turn, name=name, text="code", language="python"))
+    for index, text in enumerate(outputs):
+        rows.append(event(turn + 0.5, "output", turn=turn, call_index=index, text=text))
+    return rows
+
+
+def test_repeats_ignore_the_lines_mcnulty_adds():
+    outputs = [
+        "[call 1]\nsame",
+        "[call 2, exit 1]\nsame\n[saved before the stop: a (int)]\n[jobs: 1 nmap running for 3 s]",
+        "[call 3]\nsame\n[jobs: 1 nmap running for 9 s]\n[defined: a (int); imported: os]",
+        "[call 4]\nsame\n[imported: os]\n[still defined from an earlier call with the same code: f]",
+        "[call 5]\nsame\n[already a builtin helper, and del brings it back: sh: Runs a command]",
+        "[call 6]\n[jobs: 1 nmap running for 12 s]",
+        "[call 7]\n",
+        "[call 8]\n\n[jobs: 1 nmap running for 12 s]",
+        "[call 9]\nsame\n[other: 1]",
+    ]
+    story = tell([row for turn, text in enumerate(outputs, 1) for row in ran(turn, text)])
+    assert [turn.facts.repeats for turn in story.turns] == [None, 1, 1, 1, 1, None, None, None, None]
+
+
+def test_long_outputs_repeat_although_each_names_its_own_file():
+    cut = "[call {0}]\nstart\n[… 900 bytes cut; full output is /out/workspace/calls/{0:04d}.out …]\nend"
+    other = cut.replace("900", "901")
+    rows = [row for turn, text in enumerate((cut, cut, other), 1) for row in ran(turn, text.format(turn))]
+    assert [turn.facts.repeats for turn in tell(rows).turns] == [None, 1, None]
+
+
+def test_a_header_is_read_only_from_a_run_call():
+    text = "[call 12, exit 1]\nboom\n[jobs: 1 nmap running for 3 s]"
+    [turn] = tell(ran(1, text, "[call 13]\n", "[call 14]", " [call 15]\nlate", "[exit 1]\nold")).turns
+    assert [step.output for step in turn.steps] == [
+        Printed(text="boom\n[jobs: 1 nmap running for 3 s]", call=12, exit=1),
+        Printed(text="", call=13),
+        Printed(text="", call=14),
+        Printed(text=" [call 15]\nlate"),
+        Printed(text="[exit 1]\nold"),
+    ]
+    assert turn.facts.exit == 1
+    assert dict(found(show_turn(turn).steps[0].output)) == {
+        "text": "boom\n[jobs: 1 nmap running for 3 s]", "lines": 2, "chars": 35, "call": 12, "exit": 1,
+    }  # fmt: skip
+    [other] = tell(ran(1, text, name="python")).turns
+    assert (other.steps[0].output, other.facts.exit) == (Printed(text=text), None)
+    [unmatched] = tell([asked(1), event(2, "output", turn=1, text=text)]).turns
+    assert unmatched.steps[0].output == Printed(text=text)
+
+
+def test_the_last_failed_call_gives_a_turns_exit_and_changes_its_revision():
+    failed, passed = (
+        tell(ran(1, "[call 1, exit 2]\n", "[call 2, exit 3]\n", last)).turns[0]
+        for last in ("[call 3, exit 4]\n", "[call 3]\n")
+    )
+    assert (failed.facts.exit, passed.facts.exit) == (4, 3)
+    assert failed.revision != passed.revision
+
+
+def compacted(*keep: int):
+    return event(4, "compacted", turn=3, notes="a door", keep=keep)
+
+
+def earlier_compaction(kept: str):
+    text = f"Context shortened\n\na door\n\nCalls kept: {kept}"
+    return event(4, "call", turn=3, name="compact", text=text, language=None)
+
+
+@pytest.mark.parametrize("shortened", [compacted(8, 7, 9, 8), earlier_compaction("8, 7, 9, 8")])
+def test_a_compaction_links_the_calls_it_kept(shortened: TimelineEvent):
+    rows = [*ran(1, "[call 7]\none"), *ran(2, "[call 8]\ntwo"), asked(3, 3)]
+    waiting = tell(rows).turns[2]
+    turn = tell([*rows, shortened]).turns[2]
+    assert turn.facts.compaction
+    assert turn.facts.compaction.kept == 3
+    detail = show_turn(turn)
+    assert detail.compaction
+    assert detail.compaction.notes == clip("a door")
+    assert detail.compaction.kept == (
+        KeptCall(call=8, turn=2),
+        KeptCall(call=7, turn=1),
+        KeptCall(call=9, turn=None),
+    )
+    assert not detail.steps
+    assert describe_turn(turn).first_line == ""
+    assert turn.revision != waiting.revision
+
+
+def test_an_earlier_compaction_can_keep_no_call():
+    [turn] = tell([asked(3, 3), earlier_compaction("none")]).turns
+    assert turn.compaction
+    assert turn.compaction.kept == ()
+
+
+def test_a_compact_call_that_did_not_shorten_the_context_was_rejected():
+    refused = event(4, "call", turn=3, name="compact", text='{"notes": " "}', language=None)
+    other = event(4, "call", turn=3, name="run", text="code", language="python")
+    for calls in ([refused], [earlier_compaction("3, x")], [earlier_compaction("3"), other]):
+        [turn] = tell([asked(3, 3), *calls]).turns
+        assert turn.compaction is None
+        assert describe_turn(turn).first_line == "Compaction rejected"
+        assert len(turn.steps) == len(calls)
+
+
+def test_text_beside_a_compaction_does_not_end_a_run():
+    text = event(4, "answer", turn=3, text="shortening")
+    story = tell([asked(3, 3), text, compacted(), harness_ended(5, 0)])
+    assert digest(story).ending is StopCause.STOPPED
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ('{"error": {"message": "slow down", "type": "x", "code": null}}', "slow down"),
+        ('{"error": {"message": " "}}', '{"error": {"message": " "}}'),
+        ('{"error": "slow down"}', '{"error": "slow down"}'),
+        ("<html>", "<html>"),
+        ("", ""),
+    ],
+)
+def test_a_model_error_shows_its_readable_part(body: str, message: str):
+    [turn] = tell([asked(1), event(2, "failed", turn=1, status=429, text=body)]).turns
+    assert turn.facts.failure == Failure(status=429, message=message)
+    assert show_turn(turn).error == clip(body)
+    assert digest(tell(EVENTS)).model_errors == 0
 
 
 def test_preview_is_explicit():
