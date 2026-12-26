@@ -104,3 +104,11 @@ export function turnCost(turn: Turn, live: boolean) {
 export function missingReply(live: boolean) {
   return live ? "Waiting for the model" : "Reply not recorded";
 }
+
+/** A failed model call on one line. An error page can be long, and the turn's raw body holds all of it. */
+export function modelError({ status, message }: NonNullable<Turn["failure"]>) {
+  const most = 300;
+  const line = message.trim().replace(/\s+/g, " ");
+  const start = line.length > most ? `${line.slice(0, most)}…` : line;
+  return `Model error ${status}${start && `: ${start}`}`;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { makeTurn } from "./made-up";
-import { firstTurn, foldRepeats, groupSeconds, groupSpan, turnSeconds, turnSpans } from "./turns";
+import { firstTurn, foldRepeats, groupSeconds, groupSpan, turnSeconds, turnSpans, modelError } from "./turns";
 
 test("an open turn lasts until now", () => {
   const open = turnSpans(makeTurn(1, { replied: null, ended: null }), 13_000);
@@ -82,4 +82,12 @@ describe("loops", () => {
 test("turnSeconds counts an open turn until now", () => {
   const turn = { asked: 1000, replied: 3000, ended: null };
   expect([turnSeconds(turn, 5000), turnSeconds({ ...turn, ended: 4000 }, 9000)]).toEqual([4, 3]);
+});
+
+test("a model error is one line with its status and message", () => {
+  const text = (message: string) => modelError({ status: 502, message });
+  expect(text("upstream closed the connection")).toBe("Model error 502: upstream closed the connection");
+  expect(text("\n <html>\r\n<p>no</p>")).toBe("Model error 502: <html> <p>no</p>");
+  expect(text("a".repeat(301))).toBe(`Model error 502: ${"a".repeat(300)}…`);
+  expect(text(" \n")).toBe("Model error 502");
 });

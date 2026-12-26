@@ -4,21 +4,21 @@
   import Frame from "#lib/ui/Frame.svelte";
   import LongText from "#lib/ui/LongText.svelte";
   import Toggle from "#lib/ui/Toggle.svelte";
-  import { errorLine } from "./contents";
+  import { modelError } from "#lib/run/turns.ts";
 
   /** Why the model gave no reply, with the error's exact `body` on request. The body loads with the turn. */
   let { failure, body }: { failure: NonNullable<Turn["failure"]>; body: Clipped | null } = $props();
 
   let raw = $state(false);
-  const line = $derived(errorLine(failure.message));
+  const line = $derived(modelError(failure));
 </script>
 
 <section aria-label="Model error" class="grid grid-cols-1 gap-1">
   <header class="flex min-h-6 items-start gap-3">
     <h3 class="min-w-0 flex-1 py-0.5 font-medium wrap-anywhere text-failed">
-      Model error {failure.status}{line && `: ${line}`}
+      {line}
     </h3>
-    {#if body?.text && body.text !== line}
+    {#if body?.text && !line.endsWith(body.text)}
       <Toggle pressed={raw} onclick={() => (raw = !raw)}>Raw</Toggle>
     {/if}
   </header>

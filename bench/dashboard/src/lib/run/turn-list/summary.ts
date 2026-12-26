@@ -1,5 +1,5 @@
 import type { RunDetail, Turn } from "#lib/api/schema.ts";
-import { missingReply, serverErrors } from "#lib/run/turns.ts";
+import { missingReply, modelError, serverErrors } from "#lib/run/turns.ts";
 import { plainLine } from "#lib/ui/markdown/plain.ts";
 
 export interface Problem {
@@ -42,10 +42,7 @@ export function summarize(
   title: string,
   live: boolean,
 ): { kind: "failure" | "words" | "code" | "state"; text: string } {
-  if (turn.failure) {
-    const { status, message } = turn.failure;
-    return { kind: "failure", text: `Model error ${status}${message && `: ${message}`}` };
-  }
+  if (turn.failure) return { kind: "failure", text: modelError(turn.failure) };
   if (title) return { kind: "words", text: title };
   if (turn.first_line) return { kind: "code", text: turn.first_line };
   if (turn.answered) return { kind: "state", text: "Model reply" };

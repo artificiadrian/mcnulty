@@ -3,13 +3,16 @@ import { expect, test } from "vitest";
 import { makeTurn } from "#lib/run/made-up.ts";
 import { lineCount } from "#lib/ui/format.ts";
 import CallOutput from "./CallOutput.svelte";
-import { errorLine, hasMore, isEmpty } from "./contents";
+import { hasMore, isEmpty } from "./contents";
+import ModelError from "./ModelError.svelte";
 
-test("a model error shows its message on one line", () => {
-  expect(errorLine("upstream closed the connection")).toBe("upstream closed the connection");
-  expect(errorLine("\n <html>\r\n<p>no</p>")).toBe("<html> <p>no</p>");
-  expect(errorLine("a".repeat(301))).toBe(`${"a".repeat(300)}…`);
-  expect(errorLine(" \n")).toBe("");
+test.each([
+  ["closed", "closed", false],
+  ["closed", '{"error": {"message": "closed"}}', true],
+  ["a".repeat(400), "a".repeat(400), true],
+])("a model error offers its raw body unless the line shows all of it", (message, body, offered) => {
+  const props = { failure: { status: 502, message }, body: { text: body, lines: 1, chars: body.length } };
+  expect(render(ModelError, { props }).body.includes("Raw")).toBe(offered);
 });
 
 test.each([
