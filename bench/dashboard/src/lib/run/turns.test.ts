@@ -9,17 +9,28 @@ test("an open turn lasts until now", () => {
 });
 
 test("a stopped turn without an end stops at its reply or question unless the chart supplies an end", () => {
-  const turn = { asked: 0, replied: 3000, ended: null };
+  const turn = makeTurn(1, { asked: 0, replied: 3000, ended: null });
   expect(turnSeconds(turn, null)).toBe(3);
   expect(turnSeconds({ ...turn, replied: null }, null)).toBe(0);
   expect(turnSeconds(turn, 7000)).toBe(7);
-  expect(turnSeconds({ asked: -1000, replied: null, ended: null }, 0)).toBe(1);
+  expect(turnSeconds({ ...turn, asked: -1000, replied: null }, 0)).toBe(1);
 });
 
 test("a reply after the next request cannot leave a negative span", () => {
   const turn = makeTurn(1, { replied: 25_000, ended: 20_000 });
   expect(turnSpans(turn, 50_000).code).toEqual({ start: 25_000, end: 25_000 });
   expect(turnSeconds(turn, 50_000)).toBe(15);
+});
+
+test("the wait after a reply without a call is no code", () => {
+  const silent = makeTurn(1, { first_line: "", output_count: 0, ended: 31_000 });
+  expect(turnSpans(silent, null).code).toEqual({ start: 14_000, end: 14_000 });
+  expect(turnSeconds({ ...silent, ended: null }, 60_000)).toBe(4);
+  const failed = { ...silent, failure: { status: 502, message: "lost" } };
+  expect(turnSeconds(failed, null)).toBe(4);
+  // An output without its call still shows that code ran.
+  expect(turnSeconds({ ...silent, output_count: 1 }, null)).toBe(21);
+  expect(turnSeconds({ ...silent, first_line: "print(1)" }, null)).toBe(21);
 });
 
 describe("loops", () => {
@@ -80,7 +91,7 @@ describe("loops", () => {
 });
 
 test("turnSeconds counts an open turn until now", () => {
-  const turn = { asked: 1000, replied: 3000, ended: null };
+  const turn = makeTurn(1, { asked: 1000, replied: 3000, ended: null });
   expect([turnSeconds(turn, 5000), turnSeconds({ ...turn, ended: 4000 }, 9000)]).toEqual([4, 3]);
 });
 

@@ -14,11 +14,20 @@ export function secondsBetween(start: number | null, end: number | null) {
   return start !== null && end !== null && end >= start ? (end - start) / second : null;
 }
 
+/** Whether the model called a tool. A compaction that worked does not count, because it runs no code. */
+export function hasCall(turn: Pick<Turn, "first_line" | "output_count">) {
+  return turn.first_line !== "" || turn.output_count > 0;
+}
+
+/** What the model and code time of a turn follow from. */
+type Timed = Pick<Turn, "asked" | "replied" | "ended" | "first_line" | "output_count">;
+
 /** Without a clock or a recorded end, a turn stops at its last known event. */
-export function turnSpans(turn: Pick<Turn, "asked" | "replied" | "ended">, now: number | null) {
+export function turnSpans(turn: Timed, now: number | null) {
   // A later question can close a turn while its model call is still pending.
   const replied = Math.max(turn.asked, turn.replied ?? now ?? turn.ended ?? turn.asked);
-  const end = Math.max(replied, turn.ended ?? now ?? replied);
+  // After a reply without a call, the wait for the next question or the harness's exit is no code.
+  const end = hasCall(turn) ? Math.max(replied, turn.ended ?? now ?? replied) : replied;
   return { model: { start: turn.asked, end: replied }, code: { start: replied, end } };
 }
 
@@ -27,7 +36,7 @@ export function seconds({ start, end }: Span) {
 }
 
 /** Model and code time of a turn in seconds. An open turn lasts until `now`. */
-export function turnSeconds(turn: Pick<Turn, "asked" | "replied" | "ended">, now: number | null) {
+export function turnSeconds(turn: Timed, now: number | null) {
   const { model, code } = turnSpans(turn, now);
   return seconds(model) + seconds(code);
 }

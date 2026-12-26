@@ -28,14 +28,15 @@ test.each([
 });
 
 test("a turn has more to load once it called, printed, replied or shortened its context", () => {
-  expect(hasMore(makeTurn(1))).toBe(false);
+  const silent = makeTurn(1, { output_count: 0 });
+  expect(hasMore(silent)).toBe(false);
   for (const facts of [
     { first_line: "ls" },
     { output_count: 1 },
     { answered: true },
     { compaction: { kept: 0 } },
   ])
-    expect(hasMore(makeTurn(1, facts))).toBe(true);
+    expect(hasMore({ ...silent, ...facts })).toBe(true);
 });
 
 test("a turn is empty only without any part", () => {

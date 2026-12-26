@@ -1,8 +1,9 @@
 import type { Turn, TurnDetail } from "#lib/api/schema.ts";
+import { hasCall } from "#lib/run/turns.ts";
 
 /** Whether loading the turn will bring a call, an output, a reply or a compaction. */
 export function hasMore(turn: Pick<Turn, "first_line" | "compaction" | "answered" | "output_count">) {
-  return turn.first_line !== "" || turn.compaction !== null || turn.answered || turn.output_count > 0;
+  return hasCall(turn) || turn.compaction !== null || turn.answered;
 }
 
 /** Whether a loaded turn shows nothing below its header. */
