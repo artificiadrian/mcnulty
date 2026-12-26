@@ -1,9 +1,8 @@
 <script lang="ts">
   import type { Output } from "#lib/api/schema.ts";
-  import { compact, cutOf, duration } from "#lib/ui/format.ts";
+  import { compact, cutOf, duration, startsFolded } from "#lib/ui/format.ts";
   import LongText from "#lib/ui/LongText.svelte";
   import Value from "#lib/ui/Value.svelte";
-  import { folds } from "./contents";
 
   /** What a call printed, or why nothing is here. */
   let {
@@ -31,7 +30,7 @@
     <h3 class="flex gap-3 px-3 pt-2 text-xs text-dim">
       {matched ? "Output" : "Unmatched output"}
       {@render exit()}
-      {#if cut || folds(output)}<span>{compact(output.chars)} characters</span>{/if}
+      {#if cut || startsFolded(output.text, output.lines)}<span>{compact(output.chars)} characters</span>{/if}
     </h3>
     <LongText text={output.text} lines={output.lines} {cut} />
   {:else}

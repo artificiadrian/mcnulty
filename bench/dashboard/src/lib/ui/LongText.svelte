@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import CutNote from "./CutNote.svelte";
   import FoldToggle from "./FoldToggle.svelte";
-  import { lineCount } from "./format";
+  import { lineCount, openLines, startsFolded } from "./format";
   import ExactText from "./ExactText.svelte";
 
   /**
@@ -18,8 +18,6 @@
     strong = false,
   }: { text: string; lines?: number; cut?: string; python?: boolean; strong?: boolean } = $props();
 
-  const most = 18;
-
   let whole = $state(false);
   let block: HTMLElement;
 
@@ -29,8 +27,10 @@
     await tick();
     if (!whole) block.scrollIntoView({ block: "nearest" });
   }
-  const long = $derived(lines > most + 4 || text.length > 4000);
-  const shown = $derived(long && !whole ? text.split("\n").slice(0, most).join("\n").slice(0, 3000) : text);
+  const long = $derived(startsFolded(text, lines));
+  const shown = $derived(
+    long && !whole ? text.split("\n").slice(0, openLines).join("\n").slice(0, 3000) : text,
+  );
   const hidden = $derived(lines - lineCount(shown));
 </script>
 

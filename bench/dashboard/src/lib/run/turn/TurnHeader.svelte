@@ -2,7 +2,7 @@
   import FoldVertical from "@lucide/svelte/icons/fold-vertical";
   import type { Turn } from "#lib/api/schema.ts";
   import FlagMark from "#lib/outcome/FlagMark.svelte";
-  import type { Compacted } from "#lib/run/compactions.ts";
+  import { type Compacted, contextChange } from "#lib/run/compactions.ts";
   import { seconds, turnCost, type turnSpans } from "#lib/run/turns.ts";
   import { clock, compact, duration } from "#lib/ui/format.ts";
   import TextButton from "#lib/ui/TextButton.svelte";
@@ -34,14 +34,7 @@
 
   const model = $derived(seconds(spans.model));
   const code = $derived(seconds(spans.code));
-  /** Before and after, such as "66K → 11K". The second is unknown until the next reply. */
-  const context = $derived(
-    compacted &&
-      [compacted.before, compacted.after]
-        .filter((tokens) => tokens !== null)
-        .map(compact)
-        .join(" → "),
-  );
+  const context = $derived(compacted && contextChange(compacted));
 </script>
 
 <!-- It sticks only as far as its parent reaches, so it must stand directly in the turn. -->

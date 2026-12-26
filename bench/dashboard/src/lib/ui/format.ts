@@ -107,3 +107,11 @@ export function sentence(text: string) {
 export function lineCount(text: string) {
   return text.split("\n").length;
 }
+
+/** How many lines of a folded text stay in view. */
+export const openLines = 18;
+
+/** Whether a text starts folded. A fold that hides only a few lines would save nothing. */
+export function startsFolded(text: string, lines = lineCount(text)) {
+  return lines > openLines + 4 || text.length > 4000;
+}
