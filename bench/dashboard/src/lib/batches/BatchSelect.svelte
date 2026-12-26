@@ -2,12 +2,11 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import Search from "@lucide/svelte/icons/search";
   import { Command, Popover } from "bits-ui";
-  import { batchTime, limits, batchStates, batchArgs, batchText, batchTitle, sharedStarts } from "./batches";
+  import { batchTime, batchTitle, sharedStarts } from "./batches";
   import type { BatchSummary } from "#lib/api/schema.ts";
   import Popup from "#lib/ui/Popup.svelte";
-  import Value from "#lib/ui/Value.svelte";
   import { matcher } from "#lib/ui/search.ts";
-  import Score from "./Score.svelte";
+  import BatchOption from "./BatchOption.svelte";
   import BatchLabel from "./BatchLabel.svelte";
 
   /** Picks a batch from a list that filters as one types. */
@@ -93,54 +92,14 @@
             </Command.Item>
           {/if}
           {#each batches as batch (batch.name)}
-            {@const settings = batch.settings}
             {@const time = batchTime(batch.name)}
-            {@const start = clashes.has(time) ? batch.name : time}
-            <Command.Item
-              value={batch.name}
-              title={batchTitle(batch)}
-              keywords={[batchText(batch)]}
+            <BatchOption
+              {batch}
+              start={clashes.has(time) ? batch.name : time}
+              tag={tags[batch.name]}
               disabled={batch.name === unavailable}
-              onSelect={() => pick(batch.name)}
-              class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 rounded-sm p-2 aria-disabled:opacity-40 data-selected:bg-hover"
-            >
-              <span class="flex min-w-0 items-center gap-2">
-                <span class="truncate font-medium text-ink">{settings?.name || start}</span>
-                {#if tags[batch.name]}
-                  <span class="shrink-0 rounded-sm bg-selected px-1 text-xs text-ink">
-                    {tags[batch.name]}
-                  </span>
-                {/if}
-                {#if batch.state !== "completed"}
-                  <span class={["shrink-0 text-xs", batch.state === "running" ? "text-accent" : "text-dim"]}>
-                    {batchStates[batch.state]}
-                  </span>
-                {/if}
-                {#if settings}
-                  <span class="truncate font-mono text-xs text-dim">{settings.image}</span>
-                {/if}
-              </span>
-              <span class="row-span-2 flex gap-3 text-right">
-                {#each batch.scores as { suite, solved, scored, tasks } (suite)}
-                  <span class="grid text-xs text-dim" title="{suite} · {scored}/{tasks} tasks scored">
-                    <span class="max-w-24 truncate text-text">{suite}</span>
-                    <span class="flex items-baseline justify-end gap-1">
-                      <span class="text-sm font-medium text-ink">
-                        <Score {solved} />
-                      </span>
-                      {scored}/{tasks}
-                    </span>
-                  </span>
-                {/each}
-              </span>
-              <span class="flex min-w-0 gap-3 text-xs text-dim">
-                {#if settings?.name}<span class="shrink-0">{start}</span>{/if}
-                {#if settings}
-                  <span class="shrink-0">{settings.repeat}× <Value text={limits(settings)} /></span>
-                {/if}
-                <span class="truncate font-mono">{batchArgs(batch)}</span>
-              </span>
-            </Command.Item>
+              onselect={() => pick(batch.name)}
+            />
           {/each}
         </Command.Viewport>
       </Command.List>

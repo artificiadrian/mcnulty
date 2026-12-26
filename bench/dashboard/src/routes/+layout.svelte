@@ -3,12 +3,9 @@
   import "../app.css";
   import favicon from "#lib/assets/favicon.svg";
   import { timeOfDay } from "#lib/ui/format.ts";
-  import BatchCrumb from "#lib/navigation/BatchCrumb.svelte";
+  import Breadcrumb from "#lib/navigation/Breadcrumb.svelte";
   import LoadingLine from "#lib/navigation/LoadingLine.svelte";
-  import Wordmark from "#lib/navigation/Wordmark.svelte";
-  import RunCrumb from "#lib/navigation/RunCrumb.svelte";
   import { poll } from "#lib/api/poll.svelte.ts";
-  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import type { LayoutProps } from "./$types";
 
@@ -40,19 +37,7 @@
 <div class={["flex min-h-dvh flex-col", run && page.data.run && "h-dvh"]} style:--header="{headerHeight}px">
   <header class="sticky top-0 z-30 shrink-0 bg-page" bind:offsetHeight={headerHeight}>
     {#if page.params.batch}
-      <nav
-        aria-label="Breadcrumb"
-        class="flex h-8 items-center gap-2 border-b border-line px-6 text-xs whitespace-nowrap text-dim"
-      >
-        <a href={resolve("/")} class="shrink-0 hover:text-ink">Experiments</a>
-        <span aria-hidden="true" class="text-faint">/</span>
-        {#if run}
-          <RunCrumb {...run} />
-        {:else}
-          <BatchCrumb batch={page.params.batch} />
-        {/if}
-        <a href={resolve("/")} title="All experiments" class="ml-auto shrink-0 pl-4"><Wordmark /></a>
-      </nav>
+      <Breadcrumb batch={page.params.batch} {run} />
     {/if}
     {#if stale}
       <p role="alert" class="border-t border-line bg-trouble/10 px-6 py-2 text-xs text-trouble">
