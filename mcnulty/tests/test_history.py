@@ -49,6 +49,9 @@ def test_find_reads_every_text_oldest_first(workspace: Path):
     ]
     assert repr(history.find("LOGIN", flags=0)) == "call 2 output: LOGIN"
     assert repr(history.find(re.compile("LOGIN"))) == "call 2 output: LOGIN"
+    everything = history.find("login")
+    assert history.find(re.compile("LOGIN"), re.IGNORECASE) == everything
+    assert history.find(re.compile("LOGIN"), flags=re.IGNORECASE) == everything
     assert repr(history.find("absent")) == "nothing found"
 
 
@@ -121,6 +124,15 @@ def test_several_calls_fit_in_a_reply(workspace: Path):
     assert len(repr(history.call(1)).encode()) < 5000
 
 
+@pytest.mark.parametrize("data", ["語".encode() * 9000, b"\xff" * 9000, b"\xff" * 4000])
+def test_a_shown_call_is_measured_in_bytes(workspace: Path, data: bytes):
+    load(workspace, *[Cell(number, "語" * 9000, "", 0, "語" * 9000) for number in range(1, 4)])
+    for number in range(1, 4):
+        _ = call_file(workspace, number).write_bytes(data)
+    assert len(repr(history.call(1)).encode()) < 5200
+    assert len(repr(history.call([1, 2, 3])).encode()) < OUTPUT_BYTES
+
+
 @pytest.mark.parametrize("offset", [-6, -3, 0, 3])
 @pytest.mark.parametrize("border", [history.BLOCK, history.BLOCK - history.OVERLAP])
 def test_a_match_across_blocks_counts_once(workspace: Path, border: int, offset: int):
@@ -135,7 +147,7 @@ def test_a_match_across_blocks_counts_once(workspace: Path, border: int, offset:
 def test_a_call_shows_the_ends_of_its_output(workspace: Path):
     load(workspace, Cell(1, "print()", "a" * 5000 + "b" * 5000, 3, "Why not."))
     call = history.call(1)
-    assert (call.exit, call.reasoning, len(call.output)) == (3, "Why not.", 10_000)
+    assert (call.returncode, call.exit, call.reasoning, len(call.output)) == (3, 3, "Why not.", 10_000)
     shown = repr(call)
     assert shown.startswith(
         "--- call 1, exit 3\n--- reasoning\nWhy not.\n--- code\nprint()\n--- output, in full in "
@@ -163,6 +175,11 @@ def test_missing_and_broken_files(workspace: Path):
     assert [history.call(number).exit for number in range(1, 5)] == [None] * 4
     assert repr(history.call(4)).startswith("--- call 4, exit unknown\n--- code\ncode\n")
     assert repr(history.call(4)).endswith("(not saved)")
+    with pytest.raises(FileNotFoundError, match="the output of call 4 is not saved"):
+        _ = history.call(4).output
+    gone = "[not searched, because their output is gone, calls: 4]"
+    assert repr(history.find("absent")).splitlines() == [gone, "nothing found"]
+    assert repr(history.find("absent", calls=1)) == "nothing found"
     assert "\ufffd bad" in repr(history.find("bad"))
     for file in calls.iterdir():
         file.unlink()
@@ -170,6 +187,15 @@ def test_missing_and_broken_files(workspace: Path):
     assert repr(history.notes()) == "nothing found"
     with pytest.raises(LookupError, match="holds no calls"):
         _ = history.call(1)
+
+
+def test_a_search_names_outputs_saved_only_in_part(workspace: Path):
+    load(workspace, *[Cell(number, "", "start", 0, whole=number > 12) for number in range(1, 15)])
+    remark = repr(history.find("absent")).splitlines()[0]
+    assert remark.startswith("[searched only in part, because the rest was not saved, calls: 1, 2, 3,")
+    assert remark.endswith(" 10 and 2 more]")
+    assert "saved only in part in " in repr(history.call(1))
+    assert "in full in " in repr(history.call(13))
 
 
 def test_saving_survives_what_model_code_left_behind(tmp_path: Path):
@@ -182,7 +208,7 @@ def test_saving_survives_what_model_code_left_behind(tmp_path: Path):
     (calls / "0003.json").mkdir()
     cells = [Cell(number, "", "", 0, "Because.") for number in range(1, 4)]
     assert archive.keep(tmp_path, cells, "Broken \ud800 text.")
-    assert (calls / "0001.json").read_text("utf-8") == '{"exit": 0, "reasoning": "Because."}'
+    assert (calls / "0001.json").read_text("utf-8") == '{"exit": 0, "reasoning": "Because.", "whole": true}'
     assert outside.read_text("utf-8") == "untouched"
     assert (calls / "0003.notes.md").read_text("utf-8") == "Broken ? text."
     assert not [file for file in (*tmp_path.iterdir(), *calls.iterdir()) if file.name.startswith(".")]

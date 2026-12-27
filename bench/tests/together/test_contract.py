@@ -253,6 +253,8 @@ COMPACT_ARGUMENTS = [
     '{"notes": "a door", "keep": [true]}',
     '{"notes": "a door", "keep": [3.0]}',
     '{"notes": "a door", "keep": [3.5]}',
+    '{"notes": "a door", "keep": [[1, ["2"]], 3]}',
+    '{"notes": "a door", "keep": [[null]]}',
     '{"notes": "a door", "keep": [], "more": 1}',
     '{"notes": " ", "keep": []}',
     "{}",

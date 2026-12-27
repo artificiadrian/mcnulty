@@ -1,9 +1,10 @@
 """Short text for replies: sizes, ages, values and lists of names."""
 
 import reprlib
+from collections.abc import Iterable
 
 STATE_CHARACTERS = 600
-"""For a list of names in a reply and for the jobs line. The oldest entries give way first."""
+"""For a list of names in a reply, where the oldest give way first, and for the jobs line."""
 LABEL_CHARACTERS = 40
 SHORT = reprlib.Repr(maxstring=LABEL_CHARACTERS, maxother=LABEL_CHARACTERS, maxlevel=2)
 
@@ -31,6 +32,17 @@ def short(value: object):
         return cut(SHORT.repr(value))
     except Exception as error:  # Any repr may fail, and the summary must not.
         return f"<repr failed: {type(error).__name__}>"
+
+
+def fitting(texts: Iterable[str], size: int):
+    """The first texts that fit into `size` bytes, each with a separator."""
+    kept: list[str] = []
+    for text in texts:
+        size -= len(text.encode("utf-8", "replace")) + 2
+        if size < 0:
+            break
+        kept.append(text)
+    return kept
 
 
 def newest(names: list[str], characters: int = STATE_CHARACTERS):

@@ -165,12 +165,14 @@ class Request:
 def describe(error: ValidationError):
     """What is wrong with a call's arguments or the options, one part per field."""
     problems = error.errors(include_url=False, include_context=False, include_input=False)
-    return "; ".join(
+    more = f"; and {len(problems) - SHOWN_PROBLEMS} more" if len(problems) > SHOWN_PROBLEMS else ""
+    shown = "; ".join(
         f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
         if problem["loc"]
         else problem["msg"]
         for problem in problems[:SHOWN_PROBLEMS]
     )
+    return shown + more
 
 
 UNANSWERED = Malformed("Your reply held neither a tool call nor a final answer.")

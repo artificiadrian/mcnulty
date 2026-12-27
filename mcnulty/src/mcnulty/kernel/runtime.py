@@ -20,9 +20,14 @@ from mcnulty.kernel.watchdog import CallTimeout, Watchdog
 
 REAP_SECONDS = 1
 BEAT_SECONDS = 0.5
-SHOWN_FAILURES = 3
+SHOWN_PROBLEMS = 3
+"""Per kind: incomplete output and failures."""
 CALL: ContextVar[int | None] = ContextVar("call", default=None)
 """The number of the call whose coroutine, or a task it started, is running. None in other code."""
+
+
+def problem_line(cmd: str, result: Result):
+    return f"[sh {result.problem}: {cut(cmd)!r}]\n"
 
 
 @final
@@ -37,16 +42,21 @@ class CallState:
     """The call's own coroutine on the model loop, while it runs."""
     pending: set[Future[Result]] = field(default_factory=set)
     """Helper work, cancelled at the deadline."""
-    failures: list[tuple[str, Result]] = field(default_factory=list)
+    problems: list[tuple[str, Result]] = field(default_factory=list)
+    """The commands that failed or whose output is not all they wrote."""
     shown: list[Result] = field(default_factory=list)
 
     def footer(self):
-        """The failed commands the reply did not show, so a failure never looks like an empty result."""
-        unseen = [(cmd, result) for cmd, result in self.failures if not any(result is s for s in self.shown)]
-        lines = [f"[sh {result.problem}: {cut(cmd)!r}]" for cmd, result in unseen[:SHOWN_FAILURES]]
-        if len(unseen) > SHOWN_FAILURES:
-            lines.append(f"[and {len(unseen) - SHOWN_FAILURES} more failed commands]")
-        return "".join(f"{line}\n" for line in lines)
+        """The problems the reply did not show, so a failure never looks like an empty result, nor cut output
+        like all of it."""
+        unseen = [(cmd, result) for cmd, result in self.problems if not any(result is s for s in self.shown)]
+        text = ""
+        for kind, incomplete in (("incomplete", True), ("failed", False)):
+            lines = [problem_line(cmd, result) for cmd, result in unseen if bool(result.note) is incomplete]
+            text += "".join(lines[:SHOWN_PROBLEMS])
+            if len(lines) > SHOWN_PROBLEMS:
+                text += f"[and {len(lines) - SHOWN_PROBLEMS} more {kind} commands]\n"
+        return text
 
 
 @final
@@ -115,10 +125,14 @@ class Runtime:
     def ran(self, cmd: str, result: Result, *, check: bool):
         if check and result.returncode:
             raise CommandFailed(cmd, result)
-        # A command of a job, or of a task that an earlier call left, is not this call's.
-        call = self.call if SINK.get() is None else None
-        if result.returncode and call and CALL.get() in (None, call.number):
-            call.failures.append((cmd, result))
+        if not result.problem:
+            return result
+        if (sink := SINK.get()) is not None:
+            with suppress(OSError, ValueError):
+                _ = sink[1].write(problem_line(cmd, result).encode("utf-8", "backslashreplace"))
+        # A command of a task that an earlier call left is not this call's.
+        elif (call := self.call) and CALL.get() in (None, call.number):
+            call.problems.append((cmd, result))
         return result
 
     def run(self, coroutine: Coroutine[object, object, object], call: CallState):

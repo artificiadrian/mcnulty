@@ -132,6 +132,8 @@ def hint(error: BaseException, code: str):
     obj = getattr(error, "obj", None) if isinstance(error, AttributeError) else None
     if inspect.iscoroutine(obj):
         error.add_note("This is a coroutine that was never run: await it first.")
+    if isinstance(error, TypeError) and "'bool' object is not callable" in str(error) and ".done()" in code:
+        error.add_note("A job's done takes no parentheses: write job.done.")
 
 
 def exit_status(error: SystemExit):

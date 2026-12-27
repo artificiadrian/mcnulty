@@ -1,4 +1,4 @@
-"""The `bg` jobs of a task, and the helpers `bg` and `wait`."""
+"""The `bg` jobs of a task, and what `bg` and `wait` do."""
 
 import inspect
 from collections.abc import Coroutine, Iterable, Iterator, Mapping
@@ -6,15 +6,17 @@ from concurrent import futures
 from functools import partial
 from itertools import count
 from pathlib import Path
-from typing import cast, final
+from typing import cast, final, override
 
-from mcnulty.kernel.jobs import Job
-from mcnulty.kernel.labels import cut, newest
+from mcnulty.kernel.jobs import CommandJob, CoroutineJob, Job
+from mcnulty.kernel.labels import STATE_CHARACTERS, cut, fitting, newest
 from mcnulty.kernel.runtime import Runtime
-from mcnulty.kernel.shell import Command, Place, command, seconds
+from mcnulty.kernel.shell import Command, Habits, Result, prepare, seconds
 
 LAG_SECONDS = 2
 """A loop silent this long is blocked by code that does not await, and the reply says so."""
+LIST_BYTES = 4096
+"""For the printed list of jobs, half of a reply."""
 
 
 type Waited = Job | Iterable[Waited]
@@ -26,11 +28,47 @@ def jobs_in(waited: Waited) -> Iterator[Job]:
         yield waited
         return
     value = cast("object", waited)
-    if not isinstance(value, Iterable) or isinstance(value, str | bytes):
+    if not isinstance(value, Iterable) or isinstance(value, str | bytes | Result):
         message = f"wait() takes jobs, not {value!r}; pass seconds as timeout=5"
+        if isinstance(value, int):
+            message += f" and a job by its number as bg.jobs[{value}]"
         raise TypeError(message)
     for part in waited:
         yield from jobs_in(part)
+
+
+@final
+class JobList:
+    """The jobs of the task, by number."""
+
+    def __init__(self):
+        self.jobs: list[Job] = []
+
+    def __iter__(self):
+        return iter(tuple(self.jobs))
+
+    def __len__(self):
+        return len(self.jobs)
+
+    def __getitem__(self, number: int):
+        for job in self:
+            if job.number == number:
+                return job
+        known = ", ".join(newest([str(job.number) for job in self]))
+        message = f"no job has the number {number!r}; " + (
+            f"the jobs are {known}" if known else "none started"
+        )
+        raise IndexError(message)
+
+    @override
+    def __repr__(self):
+        """One line per job, by number. Those that ended well give way first, then the oldest."""
+        jobs = sorted(self, key=lambda job: (job.done and not job.failed, -job.number))
+        lines = fitting((job.summary(job.done) for job in jobs), LIST_BYTES)
+        shown = sorted(zip((job.number for job in jobs), lines, strict=False))
+        hidden = len(jobs) - len(lines)
+        more = [f"and {hidden} more; bg.jobs[n] is the job with number n"] if hidden else []
+        return "\n".join([line for _, line in shown] + more) or "no jobs"
 
 
 @final
@@ -40,45 +78,35 @@ class Jobs:
         """Asked for its loops whenever a job starts, because a forked worker process replaces them."""
         self.directory = directory
         self.numbers = count(1)
-        self.all: list[Job] = []
+        self.all = JobList()
 
-    def bg(
+    def start(
         self,
-        target: Command | Coroutine[object, object, object],
-        cwd: str | Path | None = None,
-        env: Mapping[str, object] | None = None,
+        cmd: Command | Coroutine[object, object, object],
+        cwd: str | Path | None,
+        env: Mapping[str, object] | None,
+        habits: Habits,
     ):
-        """Start a shell command or a coroutine that keeps running after the call, and return its job. For a
-        command, `cwd` is another directory and `env` adds variables."""
-        if isinstance(target, str | list | tuple):
-            cmd = command(target)
-            job = Job(
-                next(self.numbers),
-                repr(cut(cmd)),
-                self.directory,
-                partial(self.runtime.shell.detached, cmd, Place(cwd, env)),
-                self.runtime.helper_loop,
-                command=True,
-            )
-        elif inspect.iscoroutine(target):
-            if cwd is not None or env is not None:
-                target.close()
+        if inspect.iscoroutine(cmd):
+            if cwd is not None or env is not None or habits:
+                cmd.close()
                 message = "cwd and env are for commands; a coroutine shares the interpreter's"
                 raise TypeError(message)
-            coroutine = cast("Coroutine[object, object, object]", target)
-            job = Job(
-                next(self.numbers),
-                f"{coroutine.__qualname__}()",
-                self.directory,
-                lambda _logs: coroutine,
-                self.runtime.loop,
-                command=False,
+            coroutine = cast("Coroutine[object, object, object]", cmd)
+            label = f"{coroutine.__qualname__}()"
+            job = CoroutineJob(
+                next(self.numbers), label, self.directory, lambda _logs: coroutine, self.runtime.loop
             )
+        elif isinstance(cmd, str | list | tuple):
+            start = prepare("bg", cmd, habits, cwd=cwd, env=env)
+            work = partial(self.runtime.shell.detached, start)
+            label = repr(cut(start.cmd))
+            job = CommandJob(next(self.numbers), label, self.directory, work, self.runtime.helper_loop)
         else:
-            hint = " Call it: bg(work())." if callable(target) else ""
-            message = f"bg takes a shell command or a coroutine, not {type(target).__name__}.{hint}"
+            hint = " Call it: bg(work())." if callable(cmd) else ""
+            message = f"bg takes a shell command or a coroutine, not {type(cmd).__name__}.{hint}"
             raise TypeError(message)
-        self.all.append(job)
+        self.all.jobs.append(job)
         return job
 
     def wait(self, *jobs: Waited, timeout: float | str | None = None, first: bool = False):
@@ -93,16 +121,22 @@ class Jobs:
         _ = futures.wait([job.future for job in targets], limit, when)
 
     def notes(self):
-        """The jobs line: each running job, and each finished one once. Names a blocked loop."""
-        parts: list[str] = []
-        for job in list(self.all):
-            done = job.done
-            if not done or not job.reported:
-                parts.append(job.summary(done))
-                job.reported = done
+        """The jobs line: each running job, and each finished one once. Failed jobs come first, then others
+        that finished. What does not fit is counted, and a finished job among it waits for the next reply.
+        Names a blocked loop."""
+        news = [(job, job.done) for job in self.all]
+        news = [(job, done) for job, done in news if not done or not job.reported or job.behind]
+        news.sort(key=lambda entry: (not entry[0].failed, not entry[1]))
+        parts = fitting((job.summary(done) for job, done in news), STATE_CHARACTERS)
+        hidden = len(news) - len(parts)
+        for job, done in news[: len(parts)]:
+            job.reported = done
+            job.behind = False
+        if hidden:
+            parts.append(f"and {hidden} more in bg.jobs")
         if (blocked := self.runtime.silence()) > LAG_SECONDS:
             parts.append(f"the event loop has been blocked for {blocked:.0f} s by code that does not await")
-        return "; ".join(newest(parts))
+        return "; ".join(parts)
 
     def close(self):
         for job in self.all:

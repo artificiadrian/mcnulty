@@ -437,7 +437,7 @@ def test_sh_keeps_bounded_streams(tmp_path: Path):
         code = f"r = sh({command!r})\nlen(r.stdout), len(r.stderr), r.note"
         result = call(worker, code)
     note = f"kept the first {CAPTURE_BYTES} bytes of each stream"
-    assert result.output == f"({CAPTURE_BYTES}, {CAPTURE_BYTES}, {note!r})\n"
+    assert result.output.startswith(f"({CAPTURE_BYTES}, {CAPTURE_BYTES}, {note!r})\n[sh {note}: ")
 
 
 def test_sh_timeout_stops_its_command_and_the_call_goes_on(tmp_path: Path):
@@ -929,7 +929,7 @@ def test_commands_take_the_forms_of_subprocess(worker: Worker, tmp_path: Path):
     assert shown("sh('echo a; echo b >&2').output") == "'a\\nb\\n'\n"
     assert "timeout takes seconds, such as 30, not 'soon'" in shown("sh('true', timeout='soon')")
     assert "expected a command string or a list of arguments, not []" in shown("sh([])")
-    assert "input takes text or bytes, not int" in shown("sh('cat', input=1)")
+    assert "input takes text, bytes or a Result, not int" in shown("sh('cat', input=1)")
 
 
 def test_commands_take_the_arguments_of_subprocess_run(worker: Worker):

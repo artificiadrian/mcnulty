@@ -138,7 +138,7 @@ BAD = [
     pytest.param(
         compact({"notes": "x", "keep": ["one"]}), "keep.0: Input should be a valid integer", id="keep"
     ),
-    pytest.param(call(), "Your reply called 'run' instead of compact.", id="other-tool"),
+    pytest.param(call(), "Your reply called 'run' instead of compact. Nothing ran.", id="other-tool"),
     pytest.param(DONE, "Your reply did not call compact.", id="text"),
     pytest.param(
         DONE | {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}},
@@ -293,7 +293,7 @@ def test_deepinfra_reasoning_is_saved(tmp_path: Path):
     with chat_client_for(*turns) as respond:
         assert agent.run(respond, GPT_OSS, "find it", tmp_path, Limits(), counting(), 500) == "completed"
     saved = (tmp_path / "workspace/calls/0005.json").read_text("utf-8")
-    assert saved == '{"exit": 0, "reasoning": "Multiply."}'
+    assert saved == '{"exit": 0, "reasoning": "Multiply.", "whole": true}'
 
 
 def test_the_models_own_history_file_stays(tmp_path: Path):

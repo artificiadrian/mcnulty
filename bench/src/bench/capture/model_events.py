@@ -88,9 +88,20 @@ class PythonArguments(Record, extra="forbid", strict=True):
 
 
 def as_integer(value: JsonValue):
-    """The number that text such as "12" can only mean. Anything else stays for the check that follows."""
+    """The number that "12" or 12.0 can only mean. Anything else stays for the check that follows."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
     text = value.strip() if isinstance(value, str) else ""
     return int(text) if text.isascii() and text.isdecimal() else value
+
+
+def iter_flat(value: JsonValue) -> Iterator[JsonValue]:
+    """The numbers in a list nested in any way, or a single one."""
+    if isinstance(value, list):
+        for part in value:
+            yield from iter_flat(part)
+    else:
+        yield as_integer(value)
 
 
 class CompactArguments(Record, extra="forbid", strict=True):
@@ -101,10 +112,8 @@ class CompactArguments(Record, extra="forbid", strict=True):
     @field_validator("keep", mode="before")
     @classmethod
     def read_keep(cls, value: JsonValue):
-        """McNulty also reads null, one number, or numbers sent as text."""
-        if value is None:
-            return ()
-        return tuple(as_integer(number) for number in (value if isinstance(value, list) else [value]))
+        """McNulty also reads null, one number, nested lists, or numbers sent as text or whole floats."""
+        return () if value is None else tuple(iter_flat(value))
 
 
 def read_compaction(call: Call):

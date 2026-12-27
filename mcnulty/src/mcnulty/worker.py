@@ -60,6 +60,8 @@ class Execution:
     """What the model sees of the call's output: all of it, or its start and end around a cut marker."""
     exit_code: int = 0
     truncated: bool = False
+    whole: bool = True
+    """Whether the call's file holds all of its output."""
     kept: str = ""
     """The names that a call which failed or timed out had saved before it stopped."""
     names: str = ""
@@ -97,6 +99,7 @@ def execution(reply: KernelReply, workspace: Path):
         output=output,
         exit_code=reply.status,
         truncated=bool(reply.cut),
+        whole=reply.saved is Saved.ALL,
         kept=reply.kept,
         names=reply.names,
         jobs=reply.jobs,

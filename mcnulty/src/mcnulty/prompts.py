@@ -85,7 +85,7 @@ more."""
 
 
 def notes_correction(malformed: Malformed):
-    return f"{malformed.problem} Call {COMPACT.name} with your notes and the calls to keep."
+    return f"{malformed.problem} Nothing ran. Call {COMPACT.name} with your notes and the calls to keep."
 
 
 def after_shortening(notes: str, names: str, jobs: str, calls: str, used: str, *, searchable: bool):
@@ -95,7 +95,7 @@ def after_shortening(notes: str, names: str, jobs: str, calls: str, used: str, *
         SEARCH if searchable else "",
         f"Your notes:\n{notes}",
         f"The interpreter holds these names, and dir() lists all. {names}" if names else "",
-        f"Jobs: {jobs}" if jobs else "",
+        f"Jobs, which bg.jobs finds by number: {jobs}" if jobs else "",
         f"Your calls:\n\n{calls}",
         used,
     )

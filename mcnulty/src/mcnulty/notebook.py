@@ -31,6 +31,8 @@ class Cell:
     exit_code: int
     reasoning: str = ""
     """What the model thought and wrote before the call, as far as the provider returned it."""
+    whole: bool = True
+    """Whether the call's file holds all of its output."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,7 +10,7 @@ So history.find("token", calls=history.find("login")) searches only the calls th
 
 Everything is read from calls/ beside this file: 0012.py holds the code of call 12, 0012.out its full output,
 0012.json its exit status and your reasoning before it, and 0012.notes.md the notes you wrote after it. A call
-gets its .json when your context is next shortened, so recent calls have no .exit or .reasoning yet.
+gets its .json when your context is next shortened, so recent calls have no .returncode or .reasoning yet.
 """
 
 import json
@@ -25,12 +25,14 @@ __all__ = ["call", "find", "notes"]
 # Without it, help(history) opens with pages about the classes, and a reply cuts the functions.
 
 CALLS = Path(__file__).resolve().parent / "calls"
-CHARACTERS = 4500
+SHOWN_BYTES = 4500
 """What one call shows, so that it takes about half a reply."""
-LIST_CHARACTERS = 6000
+LIST_BYTES = 6000
 """What a list shows. It holds all its entries."""
 LEAST = 300
 """What an entry of a long list shows at least."""
+NAMED = 10
+"""How many calls a remark names."""
 BLOCK = 1024 * 1024
 OVERLAP = 4096
 """Characters read again with the next block, so a match across the border is found."""
@@ -72,13 +74,13 @@ class Found[Entry: (Match, Note, Call)](list[Entry]):
 
     @override
     def __repr__(self):
-        share = max(LEAST, LIST_CHARACTERS // max(len(self), 1))
+        share = max(LEAST, LIST_BYTES // max(len(self), 1))
         lines = [f"[{self.remark}]"] if self.remark else []
         size = 0
         for position, entry in enumerate(self):
-            text = entry.shown(min(share, CHARACTERS))
-            size += len(text)
-            if position and size > LIST_CHARACTERS:
+            text = entry.shown(min(share, SHOWN_BYTES))
+            size += _size(text)
+            if position and size > LIST_BYTES:
                 left = f"… {len(self) - position} more, from call {entry.number} on."
                 lines.append(f"{left} Narrow the search or show a slice such as [{position}:].")
                 break
@@ -98,13 +100,13 @@ class Match:
     count: int
     """This match and those after it in the same text that have no entry of their own."""
 
-    def shown(self, _characters: int):
+    def shown(self, _limit: int):
         more = f" (+{self.count - 1} more)" if self.count > 1 else ""
         return f"call {self.number} {self.where}: {self.text}{more}"
 
     @override
     def __repr__(self):
-        return self.shown(CHARACTERS)
+        return self.shown(SHOWN_BYTES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,8 +116,8 @@ class Note:
     number: int
     text: str
 
-    def shown(self, characters: int):
-        return f"--- notes after call {self.number}\n{_clipped(self.text, characters)}"
+    def shown(self, limit: int):
+        return f"--- notes after call {self.number}\n{_clipped(self.text, limit)}"
 
     @override
     def __repr__(self):
@@ -126,36 +128,45 @@ class Note:
 class Call:
     number: int
     code: str
-    exit: int | None
-    """None when it is not saved."""
+    returncode: int | None
+    """The exit status. None when it is not saved."""
     reasoning: str
     """What you thought and wrote before the call. Empty when it is not saved or the provider kept it."""
     file: Path = field(repr=False)
     """The full output, which can be large."""
+    whole: bool = field(default=True, repr=False)
+    """Whether all of the output was saved."""
 
     @property
     def output(self):
+        if not self.file.is_file():
+            message = f"the output of call {self.number} is not saved: {self.file} is gone"
+            raise FileNotFoundError(message)
         return _read(self.file)
 
-    def shown(self, characters: int):
+    @property
+    def exit(self):
+        return self.returncode
+
+    def shown(self, limit: int):
         """The output gets the room that the reasoning and the code leave."""
-        reasoning = _clipped(self.reasoning, characters // 10)
-        code = _clipped(self.code, characters // 2)
-        rest = characters - min(len(reasoning), characters // 10) - min(len(code), characters // 2)
+        reasoning = _clipped(self.reasoning, limit // 10)
+        code = _clipped(self.code, limit // 2)
+        rest = limit - min(_size(reasoning), limit // 10) - min(_size(code), limit // 2)
         return "\n".join(
             (
-                f"--- call {self.number}, exit {'unknown' if self.exit is None else self.exit}",
+                f"--- call {self.number}, exit {'unknown' if self.returncode is None else self.returncode}",
                 *(("--- reasoning", reasoning) if reasoning else ()),
                 "--- code",
                 code,
-                f"--- output, in full in {self.file}",
+                f"--- output, {'in full' if self.whole else 'saved only in part'} in {self.file}",
                 _ends(self.file, rest // 2),
             )
         )
 
     @override
     def __repr__(self):
-        return self.shown(CHARACTERS)
+        return self.shown(SHOWN_BYTES)
 
 
 type One = int | str | Match | Call | Note
@@ -168,10 +179,10 @@ def find(
     pattern: str | re.Pattern[str],
     calls: Calls | None = None,
     *more: Calls,
-    flags: int = re.IGNORECASE,
+    flags: int | None = None,
 ) -> Found[Match]:
     """Where a regular expression matches in the code, full output, reasoning and notes of earlier calls,
-    oldest first. Case is ignored unless you pass flags=0.
+    oldest first. Case is ignored unless you pass flags=0 or a compiled pattern, which keeps its own flags.
 
     Without `calls` it searches all calls and gives one entry for each text that matches. With `calls`, such
     as calls=12 or calls=[12, 14], it gives an entry for each match, with more of the text around it.
@@ -179,16 +190,19 @@ def find(
     An entry has .number (the call), .where (code, output, reasoning or notes), .text and .count (this match
     and those after it without an entry). Open its call with call(entry)."""
     scope: list[Calls] = []
+    added = 0
     for part in (calls, *more):
         # A flag is a number too, so find("x", re.I) would search call 2.
         if isinstance(part, re.RegexFlag):
-            flags |= part
+            added |= part
         elif part is not None:
             scope.append(part)
-    wanted, remark = _compiled(pattern, flags)
+    if flags is None:
+        flags = 0 if isinstance(pattern, re.Pattern) else re.IGNORECASE
+    wanted, remark = _compiled(pattern, flags | added)
     # The newest call is the one that searches, and its code holds the pattern.
     searched, view = (_existing(scope), CLOSE) if scope else (_numbers()[:-1], OVERVIEW)
-    found = Found[Match](remark=remark)
+    found = Found[Match](remark="; ".join(part for part in (remark, _unsearched(searched)) if part))
     for number in searched:
         for where, stream in _texts(number):
             with stream:
@@ -204,8 +218,8 @@ def call(calls: Iterable[Calls]) -> Found[Call]: ...
 def call(calls: Calls, second: Calls, /, *more: Calls) -> Found[Call]: ...
 def call(calls: Calls, *more: Calls) -> Call | Found[Call]:
     """One call, such as call(12), or a list of them for call([12, 14]). It prints shortened: the start of
-    the code, and the start and end of the output. .code, .output and .reasoning hold all of it, and .exit is
-    the exit status."""
+    the code, and the start and end of the output. .code, .output and .reasoning hold all of it, and
+    .returncode is the exit status."""
     opened = Found(map(_load, _existing((calls, more))))
     return opened[0] if not more and isinstance(calls, int | str | Match | Call | Note) else opened
 
@@ -247,14 +261,30 @@ def _existing(calls: Calls):
 
 
 def _load(number: int):
-    status, reasoning = _saved(number)
-    return Call(number, _read(_path(number, "py")), status, reasoning, _path(number, "out"))
+    saved = _saved(number)
+    code = _read(_path(number, "py"))
+    return Call(number, code, saved.returncode, saved.reasoning, _path(number, "out"), saved.whole)
+
+
+def _unsearched(numbers: list[int]):
+    """Which outputs a search cannot see, because a match may be missing for that reason alone."""
+    gone = [number for number in numbers if not _path(number, "out").is_file()]
+    part = [number for number in numbers if number not in gone and not _saved(number).whole]
+    return "; ".join(
+        f"{problem}: {', '.join(map(str, calls[:NAMED]))}"
+        + (f" and {len(calls) - NAMED} more" if len(calls) > NAMED else "")
+        for problem, calls in (
+            ("not searched, because their output is gone, calls", gone),
+            ("searched only in part, because the rest was not saved, calls", part),
+        )
+        if calls
+    )
 
 
 def _compiled(pattern: str | re.Pattern[str], flags: int):
     """The pattern, and a remark when it was no regular expression and is searched as plain text."""
     if isinstance(pattern, re.Pattern):
-        return re.compile(pattern.pattern, pattern.flags | re.MULTILINE), ""
+        return re.compile(pattern.pattern, pattern.flags | flags | re.MULTILINE), ""
     try:
         return re.compile(pattern, flags | re.MULTILINE), ""
     except re.PatternError as error:
@@ -275,23 +305,32 @@ def _read(file: Path):
     return file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
 
 
-def _saved(number: int) -> tuple[int | None, str]:
-    """The exit status and the reasoning."""
+@dataclass(frozen=True, slots=True)
+class _Saved:
+    """What a call's .json holds."""
+
+    returncode: int | None = None
+    reasoning: str = ""
+    whole: bool = True
+    """False when McNulty knows that the output file is incomplete."""
+
+
+def _saved(number: int):
     try:
         row = cast("object", json.loads(_read(_path(number, "json"))))
     except ValueError:
-        return None, ""
+        return _Saved()
     if not isinstance(row, dict):
-        return None, ""
+        return _Saved()
     match cast("dict[str, object]", row):
-        case {"exit": int(status), "reasoning": str(reasoning)}:
-            return status, reasoning
+        case {"exit": int(status), "reasoning": str(reasoning), "whole": bool(whole)}:
+            return _Saved(status, reasoning, whole)
         case _:
-            return None, ""
+            return _Saved()
 
 
 def _texts(number: int) -> Iterator[tuple[str, TextIO]]:
-    yield "reasoning", StringIO(_saved(number)[1])
+    yield "reasoning", StringIO(_saved(number).reasoning)
     for where, kind in (("code", "py"), ("output", "out"), ("notes", "notes.md")):
         file = _path(number, kind)
         if file.is_file():
@@ -333,21 +372,30 @@ def _around(text: str, start: int, view: _View):
     return " ".join(shown.split()) or "(blank)"
 
 
-def _clipped(text: str, characters: int):
-    if len(text) <= characters:
+def _size(text: str):
+    # Saved reasoning can hold a lone surrogate, which has no UTF-8 form.
+    return len(text.encode("utf-8", "replace"))
+
+
+def _clipped(text: str, limit: int):
+    data = text.encode("utf-8", "replace")
+    if len(data) <= limit:
         return text
-    return f"{text[:characters]}\n[… {len(text) - characters} characters cut …]"
+    return f"{data[:limit].decode(errors='ignore')}\n[… {len(data) - limit} bytes cut …]"
 
 
-def _ends(file: Path, half: int):
+def _ends(file: Path, half: int) -> str:
     """The first and last `half` bytes of a file, without reading the rest."""
     if not file.is_file():
         return "(not saved)"
     size = file.stat().st_size
     with file.open("rb") as stream:
         if size <= 2 * half:
-            return stream.read().decode(errors="replace")
-        head = stream.read(half).decode(errors="replace")
-        _ = stream.seek(size - half)
-        tail = stream.read().decode(errors="replace")
-    return f"{head}\n[… {size - 2 * half} bytes cut …]\n{tail}"
+            text = stream.read().decode(errors="replace")
+        else:
+            head = stream.read(half).decode(errors="replace")
+            _ = stream.seek(size - half)
+            tail = stream.read(half).decode(errors="replace")
+            text = f"{head}\n[… {size - 2 * half} bytes cut …]\n{tail}"
+    # A byte that is not UTF-8 takes three once it is replaced.
+    return text if _size(text) <= 2 * half + LEAST else _ends(file, half // 3)

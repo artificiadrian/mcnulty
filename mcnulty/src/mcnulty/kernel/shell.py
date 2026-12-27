@@ -1,15 +1,16 @@
 """Runs bash commands for `sh`, `ash` and `bg`."""
 
 import asyncio
+import codecs
 import os
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, ClassVar, Concatenate, cast, final, override
+from typing import BinaryIO, Concatenate, NoReturn, TypedDict, cast, final, override
 
 from mcnulty.kernel.labels import cut, size
 from mcnulty.kernel.processes import Process, kill_group
@@ -24,8 +25,24 @@ ALWAYS = {
     "capture_output": "both streams are always captured",
     "text": "output is always text; for bytes, write to a file",
     "universal_newlines": "output is always text; for bytes, write to a file",
+    "stdout": "both streams are always captured",
+    "stderr": "both streams are always captured, and subprocess.STDOUT puts both into stdout",
+    "executable": "a command always runs in bash",
 }
 """What the helpers do anyway, by the `subprocess.run` argument that asks for it."""
+
+
+class Habits(TypedDict, total=False):
+    """Arguments of `subprocess.run` that the helpers take because they ask for what happens anyway. Only
+    `stderr=subprocess.STDOUT` changes something."""
+
+    shell: bool
+    capture_output: bool
+    text: bool
+    universal_newlines: bool
+    stdout: int | None
+    stderr: int | None
+    executable: str | os.PathLike[str] | None
 
 
 def of_output[**P, T](method: Callable[Concatenate[str, P], T]):
@@ -48,6 +65,8 @@ class Result:
     """The child's exit status, negative for a signal as in subprocess. None while a job runs."""
     note: str = ""
     """Why the output is incomplete, such as a timeout. Empty when nothing went wrong."""
+    ended: str = ""
+    """How a job without an exit status ended, such as `returned 5`. Empty for all others."""
 
     @property
     def output(self):
@@ -65,8 +84,15 @@ class Result:
     __len__ = of_output(str.__len__)
     __contains__ = of_output(str.__contains__)
     __getitem__ = of_output(str.__getitem__)
-    # Lines or characters: a loop does not say which. Unset, __getitem__ would yield characters.
-    __iter__: ClassVar[None] = None
+
+    def __iter__(self) -> NoReturn:
+        # Lines or characters: a loop does not say which. Unset, __getitem__ would yield characters.
+        message = "'Result' object is not iterable; use result.splitlines() for its lines"
+        raise TypeError(message)
+
+    def __await__(self):
+        """`await sh(cmd)` is `sh(cmd)`: the command has already run."""
+        return itself(self).__await__()
 
     count = of_output(str.count)
     endswith = of_output(str.endswith)
@@ -93,9 +119,10 @@ class Result:
 
     @override
     def __repr__(self):
-        status = "running" if self.returncode is None else f"exit {self.returncode}"
+        status = (self.ended or "running") if self.returncode is None else f"exit {self.returncode}"
         streams = f"{size(len(self.stdout.encode()))} stdout, {size(len(self.stderr.encode()))} stderr"
-        return f"<Result {status}, {streams}>"
+        note = f"; {self.note}" if self.note not in ("", status) else ""
+        return f"<Result {status}, {streams}{note}>"
 
     @property
     def problem(self):
@@ -114,6 +141,10 @@ class Result:
         return text.removesuffix("\n")
 
 
+async def itself(result: Result):
+    return result
+
+
 @final
 class CommandFailed(subprocess.CalledProcessError):
     """Raised for `check=True`. Its text has the end of the output, because a traceback shows nothing else."""
@@ -130,6 +161,28 @@ class CommandFailed(subprocess.CalledProcessError):
         return f"{head}\n{end}" if end else head
 
 
+@dataclass(frozen=True, slots=True)
+class Decoded:
+    text: str
+    used: int
+    """Bytes that became text. The start of a character whose end is still to come is left over."""
+    replaced: int
+    """Bytes that were not UTF-8."""
+
+
+def decode(data: bytes, *, final: bool):
+    """`final` when nothing follows, so an unfinished character is an error."""
+    text, used = codecs.utf_8_decode(data, "replace", final)
+    valid, _ = codecs.utf_8_decode(data, "ignore", final)
+    return Decoded(text, used, used - len(valid.encode()))
+
+
+def replaced(streams: Sequence[Decoded], exact: str):
+    """The note about bytes that text cannot hold, if any. `exact` says how to get them."""
+    count = sum(stream.replaced for stream in streams)
+    return [f"replaced {count} byte{'' if count == 1 else 's'} that were not UTF-8; {exact}"] if count else []
+
+
 @final
 class Kept:
     """The first CAPTURE_BYTES of a stream."""
@@ -143,60 +196,96 @@ class Kept:
         self.cut = self.cut or len(chunk) > room
         self.data.extend(chunk[: max(room, 0)])
 
-    def text(self):
-        return self.data.decode(errors="replace")
+    def decoded(self):
+        # The limit can split a character.
+        return decode(bytes(self.data), final=not self.cut)
 
 
 type Command = str | Sequence[str | os.PathLike[str] | int | float]
 """A command for bash, or a program and its arguments."""
 
 
-def command(cmd: Command):
+def as_command(cmd: object):
     """The command as bash reads it. A list gets quotes, so no argument is split or expanded."""
-    if isinstance(cmd, str):
-        return cmd
-    kind = type(cast("object", cmd))
-    if kind in (list, tuple):
+    text = cmd if isinstance(cmd, str) else None
+    if type(cmd) in (list, tuple):
         arguments = cast("Sequence[object]", cmd)
         if arguments and all(isinstance(part, str | os.PathLike | int | float) for part in arguments):
-            return shlex.join(map(str, arguments))
-    message = f"expected a command string or a list of arguments, not {cmd!r}"
-    raise TypeError(message)
+            text = shlex.join(map(str, arguments))
+    if text is None:
+        message = f"expected a command string or a list of arguments, not {cmd!r}"
+        raise TypeError(message)
+    if "\0" in text:
+        message = "the command holds a NUL byte, which bash cannot take; write it as \\0 in a raw string"
+        raise ValueError(message)
+    return text
 
 
-def seconds(timeout: float | str | None):
+def seconds(timeout: object):
+    # A number stays as it is, because a stopped command's note shows it.
+    if timeout is None or isinstance(timeout, int | float):
+        return timeout
     try:
-        # A number stays as it is, because a stopped command's note shows it.
-        return timeout if timeout is None or isinstance(timeout, int | float) else float(timeout)
-    except (TypeError, ValueError) as error:
+        return float(cast("str", timeout))
+    except TypeError, ValueError:
         message = f"timeout takes seconds, such as 30, not {timeout!r}"
-        raise TypeError(message) from error
+        raise TypeError(message) from None
 
 
-@dataclass(frozen=True, slots=True)
-class Place:
-    """Where a command runs."""
-
-    cwd: str | Path | None = None
-    """None for the interpreter's current directory."""
-    env: Mapping[str, object] | None = None
-    """Variables added to the interpreter's environment."""
-
-    @property
-    def environment(self):
-        if self.env is None:
-            return None
-        return {**os.environ, **{name: str(value) for name, value in self.env.items()}}
-
-
-HERE = Place()
-
-
-def refuse_false(**asked: bool):
-    for name, value in asked.items():
-        if not value:
-            message = f"{name}={value!r} is not supported: {ALWAYS[name]}"
+def folder(cwd: object):
+    """The absolute path of `cwd`, or of the interpreter's current directory for None."""
+    if cwd is not None:
+        if not isinstance(cwd, str | os.PathLike):
+            message = f"cwd takes the path of a folder, not {cwd!r}"
             raise TypeError(message)
+        cwd = os.fspath(cast("str | os.PathLike[str]", cwd))
+        if not os.path.isdir(cwd):
+            exists = os.path.exists(cwd)
+            message = f"cwd={cwd!r} is not a folder" if exists else f"cwd: the folder {cwd!r} does not exist"
+            raise NotADirectoryError(message) if exists else FileNotFoundError(message)
+        if not os.access(cwd, os.X_OK):
+            message = f"cwd: no permission to enter the folder {cwd!r}"
+            raise PermissionError(message)
+        if os.path.isabs(cwd):
+            return cwd
+    try:
+        # Not normalized, because `..` after a symlink leads elsewhere.
+        return os.path.join(os.getcwd(), cwd or "")
+    except OSError:
+        message = "the current folder no longer exists; go to another with os.chdir or pass an absolute cwd"
+        raise FileNotFoundError(message) from None
+
+
+def environment(env: object):
+    """The interpreter's environment with the variables of `env` added."""
+    if env is None:
+        return dict(os.environ)
+    if not isinstance(env, Mapping):
+        message = f"env takes a dict of variables, such as {{'NAME': 'value'}}, not {env!r}"
+        raise TypeError(message)
+    added = cast("Mapping[object, object]", env)
+    if wrong := [name for name in added if not isinstance(name, str) or not name or "=" in name]:
+        message = f"env has names that are not valid for a variable: {', '.join(map(repr, wrong))}"
+        raise TypeError(message)
+    if unset := [str(name) for name, value in added.items() if value is None]:
+        message = f"env has no value for {', '.join(unset)}, only None; use '' for an empty variable"
+        raise TypeError(message)
+    values = {
+        str(name): os.fsdecode(value) if isinstance(value, bytes) else str(value)
+        for name, value in added.items()
+    }
+    return {**os.environ, **values}
+
+
+def as_input(given: object):
+    if isinstance(given, Result):
+        return given.stdout.encode()
+    if isinstance(given, str):
+        return given.encode()
+    if given is None or isinstance(given, bytes):
+        return given
+    message = f"input takes text, bytes or a Result, not {type(given).__name__}"
+    raise TypeError(message)
 
 
 def bash():
@@ -207,13 +296,76 @@ def bash():
     return found
 
 
-def as_input(given: object):
-    if isinstance(given, str):
-        return given.encode()
-    if given is None or isinstance(given, bytes):
-        return given
-    message = f"input takes text or bytes, not {type(given).__name__}"
-    raise TypeError(message)
+def refused(helper: str, habits: Mapping[str, object]) -> Iterator[Exception]:
+    for name, value in habits.items():
+        match name:
+            case "shell" | "capture_output" | "text" | "universal_newlines":
+                fine = bool(value)
+            case "stdout":
+                fine = value in (None, subprocess.PIPE)
+            case "stderr":
+                fine = value in (None, subprocess.PIPE, subprocess.STDOUT)
+            case "executable":
+                fine = value is None or Path(str(value)).name == "bash"
+            case _:
+                yield TypeError(f"{helper}() got an unexpected keyword argument {name!r}; see help({helper})")
+                continue
+        if not fine:
+            yield TypeError(f"{name}={value!r} is not supported: {ALWAYS[name]}")
+
+
+@dataclass(frozen=True, slots=True)
+class Start:
+    """What a command starts with, all of it taken at the moment of the call. The command starts on another
+    thread, and by then model code may have changed the interpreter's folder and environment."""
+
+    cmd: str
+    bash: str
+    timeout: float | None
+    cwd: str
+    env: Mapping[str, str]
+    given: bytes | None
+    """What it reads from stdin. None closes stdin, so an interactive prompt gets end of input and exits."""
+    joined: bool
+    """Whether stderr goes into stdout."""
+
+
+def prepare(
+    helper: str,
+    cmd: object,
+    habits: Habits,
+    *,
+    timeout: object = None,
+    cwd: object = None,
+    env: object = None,
+    given: object = None,
+):
+    """Check the arguments of a helper before anything starts. Raises one error that names every problem."""
+    problems = list(refused(helper, cast("Mapping[str, object]", habits)))
+
+    def checked[T](read: Callable[[object], T], value: object) -> T | None:
+        try:
+            return read(value)
+        except (TypeError, ValueError, OSError) as error:
+            problems.append(error)
+            return None
+
+    start = Start(
+        cmd=checked(as_command, cmd) or "",
+        bash=checked(lambda _: bash(), None) or "",
+        timeout=checked(seconds, timeout),
+        cwd=checked(folder, cwd) or "",
+        env=checked(environment, env) or {},
+        given=checked(as_input, given),
+        joined=habits.get("stderr") == subprocess.STDOUT,
+    )
+    if len(problems) == 1:
+        raise problems[0]
+    if problems:
+        listed = "".join(f"\n- {problem}" for problem in problems)
+        message = f"{helper}() has {len(problems)} problems, so nothing ran:{listed}"
+        raise TypeError(message)
+    return start
 
 
 async def feed(stdin: asyncio.StreamWriter | None, given: bytes | None):
@@ -242,47 +394,36 @@ class Shell:
         )
 
     async def start(
-        self,
-        cmd: str,
-        stdout: BinaryIO | int,
-        stderr: BinaryIO | int,
-        place: Place,
-        *,
-        in_job: bool,
-        stdin: int,
+        self, start: Start, stdout: BinaryIO | int, stderr: BinaryIO | int, *, in_job: bool, stdin: int
     ):
         """A fresh bash."""
         # The machine is the boundary.
-        process = await asyncio.create_subprocess_exec(
-            bash(),
-            "-c",
-            cmd,
-            stdin=stdin,
-            stdout=stdout,
-            stderr=stderr,
-            cwd=place.cwd,
-            env=place.environment,
-            start_new_session=True,
-        )
+        try:
+            process = await asyncio.create_subprocess_exec(
+                start.bash,
+                "-c",
+                start.cmd,
+                stdin=stdin,
+                stdout=stdout,
+                stderr=subprocess.STDOUT if start.joined else stderr,
+                cwd=start.cwd,
+                env=start.env,
+                start_new_session=True,
+            )
+        except (OSError, ValueError) as error:
+            # Such as a command longer than the system allows. The traceback would show subprocess itself.
+            message = f"bash could not start: {getattr(error, 'strerror', None) or error}"
+            raise RuntimeError(message) from None
         if in_job:
             self.job_groups.add(process.pid)
         return process
 
-    async def run(
-        self,
-        cmd: str,
-        timeout: float | None,
-        in_job: bool,
-        place: Place = HERE,
-        given: bytes | None = None,
-    ) -> Result:
-        """A command still running after `timeout` seconds is stopped with every process in its group. It
-        reads `given` from its stdin. Without, stdin is closed, so an interactive prompt gets end of input
-        and exits."""
+    async def run(self, start: Start, *, in_job: bool) -> Result:
+        """A command still running after its timeout is stopped with every process in its group."""
         pipe = asyncio.subprocess.PIPE
-        stdin = asyncio.subprocess.DEVNULL if given is None else pipe
-        process = await self.start(cmd, pipe, pipe, place, in_job=in_job, stdin=stdin)
-        feeding = asyncio.ensure_future(feed(process.stdin, given))
+        stdin = asyncio.subprocess.DEVNULL if start.given is None else pipe
+        process = await self.start(start, pipe, pipe, in_job=in_job, stdin=stdin)
+        feeding = asyncio.ensure_future(feed(process.stdin, start.given))
         out, err = Kept(), Kept()
         detached = False
 
@@ -292,17 +433,18 @@ class Shell:
                     into.add(chunk)
 
         readers = [
-            asyncio.ensure_future(read(cast("asyncio.StreamReader", stream), into))
+            asyncio.ensure_future(read(stream, into))
             for stream, into in ((process.stdout, out), (process.stderr, err))
+            if stream is not None
         ]
         notes: list[str] = []
         try:
             try:
-                async with asyncio.timeout(timeout):
+                async with asyncio.timeout(start.timeout):
                     _ = await process.wait()
             except TimeoutError:
                 kill_group(process.pid)
-                notes.append(f"stopped after {timeout} seconds")
+                notes.append(f"stopped after {start.timeout} seconds")
                 _ = await process.wait()
             _, pending = await asyncio.wait(readers, timeout=LINGER_SECONDS)
         except BaseException:
@@ -317,11 +459,13 @@ class Shell:
             notes.append("a process it started still writes; its later output is dropped, so use bg() for it")
         if out.cut or err.cut:
             notes.append(f"kept the first {CAPTURE_BYTES} bytes of each stream")
-        return Result(out.text(), err.text(), cast("int", process.returncode), "; ".join(notes))
+        stdout, stderr = out.decoded(), err.decoded()
+        notes.extend(replaced((stdout, stderr), "for exact bytes, write to a file"))
+        return Result(stdout.text, stderr.text, cast("int", process.returncode), "; ".join(notes))
 
-    async def detached(self, cmd: str, place: Place, logs: tuple[BinaryIO, BinaryIO]) -> int:
+    async def detached(self, start: Start, logs: tuple[BinaryIO, BinaryIO]) -> int:
         """A `bg` command, writing to the job's logs."""
-        process = await self.start(cmd, *logs, place, in_job=True, stdin=asyncio.subprocess.DEVNULL)
+        process = await self.start(start, *logs, in_job=True, stdin=asyncio.subprocess.DEVNULL)
         try:
             return await process.wait()
         except BaseException:

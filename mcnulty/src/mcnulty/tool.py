@@ -1,6 +1,7 @@
 """The model's tools, `run` and at times `compact`: what it reads about them and the arguments it sends."""
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import cast
 
@@ -17,9 +18,20 @@ def with_default(data: object, name: str, value: object):
 
 
 def as_integer(value: object):
-    """The number that text such as "12" can only mean. Anything else stays for the check that follows."""
+    """The number that "12" or 12.0 can only mean. Anything else stays for the check that follows."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
     text = value.strip() if isinstance(value, str) else ""
     return int(text) if text.isascii() and text.isdecimal() else value
+
+
+def iter_flat(value: object) -> Iterator[object]:
+    """The numbers in a list nested in any way, or a single one."""
+    if isinstance(value, list):
+        for part in cast("list[object]", value):
+            yield from iter_flat(part)
+    else:
+        yield as_integer(value)
 
 
 # A run call. The timeout is required but nullable, the form strict tool schemas use for an optional value.
@@ -45,7 +57,8 @@ class Script(BaseModel, frozen=True, extra="forbid", strict=True):
 
     @property
     def seconds(self):
-        return min(max(1, self.timeout or CALL_SECONDS), MAX_CALL_SECONDS)
+        timeout = CALL_SECONDS if self.timeout is None else self.timeout
+        return min(max(1, timeout), MAX_CALL_SECONDS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,10 +82,11 @@ and input goes to stdin. As the final expression it shows the output. In async c
 same way. Pass commands as raw strings, r"...", so backslashes reach bash.
 - bg(cmd, cwd=None, env=None) or bg(coroutine) starts a job that keeps running after the call, with output \
 in bg/ in your workspace. A job has .done, .read() for new output, .result(), .wait(timeout=None) and \
-.kill(), and can be awaited. wait(*jobs, timeout=None, first=False) blocks until they finish; with no jobs \
-it waits for all. Each reply lists running jobs and, once, those that finished. In a coroutine job, run \
-commands with await ash(cmd): a call's timeout spares those, but stops processes the job starts in other \
-ways. Run long CPU-bound work with sh or bg as its own process, because it stalls the interpreter.
+.kill(), and can be awaited. bg.jobs lists all, and bg.jobs[3] is job 3. wait(*jobs, timeout=None, \
+first=False) blocks until they finish; with no jobs it waits for all. Each reply lists running jobs and, \
+once, those that finished. In a coroutine job, run commands with await ash(cmd): a call's timeout spares \
+those, but stops processes the job starts in other ways. Run long CPU-bound work with sh or bg as its own \
+process, because it stalls the interpreter.
 Make HTTP requests with httpx or requests. Targets often use self-signed certificates, so pass \
 verify=False.""",
     parameters=Script.model_json_schema(),
@@ -95,10 +109,7 @@ class Compact(BaseModel, frozen=True, extra="forbid", strict=True):
     @field_validator("keep", mode="before")
     @classmethod
     def read_keep(cls, value: object) -> list[object]:
-        if value is None:
-            return []
-        numbers = cast("list[object]", value if isinstance(value, list) else [value])
-        return [as_integer(number) for number in numbers]
+        return [] if value is None else list(iter_flat(value))
 
     @field_validator("notes")
     @classmethod

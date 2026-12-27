@@ -46,7 +46,7 @@ def installed(path: Path):
 def keep(workspace: Path, cells: Sequence[Cell], notes: str):
     """Save the calls' reasoning and the notes. Returns whether the model can import `history`."""
     for cell in cells:
-        row = {"exit": cell.exit_code, "reasoning": cell.reasoning}
+        row = {"exit": cell.exit_code, "reasoning": cell.reasoning, "whole": cell.whole}
         save(call_file(workspace, cell.number).with_suffix(".json"), json.dumps(row).encode())
     if cells:
         file = call_file(workspace, cells[-1].number).with_suffix(".notes.md")

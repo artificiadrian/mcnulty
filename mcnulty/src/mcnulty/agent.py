@@ -257,7 +257,9 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> State |
     progress(state, f"exit {result.exit_code} in {seconds:.1f} s")
     output = FunctionCallOutput(call_id=call.call_id, output=result.message)
     added = (reply, output, Message(content=context.spent(state)))
-    cell = Cell(result.call, call.request.code, result.output, result.exit_code, reply.reasoning)
+    cell = Cell(
+        result.call, call.request.code, result.output, result.exit_code, reply.reasoning, result.whole
+    )
     after = replace(
         state,
         conversation=(*state.conversation, *added),
