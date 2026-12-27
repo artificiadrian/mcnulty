@@ -20,5 +20,5 @@ def catalog():
     packages = ", ".join(PACKAGES)
     return (
         f"The machine has these tools: {tools}, ffuf wordlists in {WORDLISTS}, "
-        f"and these Python packages: {packages}. Playwright has Firefox."
+        f"and these Python packages: {packages}. Playwright has Firefox and Chromium."
     )

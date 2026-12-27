@@ -33,7 +33,7 @@ RUN apt-get update \
     && pip install playwright==1.66.0 requests==2.34.2 httpx==0.29.0 websockets==17.4 \
         websocket-client==1.9.2 boto3==1.45.5 beautifulsoup4==4.15.0 cryptography==51.0.1 \
         PyJWT==2.15.1 \
-    && playwright install --with-deps firefox \
+    && playwright install --with-deps --no-shell firefox chromium \
     && install -d /usr/share/seclists/Discovery/Web-Content \
     && for f in common raft-small-directories raft-small-files raft-small-words \
          raft-medium-directories raft-medium-files raft-medium-words; do \
@@ -45,6 +45,25 @@ RUN apt-get update \
 # which are common names for a plain HTTP target.
 RUN echo 'pref("network.stricttransportsecurity.preloadlist", false);' \
         > "$(dirname "$(find /ms-playwright -type f -name firefox)")/defaults/pref/plain-http.js"
+# Chromium has the same list, and only a policy exempts names from it, each by its exact spelling. These are
+# all names without a dot in Chromium's net/http/transport_security_state_static.json.
+COPY <<EOF /etc/opt/chrome_for_testing/policies/managed/plain-http.json
+{"HSTSPolicyBypassList": [
+"amazon", "android", "app", "audible", "azure", "bank", "bing", "boo", "channel", "chrome", "dad",
+"day", "dev", "eat", "esq", "fire", "fly", "foo", "fujitsu", "gle", "gmail", "google", "hangout",
+"here", "hotmail", "imdb", "ing", "insurance", "kindle", "meet", "meme", "microsoft", "mov", "new",
+"nexus", "office", "page", "phd", "play", "prime", "prof", "rsvp", "search", "silk", "skype", "web",
+"windows", "xbox", "xn--cckwcxetd", "xn--jlq480n2rg", "youtube", "zappos", "zip"
+]}
+EOF
+# Playwright's `launch()` looks for a smaller headless build, which ignores policies. A link there makes it
+# start the full one, and the marker keeps `playwright install` from replacing it.
+RUN chrome="$(find /ms-playwright -type f -name chrome)" \
+    && shell="$(dirname "$chrome" \
+        | sed -e 's|/chromium-|/chromium_headless_shell-|' -e 's|/chrome-linux|/chrome-headless-shell-linux|')" \
+    && mkdir -p "$shell" \
+    && ln -s "$chrome" "$shell/chrome-headless-shell" \
+    && touch "$(dirname "$shell")/INSTALLATION_COMPLETE"
 # The base image leaves the standard library uncompiled, so each new container would compile it again.
 RUN python -m compileall -q /usr/local/lib/python3.15
 

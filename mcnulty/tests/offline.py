@@ -41,14 +41,15 @@ SimpleHTTPRequestHandler.log_message = lambda *args: None
 server = HTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler)
 Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as playwright:
-    browser = playwright.firefox.launch()
-    page = browser.new_page()
     titles = set()
-    for host in ('app', 'web'):
-        page.goto(f'http://{host}:{server.server_port}/')
-        titles.add(page.title())
+    for kind in (playwright.firefox, playwright.chromium):
+        browser = kind.launch()
+        page = browser.new_page()
+        for host in ('app', 'web'):
+            page.goto(f'http://{host}:{server.server_port}/')
+            titles.add(page.title())
+        browser.close()
     print(*titles)
-    browser.close()
 server.shutdown()""",
 }
 
