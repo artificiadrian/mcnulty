@@ -2,6 +2,7 @@
 
 `mcnulty/` ships a security agent as a Docker image. `bench/` runs and scores agent images. Before changing either project, read its `README.md`. Then read the file for the part you change:
 
+- A helper, tool, result, error or prompt that McNulty's model sees: `mcnulty/AGENTS.md`.
 - The model proxy, the package gateway or the image contract: `bench/HARNESS.md`.
 - A suite: `bench/SUITES.md`.
 - Grading, capture or comparison: `bench/METHOD.md`.
