@@ -1,17 +1,21 @@
 """One attempt's result: a record per outcome, and the flat format of `result.json` and `summary.json`."""
 
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from sys import float_info
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import Field, StrictBool, TypeAdapter
+from pydantic import Field, StrictBool, TypeAdapter, ValidationError
 
 from bench.contract import Answer, StopReason
 from bench.proxy.records import ProxyDiagnostics
 from bench.records import Record, frozen
 from bench.verdicts import Failed, MatchSource, Passed, Presence, Status, Submission, Verdict
+
+NAMED = 5
+"""How many names or problems an error shows."""
 
 # The dashboard must be able to represent every saved count exactly.
 type PositiveCount = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
@@ -310,8 +314,8 @@ def result_json(result: Result) -> dict[str, object]:
 
 def unique_attempts(results: Iterable[Result]):
     rows = tuple(results)
-    if len({row.planned.id for row in rows}) != len(rows):
-        message = "duplicate attempt in summary"
+    if repeated := [name for name, times in Counter(row.planned.id for row in rows).items() if times > 1]:
+        message = f"duplicate attempt in summary: {listed(repeated)}"
         raise ValueError(message)
     return rows
 
@@ -321,10 +325,34 @@ def read_result(data: bytes):
     return parse_result(SavedAttempt.model_validate_json(data))
 
 
+def parse_row(saved: SavedAttempt):
+    try:
+        return parse_result(saved)
+    except ContradictionError as error:
+        message = f"{saved.task}/{saved.attempt}: {error}"
+        raise ContradictionError(message) from None
+
+
+def listed(names: Sequence[str]):
+    """The first names, and how many more there are."""
+    more = len(names) - NAMED
+    return ", ".join(names[:NAMED]) + (f" and {more} more" if more > 0 else "")
+
+
+def cause(error: OSError | ValueError):
+    """Why a saved file is unusable. Leaves out its values, which can hold private text."""
+    if isinstance(error, OSError):
+        return error.strerror or type(error).__name__
+    if not isinstance(error, ValidationError):
+        return str(error)
+    problems = error.errors(include_url=False, include_context=False, include_input=False)
+    return listed([": ".join(filter(None, (".".join(map(str, p["loc"])), p["msg"]))) for p in problems])
+
+
 SAVED_SUMMARY = TypeAdapter(tuple[SavedAttempt, ...])
 
 
 @lru_cache(256)
 def read_summary(data: bytes):
     """Parse a `summary.json`. Raises ValueError for anything that is not a possible batch."""
-    return unique_attempts(parse_result(row) for row in SAVED_SUMMARY.validate_json(data))
+    return unique_attempts(map(parse_row, SAVED_SUMMARY.validate_json(data)))

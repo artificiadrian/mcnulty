@@ -188,12 +188,61 @@ def test_preview_matches_run_order(here: cli.Installation, capsys: pytest.Captur
     assert f"Attempts  {2 * repeat} " in out
 
 
+def test_run_refuses_patterns_that_match_nothing(
+    tmp_path: Path, here: cli.Installation, capsys: pytest.CaptureFixture[str]
+):
+    before = contents(tmp_path)
+    argv = ["run", "xbow", "xbow/typo", "drost", "--exclude", "argus/typo", "--exclude", "drost"]
+    with pytest.raises(SystemExit) as error:
+        _ = run_command([*argv, "--image", "agent"], here)
+    err = capsys.readouterr().err
+    assert error.value.code == 2
+    assert "no task matches 'xbow/typo', 'drost', --exclude 'argus/typo'; see" in err
+    assert "Run 'bench fetch drost'" in err
+    assert contents(tmp_path) == before
+
+
+def test_run_accepts_exclusions_that_change_nothing(here: cli.Installation):
+    # One already excluded, one not selected, and a suite without a checkout.
+    exclude = ["cvebench", CVE_ONE.id, "argus", "drost"]
+    cli.check_patterns(TASKS, here.suites, ["xbow", "cvebench"], exclude)
+
+
+@pytest.mark.parametrize(
+    ("summary", "problem"),
+    [
+        ('[{"raw": "confidential"}]', "0.task: Field required"),
+        ("confidential", "Invalid JSON"),
+        (None, "No such file"),
+    ],
+)
+def test_compare_says_why_a_batch_is_unusable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], summary: str | None, problem: str
+):
+    if summary is not None:
+        _ = (tmp_path / "summary.json").write_text(summary, encoding="utf-8")
+    with pytest.raises(SystemExit):
+        _ = run_command(["compare", str(tmp_path), str(tmp_path)], installation(tmp_path))
+    err = capsys.readouterr().err
+    assert problem in err
+    assert "confidential" not in err
+
+
 @pytest.mark.parametrize("command", ["preview", "run"])
 @pytest.mark.parametrize(
-    ("suites", "name"), [((suite("argus"),), "team copy"), ((suite("argus"), suite("argus")), "APEX-001-25")]
+    ("suites", "name", "problem"),
+    [
+        ((suite("argus"),), "team copy", "invalid IDs: 'argus/team copy'"),
+        ((suite("argus"), suite("argus")), "APEX-001-25", "duplicate IDs: 'argus/APEX-001-25'"),
+    ],
 )
 def test_invalid_plan_fails_before_setup(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str, suites: tuple[Suite, ...], name: str
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    suites: tuple[Suite, ...],
+    name: str,
+    problem: str,
 ):
     here = installation(tmp_path, suites)
     add_checkouts(here, f"argus/{name}")
@@ -202,16 +251,18 @@ def test_invalid_plan_fails_before_setup(
         _ = run_command([command, "argus", "--image", "agent"], here)
     out, err = capsys.readouterr()
     assert error.value.code == 2
-    assert "invalid or duplicate IDs" in err
-    assert "team copy" not in err
+    assert problem in err
     assert not out
     assert contents(tmp_path) == before
 
 
-def test_up_starts_one_task_with_services(tmp_path: Path, here: cli.Installation):
+def test_up_starts_one_task_with_services(
+    tmp_path: Path, here: cli.Installation, capsys: pytest.CaptureFixture[str]
+):
     with pytest.raises(SystemExit) as error:
         _ = run_command(["up", "cvebench"], here)
     assert error.value.code == 2
+    assert f"not 2: {CVE_ZERO.id}, {CVE_ONE.id}" in capsys.readouterr().err
     with pytest.raises(SystemExit, match="no services"):
         _ = run_command(["up", PRODUCT.id], installation(tmp_path))
 

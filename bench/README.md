@@ -63,7 +63,7 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 
 ### Preview a batch
 
-Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the order per round, attempts, combined spending limit and sum of harness timeouts. Preview takes the same options as `run` and reads the available inventory without credentials, Docker or a new batch. Check warnings for missing suites, unmatched patterns and ineffective exclusions. The totals do not predict the final cost or elapsed time.
+Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the order per round, attempts, combined spending limit and sum of harness timeouts. Preview takes the same options as `run` and reads the available inventory without credentials, Docker or a new batch. Check warnings for missing suites, unmatched patterns and ineffective exclusions. `run` refuses to start when a pattern or an `--exclude` matches no task. The totals do not predict the final cost or elapsed time.
 
 Add `--against PATH` to compare with a saved batch's original plan, including unfinished tasks. Preview reports changed harness arguments without printing their values.
 

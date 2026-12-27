@@ -20,7 +20,16 @@ from bench.execution.runner import Setup, run_task
 from bench.locks import batch_lock, claim, exclusive
 from bench.revisions import Code, save_patch
 from bench.saved.archive import ArchiveError, pack_attempt
-from bench.saved.attempts import Cancelled, Errored, Graded, Planned, Result, Unfinished, read_summary
+from bench.saved.attempts import (
+    Cancelled,
+    Errored,
+    Graded,
+    Planned,
+    Result,
+    Unfinished,
+    cause,
+    read_summary,
+)
 from bench.saved.batches import (
     Batch,
     Version,
@@ -44,8 +53,8 @@ def preview(tasks: list[Task], batch: Batch, against: Path | None):
         # The saved summary already contains the entire plan. Recovery would create a lock file.
         try:
             rows = read_summary((against / "summary.json").read_bytes())
-        except OSError, ValueError:
-            message = f"unreadable or invalid summary.json in {against}"
+        except (OSError, ValueError) as error:
+            message = f"unreadable or invalid summary.json in {against}: {cause(error)}"
             raise ValueError(message) from None
         changes.append(f"Baseline attempts  {len(rows)}")
         old = {row.planned.task for row in rows}
@@ -158,8 +167,8 @@ def continue_batch(
             raise ContinueError(message)
         try:
             rows = read_summary((run_dir / "summary.json").read_bytes())
-        except OSError, ValueError:
-            message = f"unreadable or invalid summary.json in {run_dir}"
+        except (OSError, ValueError) as error:
+            message = f"unreadable or invalid summary.json in {run_dir}: {cause(error)}"
             raise ContinueError(message) from None
         rows = [recover(run_dir, row) for row in rows]
         if unknown := sorted(named - {row.planned.id for row in rows}):

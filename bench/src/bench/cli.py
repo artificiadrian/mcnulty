@@ -6,6 +6,7 @@ import logging
 import os
 import signal
 import sys
+from collections import Counter
 from collections.abc import Collection, Iterable, MutableMapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -52,7 +53,7 @@ from bench.locks import BusyError, exclusive
 from bench.manual import remove, serve_proxy, start_by_hand
 from bench.proxy.config import routes
 from bench.revisions import Code, read_code
-from bench.saved.attempts import Unfinished, save_result, unique_attempts
+from bench.saved.attempts import Unfinished, cause, listed, save_result
 from bench.saved.batches import Batch, Revision, plan_attempt, snapshot
 from bench.suites.files import FilesError
 from bench.suites.private import private_suites
@@ -93,14 +94,21 @@ def select(tasks: list[Task], patterns: Collection[str], exclude: Collection[str
     ]
 
 
+def explain_unfetched(inventory: list[Task], suites: Iterable[Suite], patterns: Collection[str]):
+    """Say on stderr which of the suites that the patterns name still need a fetch. Returns all that do."""
+    found = {task.suite.name for task in inventory}
+    unfetched = sorted(suite.name for suite in suites if suite.name not in found)
+    for name in unfetched:
+        if any(fnmatch.fnmatchcase(name, pattern.partition("/")[0]) for pattern in patterns):
+            print(f"no inventory for {name}. Run 'bench fetch {name}'", file=sys.stderr)
+    return unfetched
+
+
 def explain_missing(
     inventory: list[Task], suites: Iterable[Suite], patterns: Collection[str], exclude: Collection[str]
 ):
     """Say on stderr which patterns select or remove nothing, and which suites still need a fetch."""
-    found = {task.suite.name for task in inventory}
-    for name in sorted(suite.name for suite in suites if suite.name not in found):
-        if any(fnmatch.fnmatchcase(name, pattern.partition("/")[0]) for pattern in patterns):
-            print(f"no inventory for {name}. Run 'bench fetch {name}'", file=sys.stderr)
+    _ = explain_unfetched(inventory, suites, patterns)
     for pattern in patterns:
         if not select(inventory, [pattern]):
             print(f"no task matches {pattern!r}", file=sys.stderr)
@@ -110,6 +118,23 @@ def explain_missing(
         if len(remaining) == len(tasks):
             print(f"--exclude {pattern!r} removed nothing", file=sys.stderr)
         tasks = remaining
+
+
+def check_patterns(
+    inventory: list[Task], suites: Iterable[Suite], patterns: Collection[str], exclude: Collection[str]
+):
+    """Stops a batch with a mistyped pattern, because it would leave tasks out or pay for excluded ones."""
+    unfetched = explain_unfetched(inventory, suites, patterns)
+    wrong = [repr(pattern) for pattern in patterns if not select(inventory, [pattern])]
+    # Excluding a suite without a checkout changes nothing.
+    wrong += [
+        f"--exclude {pattern!r}"
+        for pattern in exclude
+        if not select(inventory, [pattern]) and pattern.partition("/")[0] not in unfetched
+    ]
+    if wrong:
+        message = f"nothing started, because no task matches {listed(wrong)}; see `bench list`"
+        raise UsageError(message)
 
 
 def selected(inventory: list[Task], patterns: Collection[str], exclude: Collection[str] = ()):
@@ -181,21 +206,34 @@ def fetch_suites(names: Iterable[str], here: Installation):
 def start_task(name: str, here: Installation):
     matches = selected(here.tasks(), [name])
     if len(matches) != 1:
-        message = "select exactly one task"
+        message = f"select exactly one task, not {len(matches)}: {listed([task.id for task in matches])}"
         raise UsageError(message)
     with cancellation_handler(), ready_checkouts(matches):
         start_by_hand(matches[0], here.runs)
     return 0
 
 
+def check_ids(tasks: list[Task]):
+    """Stops a batch whose results could not be saved."""
+
+    def savable(task: Task):
+        try:
+            return bool(save_result(Unfinished(plan_attempt(task, 1))))
+        except ValueError:
+            return False
+
+    invalid = [repr(task.id) for task in tasks if not savable(task)]
+    repeated = [repr(name) for name, times in Counter(task.id for task in tasks).items() if times > 1]
+    found = (("invalid", invalid), ("duplicate", repeated))
+    if problems := [f"{kind} IDs: {listed(names)}" for kind, names in found if names]:
+        message = f"selected tasks have {'; '.join(problems)}"
+        raise UsageError(message)
+
+
 def plan(command: BatchOptions, inventory: list[Task], here: Installation):
     """The tasks and settings of the batch a command describes."""
     tasks = selected(inventory, command.patterns, command.exclude)
-    try:
-        _ = [save_result(row) for row in unique_attempts(Unfinished(plan_attempt(task, 1)) for task in tasks)]
-    except ValueError:
-        message = "selected tasks have invalid or duplicate IDs"
-        raise UsageError(message) from None
+    check_ids(tasks)
     checkouts = {task.suite.name: task.root for task in tasks if isinstance(task.suite.source, Checkout)}
     return tasks, Batch(
         command.image,
@@ -222,7 +260,9 @@ def preview_batch(command: Preview, here: Installation):
 
 def start_batch(command: Run, here: Installation):
     check_models(here.models)
-    tasks, batch = plan(command, here.tasks(), here)
+    inventory = here.tasks()
+    check_patterns(inventory, here.suites, command.patterns, command.exclude)
+    tasks, batch = plan(command, inventory, here)
     with cancellation_handler(), ready_checkouts(tasks):
         return run(tasks, batch, here.models, here.runs, here.code)
 
@@ -237,10 +277,10 @@ def finish_batch(command: Continue, here: Installation):
 def open_batch(folder: Path):
     try:
         return snapshot(folder)
-    except OSError:
-        message = f"no readable summary.json in {folder}"
-    except ValueError:
-        message = f"invalid summary.json in {folder}. Each task and attempt must be unique."
+    except OSError as error:
+        message = f"no readable summary.json in {folder}: {cause(error)}"
+    except ValueError as error:
+        message = f"invalid summary.json in {folder}: {cause(error)}"
     raise UsageError(message)
 
 
