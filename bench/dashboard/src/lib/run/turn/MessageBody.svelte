@@ -1,12 +1,12 @@
 <script lang="ts">
   import type { Omission } from "#lib/api/schema.ts";
-  import PartHeading from "#lib/run/turn/PartHeading.svelte";
   import { bytes } from "#lib/ui/format.ts";
   import Frame from "#lib/ui/Frame.svelte";
   import LongText from "#lib/ui/LongText.svelte";
-  import { cutBody, layOut, requestColors, requestKind } from "./requests";
+  import { cutBody, layOut, requestColors, requestKind } from "./message";
+  import PartHeading from "./PartHeading.svelte";
 
-  /** The body of a request or of its response, or why it is not here. */
+  /** The body of a request, its response or a callback, or why it is not here. */
   let {
     title,
     status,
@@ -14,7 +14,7 @@
     size,
     text,
     omitted,
-    failed,
+    failed = false,
   }: {
     title: "Request" | "Response";
     /** The response's status. */
@@ -27,7 +27,7 @@
     text: string | null;
     omitted: Omission | null;
     /** Whether the text could not load. */
-    failed: boolean;
+    failed?: boolean;
   } = $props();
 
   const omissions: Record<Omission, string> = {

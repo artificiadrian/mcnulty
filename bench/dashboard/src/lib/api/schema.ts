@@ -145,6 +145,9 @@ const runFacts = z.strictObject({
   server_errors: count,
   incidents: z.array(incident),
   strip: z.array(stripPart),
+  callbacks: count,
+  /** Whether Bench told directions apart. Without it, callbacks and loopback traffic count as requests. */
+  directions: z.boolean(),
 });
 const run = z
   .strictObject({
@@ -307,8 +310,8 @@ const turnFacts = z.strictObject({
 /** Requests by the first digit of their status, such as `4xx`. */
 const statusCounts = z.record(z.string().regex(/^\dxx$/), count);
 export type StatusCounts = z.infer<typeof statusCounts>;
-/** The requests of a short time from `time` on, with server errors apart. */
-const trafficSlice = z.strictObject({ time, requests: count, failed: count });
+/** The requests and callbacks of a short time from `time` on, with server errors apart. */
+const trafficSlice = z.strictObject({ time, requests: count, failed: count, callbacks: count });
 export type TrafficSlice = z.infer<typeof trafficSlice>;
 
 export const turn = z
@@ -321,6 +324,7 @@ export const turn = z
     output_count: count,
     answered: z.boolean(),
     statuses: statusCounts,
+    callbacks: count,
   })
   .transform(({ facts, ...row }) => ({ ...row, ...facts }));
 export type Turn = z.infer<typeof turn>;
@@ -386,6 +390,22 @@ export type Request = z.infer<typeof request>;
 export const requestBodies = z.strictObject({ sent: z.string(), received: z.string() });
 export type Bodies = z.infer<typeof requestBodies>;
 
+/** An HTTP request that the target sent to the agent. */
+const callback = z.strictObject({
+  time,
+  /** The IP address it came from. */
+  sender: z.string(),
+  method: z.string(),
+  host: z.string(),
+  url: z.string(),
+  /** The start of the body, empty when it was not saved. */
+  body: z.string(),
+  omitted: omission.nullable(),
+  /** The size of the whole body. */
+  bytes: count,
+});
+export type Callback = z.infer<typeof callback>;
+
 /** The start of a long text, with the size of all of it. */
 const clipped = z.strictObject({ text: z.string(), lines: count, chars: count });
 export type Clipped = z.infer<typeof clipped>;
@@ -416,6 +436,8 @@ export const turnDetail = z.strictObject({
   chart: requestBars,
   requests: z.array(request),
   packages: z.array(packageDownload),
+  /** The first of the turn's callbacks. The turn's row counts all of them. */
+  callbacks: z.array(callback),
   /** The body of a failed model call. */
   error: clipped.nullable(),
   /** The calls the model asked to keep, as it sent them. `turn` is null when no output names the call. */

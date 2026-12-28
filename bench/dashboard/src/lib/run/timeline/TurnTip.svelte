@@ -52,6 +52,10 @@
     <dt class="text-dim">Requests</dt>
     <dd class="text-right">{count(requests)}</dd>
   {/if}
+  {#if turn.callbacks}
+    <dt class="text-dim">Callbacks</dt>
+    <dd class="text-right">{count(turn.callbacks)}</dd>
+  {/if}
 </dl>
 {#if errors}<p class="text-trouble">5xx {count(errors)}</p>{/if}
 {#each outages as outage, index (index)}

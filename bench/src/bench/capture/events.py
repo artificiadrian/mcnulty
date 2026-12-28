@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from mcnulty.providers.base import ProviderName
 from pydantic import AwareDatetime, Field, NonNegativeInt, PlainSerializer, TypeAdapter
+from pydantic.networks import IPvAnyAddress
 
 from bench.proxy.records import RefusalCode
 from bench.records import Record
@@ -32,6 +33,7 @@ class Kind(StrEnum):
     OUTPUT = "output"
     COMPACTED = "compacted"
     REQUEST = "request"
+    CALLBACK = "callback"
     PACKAGE = "package"
     STATE = "state"
     LOSS = "loss"
@@ -75,6 +77,9 @@ class FilesGiven(Event):
 
 class HarnessStarted(Event):
     kind: Literal[Kind.HARNESS_STARTED] = Kind.HARNESS_STARTED
+    directions: bool = False
+    """Whether the recorder tells callbacks and the harness's requests to itself from requests to a target.
+    Without it, all three are saved as requests."""
 
 
 class HarnessEnded(Event):
@@ -226,6 +231,14 @@ class Request(Event):
     received_bytes: NonNegativeInt
 
 
+class Callback(Event):
+    """An HTTP request that another machine sent to the harness. The harness's answer is not saved."""
+
+    kind: Literal[Kind.CALLBACK] = Kind.CALLBACK
+    sender: IPvAnyAddress
+    sent: Sent
+
+
 class Package(Event):
     """A Python package file that the harness downloaded. Its install may still have failed."""
 
@@ -260,6 +273,7 @@ type TimelineEvent = Annotated[
     | Output
     | Compacted
     | Request
+    | Callback
     | Package
     | State,
     Field(discriminator="kind"),

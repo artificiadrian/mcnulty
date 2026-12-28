@@ -40,7 +40,7 @@ test("a turn has more to load once it called, printed, replied or shortened its 
 });
 
 test("a turn is empty only without any part", () => {
-  const nothing = { steps: [], chart: { size: 1, bars: [] }, packages: [] };
+  const nothing = { steps: [], chart: { size: 1, bars: [] }, packages: [], callbacks: [] };
   expect(isEmpty(makeTurn(1), nothing)).toBe(true);
   expect(isEmpty(makeTurn(1, { thought: "Hm" }), nothing)).toBe(false);
   expect(isEmpty(makeTurn(1, { failure: { status: 500, message: "" } }), nothing)).toBe(false);
@@ -48,4 +48,15 @@ test("a turn is empty only without any part", () => {
     false,
   );
   expect(isEmpty(makeTurn(1), { ...nothing, packages: [{ time: 0, file: "a.whl", size: 1 }] })).toBe(false);
+  const callback = {
+    time: 0,
+    sender: "",
+    method: "GET",
+    host: "",
+    url: "/",
+    body: "",
+    omitted: null,
+    bytes: 0,
+  };
+  expect(isEmpty(makeTurn(1), { ...nothing, callbacks: [callback] })).toBe(false);
 });

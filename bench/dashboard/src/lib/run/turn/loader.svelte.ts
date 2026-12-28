@@ -13,11 +13,13 @@ interface Result {
   address: string;
   revision: string;
   statuses: Turn["statuses"];
+  /** How many callbacks the turn has. The value holds only the first. */
+  callbacks: number;
   value: TurnDetail;
   page: RequestPage;
 }
 
-/** Loads a turn's calls, outputs and one page of its requests once the turn comes near the view. */
+/** Loads a turn's calls, outputs, callbacks and one page of its requests once the turn comes near the view. */
 export class TurnLoader {
   /** The requests to show. The result keeps the page it was loaded for. */
   page = $state.raw<RequestPage>({ first: 0, limit: previewRows, errorsOnly: false });
@@ -109,6 +111,7 @@ export class TurnLoader {
       revision: this.#revision,
       page: this.page,
       statuses: untrack(() => this.#source.turn.statuses),
+      callbacks: untrack(() => this.#source.turn.callbacks),
     };
     const live = this.#live;
     let gone = false;

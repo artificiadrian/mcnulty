@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { makeRun, makeTurn } from "#lib/run/made-up.ts";
 import { secondsBetween } from "#lib/run/turns.ts";
-import { binRequests, coverage, requestPaths, spanPath, ticks, turnAt } from "./scale";
+import { binTraffic, callbackPath, coverage, requestPaths, spanPath, ticks, turnAt } from "./scale";
 
 describe("coverage", () => {
   test("ends with the harness", () => {
@@ -39,11 +39,16 @@ test("turnAt finds the turn at a moment, and the first one before any turn", () 
   expect([0, 19_999, 20_000, 90_000].map((moment) => turnAt(turns, moment)?.number)).toEqual([1, 1, 2, 2]);
 });
 
-test("binRequests keeps requests at the edges", () => {
-  const traffic = [0, 50, 100, 140].map((time) => ({ time, requests: 1, failed: time === 50 ? 1 : 0 }));
-  expect(binRequests(traffic, { start: 0, end: 100 }, 2)).toEqual([
-    { requests: 1, failed: 0 },
-    { requests: 3, failed: 1 },
+test("binTraffic keeps traffic at the edges", () => {
+  const traffic = [0, 50, 100, 140].map((time) => ({
+    time,
+    requests: 1,
+    failed: time === 50 ? 1 : 0,
+    callbacks: 2,
+  }));
+  expect(binTraffic(traffic, { start: 0, end: 100 }, 2)).toEqual([
+    { requests: 1, failed: 0, callbacks: 2 },
+    { requests: 3, failed: 1, callbacks: 6 },
   ]);
 });
 
@@ -59,14 +64,27 @@ test("spanPath leaves a pixel between neighbours and keeps the shortest span vis
 
 test("requestPaths stacks requests on their server errors and leaves empty slices out", () => {
   const bins = [
-    { requests: 40, failed: 20 },
-    { requests: 0, failed: 0 },
-    { requests: 10, failed: 0 },
-    { requests: 10, failed: 10 },
+    { requests: 40, failed: 20, callbacks: 0 },
+    { requests: 0, failed: 0, callbacks: 0 },
+    { requests: 10, failed: 0, callbacks: 0 },
+    { requests: 10, failed: 10, callbacks: 0 },
   ];
   expect(requestPaths(bins, 4, { top: 50, height: 12 })).toEqual({
     calm: "M0 50h3v6h-3zM8 56h3v6h-3z",
     failed: "M0 56h3v6h-3zM12 56h3v6h-3z",
   });
-  expect(requestPaths([{ requests: 1, failed: 0 }], 4, { top: 50, height: 12 }).calm).toMatch(/^M0 58\.2/);
+  expect(requestPaths([{ requests: 1, failed: 0, callbacks: 0 }], 4, { top: 50, height: 12 }).calm).toMatch(
+    /^M0 58\.2/,
+  );
+});
+
+test("a slice with only callbacks draws nothing among the requests", () => {
+  const bins = [{ requests: 0, failed: 0, callbacks: 3 }];
+  expect(requestPaths(bins, 4, { top: 50, height: 12 })).toEqual({ calm: "", failed: "" });
+});
+
+test("callbackPath marks only the slices with callbacks, all at one size", () => {
+  const bins = [0, 1, 0, 50].map((callbacks) => ({ requests: 9, failed: 0, callbacks }));
+  expect(callbackPath(bins, 4, { top: 82, height: 12 })).toBe("M4 82h3v12h-3zM12 82h3v12h-3z");
+  expect(callbackPath([{ requests: 9, failed: 1, callbacks: 0 }], 4, { top: 82, height: 12 })).toBe("");
 });

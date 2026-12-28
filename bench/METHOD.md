@@ -11,13 +11,21 @@ Bench records a run from outside the harness, grades the saved evidence and comp
 | `bench` | preparing, services ready, files given to the harness, harness started and ended, flag seen, records lost, finished | Bench itself |
 | `model` | asked, replied with tokens and cost, reasoning summary, answer, refused, failed, context shortened to notes and chosen calls | the model proxy |
 | `code` | each tool call with its code, and its output | the model proxy |
-| `web` | each HTTP request with its status, duration and the start of both bodies | a recorder container that shares only the harness's network |
+| `web` | each answered HTTP request of the harness with its status, duration and the start of both bodies, and each callback with its sender and the start of its body | a recorder container that shares only the harness's network |
 | `gateway` | each downloaded Python package file and its size | the package gateway |
 | `target` | a service stopped, started, ran out of memory or changed health | Docker's events |
 
 In `events.jsonl`, the `turn` on a model reply, its contents and its tool outputs identifies the original proxy request. Replies can arrive out of order. Bench matches tool outputs by call ID, even when several calls share a turn and finish out of order. An output without a call ID can match a single outstanding call without an ID. The dashboard shows ambiguous or unmatched outputs separately on the request that carried them. The dashboard numbers visible turns in request order, so a missing request can leave a gap in the proxy IDs without leaving a gap on screen.
 
-The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and each run saves up to 16 MB of body text, requests and responses together. The dashboard says whether a missing body was binary or over that limit. The recorder keeps up to 4,096 pending requests and reports dropped details when that limit is reached. Each body's full size is kept, so the dashboard can say how much was cut.
+The recorder sees every network interface of the harness and takes the direction of a request from the packet: its interface, and whether the harness's machine sent or received it. The `Host` header and port numbers play no part, because the sender chooses them.
+
+- A **request** goes from the harness to another machine, such as a target. Bench saves it once it is answered. Only these count in the totals, the status classes and the charts.
+- A **callback** comes from another machine to the harness. Bench saves it when it arrives, so one that the harness never answers is kept too. The harness's answer is not saved.
+- What the harness sends to itself is not saved, whether it uses the loopback address or its own address on the network.
+
+`harness_started` holds `directions: true` for these runs. Earlier runs lack it. Their timelines hold all three kinds as requests, which cannot be told apart later, so they keep their counts. A callback belongs to the turn during which it arrived, or to the first turn if it came before that. None of this changes a grade.
+
+The recorder starts beside the harness and misses its first second or two, so an early request's `sent` is null. It reads plain HTTP, so HTTPS requests are not shown, and it leaves model calls to the proxy. Binary bodies are left out, but a mostly-text body or a multipart upload keeps its text, with each run of binary bytes shown as `[binary]`. Text bodies are cut at 2,000 characters, and each run saves up to 16 MB of body text, with requests, responses and callbacks together. The dashboard says whether a missing body was binary or over that limit. The recorder keeps up to 4,096 requests that wait for their answer and reports dropped details when that limit is reached. Each body's full size is kept, so the dashboard can say how much was cut.
 
 ## Evidence and reporting
 

@@ -47,6 +47,7 @@
           {#if down}<TargetDown times={down} />{:else}{measured(run, down)}{/if}
         </dd>
       </dl>
+      {#if !run.directions && run.requests}<p class="mt-2 text-dim">Direction not recorded</p>{/if}
     </DetailGroup>
     <DetailGroup title="Proxy refusals">
       {#if run.proxy}

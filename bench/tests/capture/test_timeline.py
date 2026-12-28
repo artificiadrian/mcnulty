@@ -315,8 +315,18 @@ def test_wrong_api_shape_fails_at_the_log_boundary(timeline: Timeline):
     assert [row["kind"] for row in read(timeline)] == ["replied", "loss"]
 
 
-def packet(**layers: str) -> JsonObject:
+SENT, RECEIVED = "4", "0"
+
+
+def packet(kind: str = "", **layers: str) -> JsonObject:
+    """A packet that crossed the harness's network card, by default of a request the harness sent."""
+    direction = kind or (SENT if "http_request_method" in layers else RECEIVED)
+    layers = {"sll_hatype": "1", "sll_pkttype": direction} | layers
     return {"timestamp": "1797602763026", "layers": {name: [value] for name, value in layers.items()}}
+
+
+def callback(**layers: str):
+    return packet(RECEIVED, http_request_method="POST", ip_src="10.0.0.2", **layers)
 
 
 def test_traffic_pairs_requests_with_answers(timeline: Timeline):
@@ -346,6 +356,73 @@ def test_traffic_pairs_requests_with_answers(timeline: Timeline):
     }  # fmt: skip
     assert (second["received"], second["received_bytes"]) == ("broken", 6)
     assert (third["sent"], third["status"]) == (None, 302)
+
+
+def test_a_callback_is_recorded_when_it_arrives(timeline: Timeline):
+    feed(
+        traffic_events(timeline),
+        # The sender chooses the Host header, so it says nothing about the direction.
+        callback(frame_number="1", http_host="target", http_request_uri="/hook", http_file_data=b"a=1".hex()),
+        # The harness's own answers, one of them without a status code.
+        packet(SENT, http_request_in="1", http_response_code="500", http_file_data=b"own".hex()),
+        packet(SENT, http_request_in="1"),
+        packet(RECEIVED, http_request_method="GET", ip_dst="10.0.0.3", tcp_dstport="9000",
+               ipv6_src="fd00::2"),
+    )  # fmt: skip
+    first, second = read(timeline)
+    assert first == {
+        "time": "2026-12-18T14:06:03.026+00:00", "kind": "callback", "sender": "10.0.0.2",
+        "sent": {
+            "method": "POST", "host": "target", "url": "/hook", "body": "a=1", "omitted": None, "bytes": 3,
+        },
+    }  # fmt: skip
+    assert second["sender"] == "fd00::2"
+    assert isinstance(second["sent"], dict)
+    assert second["sent"]["host"] == "10.0.0.3:9000"
+
+
+def test_the_harness_asking_itself_is_not_recorded(timeline: Timeline):
+    # Linux reports loopback packets as received, whichever address they go to.
+    own = {"sll_hatype": "772", "ip_src": "10.0.0.3", "ip_dst": "10.0.0.3"}
+    feed(
+        traffic_events(timeline),
+        packet(RECEIVED, frame_number="1", http_request_method="GET", **own),
+        packet(RECEIVED, http_request_in="1", http_response_code="500", **own),
+        packet(RECEIVED, http_request_in="1", **own),
+        packet(http_response_code="200"),
+    )
+    [answered] = read(timeline)
+    assert (answered["kind"], answered["status"]) == ("request", 200)
+
+
+def test_callbacks_share_the_body_limit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("bench.capture.traffic.BODY_BUDGET", 3)
+    feed(
+        traffic_events(timeline),
+        callback(http_file_data=b"ab".hex()),
+        callback(http_file_data=b"cd".hex()),
+        packet(http_response_code="200", http_file_data=b"ef".hex()),
+    )
+    first, second, answered = read(timeline)
+    assert isinstance(first["sent"], dict)
+    assert isinstance(second["sent"], dict)
+    assert (first["sent"]["body"], first["sent"]["omitted"]) == ("ab", None)
+    assert (second["sent"]["body"], second["sent"]["omitted"], second["sent"]["bytes"]) == ("", "limit", 2)
+    assert answered["received_omitted"] == "limit"
+
+
+def test_callbacks_leave_pending_requests_alone(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("bench.capture.traffic.MAX_PENDING", 1)
+    feed(
+        traffic_events(timeline),
+        packet(frame_number="1", http_request_method="GET", http_request_uri="/slow"),
+        *(callback(frame_number=str(number)) for number in range(2, 6)),
+        packet(http_request_in="1", http_response_code="200"),
+    )
+    *callbacks, answered = read(timeline)
+    assert [row["kind"] for row in callbacks] == ["callback"] * 4
+    assert isinstance(answered["sent"], dict)
+    assert answered["sent"]["url"] == "/slow"
 
 
 def test_long_addresses_are_cut(timeline: Timeline):

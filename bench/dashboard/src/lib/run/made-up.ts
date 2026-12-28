@@ -22,6 +22,7 @@ export function makeTurn(number: number, facts: Partial<Turn> = {}): Turn {
     answered: false,
     repeats: null,
     statuses: {},
+    callbacks: 0,
     ...facts,
   };
 }

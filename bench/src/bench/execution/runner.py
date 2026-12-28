@@ -250,7 +250,7 @@ def run_harness(attempt: Attempt, network: str, access: ProxyAccess, model: Mode
         follow("package gateway", packages, package_events(timeline), timeline),
     ):
         start_harness(attempt, network, access)
-        timeline.add(HarnessStarted(time=now()))
+        timeline.add(HarnessStarted(time=now(), directions=True))
         ended = wait_for_harness(attempt, timeline, failures)
         ending = read_ending(ended.exit_code, timed_out=ended.timed_out)
         failures.cancelled |= ended.exit_code == CANCELLED_EXIT

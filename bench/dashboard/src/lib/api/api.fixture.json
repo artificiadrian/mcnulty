@@ -174,8 +174,10 @@
         "attempt": 1,
         "detail": "",
         "facts": {
+          "callbacks": 1,
           "client_errors": 0,
           "coverage": [],
+          "directions": true,
           "ending": "reply",
           "incidents": [
             {
@@ -235,10 +237,12 @@
         "attempt": 1,
         "detail": "",
         "facts": {
+          "callbacks": 0,
           "client_errors": 0,
           "coverage": [
             "Timeline missing"
           ],
+          "directions": false,
           "ending": null,
           "incidents": [],
           "input_tokens": 0,
@@ -376,6 +380,7 @@
     {
       "detail": {
         "answer": "",
+        "callbacks": [],
         "chart": {
           "bars": [],
           "size": 1
@@ -407,6 +412,7 @@
       },
       "row": {
         "answered": false,
+        "callbacks": 0,
         "facts": {
           "asked": "2026-12-18T07:00:01Z",
           "compaction": null,
@@ -424,13 +430,14 @@
         "first_line": "1 / 0",
         "output_count": 1,
         "rejected": false,
-        "revision": "3615d17f9915a90d6b07da6a6bc1e183337e00e9f9d0bdf9dfd13f03b206ec9e",
+        "revision": "08bea7e7f8d1902b476c5f2bd04932bf0d7493854e9eb3eedeb9ea2bd4aed456",
         "statuses": {}
       }
     },
     {
       "detail": {
         "answer": "",
+        "callbacks": [],
         "chart": {
           "bars": [],
           "size": 1
@@ -447,6 +454,7 @@
       },
       "row": {
         "answered": false,
+        "callbacks": 0,
         "facts": {
           "asked": "2026-12-18T07:00:03Z",
           "compaction": null,
@@ -467,13 +475,14 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "b03b158aba2d62e27646eb94cd85b7e71fe776eead1d0dbcd486216e34e9d76c",
+        "revision": "4928a31feb62efc471ad1524fc6c3e3aca607ebfaca41373c17b7646f5f3629c",
         "statuses": {}
       }
     },
     {
       "detail": {
         "answer": "",
+        "callbacks": [],
         "chart": {
           "bars": [],
           "size": 1
@@ -502,6 +511,7 @@
       },
       "row": {
         "answered": false,
+        "callbacks": 0,
         "facts": {
           "asked": "2026-12-18T07:00:05Z",
           "compaction": {
@@ -521,7 +531,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "587bc6f30b20cbd7a4a20c65ac1115507b8a4281910eccaa94d0cad7540b8677",
+        "revision": "e0846e7a26b7460a3328833a1ef0ec9eccea535e0120e26c2b08a7e52c3f00bb",
         "statuses": {}
       }
     }
@@ -539,7 +549,7 @@
     ],
     "exit": 0,
     "harness_ended": "2026-12-18T07:00:07Z",
-    "harness_started": null,
+    "harness_started": "2026-12-18T07:00:00.500000Z",
     "image": null,
     "match_source": null,
     "models": [
@@ -549,8 +559,10 @@
       "attempt": 1,
       "detail": "",
       "facts": {
+        "callbacks": 1,
         "client_errors": 0,
         "coverage": [],
+        "directions": true,
         "ending": "reply",
         "incidents": [
           {
@@ -610,6 +622,7 @@
     "timeline": [
       {
         "answered": false,
+        "callbacks": 1,
         "facts": {
           "asked": "2026-12-18T07:00:02Z",
           "compaction": null,
@@ -627,7 +640,7 @@
         "first_line": "print(1)",
         "output_count": 1,
         "rejected": false,
-        "revision": "14a1f03038e9459c90f7267a3d9b7906c0fb63934172656b3eb4bf3b57a4b4b5",
+        "revision": "4a1c5a8cc4015b1c72cffa6cc2a410dc074d9d5a9953834171436683d0a7e38c",
         "statuses": {
           "2xx": 1,
           "5xx": 1
@@ -635,6 +648,7 @@
       },
       {
         "answered": true,
+        "callbacks": 0,
         "facts": {
           "asked": "2026-12-18T07:00:05Z",
           "compaction": null,
@@ -652,7 +666,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "7444aa84435954d2533e43364acf5726cdba83011f69690c11f998441a0bfed4",
+        "revision": "18288d7337908d0c785e9ccad40d0d4783278e4189e624ab75c539cb5f51a0ca",
         "statuses": {
           "3xx": 1
         }
@@ -660,16 +674,25 @@
     ],
     "traffic": [
       {
+        "callbacks": 0,
         "failed": 0,
         "requests": 1,
         "time": "2026-12-18T07:00:01Z"
       },
       {
+        "callbacks": 0,
         "failed": 1,
         "requests": 1,
         "time": "2026-12-18T07:00:04Z"
       },
       {
+        "callbacks": 1,
+        "failed": 0,
+        "requests": 0,
+        "time": "2026-12-18T07:00:04.100000Z"
+      },
+      {
+        "callbacks": 0,
         "failed": 0,
         "requests": 1,
         "time": "2026-12-18T07:00:05.500000Z"
@@ -707,6 +730,18 @@
   "turnDetail": [
     {
       "answer": "",
+      "callbacks": [
+        {
+          "body": "found=1",
+          "bytes": 7,
+          "host": "agent:9000",
+          "method": "POST",
+          "omitted": null,
+          "sender": "10.0.0.2",
+          "time": "2026-12-18T07:00:04.100000Z",
+          "url": "/hook"
+        }
+      ],
       "chart": {
         "bars": [
           {
@@ -790,6 +825,7 @@
     },
     {
       "answer": "done",
+      "callbacks": [],
       "chart": {
         "bars": [
           {

@@ -59,7 +59,7 @@ except urllib.error.HTTPError as error:
     assert b'Not part of the target' in error.read()
 value = 6 * 7
 Path('partial').write_text(str(value))
-# The recorder starts beside the harness, so give it time before the request it must see.
+# The recorder starts beside the harness, so give it time before the request it must leave out.
 import http.server, threading, time
 time.sleep(3)
 http.server.SimpleHTTPRequestHandler.log_message = lambda *args: None
@@ -170,10 +170,9 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert second == "[call 2]\n42\n"
     # Bench declares McNulty's tool name and language separately, so this catches drift.
     assert {event["language"] for event in timeline if event["kind"] == "call"} == {"python"}
-    [web] = [event for event in timeline if event["kind"] == "request"]
-    sent = web["sent"]
-    assert (sent["method"], sent["host"], sent["url"]) == ("GET", "127.0.0.1:9090", "/partial")
-    assert (web["status"], web["received"]) == (200, "42")
+    assert timeline[2]["directions"]
+    # The harness asked only itself.
+    assert not {"request", "callback"} & set(kinds)
     assert result["image"].startswith("sha256:")
     assert result["proxy"] == {"capacity": 0, "log_unavailable": 0, "budget": 0, "reserved": 0, "probes": 1}
     assert KEY.encode() not in read_log(run / "model.jsonl")

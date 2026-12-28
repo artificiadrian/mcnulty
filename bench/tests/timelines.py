@@ -51,6 +51,11 @@ def unrecorded(second: float, status: int):
     return event(second, "request", sent=None, status=status, ms=None, type="", received="", received_bytes=0)
 
 
+def callback(second: float, url: str, body: str = ""):
+    sent = {"method": "POST", "host": "agent:9000", "url": url, "body": body, "bytes": len(body)}
+    return event(second, "callback", sender="10.0.0.2", sent=sent)
+
+
 def harness_ended(second: float, exit_code: int | None, *, timed_out: bool = False):
     return event(second, "harness_ended", exit_code=exit_code, timed_out=timed_out)
 
@@ -61,11 +66,13 @@ def finished(status: Status):
 
 EVENTS = [
     event(0, "preparing"),
+    event(0.5, "harness_started", directions=True),
     request(1, "/early", 200),
     event(2, "asked", turn=1, model="sample", provider="openai"),
     replied(3),
     event(3, "call", turn=1, name="python", text="print(1)", language="python"),
     request(4, "/", 500, body="q=1", received="oops"),
+    callback(4.1, "/hook", body="found=1"),
     event(4.2, "package", file="shape_kit-1.2-py3-none-any.whl", size=38_000_000),
     event(4.5, "state", service="web", text="is unhealthy", bad=True),
     event(5, "output", turn=1, call_index=0, text="the flag"),

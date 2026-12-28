@@ -3,7 +3,19 @@ from typing import get_args
 
 import pytest
 from pydantic import ValidationError
-from timelines import EVENTS, START, asked, ended, event, finished, found, harness_ended, replied, request
+from timelines import (
+    EVENTS,
+    START,
+    asked,
+    callback,
+    ended,
+    event,
+    finished,
+    found,
+    harness_ended,
+    replied,
+    request,
+)
 
 from bench.analysis import timelines
 from bench.analysis.digest import TRAFFIC_SLICES, StopCause, Stretch, digest
@@ -11,7 +23,15 @@ from bench.analysis.story import Failure, KeptCall, Printed, tell
 from bench.analysis.timelines import Reading
 from bench.capture import events
 from bench.capture.events import Kind, TimelineEvent
-from bench.dashboard.turns import FIRST_LINE_CHARS, SHOWN_CHARS, TURN_BARS, clip, describe_turn, show_turn
+from bench.dashboard.turns import (
+    FIRST_LINE_CHARS,
+    SHOWN_CALLBACKS,
+    SHOWN_CHARS,
+    TURN_BARS,
+    clip,
+    describe_turn,
+    show_turn,
+)
 from bench.verdicts import Status
 
 
@@ -66,6 +86,62 @@ def test_events_become_turns():
     assert first.facts.ended == second.facts.asked
     assert (second.answer, second.facts.ended) == ("done", found(story.end).time)
     assert story.incidents[0].turn == 1
+
+
+def test_a_callback_is_no_request_to_the_target():
+    hook = callback(2, "/hook", body="found=1")
+    story = tell([asked(1), request(1.5, "/", 200), hook, asked(3, 2), callback(3.5, "/late")])
+    first, second = story.turns
+    assert (first.callbacks, len(second.callbacks)) == ((hook,), 1)
+    assert (first.statuses, second.statuses) == ({"2xx": 1}, {})
+    facts = digest(story)
+    assert (facts.requests, facts.callbacks, facts.server_errors) == (1, 2, 0)
+    assert [(part.requests, part.failed) for part in facts.strip] == [(1, 0), (0, 0)]
+    parts = [(part.requests, part.failed, part.callbacks) for part in Reading(story).traffic]
+    assert parts == [(1, 0, 0), (0, 0, 1), (0, 0, 1)]
+    assert [describe_turn(turn).callbacks for turn in story.turns] == [1, 1]
+    detail = show_turn(first)
+    assert (len(detail.requests), len(detail.chart.bars)) == (1, 1)
+    assert [row.model_dump(mode="json") for row in detail.callbacks] == [
+        {
+            "time": "2026-12-18T07:00:02Z", "sender": "10.0.0.2", "method": "POST", "host": "agent:9000",
+            "url": "/hook", "body": "found=1", "omitted": None, "bytes": 7,
+        }
+    ]  # fmt: skip
+
+
+def test_callbacks_before_the_first_turn_still_count():
+    early = [callback(0, "/a"), callback(0.5, "/b")]
+    alone = tell(early)
+    assert alone.turns == ()
+    assert digest(alone).callbacks == 2
+    [turn] = tell([*early, asked(1)]).turns
+    assert turn.callbacks == tuple(early)
+    assert digest(tell([*early, asked(1)])).callbacks == 2
+
+
+def test_a_new_callback_changes_the_turns_revision():
+    rows = [asked(1), request(2, "/", 200)]
+    versions = [rows, [*rows, callback(3, "/a")], [*rows, callback(3, "/a"), callback(4, "/a")]]
+    assert len({tell(version).turns[0].revision for version in versions}) == 3
+
+
+def test_a_turn_lists_its_first_callbacks():
+    [turn] = tell(
+        [asked(1), *(callback(2 + index, f"/{index}") for index in range(SHOWN_CALLBACKS + 1))]
+    ).turns
+    assert describe_turn(turn).callbacks == SHOWN_CALLBACKS + 1
+    assert [row.url for row in show_turn(turn).callbacks] == [f"/{index}" for index in range(SHOWN_CALLBACKS)]
+
+
+def test_a_saved_run_without_directions_says_so():
+    rows = [request(1, "/", 500), asked(2), request(3, "/", 200)]
+    old, new = (
+        digest(tell([event(0, "harness_started", **given), *rows])) for given in ({}, {"directions": True})
+    )
+    assert (old.directions, new.directions) == (False, True)
+    assert old.model_copy(update={"directions": True}) == new
+    assert (old.requests, old.server_errors, old.callbacks) == (2, 1, 0)
 
 
 def test_a_package_download_is_no_request_to_the_target():

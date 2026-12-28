@@ -151,6 +151,7 @@ class Turn(Record):
     answers: tuple[str, ...]
     steps: tuple[Step, ...]
     requests: tuple[events.Request, ...]
+    callbacks: tuple[events.Callback, ...] = ()
     packages: tuple[events.Package, ...] = ()
     error: str | None = None
     """The whole body of a failed model call."""
@@ -193,6 +194,7 @@ class _Turn:
     answers: list[str] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
     requests: list[events.Request] = field(default_factory=list)
+    callbacks: list[events.Callback] = field(default_factory=list)
     packages: list[events.Package] = field(default_factory=list)
     compacted: events.Compacted | None = None
 
@@ -238,6 +240,7 @@ class _Turn:
             answers=tuple(self.answers),
             steps=steps,
             requests=tuple(self.requests),
+            callbacks=tuple(self.callbacks),
             packages=tuple(self.packages),
             error=self.failure.text if self.failure else None,
             compaction=compaction,
@@ -271,6 +274,8 @@ class Observation(Record):
 class Story:
     started: datetime | None = None
     harness_started: datetime | None = None
+    directions: bool = False
+    """Whether the recorder told callbacks from requests."""
     end: events.HarnessEnded | None = None
     budget_spent: bool = False
     spent: float = 0
@@ -282,6 +287,7 @@ class Story:
     turns: tuple[Turn, ...] = ()
     coverage: tuple[str, ...] = ()
     unassigned_statuses: tuple[int, ...] = ()
+    unassigned_callbacks: int = 0
     incidents: tuple[Incident, ...] = ()
 
 
@@ -299,6 +305,7 @@ def labelled(text: str, choice: int | None):
 def tell(timeline: Iterable[TimelineEvent | Gap]):
     """Match model events by request ID. Unlabelled traffic follows the latest question."""
     started = harness_started = None
+    directions = False
     observation: Observation | None = None
     models: set[str] = set()
     uncertain = False
@@ -306,7 +313,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
     spent = lost = 0.0
     budget_spent = False
     coverage: list[str] = []
-    traffic: list[events.Request | events.Package | State] = []
+    traffic: list[events.Request | events.Callback | events.Package | State] = []
     turns: list[_Turn] = []
     by_id: dict[int, _Turn] = {}
     for event in timeline:
@@ -330,6 +337,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
                 pass
             case events.HarnessStarted():
                 harness_started = time
+                directions = event.directions
             case events.HarnessEnded():
                 end = event
             case events.FlagSeen():
@@ -379,7 +387,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             case events.Compacted():
                 if turn:
                     turn.compacted = event
-            case events.Request() | events.Package() | State():
+            case events.Request() | events.Callback() | events.Package() | State():
                 traffic.append(event)
 
     # Replayed model rows may follow the exit event even when they happened before it.
@@ -392,6 +400,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
     ordered = sorted(turns, key=lambda turn: turn.asked)
     incidents: list[Incident] = []
     unassigned_statuses: list[int] = []
+    unassigned_callbacks = 0
     for item in sorted(traffic, key=lambda item: item.time):
         index = bisect_right(ordered, item.time, key=lambda turn: turn.asked) - 1
         if isinstance(item, State):
@@ -402,6 +411,11 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
         elif isinstance(item, events.Package):
             if ordered:
                 ordered[max(index, 0)].packages.append(item)
+        elif isinstance(item, events.Callback):
+            if ordered:
+                ordered[max(index, 0)].callbacks.append(item)
+            else:
+                unassigned_callbacks += 1
         elif ordered:
             ordered[max(index, 0)].requests.append(item)
         else:
@@ -409,6 +423,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
     return Story(
         started=started,
         harness_started=harness_started,
+        directions=directions,
         end=end,
         budget_spent=budget_spent,
         spent=spent,
@@ -419,6 +434,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
         turns=tuple(iter_turns(turns)),
         coverage=tuple(coverage),
         unassigned_statuses=tuple(unassigned_statuses),
+        unassigned_callbacks=unassigned_callbacks,
         incidents=tuple(incidents),
     )
 

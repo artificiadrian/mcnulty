@@ -4,6 +4,8 @@ import hashlib
 from datetime import datetime
 from itertools import batched, islice
 
+from pydantic.networks import IPvAnyAddress
+
 from bench.analysis.story import KeptCall, Printed, Turn, TurnFacts, labelled
 from bench.capture import events
 from bench.records import Record
@@ -13,6 +15,9 @@ TURN_BARS = 300
 
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
+
+# A target can call back in a loop. The row still counts every callback.
+SHOWN_CALLBACKS = 100
 
 # The page asks for every row each second while a run is live, and a row shows one line.
 FIRST_LINE_CHARS = 300
@@ -29,6 +34,7 @@ class TurnRow(Record):
     answered: bool
     output_count: int
     statuses: frozendict[str, int]
+    callbacks: int
 
 
 def shorten(text: str):
@@ -52,6 +58,7 @@ def describe_turn(turn: Turn):
         answered=bool(turn.answers),
         output_count=sum(step.output is not None for step in turn.steps),
         statuses=turn.statuses,
+        callbacks=len(turn.callbacks),
     )
 
 
@@ -174,6 +181,33 @@ def draw_bars(requests: tuple[events.Request, ...]):
     )
 
 
+class CallbackRow(Record):
+    """A request that another machine sent to the harness."""
+
+    time: datetime
+    sender: IPvAnyAddress
+    method: str
+    host: str
+    url: str
+    body: str
+    omitted: events.Omission | None
+    bytes: int
+
+    @classmethod
+    def of(cls, callback: events.Callback):
+        sent = callback.sent
+        return cls(
+            time=callback.time,
+            sender=callback.sender,
+            method=sent.method,
+            host=sent.host,
+            url=sent.url,
+            body=sent.body,
+            omitted=sent.omitted,
+            bytes=sent.bytes,
+        )
+
+
 class PackageRow(Record):
     """A Python package file that the harness downloaded."""
 
@@ -187,6 +221,8 @@ class TurnDetail(Record):
     steps: tuple[ClippedStep, ...]
     chart: Bars
     requests: tuple[RequestPreview, ...]
+    callbacks: tuple[CallbackRow, ...]
+    """The turn's first callbacks."""
     packages: tuple[PackageRow, ...]
     error: Clipped | None
     """The body of a failed model call."""
@@ -224,6 +260,7 @@ def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_erro
         ),
         chart=draw_bars(turn.requests),
         requests=tuple(RequestPreview.of(index, request) for index, request in islice(chosen, limit)),
+        callbacks=tuple(CallbackRow.of(callback) for callback in turn.callbacks[:SHOWN_CALLBACKS]),
         packages=tuple(PackageRow(time=row.time, file=row.file, size=row.size) for row in turn.packages),
         error=clip(turn.error) if turn.error is not None else None,
         compaction=ClippedCompaction(notes=clip(turn.compaction.notes), kept=turn.compaction.kept)

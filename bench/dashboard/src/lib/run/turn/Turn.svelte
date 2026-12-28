@@ -7,6 +7,7 @@
   import Frame from "#lib/ui/Frame.svelte";
   import TextButton from "#lib/ui/TextButton.svelte";
   import Value from "#lib/ui/Value.svelte";
+  import Callbacks from "./callbacks/Callbacks.svelte";
   import Compaction from "./Compaction.svelte";
   import { hasMore, isEmpty } from "./contents";
   import { TurnLoader } from "./loader.svelte";
@@ -18,7 +19,7 @@
   import ToolCall from "./ToolCall.svelte";
   import TurnHeader from "./TurnHeader.svelte";
 
-  /** One turn of the transcript. Its calls, outputs and requests load once it comes near the view. */
+  /** One turn of the transcript. Its calls, outputs, requests and callbacks load once it comes near the view. */
   let {
     turn,
     address,
@@ -95,6 +96,9 @@
         onpage={(next: RequestPage) => (loader.page = next)}
         loading={loader.loading}
       />
+    {/if}
+    {#if current && current.value.callbacks.length}
+      <Callbacks callbacks={current.value.callbacks} total={current.callbacks} start={turn.asked} />
     {/if}
     {#if loader.message}
       <p class="text-dim">

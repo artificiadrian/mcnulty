@@ -148,9 +148,9 @@
 
   let followed = false;
 
-  // While following, each new turn and request brings the end into view, and so does the end of the run.
+  // While following, each new turn, request and callback brings the end into view, and so does the end of the run.
   $effect(() => {
-    void [run.timeline.length, run.requests];
+    void [run.timeline.length, run.requests, run.callbacks];
     // Turning it on is the reader's latest act, so what they scrolled before must not turn it off again.
     if (following && !followed) acted = -Infinity;
     if (following) void tick().then(() => toEnd(true));

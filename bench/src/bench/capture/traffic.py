@@ -3,8 +3,11 @@
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from enum import StrEnum
+from ipaddress import ip_address
 
 from bench.capture.events import (
+    Callback,
     Omission,
     Request,
     Sent,
@@ -23,9 +26,19 @@ TEXT_SHARE = 0.9
 BODY_BUDGET = 16_000_000
 MAX_PENDING = 4096
 TRAFFIC_FIELDS = (
-    "frame.number", "ip.dst", "tcp.dstport", "http.request.method", "http.host", "http.request.uri",
-    "http.response.code", "http.request_in", "http.time", "http.content_type", "http.file_data",
+    "frame.number", "sll.hatype", "sll.pkttype", "ip.src", "ipv6.src", "ip.dst", "tcp.dstport",
+    "http.request.method", "http.host", "http.request.uri", "http.response.code", "http.request_in",
+    "http.time", "http.content_type", "http.file_data",
 )  # fmt: skip
+# Linux's type of the loopback interface. It also carries what the harness sends to its own outside address.
+LOOPBACK = "772"
+
+
+class Direction(StrEnum):
+    """Linux's packet type, which says whether the harness's machine received or sent a packet."""
+
+    RECEIVED = "0"
+    SENT = "4"
 
 
 def traffic_command(container: str, harness: str, image: str, ignored: Iterable[str]):
@@ -71,7 +84,7 @@ class Packet(Record):
 
 
 def traffic_events(timeline: Timeline):
-    """Handle the recorder's packets: one event per answered request."""
+    """Handle the recorder's packets: one event per answered request of the harness, and one per callback."""
     requests: dict[str, Sent] = {}
     dropped = False
     incomplete = False
@@ -102,6 +115,9 @@ def traffic_events(timeline: Timeline):
         def header(name: str):
             return first(name)[:HEADER_CHARACTERS]
 
+        if first("sll_hatype") == LOOPBACK:
+            return
+        direction = Direction(first("sll_pkttype"))
         time = datetime.fromtimestamp(packet.timestamp / 1000, UTC)
         # tshark sometimes separates the hex bytes with colons. Keep the full size even without the text.
         raw = first("http_file_data").replace(":", "")
@@ -109,13 +125,8 @@ def traffic_events(timeline: Timeline):
         content_type = header("http_content_type")
         if method := first("http_request_method"):
             host = header("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
-            if len(requests) >= MAX_PENDING:
-                _ = requests.pop(next(iter(requests)))
-                if not dropped:
-                    timeline.loss("traffic pending limit reached, request details dropped")
-                    dropped = True
             body, omitted = keep(raw, content_type)
-            requests[first("frame_number")] = Sent(
+            sent = Sent(
                 method=method,
                 host=host,
                 url=header("http_request_uri"),
@@ -123,6 +134,19 @@ def traffic_events(timeline: Timeline):
                 omitted=omitted,
                 bytes=size,
             )
+            if direction is Direction.RECEIVED:
+                sender = ip_address(first("ip_src") or first("ipv6_src"))
+                timeline.add(Callback(time=time, sender=sender, sent=sent))
+                return
+            if len(requests) >= MAX_PENDING:
+                _ = requests.pop(next(iter(requests)))
+                if not dropped:
+                    timeline.loss("traffic pending limit reached, request details dropped")
+                    dropped = True
+            requests[first("frame_number")] = sent
+            return
+        if direction is Direction.SENT:
+            # The harness's own answer to a callback.
             return
         code = first("http_response_code")
         if not code:

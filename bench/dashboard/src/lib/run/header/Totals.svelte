@@ -2,11 +2,11 @@
   import type { RunDetail } from "#lib/api/schema.ts";
   import { runCost } from "#lib/outcome/cost.ts";
   import { measured } from "#lib/outcome/status.ts";
-  import { compact, elapsed } from "#lib/ui/format.ts";
+  import { compact, count, elapsed } from "#lib/ui/format.ts";
   import Value from "#lib/ui/Value.svelte";
   import Fact from "./Fact.svelte";
 
-  /** What the run took: time, cost, turns, tokens and requests. */
+  /** What the run took: time, cost, turns, tokens, requests and callbacks. */
   let { run, total, unfinished }: { run: RunDetail; total: number; unfinished: boolean } = $props();
 </script>
 
@@ -21,4 +21,5 @@
     <Value text={measured(run, run.output_tokens, compact)} />
   </Fact>
   <Fact label="Requests">{measured(run, run.requests)}</Fact>
+  {#if run.callbacks}<Fact label="Callbacks">{count(run.callbacks)}</Fact>{/if}
 </dl>

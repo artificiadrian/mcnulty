@@ -1,7 +1,7 @@
 <script lang="ts">
   import { askRequest, paths } from "#lib/api/client.ts";
   import type { Bodies, Request } from "#lib/api/schema.ts";
-  import MessageBody from "./MessageBody.svelte";
+  import MessageBody from "#lib/run/turn/MessageBody.svelte";
 
   /**
    * An opened request's bodies, loaded once. While a run is live its turn's `revision` keeps changing: loaded

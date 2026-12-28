@@ -68,33 +68,39 @@ def ending(story: Story):
 
 
 class TrafficSlice(Record):
-    """The requests of a short time from `time` on."""
+    """The requests and callbacks of a short time from `time` on."""
 
     time: datetime
     requests: int
     failed: int
     """The requests with a server error."""
+    callbacks: int
 
 
 def slice_traffic(turns: tuple[Turn, ...]):
-    """The run's requests over time. A slice lasts a power of two milliseconds and starts at a multiple of it,
+    """The run's traffic over time. A slice lasts a power of two milliseconds and starts at a multiple of it,
     so a live run's slices stay in place as it grows."""
     moments = [
         (round(request.time.timestamp() * 1000), request.status >= 500)
         for turn in turns
         for request in turn.requests
     ]
-    if not moments:
+    called = [round(callback.time.timestamp() * 1000) for turn in turns for callback in turn.callbacks]
+    times = [*(moment for moment, _ in moments), *called]
+    if not times:
         return
-    length = max(moments)[0] - min(moments)[0]
+    length = max(times) - min(times)
     step = 1
     while length // step >= TRAFFIC_SLICES - 1:
         step *= 2
     requests = Counter(moment // step for moment, _ in moments)
     failed = Counter(moment // step for moment, bad in moments if bad)
-    for index in sorted(requests):
+    callbacks = Counter(moment // step for moment in called)
+    for index in sorted(requests.keys() | callbacks.keys()):
         start = datetime.fromtimestamp(index * step / 1000, UTC)
-        yield TrafficSlice(time=start, requests=requests[index], failed=failed[index])
+        yield TrafficSlice(
+            time=start, requests=requests[index], failed=failed[index], callbacks=callbacks[index]
+        )
 
 
 class StripPart(Record):
@@ -134,6 +140,9 @@ class Digest(Record):
     model_errors: int
     client_errors: int
     server_errors: int
+    callbacks: int
+    directions: bool
+    """False for a run whose `requests` can include callbacks and the harness's requests to itself."""
     incidents: tuple[Incident, ...]
     strip: tuple[StripPart, ...]
 
@@ -169,6 +178,8 @@ def digest(story: Story):
         model_errors=sum(bool(turn.facts.failure) for turn in story.turns),
         client_errors=statuses["4xx"],
         server_errors=errors(statuses, 5),
+        callbacks=story.unassigned_callbacks + sum(len(turn.callbacks) for turn in story.turns),
+        directions=story.directions,
         incidents=story.incidents,
         strip=tuple(strip(story.turns)),
     )
