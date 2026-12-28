@@ -32,8 +32,6 @@ def test_defaults_and_overrides():
     assert defaults.out == Path("/out")
     assert defaults.limits == Limits()
     assert defaults.selection == MODEL
-    assert defaults.fresh_starts == 0
-    assert parse_args(["--fresh-starts", "2"], PROVIDERS).fresh_starts == 2
     assert parse_args(["--effort", "high"], PROVIDERS).selection == select(CHOICES, MODEL.id, Effort.HIGH)
     assert parse_args(["--effort", "low"], PROVIDERS).selection == replace(MODEL, effort=Effort.LOW)
     assert parse_args(["--model", GPT_OSS.id], PROVIDERS).selection == GPT_OSS
@@ -49,7 +47,6 @@ def test_defaults_and_overrides():
         ["--turns", "-1"],
         ["--minutes", "0"],
         ["--usd", "-1"],
-        ["--fresh-starts", "-1"],
         ["--model", "unknown"],
         ["--model", "gpt-6-luna"],
         ["--model", "deepinfra/gpt-6-luna"],

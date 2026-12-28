@@ -29,15 +29,7 @@ from mcnulty.model import (
     ToolOffer,
 )
 from mcnulty.notebook import RECENT, Cell, notebook
-from mcnulty.prompts import (
-    after_clearing,
-    after_shortening,
-    budget_used,
-    correction,
-    instructions,
-    notes_correction,
-    notes_request,
-)
+from mcnulty.prompts import SHORTEN, after_shortening, budget_used, correction, instructions, notes_correction
 from mcnulty.providers.base import Pricing, cost, in_usd
 from mcnulty.providers.selection import Selection
 from mcnulty.report import finish_report, keep_plain_report, report_stop
@@ -65,8 +57,6 @@ class Context:
     """On the monotonic clock."""
     compact_at: int
     """Tokens of context after which the conversation is shortened."""
-    fresh_starts: int
-    """How many shortenings at most leave the model without its notes in view."""
 
     @property
     def deadline(self):
@@ -81,8 +71,6 @@ class Shortening:
     """An open request for notes. It joins the conversation only while it is open."""
 
     inputs: tuple[Input, ...]
-    fresh_part: int | None
-    """The part of the run that a fresh start opens. None when the notes stay in view."""
     tries: int = 1
 
 
@@ -104,8 +92,6 @@ class State:
     shortening: Shortening | None = None
     asked: int = 0
     """How many calls there were when notes were last asked for."""
-    part: int = 0
-    """The part of the run in which the last fresh start happened."""
 
     @property
     def usd(self):
@@ -210,11 +196,6 @@ def turns_left(context: Context, state: State):
     return context.limits.turns - state.turn
 
 
-def part_of_run(context: Context, state: State):
-    """Fresh starts divide the run's turns into equal parts, counted from zero."""
-    return state.turn * (context.fresh_starts + 1) // context.limits.turns
-
-
 def with_notes_asked(context: Context, state: State, reply: Reply):
     """Ask for notes when the context has grown long, enough calls came since the last time and a turn
     remains to work with them."""
@@ -222,11 +203,8 @@ def with_notes_asked(context: Context, state: State, reply: Reply):
     due = size > context.compact_at and len(state.cells) - state.asked >= RECENT
     if not due or turns_left(context, state) < TRIES:
         return state
-    part = part_of_run(context, state)
-    fresh = part > state.part
-    inputs = (ToolOffer(tool=COMPACT), Message(content=notes_request(fresh=fresh)))
-    shortening = Shortening(inputs, part if fresh else None)
-    return replace(state, shortening=shortening, asked=len(state.cells))
+    inputs = (ToolOffer(tool=COMPACT), Message(content=SHORTEN))
+    return replace(state, shortening=Shortening(inputs), asked=len(state.cells))
 
 
 def ask_again(context: Context, state: State, asked: Shortening, malformed: Malformed):
@@ -238,22 +216,12 @@ def ask_again(context: Context, state: State, asked: Shortening, malformed: Malf
     if asked.tries >= TRIES or turns_left(context, state) < TRIES:
         return replace(state, shortening=None)
     inputs = (*asked.inputs, Message(content=message))
-    return replace(state, shortening=replace(asked, inputs=inputs, tries=asked.tries + 1))
+    return replace(state, shortening=Shortening(inputs, asked.tries + 1))
 
 
 def start_over(context: Context, state: State, compact: Compact):
-    """A new conversation from the notes and the notebook, or on a fresh start from neither. The old one,
-    with its reasoning, is gone."""
-    workspace = (context.out / "workspace").resolve()
-    searchable = archive.keep(workspace, state.cells, compact.notes)
-    notes = archive.notes_file(workspace, state.cells[-1].number)
-    # A full disk can lose the file, and then only the conversation has the notes.
-    part = state.shortening.fresh_part if state.shortening else None
-    if part is not None and notes.is_file():
-        text = after_clearing(notes, state.names, state.jobs, context.spent(state), searchable=searchable)
-        progress(state, "fresh start")
-        conversation = (context.task, Message(content=text))
-        return replace(state, conversation=conversation, shortening=None, part=part)
+    """A new conversation from the notes and the notebook. The old one, with its reasoning, is gone."""
+    searchable = archive.keep(context.out / "workspace", state.cells, compact.notes)
     mark = f"=== {secrets.token_hex(4)}"
     calls = notebook(state.cells, compact.keep, mark)
     text = after_shortening(
@@ -333,7 +301,6 @@ def run(
     limits: Limits,
     worker: Worker,
     compact_at: int,
-    fresh_starts: int = 0,
 ):
     """Work on the task in `out`, which `report.prepare` made ready."""
     start = monotonic()
@@ -342,10 +309,8 @@ def run(
     state = State((first,))
     reason = StopReason.ERROR
     with trace.opened(out / "trace.jsonl") as stream:
-        context = Context(
-            respond, worker, selection, limits, system, first, out, stream, start, compact_at, fresh_starts
-        )
-        trace.start(stream, selection, system, task, limits.model_dump(), compact_at, fresh_starts)
+        context = Context(respond, worker, selection, limits, system, first, out, stream, start, compact_at)
+        trace.start(stream, selection, system, task, limits.model_dump(), compact_at)
         try:
             while True:
                 if limit := limit_reached(context, state):

@@ -37,7 +37,6 @@ class Options(argparse.Namespace):
     minutes: int | None = DEFAULTS.minutes
     usd: float | None = DEFAULTS.usd
     compact_at: int | None = None
-    fresh_starts: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,20 +49,11 @@ class Arguments:
     limits: Limits
     compact_at: int
     """Tokens of context after which the conversation is shortened."""
-    fresh_starts: int
-    """How many shortenings at most leave the model without its notes in view."""
 
 
 def positive(text: str):
     number = int(text)
     if number < 1:
-        raise ValueError(text)
-    return number
-
-
-def count(text: str):
-    number = int(text)
-    if number < 0:
         raise ValueError(text)
     return number
 
@@ -98,13 +88,6 @@ def parse_args(argv: list[str], providers: Iterable[Provider]):
         metavar="TOKENS",
         help=f"shorten the context to notes and chosen calls after this many tokens (default {sizes})",
     )
-    _ = parser.add_argument(
-        "--fresh-starts",
-        type=count,
-        metavar="N",
-        help="clear the context up to N times, spread over the turns, when it would be shortened, and only "
-        + "say where the notes are (default 0)",
-    )
     options = parser.parse_args(argv, Options())
     try:
         selection = select(choices, options.model, options.effort)
@@ -115,7 +98,6 @@ def parse_args(argv: list[str], providers: Iterable[Provider]):
             selection=selection,
             limits=Limits(turns=options.turns, minutes=options.minutes, usd=options.usd),
             compact_at=options.compact_at or selection.model.compact_at,
-            fresh_starts=options.fresh_starts,
         )
     except ValidationError as error:
         parser.error(describe(error))
@@ -191,16 +173,7 @@ def main():
     try:
         with connect(provider, access) as respond, session(args.out / "workspace") as execute:
             try:
-                reason = run(
-                    respond,
-                    args.selection,
-                    task,
-                    args.out,
-                    args.limits,
-                    execute,
-                    args.compact_at,
-                    args.fresh_starts,
-                )
+                reason = run(respond, args.selection, task, args.out, args.limits, execute, args.compact_at)
             finally:
                 # The run has recorded its end. A signal now would only interrupt the cleanup.
                 _ = signal.signal(signal.SIGINT, signal.SIG_IGN)

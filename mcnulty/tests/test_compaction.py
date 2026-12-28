@@ -9,7 +9,7 @@ import pytest
 from mcnulty import agent
 from mcnulty.limits import Limits
 from mcnulty.model import StopReason
-from mcnulty.prompts import FRESH, SEARCH, SHORTENED, notes_request
+from mcnulty.prompts import SEARCH, SHORTEN, SHORTENED
 from mcnulty.providers.openai.client import tool_param
 from mcnulty.report import prepare
 from mcnulty.tool import COMPACT, Compact, Script
@@ -63,14 +63,12 @@ def events_of(tmp_path: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in (tmp_path / "trace.jsonl").read_text("utf-8").splitlines()]
 
 
-def run(tmp_path: Path, *turns: dict[str, object], limits: Limits | None = None, fresh_starts: int = 0):
+def run(tmp_path: Path, *turns: dict[str, object], limits: Limits | None = None, compact_at: int = 500):
     """Returns the outcome, the requests and the trace's events."""
     sent: list[OpenAIRequest] = []
     prepare(tmp_path)
     with client_for(*turns, sent=sent) as respond:
-        reason = agent.run(
-            respond, MODEL, "find it", tmp_path, limits or Limits(), counting(), 500, fresh_starts
-        )
+        reason = agent.run(respond, MODEL, "find it", tmp_path, limits or Limits(), counting(), compact_at)
     events = events_of(tmp_path)
     assert len(sent) == len(turns)
     return reason, sent, events
@@ -95,7 +93,7 @@ def test_a_long_context_starts_over(tmp_path: Path):
     assert output["output"] == "[call 6]\noutput 6 of 10\n"
     assert used["content"] == "Used 6 of 200 turns."
     assert offer == {"type": "additional_tools", "role": "developer", "tools": [tool_param(COMPACT)]}
-    assert question["content"] == notes_request(fresh=False)
+    assert question["content"] == SHORTEN
     # The new one starts with the task and refers to nothing earlier.
     fresh = sent[7]
     assert fresh.previous_response_id is None
@@ -133,76 +131,6 @@ def test_new_notes_replace_the_old_ones(tmp_path: Path):
     assert "call 1, exit 0, set login: def login(): return 1" in message
     assert "=== " in message
     assert "output 1 of 25" not in message
-
-
-def rounds(count: int):
-    """Six turns each: five long calls, then the notes that the fifth asks for."""
-    return [turn for _ in range(count) for turn in (*[call(long=True)] * 5, compact())]
-
-
-def fresh_start(tmp_path: Path, number: int):
-    return FRESH.format(notes=tmp_path / f"workspace/calls/{number:04}.notes.md")
-
-
-def test_fresh_starts_leave_out_the_notes(tmp_path: Path):
-    """With 30 turns and two fresh starts, a new part begins at turns 10 and 20."""
-    _, sent, events = run(tmp_path, *rounds(4), DONE, limits=Limits(turns=30), fresh_starts=2)
-    asked = [texts(request)[-1] for request in sent if asks_for_notes(request)]
-    assert asked == [notes_request(fresh=fresh) for fresh in (False, True, False, True)]
-    shortened, first, later, second = (texts(sent[number])[1] for number in (6, 12, 18, 24))
-    for message, number in ((first, 10), (second, 20)):
-        assert message == "\n\n".join(
-            (
-                fresh_start(tmp_path, number),
-                SEARCH,
-                f"The interpreter holds these names, and dir() lists all. variables: n{number}",
-                f"Used {number * 6 // 5} of 30 turns.",
-            )
-        )
-        assert (tmp_path / f"workspace/calls/{number:04}.notes.md").read_text("utf-8") == NOTES["notes"]
-    assert sent[12].previous_response_id is None
-    assert texts(sent[12])[0] == "find it"
-    for message in (shortened, later):
-        assert message.startswith(SHORTENED)
-        assert "The login works" in message
-    assert events[0]["fresh_starts"] == 2
-
-
-def test_no_more_fresh_starts_than_asked_for(tmp_path: Path):
-    """A long first stretch skips the first fresh start, and the end of the run adds none."""
-    turns = (*[call()] * 20, call(long=True), compact(), *rounds(1), DONE)
-    _, sent, _ = run(tmp_path, *turns, limits=Limits(turns=30), fresh_starts=2)
-    asked = [texts(request)[-1] for request in sent if asks_for_notes(request)]
-    assert asked == [notes_request(fresh=True), notes_request(fresh=False)]
-
-
-def test_notes_after_a_boundary_leave_the_next_fresh_start(tmp_path: Path):
-    """The notes are asked for in the last turn of a part and arrive in the first of the next."""
-    turns = (*[call()] * 18, call(long=True), compact(), *rounds(1), DONE)
-    _, sent, _ = run(tmp_path, *turns, limits=Limits(turns=30), fresh_starts=2)
-    asked = [texts(request)[-1] for request in sent if asks_for_notes(request)]
-    assert asked == [notes_request(fresh=True)] * 2
-
-
-def test_a_failed_fresh_start_comes_with_the_next_notes(tmp_path: Path):
-    turns = (*[call(long=True)] * 5, DONE, DONE, *rounds(1), DONE)
-    _, sent, _ = run(tmp_path, *turns, limits=Limits(turns=15), fresh_starts=2)
-    asked = [request for request in sent if asks_for_notes(request)]
-    assert len(asked) == 3
-    assert notes_request(fresh=True) in texts(asked[0])
-    assert texts(asked[2])[-1] == notes_request(fresh=True)
-    assert texts(sent[-1])[1].startswith(fresh_start(tmp_path, 10))
-
-
-def test_lost_notes_stay_in_the_conversation(tmp_path: Path):
-    prepare(tmp_path)
-    taken = tmp_path / "workspace/calls/0005.notes.md"
-    taken.mkdir(parents=True)
-    sent: list[OpenAIRequest] = []
-    with client_for(*rounds(1), DONE, sent=sent) as respond:
-        assert agent.run(respond, MODEL, "find it", tmp_path, Limits(turns=10), counting(), 500, 1)
-    assert texts(sent[-1])[1].startswith(SHORTENED)
-    assert "The login works" in texts(sent[-1])[1]
 
 
 BAD = [
@@ -295,7 +223,7 @@ def test_deepinfra_gets_the_tool_beside_run(tmp_path: Path):
     with chat_client_for(*turns, sent=sent) as respond:
         assert agent.run(respond, GPT_OSS, "find it", tmp_path, Limits(), counting(), 500) == "completed"
     assert [len(request.tools) for request in sent] == [1] * 5 + [2, 1]
-    assert sent[5].messages[-1] == {"role": "user", "content": notes_request(fresh=False)}
+    assert sent[5].messages[-1] == {"role": "user", "content": SHORTEN}
     assert [message["role"] for message in sent[6].messages] == ["system", "user", "user"]
 
 
