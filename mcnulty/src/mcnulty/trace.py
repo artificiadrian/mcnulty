@@ -63,6 +63,7 @@ def start(
     task: str,
     limits: dict[str, object],
     compact_at: int,
+    fresh_starts: int,
 ):
     record(
         stream,
@@ -72,6 +73,7 @@ def start(
         effort=selection.effort,
         limits=limits,
         compact_at=compact_at,
+        fresh_starts=fresh_starts,
         instructions=instructions,
         tools=[asdict(RUN)],
         task=task,

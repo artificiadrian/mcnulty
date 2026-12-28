@@ -43,14 +43,18 @@ def installed(path: Path):
         return False
 
 
+def notes_file(workspace: Path, number: int):
+    """Where the notes written after call `number` are."""
+    return call_file(workspace, number).with_suffix(".notes.md")
+
+
 def keep(workspace: Path, cells: Sequence[Cell], notes: str):
     """Save the calls' reasoning and the notes. Returns whether the model can import `history`."""
     for cell in cells:
         row = {"exit": cell.exit_code, "reasoning": cell.reasoning, "whole": cell.whole}
         save(call_file(workspace, cell.number).with_suffix(".json"), json.dumps(row).encode())
     if cells:
-        file = call_file(workspace, cells[-1].number).with_suffix(".notes.md")
-        save(file, notes.encode("utf-8", "replace"))
+        save(notes_file(workspace, cells[-1].number), notes.encode("utf-8", "replace"))
     module = workspace / "history.py"
     # Linking fails when the name is taken.
     with suppress(OSError), written(module, SOURCE) as temporary:

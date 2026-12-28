@@ -8,11 +8,13 @@ The [root README](../README.md) explains how it works and shows how to build the
 
 The model keeps its report in `workspace/report.md` in the mounted folder, and a completed run also prints it to stdout. If the model wrote no file, its final reply becomes the report. A run stopped at a limit keeps the latest draft. `trace.jsonl` records every turn and call, each output as the model saw it and the model's reasoning. `workspace/calls/` holds each call's code and up to 1 GiB of its output, and `stop_reason.txt` records why the run ended. Treat the trace as private. Ctrl-C stops the run and exits 130.
 
-Options: `--model` (`openai/gpt-6-luna` by default, `deepinfra/openai/gpt-oss-120b` or `deepinfra/Qwen/Qwen4-35B-A3B`), `--effort`, `--turns` (default 200), `--minutes`, `--usd`, `--compact-at` and `--out` (default `/out`). The task is the first argument, `-` for stdin, or the file `--prompt` names.
+Options: `--model` (`openai/gpt-6-luna` by default, `deepinfra/openai/gpt-oss-120b` or `deepinfra/Qwen/Qwen4-35B-A3B`), `--effort`, `--turns` (default 200), `--minutes`, `--usd`, `--compact-at`, `--fresh-starts` and `--out` (default `/out`). The task is the first argument, `-` for stdin, or the file `--prompt` names.
 
 Long runs get expensive because the model rereads its whole conversation each turn. After 100,000 tokens (60,000 for gpt-oss-120b), McNulty asks it for notes and for the calls worth keeping, through a second tool, `compact`, that it offers only then. The conversation then starts over with the task, those notes, the chosen calls with the functions they use, and the last five calls. Every other call shrinks to one line or stays only in its file. The interpreter and all files stay as they were.
 
 To look things up, the model can import `history`, a short module that McNulty then adds to the workspace. It opens earlier calls and searches their code, full output, reasoning and notes. `--compact-at` sets another number of tokens, and a very high one turns this off.
+
+A model can stay on its first idea even after its context was shortened. `--fresh-starts 2` is an experiment against that: at the first shortening after one third and after two thirds of the turns, the model sees only the task, what the interpreter holds and where its notes are. It is off by default because we have not yet measured whether it helps.
 
 Model code can read the key you pass. For anything beyond a quick local test, keep the key in a proxy and the run on an internal network that holds only the target. Run these from `mcnulty/`, with `OPENAI_API_KEY` or `DEEPINFRA_API_KEY` exported for the proxy:
 
