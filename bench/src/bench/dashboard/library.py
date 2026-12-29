@@ -31,7 +31,7 @@ from bench.dashboard.answer import SavedAnswer, saved_answer
 from bench.dashboard.runs import RunRow, Shown, describe_run, shown_status
 from bench.dashboard.turns import TurnRow, describe_turn, read_revision
 from bench.records import Record, frozen
-from bench.saved.attempts import Result, SavedAttempt, Unfinished, evidence_of, save_result
+from bench.saved.attempts import Result, SavedAttempt, Unfinished, evidence_of, listed, save_result
 from bench.saved.batches import BATCH_NAME, Batch, Snapshot, attempt_folder, read_settings, snapshot
 from bench.suites.base import suite_of
 from bench.verdicts import MatchSource, Status
@@ -155,7 +155,9 @@ class Library:
         self.patience = patience
         self.timelines = Timelines()
         self.refused: set[str] = set()
-        """Batches with a warning in the log. The page asks for the list every few seconds."""
+        """Batches whose summary cannot be read."""
+        self.reported: set[str] = set()
+        """Those with a warning in the log. The page asks for the list every few seconds."""
 
     def find(self, name: str):
         folder = self.root / name
@@ -166,9 +168,7 @@ class Library:
         except OSError:
             return None
         except ValueError:
-            if name not in self.refused:
-                self.refused.add(name)
-                logger.warning("%s has a summary.json the dashboard cannot read", name)
+            self.refused.add(name)
             return None
 
     def batches(self):
@@ -181,6 +181,18 @@ class Library:
                     spending=spending(batch.rows),
                     seconds=sum(evidence.seconds for row in batch.rows if (evidence := evidence_of(row))),
                 )
+        self.report()
+
+    def report(self):
+        """Log once, and together, which batches the list leaves out."""
+        if new := sorted(self.refused - self.reported, reverse=True):
+            self.reported.update(new)
+            what = "1 batch is" if len(new) == 1 else f"{len(new)} batches are"
+            logger.warning(
+                "%s missing from the page, because Bench cannot read the summary.json of %s",
+                what,
+                listed(new),
+            )
 
     def batch(self, name: str, against: str | None):
         if not (batch := self.find(name)):

@@ -36,6 +36,9 @@ class Mark:
 WORD_CELLS = 9
 """The longest status word, `cancelled`."""
 
+WARNING = Mark("!", "warning", Color.YELLOW)
+PROBLEM = Mark("✗", "error", Color.RED)
+
 
 def clean(text: str):
     """One line that no terminal can take for a command. What cannot be printed appears as an escape."""
@@ -150,6 +153,19 @@ class Output:
         """One status line. The note goes below when it does not fit."""
         self.write("".join(f"{line}\n" for line in self.fit_row(mark, facts, note)))
 
+    def notice(self, mark: Mark, text: str):
+        """A status and a text, whose later lines start below the first."""
+        columns = self.columns
+        shown = self.text(text)
+        if columns is None:
+            self.write(f"{mark.word:{WORD_CELLS}} {shown}\n")
+            return
+        label = f"  {mark.sign} {mark.word:{WORD_CELLS}} "
+        first, *rest = wrap(shown, columns - len(label))
+        lines = [self.paint(label.rstrip(), mark.color) + label[len(label.rstrip()) :] + first]
+        lines += [" " * len(label) + line for line in rest]
+        self.write("".join(f"{line}\n" for line in lines))
+
     def fit_row(self, mark: Mark, facts: Iterable[str], note: str):
         columns = self.columns
         label = f"{mark.sign} {mark.word}" if self.terminal else mark.word
@@ -207,20 +223,21 @@ class LogFormat(logging.Formatter):
 
 @final
 class Relay(logging.Handler):
-    """Hands each message on, for a display that owns the terminal."""
+    """Hands each message on with its status, for a display that owns the terminal."""
 
-    def __init__(self, show: Callable[[str], None]):
+    def __init__(self, show: Callable[[str, Mark | None], None]):
         super().__init__()
-        self.setFormatter(LogFormat())
         self.show = show
 
     @override
     def emit(self, record: logging.LogRecord):
-        self.show(self.format(record))
+        level = record.levelno
+        mark = PROBLEM if level >= logging.ERROR else WARNING if level >= logging.WARNING else None
+        self.show(self.format(record), mark)
 
 
 @contextmanager
-def relayed_logs(stream: TextIO, show: Callable[[str], None]):
+def relayed_logs(stream: TextIO, show: Callable[[str, Mark | None], None]):
     """Hand Bench's log messages to `show` instead of writing them to `stream`."""
     root = logging.getLogger()
     direct = [handler for handler in root.handlers if getattr(handler, "stream", None) is stream]

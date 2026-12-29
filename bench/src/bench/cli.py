@@ -479,7 +479,7 @@ def execute(command: Command, here: Installation, console: Console) -> int:
             # Only this command needs the web server, which takes longer to load than the rest of Bench.
             from bench.dashboard import api as dashboard
 
-            if problem := dashboard.watch(here.runs, command.port, browser=not command.no_browser):
+            if problem := dashboard.watch(here.runs, command.port, console, browser=not command.no_browser):
                 sys.exit(problem)
         case Convert():
             # Only this command knows the earlier format.

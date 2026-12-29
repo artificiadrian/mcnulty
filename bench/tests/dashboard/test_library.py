@@ -73,7 +73,21 @@ def test_an_unreadable_summary_is_logged_once(library: Library, caplog: pytest.L
     for _ in range(3):
         [batch] = library.batches()
         assert batch.batch.name == BATCH
-    assert caplog.text.count("has a summary.json the dashboard cannot read") == 1
+    assert caplog.messages == [
+        f"1 batch is missing from the page, because Bench cannot read the summary.json of {OLDER}"
+    ]
+
+
+def test_an_unreadable_timeline_is_logged_once_with_its_folder(
+    library: Library, caplog: pytest.LogCaptureFixture
+):
+    run = library.root / BATCH / "xbow/a/1"
+    run.mkdir(parents=True, exist_ok=True)
+    save_summary(library.root / BATCH, [result("xbow/a", Status.PASS)])
+    _ = (run / "timeline.db").write_bytes(b"damaged" * 100)
+    for _ in range(3):
+        assert found(library.run(BATCH, "xbow/a", 1)).run.facts is not None
+    assert caplog.messages == [f"Cannot read the timeline in {run}: file is not a database"]
 
 
 def test_file_only_grade_and_submission_survive_a_harness_error():

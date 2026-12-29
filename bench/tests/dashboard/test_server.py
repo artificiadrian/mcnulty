@@ -1,4 +1,5 @@
 import json
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -321,3 +322,23 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
     if text != old:
         _ = FIXTURE.write_text(text, encoding="utf-8")
     assert text == old, f"{FIXTURE} was stale and is rewritten"
+
+
+def test_a_crash_is_logged_once_in_benchs_own_format(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    def wrong(_library: Library):
+        message = "made up"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(Library, "batches", wrong)
+    handlers = tuple(logging.getLogger().handlers)
+    app = dashboard.make_app(tmp_path)
+    with TestClient(app, base_url="http://bench.localhost", raise_server_exceptions=False) as client:
+        assert [client.get("/api/batches").status_code for _ in range(3)] == [500] * 3
+        assert client.get("/api/batches/missing").status_code == 404
+    assert tuple(logging.getLogger().handlers) == handlers
+    [message] = caplog.messages
+    assert message.startswith("Bench could not answer /api/batches: RuntimeError('made up') at ")
+    assert "/bench/dashboard/api.py:" in message
+    assert not caplog.records[0].exc_info

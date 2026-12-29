@@ -4,12 +4,14 @@ It changes nothing about a run, and only adds a `digest.json` to each finished a
 """
 
 import gc
+import logging
 import socket
 import sys
 import webbrowser
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from traceback import extract_tb
 from typing import Annotated
 
 import uvicorn
@@ -22,6 +24,7 @@ from litestar.handlers import BaseRouteHandler
 from litestar.params import FromPath, FromQuery, QueryParameter
 from litestar.response import File
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
+from litestar.types import Scope
 
 from bench.analysis.exchanges import (
     Bodies,
@@ -53,6 +56,10 @@ from bench.dashboard.library import (
 )
 from bench.dashboard.turns import TurnDetail, show_turn
 from bench.suites.base import task_id
+from bench.terminal.output import Console
+from bench.terminal.progress import displayed
+
+logger = logging.getLogger(__name__)
 
 GC_THRESHOLD = 100_000
 SWITCH_SECONDS = 0.0001
@@ -61,7 +68,8 @@ PAGE_ROWS = 100
 SEARCH_CHARACTERS = 1000
 First = Annotated[int, QueryParameter(ge=0)]
 Limit = Annotated[int, QueryParameter(ge=1, le=1000)]
-PAGE = Path(__file__).parents[1] / "page"
+PACKAGE = Path(__file__).parents[1]
+PAGE = PACKAGE / "page"
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
 FALLBACK = "200.html"
 HEADERS = [
@@ -111,6 +119,25 @@ def local(connection: ASGIConnection[BaseRouteHandler, object, object, State], _
     host = connection.headers.get("host", "").rsplit(":", 1)[0].lower()
     if host not in ("127.0.0.1", "localhost") and not host.endswith(".localhost"):
         raise PermissionDeniedException
+
+
+def crash_log():
+    """Logs a mistake in Bench that made a request fail, once, because the page asks again every second."""
+    told: set[tuple[type[Exception], str]] = set()
+
+    def log(error: Exception, scope: Scope):
+        if isinstance(error, HTTPException):
+            # An answer, such as that a run does not exist.
+            return
+        frames = extract_tb(error.__traceback__)
+        # The rest of the way leads through the web framework.
+        own = [frame for frame in frames if Path(frame.filename).is_relative_to(PACKAGE)] or frames
+        place = f"{own[-1].filename}:{own[-1].lineno}"
+        if (type(error), place) not in told:
+            told.add((type(error), place))
+            logger.error("Bench could not answer %s: %r at %s", scope["path"], error, place)
+
+    return log
 
 
 def make_app(runs: Path, patience: float = PATIENCE):
@@ -266,11 +293,14 @@ def make_app(runs: Path, patience: float = PATIENCE):
         ],
         dependencies={"address": Provide(read_address, sync_to_thread=False)},
         guards=[local],
+        after_exception=[crash_log()],
+        # Its default would replace Bench's own log format.
+        logging_config=None,
         response_headers=HEADERS,
     )
 
 
-def watch(runs: Path, port: int, *, browser: bool):
+def watch(runs: Path, port: int, console: Console, *, browser: bool):
     if not (PAGE / FALLBACK).is_file():
         return "The page is not built yet. Run: pnpm --dir dashboard install && pnpm --dir dashboard build"
     listener = socket.socket()
@@ -286,11 +316,22 @@ def watch(runs: Path, port: int, *, browser: bool):
     # Every file that a request looks at makes it wait for a thread that reads a timeline, by default 5 ms.
     sys.setswitchinterval(SWITCH_SECONDS)
     # The page asks every second, so requests stay out of the log.
-    server = uvicorn.Server(uvicorn.Config(make_app(runs), log_level="warning", access_log=False))
+    server = uvicorn.Server(
+        uvicorn.Config(make_app(runs), log_level="warning", log_config=None, access_log=False)
+    )
     url = f"http://localhost:{listener.getsockname()[1]}"
-    print(url, flush=True)
-    print("Ctrl-C stops the dashboard.", file=sys.stderr, flush=True)
+    out, err = console.out, console.err
+    out.line(f"Dashboard  {url}" if out.terminal else url)
+    err.line("Ctrl-C stops it.")
+    err.line()
     if browser:
         _ = webbrowser.open(url)
-    server.run(sockets=[listener])
+    try:
+        with displayed(console):
+            server.run(sockets=[listener])
+    except KeyboardInterrupt:
+        # The terminal has written `^C`.
+        err.line()
+        err.line("Dashboard stopped.")
+        raise
     return None

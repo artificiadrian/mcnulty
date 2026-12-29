@@ -266,13 +266,6 @@ LIVE_STORIES = 4
 UNREADABLE = (ValueError, OSError, sqlite3.Error)
 
 
-def unread(error: Exception, *, live: bool):
-    if isinstance(error, FileNotFoundError):
-        return Reading(Story(problem=None if live else Problem.MISSING))
-    logger.warning("Cannot read a timeline: %s", error)
-    return Reading(Story(problem=Problem.UNREADABLE))
-
-
 def is_live(batch: Snapshot, row: Result):
     return batch.live and isinstance(row, Unfinished)
 
@@ -307,6 +300,16 @@ class Timelines:
         self.live: dict[Path, Following] = {}
         """The live timelines read last, the newest at the end. Batches can run side by side."""
         self.backlog = Backlog()
+        self.reported: set[tuple[Path, str]] = set()
+        """The problems in the log. The page asks for the same run every few seconds."""
+
+    def _unread(self, run_dir: Path, error: Exception, *, live: bool):
+        if isinstance(error, FileNotFoundError):
+            return Reading(Story(problem=None if live else Problem.MISSING))
+        if (problem := (run_dir, str(error))) not in self.reported:
+            self.reported.add(problem)
+            logger.warning("Cannot read the timeline in %s: %s", run_dir, error)
+        return Reading(Story(problem=Problem.UNREADABLE))
 
     def summary(self, batch: Snapshot, row: Result) -> RunFacts:
         """The facts of a run, however long it takes to read them."""
@@ -317,7 +320,7 @@ class Timelines:
                 return self._follow(run_dir).facts
             return steady(run_dir, self._facts)
         except UNREADABLE as error:
-            return unread(error, live=live).facts
+            return self._unread(batch.folder / row.planned.id, error, live=live).facts
 
     def gather(self, attempts: Iterable[Attempt], patience: float) -> tuple[RunFacts | None, ...]:
         """The facts of many runs, after at most `patience` seconds. None for a run whose timeline is still
@@ -354,7 +357,7 @@ class Timelines:
                 return followed.reading.facts if followed and followed.reading else None
             return self._recall(current(run_dir))
         except UNREADABLE as error:
-            return unread(error, live=live).facts
+            return self._unread(batch.folder / row.planned.id, error, live=live).facts
 
     def _catch_up(self, run_dir: Path):
         with suppress(*UNREADABLE):
@@ -367,7 +370,7 @@ class Timelines:
             # The next request sees another file.
             return
         except UNREADABLE as error:
-            self._keep(timeline, unread(error, live=False).facts)
+            self._keep(timeline, self._unread(timeline.run_dir, error, live=False).facts)
 
     def _recall(self, timeline: SavedTimeline):
         if facts := self.known.get(timeline) or load_digest(timeline):
@@ -395,7 +398,7 @@ class Timelines:
             reading = steady(run_dir, self.saved)
             self._keep(current(run_dir), reading.facts)
         except UNREADABLE as error:
-            return unread(error, live=live)
+            return self._unread(batch.folder / row.planned.id, error, live=live)
         return reading
 
     def _follow(self, run_dir: Path):

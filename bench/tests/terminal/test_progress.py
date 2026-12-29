@@ -84,7 +84,7 @@ def test_a_pipe_gets_plain_lines():
         "~/made-up/runs/20261229-160000-000000",
         "",
     ]
-    assert lines[4:6] == ["started   s/first        1/2", r"Warning: something \x1b[2J odd"]
+    assert lines[4:6] == ["started   s/first        1/2", r"warning   something \x1b[2J odd"]
     assert lines[-2:] == [
         "Run the 2 attempts without an outcome",
         "  uv run bench continue ~/made-up/runs/20261229-160000-000000",
@@ -99,7 +99,7 @@ def test_a_terminal_keeps_only_whole_lines(columns: int, environ: dict[str, str]
     shown = screen(seen.text.replace("\r\n", "\n\r").replace("\n", "\n\r"))
     text = " ".join(" ".join(shown).split())
     assert ("\x1b[3" in seen.text) == (not environ)
-    assert text.count("Warning: something") == 4
+    assert text.count("! warning something") == 4
     assert "✓ solved" in text
     assert not any(word in text for word in ("setup", "running", "turn 3", " of 4 ·"))
     # A command stays in one piece, so that it can be copied.
@@ -144,6 +144,22 @@ def test_updates_are_drawn_and_removed():
         show(Remark("a warning"))
     assert "0 of 4" in seen.text
     assert screen(seen.text.replace("\n", "\n\r"))[-2:] == ["a warning", ""]
+
+
+def test_a_warning_continues_below_its_first_word():
+    with terminal(40, {}) as (seen, console), displayed(console):
+        logging.getLogger("bench.made_up").warning("Cannot read the timeline in %s: damaged", FOLDER)
+        logging.getLogger("bench.made_up").error("no")
+    assert "\x1b[33m  ! warning\x1b[0m" in seen.text
+    assert "\x1b[31m  ✗ error\x1b[0m" in seen.text
+    assert screen(seen.text.replace("\n", "\n\r")) == [
+        "  ! warning   Cannot read the timeline",
+        "              in",
+        "              ~/made-up/runs/20261229-160000-000000:",
+        "              damaged",
+        "  ✗ error     no",
+        "",
+    ]
 
 
 def test_a_blocked_or_broken_display_never_holds_up_the_work(monkeypatch: pytest.MonkeyPatch):

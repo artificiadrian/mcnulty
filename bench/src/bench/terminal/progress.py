@@ -103,6 +103,7 @@ class Remark:
     """Anything else worth a line, such as a warning."""
 
     text: str
+    mark: Mark | None = None
 
 
 type Event = Working | BatchStarted | AttemptStarted | Phase | Spent | AttemptEnded | BatchEnded | Remark
@@ -233,8 +234,11 @@ class Display:
     def tell(self, event: Event, time: float):
         """Write the lines that stay."""
         match event:
-            case Remark(text):
-                for line in text.splitlines():
+            case Remark(text, mark):
+                lines = text.splitlines()
+                if mark and lines:
+                    self.err.notice(mark, lines.pop(0))
+                for line in lines:
                     self.err.line(line, "  ")
             case BatchStarted():
                 self.begin(event)
@@ -353,7 +357,7 @@ def displayed(console: Console):
     thread = Thread(target=run_display, args=(Display(console), queue), daemon=True)
     thread.start()
     try:
-        with relayed_logs(console.err.stream, lambda text: show(Remark(text))):
+        with relayed_logs(console.err.stream, lambda text, mark: show(Remark(text, mark))):
             yield show
     finally:
         queue.put(End.END)
