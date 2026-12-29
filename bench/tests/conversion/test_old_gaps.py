@@ -1,8 +1,9 @@
 """An earlier timeline holds only the text of a gap, which decides its kind and count."""
 
 import pytest
+from timelines import START
 
-from bench.conversion.old_gaps import GapKind, iter_gap_lines
+from bench.conversion.old_gaps import GapKind, Lost, iter_gap_lines, kind_of
 
 LINE = "traffic recorder line {} unreadable (ValidationError: timestamp int_parsing)"
 
@@ -31,5 +32,5 @@ LINE = "traffic recorder line {} unreadable (ValidationError: timestamp int_pars
     ],
 )
 def test_a_gap_says_what_was_lost(text: str, kind: GapKind, count: int):
-    [line] = iter_gap_lines([text])
+    [line] = iter_gap_lines([Lost(START, kind_of(text), text)])
     assert (line.kind, line.count, line.samples) == (kind, count, (text,))

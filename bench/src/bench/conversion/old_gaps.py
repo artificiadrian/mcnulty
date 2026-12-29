@@ -2,6 +2,8 @@
 
 import re
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 from bench.records import Record
@@ -78,11 +80,20 @@ def size_of(text: str):
     return int(missed[1]) if missed else 1
 
 
-def iter_gap_lines(texts: Iterable[str]) -> Iterator[GapLine]:
+@dataclass(frozen=True, slots=True)
+class Lost:
+    """What a timeline says is missing, or what the conversion could not store."""
+
+    time: datetime
+    kind: str
+    text: str
+
+
+def iter_gap_lines(gaps: Iterable[Lost]) -> Iterator[GapLine]:
     """One line for each kind, in the order in which the kinds came up."""
     kinds: dict[GapKind, list[str]] = {}
-    for text in texts:
-        kinds.setdefault(kind_of(text), []).append(text)
+    for gap in gaps:
+        kinds.setdefault(GapKind(gap.kind), []).append(gap.text)
     for kind, same in kinds.items():
         shapes: dict[str, str] = {}
         for text in same:

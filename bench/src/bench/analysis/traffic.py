@@ -106,9 +106,12 @@ class Slices:
         )
 
 
+# Counted by group first, because looking up the status of every request takes longer.
 REQUESTS = """
-    SELECT g.status, count(*), max(r.id) FROM request r JOIN exchange_group g ON g.id = r."group"
-    WHERE r.time >= ? AND r.time < ? AND r.id <= ? GROUP BY g.status"""
+    SELECT g.status, c.amount, c.last FROM (
+      SELECT "group", count(*) AS amount, max(id) AS last FROM request
+      WHERE time >= ? AND time < ? AND id <= ? GROUP BY "group"
+    ) c JOIN exchange_group g ON c."group" = g.id"""
 CALLBACKS = "SELECT count(*), ifnull(max(id), 0) FROM callback WHERE time >= ? AND time < ? AND id <= ?"
 
 

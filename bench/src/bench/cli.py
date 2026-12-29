@@ -26,6 +26,7 @@ from bench.arguments import (
     Command,
     Compare,
     Continue,
+    Convert,
     Down,
     Fetch,
     List,
@@ -330,6 +331,11 @@ def execute(command: Command, here: Installation) -> int:
 
             if problem := dashboard.watch(here.runs, command.port, browser=not command.no_browser):
                 sys.exit(problem)
+        case Convert():
+            # Only this command knows the earlier format.
+            from bench.conversion.convert import convert
+
+            return int(not convert(here.runs))
         case Proxy():
             return run_proxy(command, here)
         case _:

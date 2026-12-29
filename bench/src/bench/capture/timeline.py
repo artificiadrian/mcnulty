@@ -56,8 +56,14 @@ def lost_with(event: TimelineEvent):
             return GapKind.OTHER
 
 
-class OrphanError(Exception):
-    """An event of a turn whose question is not recorded."""
+class StorageError(Exception):
+    """The tables cannot hold an event. The text says why, without any of its content."""
+
+
+def lost(event: TimelineEvent, error: StorageError):
+    """What stands in the timeline instead of the event."""
+    detail = f"{type(event).__name__} could not be stored: {error}"
+    return Gap(time=event.time, kind=lost_with(event), detail=detail)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,19 +105,22 @@ class Writer:
 
     def _store(self, item: TimelineEvent | ExchangeGroup):
         try:
+            return self.insert(item)
+        except StorageError as error:
+            if isinstance(item, ExchangeGroup):
+                # The requests that refer to it leave a gap each.
+                return 0
+            return self.insert(lost(item, error))
+
+    def insert(self, item: TimelineEvent | ExchangeGroup):
+        """Returns the item's row. Raises `StorageError` when the tables cannot hold it."""
+        try:
             return self._insert(item)
-        except OrphanError:
-            problem = "its question is not recorded"
         except sqlite3.IntegrityError as error:
             # It names the broken rule and no value.
-            problem = str(error)
+            raise StorageError(str(error)) from error
         except (OverflowError, UnicodeEncodeError) as error:
-            problem = type(error).__name__
-        if isinstance(item, ExchangeGroup):
-            # The requests that refer to it leave a gap each.
-            return 0
-        detail = f"{type(item).__name__} could not be stored: {problem}"
-        return self._insert(Gap(time=item.time, kind=lost_with(item), detail=detail))
+            raise StorageError(type(error).__name__) from error
 
     def _row(self, table: str, **values: object):
         self.last += 1
@@ -198,7 +207,8 @@ class Writer:
             return row
         turn = self.turns.get(item.turn)
         if turn is None:
-            raise OrphanError
+            message = "its question is not recorded"
+            raise StorageError(message)
         match item:
             case events.Replied():
                 return self._row(
@@ -259,6 +269,21 @@ def check_copy(source: sqlite3.Connection, copy: Path):
             if source.execute(count).fetchone() != other.execute(count).fetchone():
                 message = f"the finished file lacks rows of {name}"
                 raise CopyError(message)
+
+
+def finish(connection: sqlite3.Connection, folder: Path):
+    """Leave a live timeline as a plain file in `folder`. Raises `sqlite3.Error`, `OSError` or `CopyError`."""
+    temporary = folder / "timeline.tmp.db"
+    try:
+        temporary.unlink(missing_ok=True)
+        _ = connection.execute("VACUUM INTO ?", (str(temporary),))
+        check_copy(connection, temporary)
+        with temporary.open("rb") as file:
+            os.fsync(file.fileno())
+        # Readers take this file once it exists, so the live one may only go after it.
+        _ = temporary.replace(folder / FINISHED)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 @final
@@ -330,19 +355,11 @@ class Timeline:
         with self.lock:
             if self._writer is None:
                 return
-            temporary = self.folder / "timeline.tmp.db"
             try:
-                temporary.unlink(missing_ok=True)
-                _ = self._writer.connection.execute("VACUUM INTO ?", (str(temporary),))
-                check_copy(self._writer.connection, temporary)
-                with temporary.open("rb") as file:
-                    os.fsync(file.fileno())
-                # Readers take this file once it exists, so the live one may only go after it.
-                _ = temporary.replace(self.folder / FINISHED)
+                finish(self._writer.connection, self.folder)
             except (sqlite3.Error, OSError, CopyError) as error:
                 logger.warning("%s stays, because it could not be finished: %s", self.path, error)
                 self.close()
-                temporary.unlink(missing_ok=True)
                 return
             self.close()
             for suffix in ("", "-wal", "-shm"):

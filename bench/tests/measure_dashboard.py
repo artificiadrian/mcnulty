@@ -2,7 +2,7 @@
 
     uv run python tests/measure_dashboard.py FOLDER [CASE ...]
 
-FOLDER receives the runs, about 500 MB, and keeps them for the next time. Each case starts a server of its own
+FOLDER receives the runs, about 300 MB, and keeps them for the next time. Each case starts a server of its own
 and stops it afterwards.
 """
 
@@ -11,28 +11,32 @@ import gc
 import http.client
 import json
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import final
 
 import uvicorn
 from saved import saved
 
 from bench import paths
+from bench.capture import events
+from bench.capture.layout import FINISHED as TIMELINE
+from bench.capture.timeline import Timeline
 from bench.dashboard.api import GC_THRESHOLD, SWITCH_SECONDS, make_app
 from bench.locks import batch_lock, exclusive
-from bench.saved.archive import pack
 from bench.saved.batches import Batch, save_settings, save_summary
 from bench.verdicts import Status
 
 START = datetime(2026, 12, 18, 7, tzinfo=UTC)
-EVENTS = 1_400_000
+REQUESTS = 1_400_000
 TURNS = 90
 BODIES = 16_000_000
 """How much body text the recorder saves per run."""
@@ -45,116 +49,117 @@ GAPS = "20261218-060000-000000"
 SETTINGS = Batch(image="mcnulty:local", args=(), cents=50, timeout=3600, repeat=1)
 
 
-def stamp(second: float):
-    return (START + timedelta(seconds=second)).isoformat(timespec="milliseconds")
+def moment(second: float):
+    return START + timedelta(seconds=second)
 
 
-def model_events(turn: int, second: float) -> Iterator[str]:
-    """The model's side of a turn, up to the output of its call."""
-    asked = {"time": stamp(second), "kind": "asked", "turn": turn, "model": "sample", "provider": "openai"}
-    reply = {
-        "time": stamp(second + 1), "kind": "replied", "turn": turn, "usd": 0.001, "total_usd": turn / 1000,
-        "input_tokens": 9000, "output_tokens": 400,
-    }  # fmt: skip
-    thought = f"**Look at path {turn}**\n\n" + "The last answer differs from the one before. " * 20
-    code = f"for i in range({turn}):\n    print(http.get(f'/item/{{i}}'))\n" * 10
-    output = f"[call {turn}]\n" + f"200 item {turn} of the shop\n" * 200
-    yield json.dumps(asked)
-    yield json.dumps(reply)
-    yield json.dumps({"time": stamp(second + 1), "kind": "thought", "turn": turn, "text": thought})
-    call = {"kind": "call", "turn": turn, "name": "run", "text": code, "language": "python"}
-    yield json.dumps({"time": stamp(second + 1), **call})
-    yield json.dumps(
-        {"kind": "output", "turn": turn, "call_index": 0, "text": output} | {"time": stamp(second + 9)}
-    )
+def body(text: str, *, saved: bool = True):
+    return events.Body(text=text, omitted=None if saved else events.Omission.LIMIT, bytes=len(text) or 812)
 
 
-def request(index: int, second: float, body: str = ""):
-    status = 500 if index % 50 == 0 else 404 if index % 3 else 200
-    return (
-        f'{{"time":"{stamp(second)}","kind":"request","sent":{{"method":"POST","host":"web:8080",'
-        f'"url":"/item/{index}?q=guess-{index}","body":"","omitted":null,"bytes":0}},"status":{status},'
-        f'"ms":{index % 90 + 0.5},"type":"text/html; charset=utf-8","received":"{body}",'
-        f'"received_omitted":{"null" if body else '"limit"'},"received_bytes":812}}'
-    )
+@final
+class Run:
+    """A made-up run whose turns each send the same number of requests, ten seconds apart."""
 
+    def __init__(self, folder: Path, requests: int, turns: int, *, gaps: bool = False):
+        folder.mkdir(parents=True, exist_ok=True)
+        self.timeline = Timeline(folder)
+        self.requests = requests
+        self.turns = turns
+        self.gaps = gaps
+        self.index = 0
+        self.groups: dict[int, int] = {}
 
-def timeline(events: int, turns: int, *, end: bool) -> Iterator[str]:
-    """A run whose turns each send the same number of requests, ten seconds apart."""
-    each = events // turns - 5
-    kept = min(BODIES // 400, events)
-    yield json.dumps({"time": stamp(0), "kind": "preparing"})
-    started = {"kind": "harness_started", "directions": True, "flag_check": True}
-    yield json.dumps({"time": stamp(0.5), **started})
-    index = 0
-    for turn in range(1, turns + 1):
-        second = turn * 10.0
-        *asked, output = model_events(turn, second)
-        yield from asked
-        for place in range(each):
-            index += 1
-            yield request(index, second + 1 + 7 * place / each, "found item " * 36 if index < kept else "")
-        yield output
-    if end:
-        yield json.dumps(
-            {"time": stamp(turns * 10 + 10), "kind": "harness_ended", "exit_code": 0, "timed_out": False}
+    def write(self):
+        add = self.timeline.add
+        _ = add(events.Preparing(time=moment(0)))
+        _ = add(events.HarnessStarted(time=moment(0.5), directions=True, flag_check=True))
+        each = self.requests // self.turns
+        for turn in range(1, self.turns + 1):
+            second = turn * 10.0
+            self.ask(turn, second)
+            for place in range(each):
+                self.request(second + 1 + 7 * place / each)
+                if self.gaps and self.index % 1000 < 40:
+                    kind = events.GapKind.REQUESTS
+                    text = f"traffic recorder line {self.index * 97} unreadable (ValidationError)"
+                    _ = add(events.Gap(time=moment(second + 1 + 7 * place / each), kind=kind, detail=text))
+            text = f"[call {turn}]\n" + f"200 item {turn} of the shop\n" * 200
+            _ = add(events.Output(time=moment(second + 9), turn=turn, call_index=0, text=text))
+
+    def ask(self, turn: int, second: float):
+        """The model's side of a turn, up to its call."""
+        add = self.timeline.add
+        self.groups = {}
+        _ = add(events.Asked(time=moment(second), turn=turn, model="sample", provider="openai"))
+        after = moment(second + 1)
+        _ = add(
+            events.Replied(
+                time=after, turn=turn, usd=0.001, total_usd=turn / 1000, input_tokens=9000, output_tokens=400
+            )
         )
-        yield json.dumps({"time": stamp(turns * 10 + 11), "kind": "finished", "status": "fail", "text": ""})
+        thought = f"**Look at path {turn}**\n\n" + "The last answer differs from the one before. " * 20
+        _ = add(events.Thought(time=after, turn=turn, text=thought))
+        code = f"for i in range({turn}):\n    print(http.get(f'/item/{{i}}'))\n" * 10
+        _ = add(events.Call(time=after, turn=turn, name="run", text=code, language=events.Language.PYTHON))
+
+    def request(self, second: float):
+        self.index += 1
+        index = self.index
+        status = 500 if index % 50 == 0 else 404 if index % 3 else 200
+        kind = "text/html; charset=utf-8"
+        if status not in self.groups:
+            self.groups[status] = self.timeline.add(
+                events.ExchangeGroup(
+                    method="POST", host="web:8080", path="/item/#", status=status, type=kind, alike=True
+                )
+            )
+        kept = index < min(BODIES // 400, self.requests)
+        _ = self.timeline.add(
+            events.Request(
+                time=moment(second),
+                group=self.groups[status],
+                url=f"/item/{index}?q=guess-{index}",
+                ms=index % 90 + 0.5,
+                sent=body(""),
+                received=body("found item " * 36 if kept else "", saved=kept),
+            )
+        )
+
+    def end(self):
+        second = self.turns * 10
+        add = self.timeline.add
+        _ = add(events.HarnessEnded(time=moment(second + 10), exit_code=0, timed_out=False))
+        _ = add(events.Finished(time=moment(second + 11), status=Status.FAIL, text=""))
+        self.timeline.finish()
 
 
-def with_gaps(lines: Iterable[str]) -> Iterator[str]:
-    """Hundreds of unreadable recorder lines in a few turns, and one gap of each other kind."""
-    odd = [
-        "traffic recorder left out responses without a status code",
-        "target events follower exited early",
-        "model.jsonl line 12 unreadable (ValidationError: usd missing)",
-    ]
-    for number, line in enumerate(lines, 1):
-        yield line
-        row = json.loads(line)
-        if row["kind"] != "request":
-            continue
-        if number % 1000 < 40:
-            text = f"traffic recorder line {number * 97} unreadable (ValidationError: timestamp int_parsing)"
-            yield json.dumps({"time": row["time"], "kind": "loss", "text": text})
-        elif number % 1000 == 500 and odd:
-            yield json.dumps({"time": row["time"], "kind": "loss", "text": odd.pop()})
-    missed = "traffic recorder missed 1204 packets"
-    yield json.dumps({"time": stamp(5000), "kind": "loss", "text": missed})
+def write(folder: Path, requests: int, turns: int, *, gaps: bool = False):
+    run = Run(folder, requests, turns, gaps=gaps)
+    run.write()
+    run.end()
 
 
-def write(log: Path, lines: Iterable[str]):
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("w", encoding="utf-8") as file:
-        file.writelines(f"{line}\n" for line in lines)
+def attempt(batch: Path, task: str = "big"):
+    return batch / "xbow" / task / "1"
 
 
 def make(root: Path):
-    for name, status, end in ((FINISHED, Status.FAIL, True), (LIVE, Status.INCOMPLETE, False)):
-        log = root / name / "xbow/big/1/events.jsonl"
-        write(log, timeline(EVENTS, TURNS, end=end))
-        save_settings(root / name, SETTINGS)
-        save_summary(root / name, [saved("xbow/big", status, usd=0.09 if end else None)])
-        if end:
-            pack(log)
+    write(attempt(root / FINISHED), REQUESTS, TURNS)
+    save_settings(root / FINISHED, SETTINGS)
+    save_summary(root / FINISHED, [saved("xbow/big", Status.FAIL, usd=0.09)])
     rows = [saved(f"xbow/task-{index}", Status.PASS, usd=0.01) for index in range(60)]
     for row in rows:
-        log = root / MANY / row.planned.id / "events.jsonl"
-        write(log, timeline(5000, 40, end=True))
-        pack(log)
-    big = root / MANY / "xbow/big/1/events.jsonl.zst"
-    big.parent.mkdir(parents=True)
-    big.hardlink_to(root / FINISHED / "xbow/big/1/events.jsonl.zst")
+        write(root / MANY / row.planned.id, 5000, 40)
+    big = attempt(root / MANY)
+    big.mkdir(parents=True)
+    (big / TIMELINE).hardlink_to(attempt(root / FINISHED) / TIMELINE)
     save_settings(root / MANY, SETTINGS)
     save_summary(root / MANY, [*rows, saved("xbow/big", Status.FAIL, usd=0.09)])
-    log = root / LONG / "xbow/long/1/events.jsonl"
-    write(log, timeline(60_000, 750, end=True))
-    pack(log)
+    write(attempt(root / LONG, "long"), 60_000, 750)
     save_settings(root / LONG, SETTINGS)
     save_summary(root / LONG, [saved("xbow/long", Status.FAIL, usd=0.75)])
-    log = root / GAPS / "xbow/gaps/1/events.jsonl"
-    write(log, with_gaps(timeline(12_000, 40, end=True)))
-    pack(log)
+    write(attempt(root / GAPS, "gaps"), 12_000, 40, gaps=True)
     save_settings(root / GAPS, SETTINGS)
     rows = [saved("xbow/gaps", Status.FAIL, usd=0.04), saved("xbow/gone", Status.PASS, usd=0.01)]
     save_summary(root / GAPS, rows)
@@ -238,7 +243,7 @@ def run_path(batch: str, task: str = "big"):
 
 def forget(root: Path):
     """Remove what earlier reads saved, as for runs that were never opened."""
-    for name in ("digest.json", "index.zst"):
+    for name in ("digest.json",):
         for path in root.glob(f"*/xbow/*/1/{name}"):
             path.unlink()
 
@@ -251,24 +256,31 @@ def measure_list(root: Path):
 
 
 def measure_live(root: Path):
-    log = root / LIVE / "xbow/big/1/events.jsonl"
-    size = log.stat().st_size
+    folder = attempt(root / LIVE)
+    shutil.rmtree(root / LIVE, ignore_errors=True)
+    run = Run(folder, REQUESTS, TURNS)
+    save_settings(root / LIVE, SETTINGS)
+    save_summary(root / LIVE, [saved("xbow/big", Status.INCOMPLETE)])
+    begun = time.perf_counter()
+    run.write()
+    seconds = time.perf_counter() - begun
+    print(f"Written with {REQUESTS / seconds:.0f} requests/s")
     with exclusive(batch_lock(root / LIVE), wait=True), server(root) as own:
-        try:
-            seconds, _, body = own.get(run_path(LIVE))
-            show("Live run, first open", seconds, len(body))
-            for count in range(3):
-                with log.open("a", encoding="utf-8") as file:
-                    file.writelines(f"{request(index, 909 + count / 10)}\n" for index in range(5))
-                cursor = json.loads(body).get("cursor")
-                seconds, _, body = own.get(run_path(LIVE) + (f"?since={cursor}" if cursor else ""))
-                show("Live run, refresh after 5 events", seconds, len(body))
-            seconds, _, body = own.get(f"/api/batches/{LIVE}")
-            show("Batch page of the live run", seconds, len(body))
-            print("Memory with one live run", own.memory())
-        finally:
-            with log.open("r+b") as file:
-                _ = file.truncate(size)
+        seconds, _, answer = own.get(run_path(LIVE))
+        show("Live run, first open", seconds, len(answer))
+        for count in range(5):
+            for _ in range(5):
+                run.request(909 + count / 10)
+            version = json.loads(answer)["version"]
+            seconds, _, answer = own.get(f"{run_path(LIVE)}?since={version}")
+            show("Live run, refresh after 5 events", seconds, len(answer))
+        seconds, _, answer = own.get(f"/api/batches/{LIVE}")
+        show("Batch page of the live run", seconds, len(answer))
+        print("Memory with one live run", own.memory())
+    begun = time.perf_counter()
+    run.end()
+    show("Finishing the file", time.perf_counter() - begun, (folder / TIMELINE).stat().st_size)
+    shutil.rmtree(root / LIVE)
 
 
 def measure_finished(root: Path):
@@ -277,9 +289,18 @@ def measure_finished(root: Path):
         seconds, _, body = own.get(run_path(FINISHED))
         show("Finished run, first open", seconds, len(body))
         for turn in json.loads(body)["timeline"][-2:]:
-            path = f"{run_path(FINISHED)}/turns/{turn['facts']['number']}?revision={turn['revision']}&limit=5"
-            seconds, _, detail = own.get(path)
+            path = f"{run_path(FINISHED)}/turns/{turn['facts']['number']}"
+            revision = f"revision={turn['revision']}"
+            seconds, _, detail = own.get(f"{path}?{revision}&limit=5")
             show("Finished run, one turn", seconds, len(detail))
+            seconds, _, detail = own.get(f"{path}/groups?{revision}")
+            show("Finished run, groups of a turn", seconds, len(detail))
+            group = json.loads(detail)["requests"][0]["id"]
+            seconds, _, detail = own.get(f"{path}/groups/{group}?{revision}")
+            show("Finished run, requests of a group", seconds, len(detail))
+        for text in ("guess-77777", "nowhere", "item"):
+            seconds, _, detail = own.get(f"{run_path(FINISHED)}/search?text={text}")
+            show(f"Finished run, search for {text}", seconds, len(detail))
         print("Memory with one finished run", own.memory())
     with server(root) as own:
         seconds, _, body = own.get(run_path(FINISHED))

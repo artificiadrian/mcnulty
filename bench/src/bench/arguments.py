@@ -81,6 +81,10 @@ class Watch(Record, frozen=True):
     no_browser: bool
 
 
+class Convert(Record, frozen=True):
+    command: Literal["convert"]
+
+
 class Proxy(Record, frozen=True):
     command: Literal["proxy"]
     network: str
@@ -88,7 +92,7 @@ class Proxy(Record, frozen=True):
 
 
 type Command = Annotated[
-    Fetch | List | Up | Down | Run | Preview | Continue | Compare | Watch | Proxy,
+    Fetch | List | Up | Down | Run | Preview | Continue | Compare | Watch | Convert | Proxy,
     Field(discriminator="command"),
 ]
 COMMAND = TypeAdapter[Command](Command)
@@ -187,6 +191,13 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
     )
     _ = watch.add_argument("--no-browser", action="store_true", help="only print the address")
 
+    convert = commands.add_parser(
+        "convert",
+        help="turn the timelines of earlier runs into SQLite files",
+        description="Replaces each events.jsonl under runs/ with a timeline.db, if both tell the same story. "
+        + "The earlier files move to runs/old-timelines/. Prints names, counts and sizes only.",
+    )
+
     proxy = commands.add_parser(
         "proxy",
         help="run the model proxy on a Docker network for a machine started by hand",
@@ -198,7 +209,7 @@ def command_parsers(parser: argparse.ArgumentParser, suites: Iterable[Suite], pr
     )
     return {
         "fetch": fetch, "list": listing, "up": up, "down": down, "run": run, "preview": preview,
-        "continue": resume, "compare": compare, "watch": watch, "proxy": proxy,
+        "continue": resume, "compare": compare, "watch": watch, "convert": convert, "proxy": proxy,
     }  # fmt: skip
 
 

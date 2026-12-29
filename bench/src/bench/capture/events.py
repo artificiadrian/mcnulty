@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Literal
 
-from mcnulty.providers.base import ProviderName
 from pydantic import AwareDatetime, Field, NonNegativeInt, PositiveInt
 from pydantic.networks import IPvAnyAddress
 
@@ -111,7 +110,8 @@ class FlagSeen(Event):
 
 class Asked(TurnEvent):
     model: str | None = None
-    provider: ProviderName | None = None
+    provider: str | None = None
+    """A plain name, because an earlier run can name a provider that McNulty no longer has."""
 
 
 class Replied(TurnEvent):
