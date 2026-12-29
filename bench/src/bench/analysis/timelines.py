@@ -200,15 +200,6 @@ def steady[T](run_dir: Path, read: Callable[[SavedTimeline], T]) -> T:
         return read(current(run_dir))
 
 
-def save_facts(run_dir: Path):
-    """Work out a finished run's facts now, so that no page has to."""
-    try:
-        _ = steady(run_dir, read_saved)
-    except Exception:
-        # Without them a page reads the timeline itself, so nothing here may stop a batch.
-        logger.exception("%s: the dashboard's facts could not be saved", run_dir.name)
-
-
 STORIES = 8
 KNOWN = 4000
 LIVE_STORIES = 4
