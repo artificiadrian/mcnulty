@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import type { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, type SvelteSet } from "svelte/reactivity";
   import { paths } from "#lib/api/client.ts";
-  import type { RunDetail } from "#lib/api/schema.ts";
+  import type { Hit, RunDetail } from "#lib/api/schema.ts";
+  import { follow, type Found, type Spot } from "#lib/run/found.ts";
   import { compactions } from "#lib/run/compactions.ts";
   import { toggleFold, type TurnGroup } from "#lib/run/turns.ts";
   import { topItem } from "./top";
@@ -23,6 +24,7 @@
     following,
     initial,
     onscrolled,
+    onread,
   }: {
     run: RunDetail;
     groups: TurnGroup[];
@@ -36,6 +38,8 @@
     initial: number;
     /** The turn at the top, and whether the view reached the end. */
     onscrolled: (turn: number, end: boolean) => void;
+    /** The reader opened something to read it. */
+    onread: () => void;
   } = $props();
 
   const compacted = $derived(new Map(compactions(run.timeline).map((facts) => [facts.turn, facts])));
@@ -44,18 +48,44 @@
   let content = $state<HTMLElement>();
   /** A jump holds its turn at the top while the turns around it load and change height, until the reader acts. */
   let pinned: number | null = null;
+  /** The place inside the pinned turn that a search found, once it shows. */
+  let spot: Spot | null = null;
+  /** What searches found last in each turn, which stays open. */
+  const finds = new SvelteMap<number, Found>();
+  let latest: Found | null = null;
   /** When the reader last scrolled or pressed in the transcript. Clicks elsewhere, such as on Follow newest, do not count. */
   let acted = -Infinity;
 
   function hold() {
-    if (pinned !== null) box?.querySelector(`[data-turn="${pinned}"]`)?.scrollIntoView({ block: "start" });
+    if (pinned === null || !box) return;
+    const element = spot instanceof Range ? spot.startContainer.parentElement : spot;
+    if (spot && element?.checkVisibility({ contentVisibilityAuto: true })) {
+      const top = spot.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      box.scrollTop += top - box.clientHeight / 3;
+      return;
+    }
+    box.querySelector(`[data-turn="${pinned}"]`)?.scrollIntoView({ block: "start" });
+    // The browser lays out the content of a turn only once the turn is near, so the place in it comes later.
+    if (element?.isConnected) requestAnimationFrame(hold);
+  }
+
+  /** Opens what a search for `text` found. The turn's part with the text reveals itself once it has loaded. */
+  export async function open(hit: Hit, text: string) {
+    latest = follow(hit, text, (found, at) => {
+      if (found !== latest || pinned !== found.turn) return;
+      spot = at;
+      hold();
+    });
+    finds.set(hit.turn, latest);
+    await jump(hit.turn);
   }
 
   export async function jump(number: number) {
+    spot = null;
     const part = groups.find((part) => part.loop && part.first <= number && number <= part.last);
     if (part) folds.add(part.first);
-    await tick();
     pinned = number;
+    await tick();
     hold();
   }
 
@@ -68,6 +98,7 @@
 
   function toEnd(smooth = false) {
     pinned = null;
+    spot = null;
     if (!box) return;
     const end = box.scrollHeight - box.clientHeight;
     // A smooth scroll to where the view already is never fires scrollend, so it must not start.
@@ -120,6 +151,7 @@
     };
     const unpin = () => {
       pinned = null;
+      spot = null;
       gliding = false;
       acted = performance.now();
     };
@@ -132,16 +164,22 @@
       if (following && performance.now() - acted > 1000) toEnd(true);
       else hold();
     };
+    // What the reader opened must not move away with the next request.
+    const opening = (event: Event) => {
+      if (following && (event.target as Element).closest('[aria-expanded="false"]')) onread();
+    };
     const inputs = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
     const resized = new ResizeObserver(grown);
     resized.observe(content);
     target.addEventListener("scroll", handle, { passive: true });
     target.addEventListener("scrollend", landed);
+    target.addEventListener("click", opening, { capture: true });
     for (const input of inputs) target.addEventListener(input, unpin, { passive: true, capture: true });
     return () => {
       resized.disconnect();
       target.removeEventListener("scroll", handle);
       target.removeEventListener("scrollend", landed);
+      target.removeEventListener("click", opening, { capture: true });
       for (const input of inputs) target.removeEventListener(input, unpin, { capture: true });
       cancelAnimationFrame(frame);
     };
@@ -185,6 +223,7 @@
           harnessEnd={run.harness_ended}
           flag={run.has_flag && turn.number === run.observation?.turn}
           compacted={compacted.get(turn.number)}
+          found={finds.get(turn.number)}
           onjump={(number: number) => void jump(number)}
         />
       {/each}

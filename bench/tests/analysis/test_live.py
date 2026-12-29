@@ -30,11 +30,12 @@ from timelines import (
 )
 
 from bench.analysis import timelines
-from bench.analysis.database import open_timeline
+from bench.analysis.database import Database, open_timeline
+from bench.analysis.exchanges import list_requests
+from bench.analysis.opened import Opened, read_steps
 from bench.analysis.timelines import Following, News, read_story
 from bench.capture.layout import FINISHED, LIVE
 from bench.dashboard.library import Library
-from bench.dashboard.turns import show_turn
 from bench.locks import batch_lock, exclusive
 from bench.saved.batches import save_summary
 from bench.verdicts import Status
@@ -55,6 +56,10 @@ class Page(NamedTuple):
             self.traffic.clear()
         self.turns.update((turn.facts.number, turn) for turn in news.turns)
         self.traffic.update((part.time, part) for part in news.traffic)
+
+
+def urls(database: Database, turn: Opened):
+    return [row.sent.url for row in list_requests(database, turn) if row.sent]
 
 
 def follow(folder: Path, following: Following):
@@ -144,12 +149,11 @@ def test_an_opened_turn_stays_as_its_page_has_it(tmp_path: Path):
         late = event(2, "call", turn=1, name="run", text="pass", language="python")
         _ = first.put(late, request(1.5, "/b", 200), asked(1.8, 2))
         with library.open_turn(NAMES[0], TASK, 1, 1, shown) as turn:
-            detail = show_turn(turn.database, turn.turn)
-        assert (detail.steps, [row.sent and row.sent.url for row in detail.requests]) == ((), ["/a"])
+            assert (read_steps(turn.database, turn.turn), urls(turn.database, turn.turn)) == ((), ["/a"])
         latest = found(library.run(NAMES[0], TASK, 1)).timeline[0].revision
         with library.open_turn(NAMES[0], TASK, 1, 1, latest) as turn:
-            detail = show_turn(turn.database, turn.turn)
-        assert (len(detail.steps), [row.sent and row.sent.url for row in detail.requests]) == (1, ["/b"])
+            assert urls(turn.database, turn.turn) == ["/b"]
+            assert len(read_steps(turn.database, turn.turn)) == 1
 
 
 def test_a_new_timeline_in_the_same_place_is_read_from_its_start(tmp_path: Path):
@@ -277,8 +281,7 @@ def test_a_turn_counts_traffic_by_time_across_a_late_question():
     items: list[Item] = [asked(1), request(2, "/a", 200), request(4, "/b", 200), asked(5, 2), asked(3, 3)]
     for number, url in ((1, "/a"), (2, None), (3, "/b")):
         with opened(items, number) as (database, turn):
-            shown = [row.sent.url for row in show_turn(database, turn).requests if row.sent]
-            assert shown == ([url] if url else [])
+            assert urls(database, turn) == ([url] if url else [])
 
 
 def test_the_live_file_stays_when_it_cannot_be_finished(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

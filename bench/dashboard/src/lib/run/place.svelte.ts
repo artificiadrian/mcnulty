@@ -2,7 +2,7 @@ import { onDestroy, untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { beforeNavigate } from "$app/navigation";
 import { navigating } from "$app/state";
-import type { RunDetail } from "#lib/api/schema.ts";
+import type { Hit, RunDetail } from "#lib/api/schema.ts";
 import { here, setView } from "#lib/navigation/here.svelte.ts";
 import { firstTurn } from "./turns";
 
@@ -18,7 +18,10 @@ interface Source {
 /** Where the reader is in a run. Create it once per page, outside any `{#key}`, so its timer cannot outlive a run. */
 export class Place {
   /** The transcript on the page, for jumps. */
-  transcript: { jump: (turn: number) => Promise<void> } | null | undefined;
+  transcript:
+    | { jump: (turn: number) => Promise<void>; open: (hit: Hit, text: string) => Promise<void> }
+    | null
+    | undefined;
 
   readonly #source: Source;
   /** Derived, so that a new answer with the same address resets nothing. */
@@ -69,12 +72,22 @@ export class Place {
 
   /** Open the transcript at a turn. */
   jump = (turn: number) => {
+    this.#leave(turn);
+    void this.transcript?.jump(turn);
+  };
+
+  /** Open the transcript at what a search for `text` found. */
+  open = (hit: Hit, text: string) => {
+    this.#leave(hit.turn);
+    void this.transcript?.open(hit, text);
+  };
+
+  #leave(turn: number) {
     clearTimeout(this.#timer);
     this.#top = turn;
     this.#follows = false;
-    void this.transcript?.jump(turn);
     void setView({ turn, panel: null });
-  };
+  }
 
   /** The address follows the reader, a moment after the scrolling stops. */
   scrolled = (top: number, end: boolean) => {

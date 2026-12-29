@@ -1,18 +1,10 @@
-"""A turn as the page shows it: its row in the list, and its code, output and requests once opened."""
+"""A turn as the page shows it: its row in the list, and its code and output once opened."""
 
 import re
 from datetime import datetime
 from typing import NamedTuple
 
 from bench.analysis.database import Database, Moment
-from bench.analysis.exchanges import (
-    Bars,
-    CallbackPreview,
-    RequestPreview,
-    draw_bars,
-    list_callbacks,
-    list_requests,
-)
 from bench.analysis.opened import (
     IN_TURN,
     KeptCall,
@@ -31,9 +23,6 @@ from bench.records import Record
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
 
-# A target can call back in a loop. The row still counts every callback.
-SHOWN_CALLBACKS = 100
-
 # An agent can check guessed flags in a loop.
 SHOWN_CHECKS = 100
 
@@ -44,7 +33,7 @@ REVISION = re.compile(r"\d{1,15}-\d{1,15}", re.ASCII)
 
 
 class TurnRow(Record):
-    """A turn's row in the list. Its code, output and requests are loaded when it is opened."""
+    """A turn's row in the list. What it holds is loaded when it is opened."""
 
     facts: TurnFacts
     revision: str
@@ -105,6 +94,8 @@ def clip(text: str):
 
 
 class ClippedCall(Record):
+    id: int
+    """Its row in the timeline, as for an output."""
     name: str
     code: Clipped
     language: events.Language | None
@@ -113,14 +104,15 @@ class ClippedCall(Record):
 class ClippedOutput(Clipped):
     """An output without McNulty's header, and what the header said."""
 
+    id: int
     call: int | None
     exit: int | None
 
 
-def clip_output(output: Printed):
+def clip_output(output: Printed, row: int):
     start = clip(output.text)
     return ClippedOutput(
-        text=start.text, lines=start.lines, chars=start.chars, call=output.call, exit=output.exit
+        id=row, text=start.text, lines=start.lines, chars=start.chars, call=output.call, exit=output.exit
     )
 
 
@@ -158,10 +150,6 @@ class FlagChecks(Record):
 class TurnDetail(Record):
     answer: str
     steps: tuple[ClippedStep, ...]
-    chart: Bars
-    requests: tuple[RequestPreview, ...]
-    callbacks: tuple[CallbackPreview, ...]
-    """The turn's first callbacks."""
     packages: tuple[PackageRow, ...]
     flag_checks: FlagChecks
     error: Clipped | None
@@ -196,25 +184,21 @@ def count_checks(database: Database, turn: Opened):
 def show_step(step: Step):
     call = step.call
     return ClippedStep(
-        call=ClippedCall(name=labelled(call.name, call.choice), code=clip(call.text), language=call.language)
+        call=ClippedCall(
+            id=call.id, name=labelled(call.name, call.choice), code=clip(call.text), language=call.language
+        )
         if call
         else None,
-        output=clip_output(step.output) if step.output else None,
+        output=clip_output(step.output, step.printed) if step.output and step.printed else None,
     )
 
 
-def show_turn(
-    database: Database, turn: Opened, *, first: int = 0, limit: int | None = None, only_errors: bool = False
-):
-    """A turn with `limit` of its requests, from position `first` on."""
+def show_turn(database: Database, turn: Opened):
     error = read_error(database, turn)
     compaction = read_compaction(database, turn)
     return TurnDetail(
         answer=read_answer(database, turn),
         steps=tuple(show_step(step) for step in read_steps(database, turn)),
-        chart=draw_bars(database, turn),
-        requests=list_requests(database, turn, first=first, limit=limit, only_errors=only_errors),
-        callbacks=list_callbacks(database, turn, SHOWN_CALLBACKS),
         packages=tuple(
             PackageRow(time=row.time, file=row.file, size=row.size)
             for row in database.rows(PackageLine, PACKAGES, *turn.scope)

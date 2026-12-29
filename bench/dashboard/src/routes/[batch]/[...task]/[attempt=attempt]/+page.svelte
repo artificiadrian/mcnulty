@@ -11,6 +11,7 @@
   import Landmarks from "#lib/run/Landmarks.svelte";
   import Output from "#lib/run/output/Output.svelte";
   import { Place } from "#lib/run/place.svelte.ts";
+  import Search from "#lib/run/search/Search.svelte";
   import Timeline from "#lib/run/timeline/Timeline.svelte";
   import Transcript from "#lib/run/transcript/Transcript.svelte";
   import TurnList from "#lib/run/turn-list/TurnList.svelte";
@@ -92,18 +93,20 @@
 
       <div class="flex min-h-0 flex-1">
         <section aria-label="Turns" class="flex min-h-0 w-80 shrink-0 flex-col border-r border-line xl:w-md">
-          <TurnList
-            {run}
-            {groups}
-            now={clock.now}
-            current={place.current}
-            following={place.following}
-            folds={place.folds}
-            show={here.view.show}
-            onjump={place.jump}
-            onfilter={(show: Show) => void setView({ show })}
-            onfollow={place.follow}
-          />
+          <Search address={data.address} turns={run.turns} onopen={place.open}>
+            <TurnList
+              {run}
+              {groups}
+              now={clock.now}
+              current={place.current}
+              following={place.following}
+              folds={place.folds}
+              show={here.view.show}
+              onjump={place.jump}
+              onfilter={(show: Show) => void setView({ show })}
+              onfollow={place.follow}
+            />
+          </Search>
         </section>
         <section aria-label="Transcript" class="flex min-h-0 min-w-0 flex-1 flex-col">
           <Transcript
@@ -118,6 +121,7 @@
             following={place.following}
             initial={place.current}
             onscrolled={place.scrolled}
+            onread={() => place.follow(false)}
           />
         </section>
       </div>

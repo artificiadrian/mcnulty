@@ -291,7 +291,7 @@ def measure_finished(root: Path):
         for turn in json.loads(body)["timeline"][-2:]:
             path = f"{run_path(FINISHED)}/turns/{turn['facts']['number']}"
             revision = f"revision={turn['revision']}"
-            seconds, _, detail = own.get(f"{path}?{revision}&limit=5")
+            seconds, _, detail = own.get(f"{path}?{revision}")
             show("Finished run, one turn", seconds, len(detail))
             seconds, _, detail = own.get(f"{path}/groups?{revision}")
             show("Finished run, groups of a turn", seconds, len(detail))

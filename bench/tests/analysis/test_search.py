@@ -49,8 +49,7 @@ def test_a_hit_names_its_first_row_and_shows_the_text_around(tmp_path: Path):
     hit = next(hit for hit in result.hits if hit.place is Place.REQUEST)
     assert hit.excerpt.before == "/"
     with open_timeline(tmp_path) as database:
-        [(group,)] = database.numbers('SELECT "group" FROM request WHERE id = ?', hit.id)
-    assert hit.group == group
+        assert list(database.numbers("SELECT min(id) FROM request")) == [(hit.id,)]
 
 
 def test_an_excerpt_is_short(tmp_path: Path):

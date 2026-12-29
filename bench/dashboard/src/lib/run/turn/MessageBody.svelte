@@ -17,6 +17,7 @@
     omitted,
     onsample,
     failed = false,
+    unfolded = false,
   }: {
     title: "Request" | "Response";
     /** The response's status. */
@@ -32,6 +33,8 @@
     onsample?: () => void;
     /** Whether the text could not load. */
     failed?: boolean;
+    /** Whether a long text starts unfolded. */
+    unfolded?: boolean;
   } = $props();
 
   const omissions: Record<Omission, string> = {
@@ -60,6 +63,6 @@
       {/if}
     </p>
   {:else}
-    <Frame><LongText text={layOut(text, type)} cut={cutBody(text, size)} /></Frame>
+    <Frame><LongText text={layOut(text, type)} cut={cutBody(text, size)} open={unfolded} /></Frame>
   {/if}
 </section>

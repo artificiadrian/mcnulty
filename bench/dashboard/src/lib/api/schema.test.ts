@@ -5,18 +5,26 @@ import {
   batchDetail,
   batchList,
   batchState,
+  callbackList,
+  callbackPage,
   ending,
   flagSource,
+  groupPage,
   language,
   matchSource,
   omission,
+  place,
   requestBodies,
+  requestList,
+  requestPage,
   runDetail,
   runningSide,
+  searchResult,
   status,
   stopReason,
   turn,
   turnDetail,
+  turnGroups,
 } from "./schema";
 
 // The Python tests write the fixture from the real API, so a schema that drifts from it fails here.
@@ -26,6 +34,13 @@ const answers: { name: string; schema: z.ZodType; data: unknown }[] = [
   { name: "batchDetail", schema: batchDetail, data: fixture.batchDetail },
   { name: "runDetail", schema: runDetail, data: fixture.runDetail },
   { name: "requestBodies", schema: requestBodies, data: fixture.requestBodies },
+  { name: "requestList", schema: requestList, data: fixture.requestList },
+  { name: "callbackList", schema: callbackList, data: fixture.callbackList },
+  { name: "turnGroups", schema: turnGroups, data: fixture.turnGroups },
+  { name: "groupPage", schema: groupPage, data: fixture.groupPage },
+  { name: "requestPage", schema: requestPage, data: fixture.requestPage },
+  { name: "callbackPage", schema: callbackPage, data: fixture.callbackPage },
+  { name: "searchResult", schema: searchResult, data: fixture.searchResult },
   ...fixture.turnDetail.map((data, index) => ({
     name: `turnDetail ${index + 1}`,
     schema: turnDetail,
@@ -50,27 +65,26 @@ test("the enums hold every value the API sends", () => {
   expect(new Set(language.options)).toEqual(new Set(fixture.languages));
   expect(new Set(flagSource.options)).toEqual(new Set(fixture.flagSources));
   expect(new Set(omission.options)).toEqual(new Set(fixture.omissions));
+  expect(place.options).toEqual(fixture.places);
   expect(new Set(runningSide.options)).toEqual(new Set(fixture.runningSides));
 });
 
 test("a step preserves missing, empty and unpaired outputs", () => {
-  const call = { name: "echo", code: { text: "ok", lines: 1, chars: 2 }, language: null };
-  const empty = { text: "", lines: 1, chars: 0, call: 1, exit: null };
+  const call = { id: 1, name: "echo", code: { text: "ok", lines: 1, chars: 2 }, language: null };
+  const empty = { id: 2, text: "", lines: 1, chars: 0, call: 1, exit: null };
   const steps = [
     { call, output: null },
     { call, output: empty },
-    { call: null, output: { text: "ok", lines: 1, chars: 2, call: null, exit: null } },
+    { call: null, output: { id: 3, text: "ok", lines: 1, chars: 2, call: null, exit: null } },
   ];
   const checks = { total: 0, last: [] };
   const rest = {
-    requests: [],
     packages: [],
     flag_checks: checks,
-    callbacks: [],
     error: null,
     compaction: null,
   };
-  const detail = { answer: "", chart: { size: 1, bars: [] }, steps, ...rest };
+  const detail = { answer: "", steps, ...rest };
   expect(turnDetail.parse(detail)).toEqual(detail);
   expect(turnDetail.safeParse({ ...detail, steps: [{ call: null, output: null }] }).success).toBe(false);
 });

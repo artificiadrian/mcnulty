@@ -1,30 +1,36 @@
 import { render } from "svelte/server";
 import { expect, test } from "vitest";
-import type { Callback } from "#lib/api/schema.ts";
-import Callbacks from "./Callbacks.svelte";
-import { countShown } from "./callbacks";
+import type { CallbackGroup } from "#lib/api/schema.ts";
+import CallbackGroups from "./CallbackGroups.svelte";
 
-test("the count names the whole only when the list lacks some", () => {
-  expect(countShown(3, 3)).toBe("3");
-  expect(countShown(100, 1240)).toBe("First 100 of 1,240");
-  // A live turn's list can load after its count.
-  expect(countShown(4, 3)).toBe("4");
+const group: CallbackGroup = {
+  id: 1,
+  sender: "<i>172.18.0.2</i>",
+  method: "<b>GET</b>",
+  host: "agent",
+  path: "/#",
+  url: "/<img src=x onerror=alert(1)>?q=<script>",
+  body: "<u>1</u>",
+  omitted: null,
+  count: 1,
+  first: 1000,
+  bytes: { smallest: 8, largest: 8 },
+};
+
+function show(groups: CallbackGroup[]) {
+  const loading = { loading: false, failed: false, onretry: () => undefined };
+  return render(CallbackGroups, { props: { groups, start: 0, address: "", revision: "", ...loading } }).body;
+}
+
+test("what the target sent is shown as text", () => {
+  const body = show([group]);
+  expect(body).not.toMatch(/<(i|b|u|img|script)[ >]/);
+  expect(body).toContain("&lt;img src=x");
 });
 
-test("a callback's method, URL and sender are shown as text", () => {
-  const callback: Callback = {
-    id: 1,
-    time: 1000,
-    sender: "<i>172.18.0.2</i>",
-    method: "<b>GET</b>",
-    host: "agent",
-    url: "/<img src=x onerror=alert(1)>?q=<script>",
-    body: "",
-    omitted: null,
-    bytes: 0,
-    sample: null,
-  };
-  const { body } = render(Callbacks, { props: { callbacks: [callback], total: 1, start: 0 } });
-  expect(body).not.toMatch(/<(i|b|img|script)[ >]/);
-  expect(body).toContain("&lt;img src=x");
+test("a group names its pattern, and a single callback its whole path", () => {
+  const many = show([{ ...group, count: 1240, url: null }]);
+  expect(many).toContain("1,240");
+  expect(many).toContain("/#");
+  expect(show([{ ...group, url: "/hook/7" }])).toContain("/hook/7");
 });

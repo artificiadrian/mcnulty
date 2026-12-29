@@ -68,6 +68,8 @@ class OutputRow(NamedTuple):
 class Step:
     call: CallRow | None = None
     output: Printed | None = None
+    printed: int | None = None
+    """The row of the output."""
 
 
 def read_steps(database: Database, turn: Opened):
@@ -86,7 +88,7 @@ def read_steps(database: Database, turn: Opened):
         step = steps.get(output.call) if output.call else None
         call = step.call if step else None
         steps[call.id if call else output.id] = Step(
-            call=call, output=read_output(call.name if call else None, output.text)
+            call=call, output=read_output(call.name if call else None, output.text), printed=output.id
         )
     return tuple(step for _, step in sorted(steps.items()))
 

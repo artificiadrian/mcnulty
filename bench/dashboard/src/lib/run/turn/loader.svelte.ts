@@ -1,6 +1,6 @@
 import { isHttpError } from "@sveltejs/kit";
 import { untrack } from "svelte";
-import { askRun, askTurn, paths, type RequestPage, previewRows } from "#lib/api/client.ts";
+import { askRun, askTurn, paths } from "#lib/api/client.ts";
 import type { Turn, TurnDetail } from "#lib/api/schema.ts";
 
 interface Source {
@@ -12,18 +12,11 @@ interface Source {
 interface Result {
   address: string;
   revision: string;
-  statuses: Turn["statuses"];
-  /** How many callbacks the turn has. The value holds only the first. */
-  callbacks: number;
   value: TurnDetail;
-  page: RequestPage;
 }
 
-/** Loads a turn's calls, outputs, callbacks and one page of its requests once the turn comes near the view. */
+/** Loads a turn's calls and outputs once the turn comes near the view. */
 export class TurnLoader {
-  /** The requests to show. The result keeps the page it was loaded for. */
-  page = $state.raw<RequestPage>({ first: 0, limit: previewRows, errorsOnly: false });
-
   readonly #source: Source;
   /** Whether the turn is near the view now, and whether it ever was. */
   #near = $state(false);
@@ -41,7 +34,7 @@ export class TurnLoader {
   readonly #live = $derived.by(() => this.#source.live);
   /** A turn's address lies below its run's, which the page asks for again and again. */
   readonly #run = $derived(this.#address.replace(/\/turns\/\d+$/, ""));
-  readonly #url = $derived(paths.page(this.#address, this.#revision, this.page));
+  readonly #url = $derived(paths.detail(this.#address, this.#revision));
 
   /** What loaded last. While the run is live, it stays until its newer revision arrives. */
   readonly current = $derived(
@@ -51,8 +44,6 @@ export class TurnLoader {
   );
   /** Why the turn could not load. */
   readonly message = $derived(this.#failure?.url === this.#url ? this.#failure.message : undefined);
-  /** Whether another page of requests is on its way. */
-  readonly loading = $derived(this.current?.page !== this.page && !this.message);
 
   /** `source` needs getters, so that the loader sees changes. */
   constructor(source: Source) {
@@ -106,13 +97,7 @@ export class TurnLoader {
     const automatic = this.#automatic;
     this.#automatic = false;
     const url = this.#url;
-    const snapshot = {
-      address: this.#address,
-      revision: this.#revision,
-      page: this.page,
-      statuses: untrack(() => this.#source.turn.statuses),
-      callbacks: untrack(() => this.#source.turn.callbacks),
-    };
+    const snapshot = { address: this.#address, revision: this.#revision };
     const live = this.#live;
     let gone = false;
     let timer: ReturnType<typeof setTimeout>;

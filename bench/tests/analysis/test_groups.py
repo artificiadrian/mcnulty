@@ -134,6 +134,17 @@ def test_answers_that_were_not_compared_make_the_number_a_lower_bound():
     assert (row.answers, row.count, row.compared) == (MANY, MANY + 30, False)
 
 
+def test_a_group_of_one_names_the_whole_path():
+    items: list[Item] = [
+        asked(1), request(2, "/item/7?a=1", 200), request(3, "/item/8", 404), request(4, "/item/9", 404),
+        callback(5, "/hook/7"), callback(6, "/loop/7"), callback(7, "/loop/8"),
+    ]  # fmt: skip
+    groups = grouped(items)
+    rows = [(row.path, row.url) for row in groups.requests if isinstance(row, RequestGroup)]
+    assert rows == [("/item/#", "/item/7?a=1"), ("/item/#", None)]
+    assert [(row.path, row.url) for row in groups.callbacks] == [("/hook/#", "/hook/7"), ("/loop/#", None)]
+
+
 def test_a_request_without_its_start_has_a_row():
     [row] = grouped([asked(1), unrecorded(2, 302), unrecorded(3, 302)]).requests
     assert isinstance(row, RequestGroup)

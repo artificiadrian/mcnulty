@@ -42,9 +42,7 @@ class Hit(Record):
     count: int
     """How many messages, calls, outputs, requests or callbacks hold the text."""
     id: int
-    """The first of them. For a request or callback, the id that the turn's lists give it."""
-    group: int | None
-    """The group of the first request. None for the other places."""
+    """The first of them. Its row, by which an opened turn names its parts too."""
     excerpt: Excerpt
 
 
@@ -77,21 +75,20 @@ class TrafficRow(NamedTuple):
 
 
 class TextRow(NamedTuple):
-    group: int | None
     text: str
 
 
 # Case counts only beyond ASCII, as in SQLite's `lower`. LIKE would stop at a zero byte.
 HAS = "instr(lower({}), lower(?1))"
 PLACES = {
-    Place.THOUGHT: ("message", ("text",), "NULL"),
-    Place.ANSWER: ("message", ("text",), "NULL"),
-    Place.CODE: ("call", ("text",), "NULL"),
-    Place.OUTPUT: ("output", ("text",), "NULL"),
-    Place.REQUEST: ("request", ("url", "sent", "received"), '"group"'),
-    Place.CALLBACK: ("callback", ("url", "body"), "NULL"),
+    Place.THOUGHT: ("message", ("text",)),
+    Place.ANSWER: ("message", ("text",)),
+    Place.CODE: ("call", ("text",)),
+    Place.OUTPUT: ("output", ("text",)),
+    Place.REQUEST: ("request", ("url", "sent", "received")),
+    Place.CALLBACK: ("callback", ("url", "body")),
 }
-"""The table, the columns with texts and the one with the group."""
+"""The table and its columns with texts."""
 PARTIAL = """
     SELECT EXISTS (SELECT 1 FROM request WHERE sent_omitted IS NOT NULL OR received_omitted IS NOT NULL)
         OR EXISTS (SELECT 1 FROM callback WHERE omitted IS NOT NULL)"""
@@ -112,17 +109,15 @@ class Search:
     text: str
 
     def hit(self, turn: int, place: Place, count: int, first: int):
-        table, columns, group = PLACES[place]
+        table, columns = PLACES[place]
         holding = " ".join(f"WHEN {HAS.format(column)} THEN {column}" for column in columns)
-        query = f"SELECT {group}, CASE {holding} END FROM {table} WHERE id = ?2"  # noqa: S608 - all parts are constants
+        query = f"SELECT CASE {holding} END FROM {table} WHERE id = ?2"  # noqa: S608 - all parts are constants
         [row] = self.database.rows(TextRow, query, self.text, first)
-        return Hit(
-            turn=turn, place=place, count=count, id=first, group=row.group, excerpt=cut(row.text, self.text)
-        )
+        return Hit(turn=turn, place=place, count=count, id=first, excerpt=cut(row.text, self.text))
 
     def iter_texts(self, place: Place, numbers: Mapping[int, int]) -> Iterator[Hit]:
         """`numbers` has the visible number of each turn, by row."""
-        table, (column, *_), _ = PLACES[place]
+        table, (column, *_) = PLACES[place]
         part = f"part = '{place}'" if table == "message" else "true"
         query = f"""
             SELECT turn, count(*), min(id) FROM {table}
@@ -132,7 +127,7 @@ class Search:
 
     def iter_traffic(self, place: Place, turns: Sequence[TurnRow]) -> Iterator[Hit]:
         """`turns` is in order of time, and has at least one."""
-        table, columns, _ = PLACES[place]
+        table, columns = PLACES[place]
         # Going through the turns would look up each row by its time, which takes twice as long.
         query = f"""
             SELECT (SELECT max(time) FROM turn WHERE time <= t.time) AS asked, count(*), min(id)

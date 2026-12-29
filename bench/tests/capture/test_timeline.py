@@ -15,7 +15,7 @@ from fake_docker import FakeDocker
 from mcnulty.providers.base import Api, ProviderName, Tokens
 from pydantic import JsonValue, ValidationError
 from tasks import SETUP, planned, task
-from timelines import coverage, details, rows
+from timelines import coverage, details, rows, traffic
 
 from bench.analysis.database import to_milliseconds
 from bench.analysis.digest import digest
@@ -688,7 +688,7 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
     assert "dropped" in coverage(story)[0]
     assert digest(story).server_errors == 1
     _ = timeline.add(Asked(time=now(), turn=1))
-    first, second = shown(timeline)[0].requests
+    [((first, second), _)] = traffic(timeline.folder)
     assert first.sent is None
     assert first.received_bytes == 1
     assert second.sent

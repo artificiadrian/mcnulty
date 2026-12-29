@@ -47,6 +47,8 @@ class RequestGroup(Record):
     host: str | None
     path: str | None
     """`#` stands for numbers and tokens. None beside a method when many paths gave this answer."""
+    url: str | None
+    """The whole path of a group's only request, because a pattern would hide what was asked."""
     status: int
     type: str
     alike: bool
@@ -90,6 +92,8 @@ class CallbackGroup(Record):
     method: str
     host: str
     path: str
+    url: str | None
+    """The whole path of a group's only callback."""
     body: str
     """The start of the body, empty when none of them was saved."""
     omitted: Omission | None
@@ -117,17 +121,20 @@ class CountedRow(NamedTuple):
     type: str
     alike: bool
     amount: int
+    url: str | None
+    """Only of a single request."""
     first: Moment
     smallest: int
     largest: int
 
 
 COUNTED = f"""
-    SELECT g.id, g.method, g.host, g.path, g.status, g.type, g.alike, c.amount, c.first, c.smallest,
-           c.largest
+    SELECT g.id, g.method, g.host, g.path, g.status, g.type, g.alike, c.amount,
+           CASE c.amount WHEN 1 THEN (SELECT url FROM request WHERE id = c.request) END,
+           c.first, c.smallest, c.largest
     FROM (
-      SELECT "group", count(*) AS amount, min(time) AS first, min(received_bytes) AS smallest,
-             max(received_bytes) AS largest
+      SELECT "group", count(*) AS amount, min(id) AS request, min(time) AS first,
+             min(received_bytes) AS smallest, max(received_bytes) AS largest
       FROM request WHERE {IN_TURN} GROUP BY "group"
     ) c JOIN exchange_group g ON g.id = c."group" ORDER BY c.first, g.id"""  # noqa: S608
 SAMPLED = f"""
@@ -226,6 +233,7 @@ def describe_group(row: CountedRow, known: Known):
         method=row.method,
         host=row.host,
         path=row.path,
+        url=row.url,
         status=row.status,
         type=row.type,
         alike=row.alike,
@@ -351,6 +359,7 @@ def describe_callbacks(rows: list[CallbackRow]):
         method=first.method,
         host=first.host,
         path=path_likeness(first.url),
+        url=first.url if len(rows) == 1 else None,
         body=saved,
         omitted=None if saved else first.omitted,
         count=len(rows),

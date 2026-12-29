@@ -1,44 +1,60 @@
 <script lang="ts">
-  import type { Callback } from "#lib/api/schema.ts";
+  import type { Latest } from "#lib/api/latest.svelte.ts";
+  import type { TurnGroups } from "#lib/api/schema.ts";
+  import type { Found } from "#lib/run/found.ts";
+  import { ListPlace } from "#lib/run/turn/list-place.svelte.ts";
+  import ListSwitch from "#lib/run/turn/ListSwitch.svelte";
   import PartHeading from "#lib/run/turn/PartHeading.svelte";
+  import { count } from "#lib/ui/format.ts";
   import Frame from "#lib/ui/Frame.svelte";
-  import CallbackRow from "./CallbackRow.svelte";
-  import { countShown } from "./callbacks";
+  import CallbackGroups from "./CallbackGroups.svelte";
+  import CallbackList from "./CallbackList.svelte";
 
-  /** The requests that the target sent to the agent during a turn, with their times after `start`. */
+  /** What the target sent to the agent during a turn: equal callbacks on one row, or each in order of time. */
   let {
-    callbacks,
+    groups,
     total,
     start,
+    address,
+    revision,
+    found: given,
   }: {
-    /** The first callbacks of the turn. */
-    callbacks: Callback[];
-    /** How many the turn has. */
+    groups: Latest<TurnGroups>;
+    /** How many callbacks the turn has. */
     total: number;
+    /** When the turn started. */
     start: number;
+    /** The turn's address, below which its callbacks load. */
+    address: string;
+    revision: string;
+    /** What a search found among them. The list opens there. */
+    found?: Found;
   } = $props();
 
-  let opened = $state<number | null>(null);
-  const hosts = $derived(new Set(callbacks.map(({ host }) => host)).size);
+  // A live run passes the same place again and again. Only a new one may move the reader.
+  const found = $derived(given);
+  let grouped = $derived(!found);
+  const place = $derived(new ListPlace(found?.id));
 </script>
 
 <section aria-label="Callbacks">
   <PartHeading title="Callbacks" over="list" hint="Approximate turn, assigned by time">
-    <span class="text-dim">{countShown(callbacks.length, total)}</span>
+    <span class="text-dim">{count(total)}</span>
+    <div class="ml-auto"><ListSwitch bind:grouped /></div>
   </PartHeading>
   <Frame>
-    <ol class="text-xs">
-      <!-- Later callbacks only append, so an index keeps its callback while a run is live. -->
-      {#each callbacks as callback, index (index)}
-        <CallbackRow
-          {callback}
-          {start}
-          host={hosts > 1}
-          open={opened === index}
-          onclick={() => (opened = opened === index ? null : index)}
-          onpick={(sample: number) => (opened = sample)}
-        />
-      {/each}
-    </ol>
+    {#if grouped}
+      <CallbackGroups
+        groups={groups.data?.callbacks ?? []}
+        {start}
+        {address}
+        revision={groups.version ?? revision}
+        loading={groups.loading}
+        failed={groups.failed}
+        onretry={groups.retry}
+      />
+    {:else}
+      <CallbackList {start} {address} {revision} {place} {found} />
+    {/if}
   </Frame>
 </section>

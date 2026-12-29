@@ -102,3 +102,9 @@
 @utility scroll-stable {
   scrollbar-gutter: stable;
 }
+
+/* The text that a search opened, marked by `src/lib/run/found.ts`. */
+::highlight(found) {
+  background: var(--color-accent);
+  color: var(--color-page);
+}

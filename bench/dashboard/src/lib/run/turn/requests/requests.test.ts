@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { requestKind } from "#lib/run/turn/message.ts";
 import { countRequests, serverErrors } from "#lib/run/turns.ts";
-import { drawBars, identify, previewLabel, slowestOf } from "./requests";
+import { drawBars, previewLabel, slowestOf } from "./requests";
 
 test("status classes separate refused and failed requests", () => {
   expect([200, 404, 499, 302, 500, 503].map(requestKind)).toEqual([
@@ -16,13 +16,6 @@ test("status classes separate refused and failed requests", () => {
   expect([0, 4, 5].map((lowest) => countRequests(statuses, lowest))).toEqual([6, 3, 1]);
   expect(serverErrors({ statuses })).toBe(1);
   expect(countRequests({})).toBe(0);
-});
-
-test("a request keeps its identity only with its time, status and duration", () => {
-  const request = { time: 1000, status: 200, ms: 12 };
-  expect(identify({ ...request })).toBe(identify(request));
-  for (const change of [{ time: 1001 }, { status: 404 }, { ms: null }])
-    expect(identify({ ...request, ...change })).not.toBe(identify(request));
 });
 
 test("previewLabel names the bodies that were saved", () => {

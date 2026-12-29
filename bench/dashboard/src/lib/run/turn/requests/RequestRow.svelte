@@ -13,7 +13,8 @@
     start,
     host,
     open,
-    onselect,
+    alone,
+    onclick,
     children,
   }: {
     request: Request;
@@ -22,12 +23,14 @@
     /** Whether to name the host, for a turn that asked several. */
     host: boolean;
     open: boolean;
-    onselect: (index: number) => void;
+    /** Whether it is the only request of an opened group. */
+    alone?: boolean;
+    onclick: () => void;
     children: Snippet;
   } = $props();
 </script>
 
-<MessageRow time={request.time - start} {open} onclick={() => onselect(request.index)} {children}>
+<MessageRow time={request.time - start} {open} {alone} {onclick} {children}>
   {#snippet cells()}
     <span class={["w-8 shrink-0 font-medium", requestColors[requestKind(request.status)]]}>
       {request.status}

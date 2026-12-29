@@ -3,7 +3,21 @@ import { resolve } from "$app/paths";
 import type { z } from "zod";
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { batchDetail, batchList, requestBodies, runDetail, turnDetail, type RunDetail } from "./schema";
+import {
+  batchDetail,
+  batchList,
+  callbackList,
+  callbackPage,
+  groupPage,
+  requestBodies,
+  requestList,
+  requestPage,
+  runDetail,
+  searchResult,
+  turnDetail,
+  turnGroups,
+  type RunDetail,
+} from "./schema";
 
 interface RunName {
   batch: string;
@@ -11,15 +25,11 @@ interface RunName {
   attempt: number;
 }
 
-/** Up to `limit` requests of a turn, from position `first` on. */
-export interface RequestPage {
-  first: number;
-  limit: number;
-  errorsOnly: boolean;
-}
+/** The rows of a list from position `first` on, or those around the row with the id `at`. */
+export type Part = { first: number; at?: never } | { at: number; first?: never };
 
-/** How many requests a turn shows before the reader asks for more. */
-export const previewRows = 5;
+/** How many rows a part of a list has. */
+export const partRows = 100;
 
 const root = resolve("api/batches");
 
@@ -33,13 +43,15 @@ export const paths = {
   run: ({ batch, task, attempt }: RunName) =>
     `${root}/${encodeURIComponent(batch)}/runs/${task.split("/").map(encodeURIComponent).join("/")}/${attempt}`,
   turn: (run: RunName, turn: number) => `${paths.run(run)}/turns/${turn}`,
-  detail: (turn: string, revision: string, request?: number) => {
-    const path = request === undefined ? turn : `${turn}/requests/${request}`;
-    return `${path}?${new URLSearchParams({ revision })}`;
+  /** What `part` of a turn holds, such as `/groups`, or without one its code and output. */
+  detail: (turn: string, revision: string, part: "" | `/${string}` = "") =>
+    `${turn}${part}?${new URLSearchParams({ revision })}`,
+  /** The rows of `list` in a turn, such as `/requests`. */
+  part: (turn: string, revision: string, list: `/${string}`, { first, at }: Part, errorsOnly = false) => {
+    const start = at === undefined ? `first=${first}` : `at=${at}`;
+    return `${paths.detail(turn, revision, list)}&${start}&limit=${partRows}${errorsOnly ? "&errors=true" : ""}`;
   },
-  /** A turn with one page of its requests. */
-  page: (turn: string, revision: string, { first, limit, errorsOnly }: RequestPage) =>
-    `${paths.detail(turn, revision)}&first=${first}&limit=${limit}&errors=${errorsOnly}`,
+  search: (run: string, text: string) => `${run}/search?${new URLSearchParams({ text })}`,
 };
 
 const remembered = 50;
@@ -129,3 +141,10 @@ export const askRun = question(runDetail, "Run not found", {
 });
 export const askTurn = question(turnDetail, "Turn not found");
 export const askRequest = question(requestBodies, "Request not found");
+export const askRequests = question(requestList, "Requests not found");
+export const askCallbacks = question(callbackList, "Callbacks not found");
+export const askGroups = question(turnGroups, "Turn not found");
+export const askGroup = question(requestPage, "Group not found");
+export const askManyAnswers = question(groupPage, "Group not found");
+export const askCallbackGroup = question(callbackPage, "Group not found");
+export const askSearch = question(searchResult, "Run not found");

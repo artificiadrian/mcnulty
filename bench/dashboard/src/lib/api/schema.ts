@@ -470,9 +470,10 @@ const clipped = z.strictObject({ text: z.string(), lines: count, chars: count })
 export type Clipped = z.infer<typeof clipped>;
 /** The code's language, declared by the tool: null for unknown tools and malformed arguments. */
 export const language = z.enum(["python"]);
-const call = z.strictObject({ name: z.string(), code: clipped, language: language.nullable() });
+/** `id` is the row of the call or the output in the timeline, by which a search result names it. */
+const call = z.strictObject({ id: count, name: z.string(), code: clipped, language: language.nullable() });
 /** McNulty's number of the call and the exit status of a failure, null when its header does not name them. */
-const output = clipped.extend({ call: count.nullable(), exit: count.nullable() });
+const output = clipped.extend({ id: count, call: count.nullable(), exit: count.nullable() });
 export type Output = z.infer<typeof output>;
 const step = z.union([
   z.strictObject({ call, output: output.nullable() }),
@@ -486,6 +487,114 @@ const requestBars = z.strictObject({
 });
 export type RequestBars = z.infer<typeof requestBars>;
 
+/** A part of all requests of a turn in order of time, from position `first` on. */
+export const requestList = z.strictObject({
+  total: count,
+  first: count,
+  /** All requests of the turn, whatever the list leaves out. */
+  chart: requestBars,
+  requests: z.array(request),
+});
+export const callbackList = z.strictObject({ total: count, first: count, callbacks: z.array(callback) });
+
+/** The sizes of the bodies in bytes. */
+const sizes = z.strictObject({ smallest: count, largest: count });
+export type Sizes = z.infer<typeof sizes>;
+
+/** What requests with the same method, host and status have in common. */
+const similar = {
+  /** Null, as `host` and `path` then are, when only the answers were seen. */
+  method: z.string().nullable(),
+  host: z.string().nullable(),
+  status: count,
+  count: count.min(1),
+  /** When the first one was sent. */
+  first: time,
+  /** The usual response time. */
+  ms: z.number().nullable(),
+  received: sizes,
+};
+/** Requests with the same path and similar answers. */
+const requestGroup = z.strictObject({
+  kind: z.literal("group"),
+  id: count,
+  ...similar,
+  /** `#` stands for numbers and tokens. Null beside a method when many paths gave this answer. */
+  path: z.string().nullable(),
+  /** The whole path of a group's only request. */
+  url: z.string().nullable(),
+  type: z.string(),
+  /** False when the answers were not compared, so they can differ. */
+  alike: z.boolean(),
+  /** The ids of the requests with saved bodies that stand for the group. */
+  samples: z.array(count),
+});
+export type RequestGroup = z.infer<typeof requestGroup>;
+/** Groups whose answers all differ, on one row. */
+const manyAnswers = z.strictObject({
+  kind: z.literal("many"),
+  id: count,
+  ...similar,
+  /** Null when the paths differ too. */
+  path: z.string().nullable(),
+  /** How many different answers were told apart. A lower bound unless all were `compared`. */
+  answers: count,
+  compared: z.boolean(),
+});
+export type ManyAnswers = z.infer<typeof manyAnswers>;
+/** Callbacks with the same sender, method, path and body. */
+const callbackGroup = z.strictObject({
+  id: count,
+  sender: z.string(),
+  method: z.string(),
+  host: z.string(),
+  path: z.string(),
+  /** The whole path of a group's only callback. */
+  url: z.string().nullable(),
+  /** The start of the body, empty when it was not saved. */
+  body: z.string(),
+  omitted: omission.nullable(),
+  count: count.min(1),
+  first: time,
+  bytes: sizes,
+});
+export type CallbackGroup = z.infer<typeof callbackGroup>;
+
+/** A turn's web traffic, each list in the order in which its rows first appear. */
+export const turnGroups = z.strictObject({
+  requests: z.array(z.discriminatedUnion("kind", [requestGroup, manyAnswers])),
+  callbacks: z.array(callbackGroup),
+});
+export type TurnGroups = z.infer<typeof turnGroups>;
+/** Some of the groups on a row with many answers. */
+export const groupPage = z.strictObject({ total: count, groups: z.array(requestGroup) });
+/** Some requests of a group in order of time, and on every page the samples. */
+export const requestPage = z.strictObject({
+  total: count,
+  samples: z.array(request),
+  requests: z.array(request),
+});
+export const callbackPage = z.strictObject({ total: count, callbacks: z.array(callback) });
+
+/** Where in a turn a search found the text. */
+export const place = z.enum(["thought", "answer", "code", "output", "request", "callback"]);
+export type Place = z.infer<typeof place>;
+const hit = z.strictObject({
+  turn: count,
+  place,
+  /** How many messages, calls, outputs, requests or callbacks of the turn hold the text. */
+  count: count.min(1),
+  /** The row of the first of them. */
+  id: count,
+  excerpt: z.strictObject({ before: z.string(), match: z.string(), after: z.string() }),
+});
+export type Hit = z.infer<typeof hit>;
+export const searchResult = z.strictObject({
+  hits: z.array(hit),
+  /** Whether some bodies were not saved, so the search could not see them. */
+  partial: z.boolean(),
+});
+
 /** A Python package file that the agent downloaded. */
 const packageDownload = z.strictObject({ time, file: z.string(), size: count });
 
@@ -498,12 +607,8 @@ const flagChecks = z.strictObject({
 export const turnDetail = z.strictObject({
   answer: z.string(),
   steps: z.array(step),
-  chart: requestBars,
-  requests: z.array(request),
   packages: z.array(packageDownload),
   flag_checks: flagChecks,
-  /** The first of the turn's callbacks. The turn's row counts all of them. */
-  callbacks: z.array(callback),
   /** The body of a failed model call. */
   error: clipped.nullable(),
   /** The calls the model asked to keep, as it sent them. `turn` is null when no output names the call. */

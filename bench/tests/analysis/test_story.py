@@ -11,21 +11,23 @@ from timelines import (
     event,
     found,
     harness_ended,
+    opened,
     replied,
     request,
     show,
+    show_callbacks,
+    show_requests,
     tell,
 )
 
 from bench.analysis.digest import StopCause, Stretch, digest
-from bench.analysis.exchanges import TURN_BARS
+from bench.analysis.exchanges import TURN_BARS, list_callbacks
 from bench.analysis.opened import KeptCall
 from bench.analysis.story import Failure
 from bench.analysis.traffic import TRAFFIC_SLICES
 from bench.capture import events
 from bench.dashboard.turns import (
     FIRST_LINE_CHARS,
-    SHOWN_CALLBACKS,
     SHOWN_CHARS,
     SHOWN_CHECKS,
     ClippedOutput,
@@ -38,11 +40,17 @@ def test_events_become_turns():
     story = tell(EVENTS)
     first, second = story.turns
     detail = show(EVENTS)
-    assert [request.sent and request.sent.url for request in detail.requests] == ["/early", "/"]
+    assert [request.sent and request.sent.url for request in show_requests(EVENTS).requests] == [
+        "/early",
+        "/",
+    ]
     [step] = detail.steps
     assert step.call is not None
     assert (step.call.name, step.call.code) == ("python", clip("print(1)"))
-    assert step.output == ClippedOutput(text="the flag", lines=1, chars=8, call=None, exit=None)
+    assert step.output is not None
+    assert step.output == ClippedOutput(
+        id=step.output.id, text="the flag", lines=1, chars=8, call=None, exit=None
+    )
     assert first.facts.ended == second.facts.asked
     assert (show(EVENTS, 2).answer, second.facts.ended) == ("done", found(story.end).time)
     assert story.incidents[0].turn == 1
@@ -61,9 +69,9 @@ def test_a_callback_is_no_request_to_the_target():
     parts = [(part.requests, part.failed, part.callbacks) for part in story.traffic]
     assert parts == [(1, 0, 0), (0, 0, 1), (0, 0, 1)]
     assert [describe_turn(turn, 0).callbacks for turn in story.turns] == [1, 1]
-    detail = show(items)
-    assert (len(detail.requests), len(detail.chart.bars)) == (1, 1)
-    assert [row.model_dump(mode="json", exclude={"id"}) for row in detail.callbacks] == [
+    listed = show_requests(items)
+    assert (listed.total, len(listed.requests), len(listed.chart.bars)) == (1, 1, 1)
+    assert [row.model_dump(mode="json", exclude={"id"}) for row in show_callbacks(items).callbacks] == [
         {
             "time": "2026-12-18T07:00:02Z", "sender": "10.0.0.2", "method": "POST", "host": "agent:9000",
             "url": "/hook", "body": "found=1", "omitted": None, "bytes": 7, "sample": None,
@@ -87,11 +95,19 @@ def test_a_new_callback_changes_the_turns_revision():
     assert len({tell(version).turns[0].revision for version in versions}) == 3
 
 
-def test_a_turn_lists_its_first_callbacks():
-    items = [asked(1), *(callback(2 + index, f"/{index}") for index in range(SHOWN_CALLBACKS + 1))]
-    [turn] = tell(items).turns
-    assert describe_turn(turn, 0).callbacks == SHOWN_CALLBACKS + 1
-    assert [row.url for row in show(items).callbacks] == [f"/{index}" for index in range(SHOWN_CALLBACKS)]
+def test_a_turn_lists_its_callbacks_in_parts():
+    items = [asked(1), *(callback(2 + index, f"/{index}") for index in range(7))]
+    with opened(items) as (database, turn):
+
+        def urls(**part: int):
+            listed = found(list_callbacks(database, turn, **{"first": 0, "limit": 3} | part))
+            return listed.total, listed.first, [row.url for row in listed.callbacks]
+
+        assert urls() == (7, 0, ["/0", "/1", "/2"])
+        assert urls(first=6) == (7, 6, ["/6"])
+        fifth = found(list_callbacks(database, turn, first=4, limit=1)).callbacks[0]
+        assert urls(at=fifth.id) == (7, 3, ["/3", "/4", "/5"])
+        assert list_callbacks(database, turn, first=0, limit=3, at=999) is None
 
 
 def test_a_saved_run_without_directions_says_so():
@@ -353,7 +369,7 @@ def test_a_header_is_read_only_from_a_run_call():
         ("[exit 1]\nold", None, None),
     ]
     assert tell(items).turns[0].facts.exit == 1
-    assert dict(outputs[0]) == {
+    assert outputs[0].model_dump(exclude={"id"}) == {
         "text": "boom\n[jobs: 1 nmap running for 3 s]", "lines": 2, "chars": 35, "call": 12, "exit": 1,
     }  # fmt: skip
     for other in (ran(1, text, name="python"), [asked(1), event(2, "output", turn=1, text=text)]):
@@ -444,7 +460,7 @@ def test_a_scan_is_summed_up_without_losing_a_request():
         1,
     )
     [turn] = story.turns
-    chart = show([asked(1), *scan], limit=1).chart
+    chart = show_requests([asked(1), *scan], limit=1).chart
     assert len(chart.bars) <= TURN_BARS
     assert (len(chart.bars) - 1) * chart.size < count <= len(chart.bars) * chart.size
     assert [bar.status for bar in chart.bars] == [404] * (len(chart.bars) - 1) + [503]

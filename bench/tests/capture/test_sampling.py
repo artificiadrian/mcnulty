@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import final
 
 import pytest
-from timelines import Saved, details, requests, rows
+from timelines import Saved, requests, rows, traffic
 
 from bench.capture import sampling
 from bench.capture.events import Asked, Omission
@@ -229,8 +229,8 @@ def test_each_turn_gets_its_own_samples(recorder: Recorder):
         for index in range(20):
             recorder.exchange(turn * 10 + 1, "/login", WRONG, body=f"pin={index}")
     assert [len(saved(turn)) for turn in recorder.turns()] == [SAMPLES] * 2
-    for turn in details(recorder.timeline.folder):
-        assert [row.sample for row in turn.requests] == [None] * SAMPLES + [0] * (20 - SAMPLES)
+    for listed, _ in traffic(recorder.timeline.folder):
+        assert [row.sample for row in listed] == [None] * SAMPLES + [0] * (20 - SAMPLES)
 
 
 def test_traffic_that_is_handled_late_still_belongs_to_its_turn(recorder: Recorder):
@@ -261,8 +261,8 @@ def test_only_equal_callbacks_are_alike(recorder: Recorder):
         recorder.callback(1, body)
     callbacks = [row for row in recorder.rows() if row["kind"] == "callback"]
     assert [row["omitted"] for row in callbacks] == [None] * 5 + ["alike"] * 2 + [None] * 2
-    [turn] = details(recorder.timeline.folder)
-    assert [row.sample for row in turn.callbacks] == [None] * 5 + [0] * 2 + [None] * 2
+    [(_, listed)] = traffic(recorder.timeline.folder)
+    assert [row.sample for row in listed] == [None] * 5 + [0] * 2 + [None] * 2
 
 
 def test_the_flag_is_found_while_bodies_are_left_out(recorder: Recorder):

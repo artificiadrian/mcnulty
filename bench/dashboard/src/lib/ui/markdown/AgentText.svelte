@@ -34,7 +34,9 @@
   const spare = 80;
 
   let raw = $state(false);
-  let whole = $derived(open);
+  // A live run passes the same value again and again. Only a changed one may undo what the reader chose.
+  const unfolded = $derived(open);
+  let whole = $derived(unfolded);
   let height = $state(0);
   let block: HTMLElement;
 

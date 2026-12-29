@@ -43,9 +43,14 @@ test("variant IDs and comparison names survive URL encoding", () => {
   const turn = paths.turn({ batch: "b", task: "x/y/a b", attempt: 2 }, 3);
   expect(turn).toBe("/api/batches/b/runs/x/y/a%20b/2/turns/3");
   expect(paths.detail(turn, "new")).toBe(turn + "?revision=new");
-  expect(paths.page(turn, "new", { first: 200, limit: 100, errorsOnly: true })).toBe(
-    turn + "?revision=new&first=200&limit=100&errors=true",
+  expect(paths.detail(turn, "new", "/groups/7")).toBe(turn + "/groups/7?revision=new");
+  expect(paths.part(turn, "new", "/requests", { first: 200 }, true)).toBe(
+    turn + "/requests?revision=new&first=200&limit=100&errors=true",
   );
+  expect(paths.part(turn, "new", "/callbacks", { at: 7 })).toBe(
+    turn + "/callbacks?revision=new&at=7&limit=100",
+  );
+  expect(paths.search("/run", "a&b=ü")).toBe("/run/search?text=a%26b%3D%C3%BC");
 });
 
 test("a live run asks only for changes and joins them with what it has", async () => {
@@ -93,10 +98,10 @@ test("a live run asks only for changes and joins them with what it has", async (
 
 test("bodies belong to one revision and conflicts cannot reuse old data", async () => {
   const turn = paths.turn({ batch: "b", task: "s/t", attempt: 1 }, 1);
-  const old = paths.detail(turn, "old", 0);
+  const old = paths.detail(turn, "old", "/requests/0");
   expect(old).toBe(turn + "/requests/0?revision=old");
   await askRequest(send(fixture.requestBodies), old);
-  await expect(askRequest(send(null, 503), paths.detail(turn, "new", 0))).rejects.toMatchObject({
+  await expect(askRequest(send(null, 503), paths.detail(turn, "new", "/requests/0"))).rejects.toMatchObject({
     status: 503,
   });
   await expect(askRequest(send(null, 409), old)).rejects.toMatchObject({ status: 409 });

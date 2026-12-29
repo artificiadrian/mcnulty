@@ -16,9 +16,20 @@
     cut,
     python = false,
     strong = false,
-  }: { text: string; lines?: number; cut?: string; python?: boolean; strong?: boolean } = $props();
+    open = false,
+  }: {
+    text: string;
+    lines?: number;
+    cut?: string;
+    python?: boolean;
+    strong?: boolean;
+    /** Whether a long text starts unfolded. */
+    open?: boolean;
+  } = $props();
 
-  let whole = $state(false);
+  // A live run passes the same value again and again. Only a changed one may undo what the reader chose.
+  const start = $derived(open);
+  let whole = $derived(start);
   let block: HTMLElement;
 
   /** After "Show less" the reader would be far below the text, so bring its start back. */

@@ -2,11 +2,6 @@ import type { Request, RequestBars } from "#lib/api/schema.ts";
 import { requestKind } from "#lib/run/turn/message.ts";
 import { loudness } from "#lib/ui/chart.ts";
 
-/** Tells whether an index still means the same request after a late one shifted the others. */
-export function identify({ time, status, ms }: Pick<Request, "time" | "status" | "ms">) {
-  return [time, status, ms].join();
-}
-
 /** Which bodies of a request can be read. */
 export function previewLabel(
   request: Pick<Request, "sent_preview" | "received_preview" | "received_bytes"> & {

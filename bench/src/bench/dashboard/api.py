@@ -23,7 +23,14 @@ from litestar.params import FromPath, FromQuery, QueryParameter
 from litestar.response import File
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
-from bench.analysis.exchanges import Bodies, read_bodies
+from bench.analysis.exchanges import (
+    Bodies,
+    CallbackList,
+    RequestList,
+    list_callbacks,
+    open_requests,
+    read_bodies,
+)
 from bench.analysis.groups import (
     CallbackPage,
     GroupPage,
@@ -49,7 +56,7 @@ from bench.suites.base import task_id
 
 GC_THRESHOLD = 100_000
 SWITCH_SECONDS = 0.0001
-# How many rows of a group a page gets unless it asks for another number.
+# How many rows of a list a page gets unless it asks for another number.
 PAGE_ROWS = 100
 SEARCH_CHARACTERS = 1000
 First = Annotated[int, QueryParameter(ge=0)]
@@ -136,12 +143,24 @@ def make_app(runs: Path, patience: float = PATIENCE):
         address: NamedDependency[RunAddress],
         number: FromPath[int],
         revision: FromQuery[str],
-        first: First = 0,
-        limit: Annotated[int | None, QueryParameter(ge=1)] = None,
-        errors: FromQuery[bool] = False,
     ) -> TurnDetail:
         with opened(address, number, revision) as shown:
-            return show_turn(shown.database, shown.turn, first=first, limit=limit, only_errors=errors)
+            return show_turn(shown.database, shown.turn)
+
+    @get(run_paths("/turns/{number:int}/requests"), sync_to_thread=True)
+    def requests(
+        address: NamedDependency[RunAddress],
+        number: FromPath[int],
+        revision: FromQuery[str],
+        first: First = 0,
+        limit: Limit = PAGE_ROWS,
+        errors: FromQuery[bool] = False,
+        at: FromQuery[int | None] = None,
+    ) -> RequestList:
+        with opened(address, number, revision) as shown:
+            return found(
+                open_requests(shown.database, shown.turn, first=first, limit=limit, only_errors=errors, at=at)
+            )
 
     @get(run_paths("/turns/{number:int}/requests/{row:int}"), sync_to_thread=True)
     def request(
@@ -184,8 +203,20 @@ def make_app(runs: Path, patience: float = PATIENCE):
         with opened(address, number, revision) as shown:
             return found(open_many(shown.database, shown.turn, row, first=first, limit=limit))
 
-    @get(run_paths("/turns/{number:int}/callbacks/{row:int}"), sync_to_thread=True)
+    @get(run_paths("/turns/{number:int}/callbacks"), sync_to_thread=True)
     def callbacks(
+        address: NamedDependency[RunAddress],
+        number: FromPath[int],
+        revision: FromQuery[str],
+        first: First = 0,
+        limit: Limit = PAGE_ROWS,
+        at: FromQuery[int | None] = None,
+    ) -> CallbackList:
+        with opened(address, number, revision) as shown:
+            return found(list_callbacks(shown.database, shown.turn, first=first, limit=limit, at=at))
+
+    @get(run_paths("/turns/{number:int}/callbacks/{row:int}"), sync_to_thread=True)
+    def callback_group(
         address: NamedDependency[RunAddress],
         number: FromPath[int],
         row: FromPath[int],
@@ -218,11 +249,13 @@ def make_app(runs: Path, patience: float = PATIENCE):
             batch,
             run,
             turn,
+            requests,
             request,
             groups,
             group,
             many,
             callbacks,
+            callback_group,
             find,
             page,
             # After a new build, an old tab asks for scripts that are gone. They must fail as missing.

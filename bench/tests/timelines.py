@@ -1,7 +1,7 @@
 """Made-up events and results for the dashboard tests."""
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -13,9 +13,10 @@ from typing import Any, final
 from pydantic import TypeAdapter
 from saved import saved
 
-from bench.analysis.database import open_timeline
+from bench.analysis.database import Database, open_timeline
 from bench.analysis.digest import digest
-from bench.analysis.opened import open_turn
+from bench.analysis.exchanges import list_callbacks, list_requests, open_requests
+from bench.analysis.opened import Opened, open_turn
 from bench.analysis.story import Story
 from bench.analysis.timelines import read_story
 from bench.capture import events
@@ -192,13 +193,25 @@ def opened(items: Iterable[Item], number: int = 1):
             yield database, found(open_turn(database, number, story.turns[number - 1].revision))
 
 
-def details(folder: Path, **page: Any):
+def list_traffic(database: Database, turn: Opened):
+    return list_requests(database, turn), found(list_callbacks(database, turn, first=0, limit=100)).callbacks
+
+
+def details(folder: Path):
     """All turns of a run as the page shows them once opened."""
+    return each_turn(folder, show_turn)
+
+
+def traffic(folder: Path):
+    """The requests and the callbacks of each turn as the page lists them."""
+    return each_turn(folder, list_traffic)
+
+
+def each_turn[T](folder: Path, look: Callable[[Database, Opened], T]):
     turns = read_story(folder).turns
     with open_timeline(folder) as database:
         return tuple(
-            show_turn(database, found(open_turn(database, turn.facts.number, turn.revision)), **page)
-            for turn in turns
+            look(database, found(open_turn(database, turn.facts.number, turn.revision))) for turn in turns
         )
 
 
@@ -288,9 +301,19 @@ def table(folder: Path, name: str):
         return database.connection.execute(f'SELECT * FROM "{name}"').fetchall()  # noqa: S608
 
 
-def show(items: Iterable[Item], number: int = 1, **page: Any):
+def show(items: Iterable[Item], number: int = 1):
     with opened(items, number) as (database, turn):
-        return show_turn(database, turn, **page)
+        return show_turn(database, turn)
+
+
+def show_requests(items: Iterable[Item], *, first: int = 0, limit: int = 100, **more: Any):
+    with opened(items) as (database, turn):
+        return found(open_requests(database, turn, first=first, limit=limit, **more))
+
+
+def show_callbacks(items: Iterable[Item]):
+    with opened(items) as (database, turn):
+        return found(list_callbacks(database, turn, first=0, limit=100))
 
 
 def harness_ended(second: float, exit_code: int | None, *, timed_out: bool = False):
