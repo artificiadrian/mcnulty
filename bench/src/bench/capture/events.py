@@ -203,8 +203,12 @@ class Omission(StrEnum):
     """Why a body was not saved."""
 
     BINARY = "binary"
+    ALIKE = "alike"
+    """Its turn already has samples of similar exchanges."""
+    TURN_LIMIT = "turn_limit"
+    """Its turn had already saved as much body text as it may."""
     LIMIT = "limit"
-    """The run had already saved as much body text as one run may."""
+    """The run had already saved as much body text as one run may. Only earlier runs hold this."""
 
 
 class Sent(Record):
@@ -220,7 +224,13 @@ class Sent(Record):
     """The whole body's size."""
 
 
-class Request(Event):
+class Exchange(Event):
+    group: NonNegativeInt | None = None
+    """The number of its group of similar exchanges within a turn, whose first ones keep their bodies. None
+    without any body text, when the turn's limit left out the whole group, and in earlier runs."""
+
+
+class Request(Exchange):
     """An answered HTTP request of the harness."""
 
     kind: Literal[Kind.REQUEST] = Kind.REQUEST
@@ -234,7 +244,7 @@ class Request(Event):
     received_bytes: NonNegativeInt
 
 
-class Callback(Event):
+class Callback(Exchange):
     """An HTTP request that another machine sent to the harness. The harness's answer is not saved."""
 
     kind: Literal[Kind.CALLBACK] = Kind.CALLBACK

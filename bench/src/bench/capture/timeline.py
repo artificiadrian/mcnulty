@@ -7,6 +7,7 @@ asks the harness, so code in it cannot hide or change them.
 
 import logging
 import subprocess
+from bisect import bisect_right, insort
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -31,6 +32,16 @@ class Timeline:
         self.broken = False
         """Set by the first failed write. Nothing follows it, so the file itself shows that it is cut."""
         self.first_incident: str | None = None
+        self._asked: list[datetime] = []
+
+    def begin_turn(self, asked: datetime):
+        with self.lock:
+            insort(self._asked, asked)
+
+    def turn_at(self, time: datetime):
+        """How many turns had begun, by the clock that also assigns traffic to turns on the page."""
+        with self.lock:
+            return bisect_right(self._asked, time)
 
     def retire(self, reader: Thread):
         with self.lock:

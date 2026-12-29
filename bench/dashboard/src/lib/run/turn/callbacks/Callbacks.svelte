@@ -36,6 +36,7 @@
           host={hosts > 1}
           open={opened === index}
           onclick={() => (opened = opened === index ? null : index)}
+          onpick={(sample: number) => (opened = sample)}
         />
       {/each}
     </ol>

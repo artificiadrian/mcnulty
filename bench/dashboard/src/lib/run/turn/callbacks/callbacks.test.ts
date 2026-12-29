@@ -21,6 +21,7 @@ test("a callback's method, URL and sender are shown as text", () => {
     body: "",
     omitted: null,
     bytes: 0,
+    sample: null,
   };
   const { body } = render(Callbacks, { props: { callbacks: [callback], total: 1, start: 0 } });
   expect(body).not.toMatch(/<(i|b|img|script)[ >]/);

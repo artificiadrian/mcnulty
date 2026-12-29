@@ -79,6 +79,7 @@ test("a turn is empty only without any part", () => {
     url: "/",
     body: "",
     omitted: null,
+    sample: null,
     bytes: 0,
   };
   expect(isEmpty(makeTurn(1), { ...nothing, callbacks: [callback] })).toBe(false);

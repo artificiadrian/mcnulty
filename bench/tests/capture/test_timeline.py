@@ -20,6 +20,7 @@ from timelines import coverage
 from bench.analysis.digest import digest
 from bench.analysis.story import Printed
 from bench.analysis.timelines import read_story
+from bench.capture import sampling
 from bench.capture.events import Asked, Output, Sent, now
 from bench.capture.model_events import ModelStream, Projection
 from bench.capture.timeline import Timeline, follow, problem, target_events
@@ -372,7 +373,7 @@ def test_a_callback_is_recorded_when_it_arrives(timeline: Timeline):
     )  # fmt: skip
     first, second = read(timeline)
     assert first == {
-        "time": "2026-12-18T14:06:03.026+00:00", "kind": "callback", "sender": "10.0.0.2",
+        "time": "2026-12-18T14:06:03.026+00:00", "kind": "callback", "group": 0, "sender": "10.0.0.2",
         "sent": {
             "method": "POST", "host": "target", "url": "/hook", "body": "a=1", "omitted": None, "bytes": 3,
         },
@@ -396,8 +397,15 @@ def test_the_harness_asking_itself_is_not_recorded(timeline: Timeline):
     assert (answered["kind"], answered["status"]) == ("request", 200)
 
 
+def limit_turns(monkeypatch: pytest.MonkeyPatch, size: int):
+    for name in ("MOST_PER_TURN", "LEAST_PER_TURN"):
+        monkeypatch.setattr(sampling, name, size)
+    # Without the exchanges that are saved beyond the limit.
+    monkeypatch.setattr(sampling, "MAX_KINDS", 0)
+
+
 def test_callbacks_share_the_body_limit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bench.capture.traffic.BODY_BUDGET", 3)
+    limit_turns(monkeypatch, 3)
     feed(
         traffic_events(timeline),
         callback(http_file_data=b"ab".hex()),
@@ -408,8 +416,12 @@ def test_callbacks_share_the_body_limit(timeline: Timeline, monkeypatch: pytest.
     assert isinstance(first["sent"], dict)
     assert isinstance(second["sent"], dict)
     assert (first["sent"]["body"], first["sent"]["omitted"]) == ("ab", None)
-    assert (second["sent"]["body"], second["sent"]["omitted"], second["sent"]["bytes"]) == ("", "limit", 2)
-    assert answered["received_omitted"] == "limit"
+    assert (second["sent"]["body"], second["sent"]["omitted"], second["sent"]["bytes"]) == (
+        "",
+        "turn_limit",
+        2,
+    )
+    assert answered["received_omitted"] == "turn_limit"
 
 
 def test_callbacks_leave_pending_requests_alone(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
@@ -455,14 +467,24 @@ def test_an_upload_keeps_its_text_parts_beside_a_binary_file():
 
 
 def test_body_size_survives_both_limits(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bench.capture.traffic.BODY_BUDGET", BODY_CHARACTERS)
+    limit_turns(monkeypatch, BODY_CHARACTERS)
     data = b"a" * (BODY_CHARACTERS + 10)
     response = packet(http_response_code="200", http_file_data=data.hex(":"))
     feed(traffic_events(timeline), response, response)
     first, second = read(timeline)
     assert (first["received"], first["received_bytes"]) == ("a" * BODY_CHARACTERS, len(data))
     assert (second["received"], second["received_bytes"]) == ("", len(data))
-    assert (first["received_omitted"], second["received_omitted"]) == (None, "limit")
+    assert (first["received_omitted"], second["received_omitted"]) == (None, "turn_limit")
+
+
+def test_the_model_log_tells_the_recorder_when_a_turn_began(timeline: Timeline):
+    page = packet(http_response_code="200", http_file_data=b"same".hex())
+    handle, model = traffic_events(timeline), ModelStream(timeline, "")
+    feed(handle, *[page] * 6)
+    feed(model, asked(1, {}).model_copy(update={"time": datetime.fromisoformat("2026-12-18T14:06:03+00:00")}))
+    feed(handle, page)
+    received = [row["received"] for row in read(timeline) if row["kind"] == "request"]
+    assert received == [*["same"] * 5, "", "same"]
 
 
 def test_a_scan_does_not_cost_a_later_post_its_body(timeline: Timeline):
@@ -631,8 +653,8 @@ def test_ambiguous_outputs_consume_anonymous_call(timeline: Timeline):
     assert story.turns[0].steps[0].output is None
 
 
-def test_body_budget_is_spent_on_arrival(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("bench.capture.traffic.BODY_BUDGET", 3)
+def test_an_exchange_keeps_both_bodies_or_none(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
+    limit_turns(monkeypatch, 3)
     handle = traffic_events(timeline)
     for index in ("1", "2"):
         feed(handle, packet(frame_number=index, http_request_method="POST", http_file_data="61"))
@@ -643,8 +665,8 @@ def test_body_budget_is_spent_on_arrival(timeline: Timeline, monkeypatch: pytest
     second, first = read_story(timeline.path.parent).turns[0].requests
     assert first.sent
     assert second.sent
-    assert (first.sent.body, second.sent.body, second.received) == ("a", "a", "b")
-    assert (first.received, first.received_omitted) == ("", "limit")
+    assert (first.sent.body, second.sent.body, second.received) == ("", "a", "b")
+    assert (first.sent.omitted, first.received, first.received_omitted) == ("turn_limit", "", "turn_limit")
     assert digest(read_story(timeline.path.parent)).requests == 2
 
 

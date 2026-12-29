@@ -267,9 +267,13 @@ class ModelStream:
                 self._publish(projection, row, number)
 
     def _publish(self, projection: Projection, row: Row, number: int):
-        text = "\n".join(event.model_dump_json() for event in projection.events(row, number))
+        events = projection.events(row, number)
+        text = "\n".join(event.model_dump_json() for event in events)
         with self.timeline.lock:
             if not self.timeline.retired():
+                for event in events:
+                    if isinstance(event, Asked):
+                        self.timeline.begin_turn(event.time)
                 self.timeline.append(text)
                 self.lines = number
 

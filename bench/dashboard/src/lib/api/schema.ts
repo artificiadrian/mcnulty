@@ -400,8 +400,11 @@ export const runDetail = z
   .transform(({ run, ...detail }) => ({ ...run, ...detail }));
 export type RunDetail = z.infer<typeof runDetail>;
 
-/** Why a body was not saved. */
-const omission = z.enum(["binary", "limit"]);
+/**
+ * Why a body was not saved: it is binary, the turn has saved ones like it, or the turn had reached its limit.
+ * Earlier runs had one `limit` for the whole run.
+ */
+export const omission = z.enum(["binary", "alike", "turn_limit", "limit"]);
 export type Omission = z.infer<typeof omission>;
 
 const request = z.strictObject({
@@ -428,6 +431,8 @@ const request = z.strictObject({
   /** Content revisions let an open preview survive unrelated traffic. Null means no text was saved. */
   sent_preview: revision,
   received_preview: revision,
+  /** The index of a similar request with its bodies, for one that was left out for it. */
+  sample: count.nullable(),
 });
 export type Request = z.infer<typeof request>;
 
@@ -448,6 +453,8 @@ const callback = z.strictObject({
   omitted: omission.nullable(),
   /** The size of the whole body. */
   bytes: count,
+  /** The position of an equal callback with its body, for one that was left out for it. */
+  sample: count.nullable(),
 });
 export type Callback = z.infer<typeof callback>;
 

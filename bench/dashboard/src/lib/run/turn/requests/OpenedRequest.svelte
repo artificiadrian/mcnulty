@@ -4,12 +4,30 @@
   import RequestBodies from "./RequestBodies.svelte";
 
   /** What an opened request shows below its row. */
-  let { request, address, revision }: { request: Request; address: string; revision: string } = $props();
+  let {
+    request,
+    address,
+    revision,
+    onpick,
+  }: {
+    request: Request;
+    address: string;
+    revision: string;
+    /** Opens another request of the turn. */
+    onpick: (index: number) => void;
+  } = $props();
+
+  const sample = $derived(request.sample);
 </script>
 
 <OpenedMessage sent={request.sent}>
   <!-- Loaded bodies stay, so only a new start makes changed ones load. -->
   {#key [request.sent_preview, request.received_preview].join()}
-    <RequestBodies {request} {address} {revision} />
+    <RequestBodies
+      {request}
+      {address}
+      {revision}
+      onsample={sample === null ? undefined : () => onpick(sample)}
+    />
   {/key}
 </OpenedMessage>

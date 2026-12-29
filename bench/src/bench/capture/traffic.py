@@ -6,11 +6,21 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from ipaddress import ip_address
 
+from pydantic.networks import IPvAnyAddress
+
 from bench.capture.events import (
     Callback,
     Omission,
     Request,
     Sent,
+)
+from bench.capture.sampling import (
+    COMPARED_CHARACTERS,
+    Answer,
+    Samples,
+    answer_likeness,
+    digest,
+    path_likeness,
 )
 from bench.capture.timeline import Timeline
 from bench.records import Record
@@ -19,11 +29,11 @@ BODY_CHARACTERS = 2000
 HEADER_CHARACTERS = 2000
 # Control characters other than whitespace, and bytes that are not UTF-8, which decode to U+FFFD.
 BINARY = re.compile("[^\t\n\r\x20-\x7e\x80-\ufffc\U00010000-\U0010ffff]+")
+# The control characters among them.
+CONTROLS = bytes({*range(0x20), 0x7F} - set(b"\t\n\r"))
 # A body below this share of text characters is binary and left out, unless it is a multipart upload,
 # whose text parts are worth showing beside its files.
 TEXT_SHARE = 0.9
-# Body text saved per run, requests and responses together. A long scan would otherwise fill the disk.
-BODY_BUDGET = 16_000_000
 MAX_PENDING = 4096
 TRAFFIC_FIELDS = (
     "frame.number", "sll.hatype", "sll.pkttype", "ip.src", "ipv6.src", "ip.dst", "tcp.dstport",
@@ -64,12 +74,21 @@ def missed_traffic(errors: str):
     return f"traffic recorder missed {found[1]} packets" if found else ""
 
 
+def start_of(raw: str, characters: int):
+    """At least the first `characters` of a body in hex digits. A character takes up to four bytes."""
+    try:
+        return bytes.fromhex(raw[: 8 * characters])
+    except ValueError:
+        return b""
+
+
 def body_text(raw: str, content_type: str):
     """The start of a body, with each run of binary bytes shown as [binary]. Empty for a binary body."""
-    try:
-        text = bytes.fromhex(raw[: 8 * BODY_CHARACTERS]).decode(errors="replace")
-    except ValueError:
-        return ""
+    start = start_of(raw, BODY_CHARACTERS)
+    # Most bodies are plain ASCII, where this is many times faster than the pattern.
+    if start.isascii() and len(start.translate(None, CONTROLS)) == len(start):
+        return start[:BODY_CHARACTERS].decode("ascii")
+    text = start.decode(errors="replace")
     multipart = content_type.startswith("multipart/")
     if not multipart and len(BINARY.sub("", text)) < TEXT_SHARE * len(text):
         return ""
@@ -83,24 +102,64 @@ class Packet(Record):
     layers: frozendict[str, tuple[str, ...]] | None = None
 
 
+def read_body(raw: str, content_type: str):
+    """A body's start, and why it is missing."""
+    text = body_text(raw, content_type)
+    return text, Omission.BINARY if raw and not text else None
+
+
+def leave_out(sent: Sent, reason: Omission):
+    return sent.model_copy(update={"body": "", "omitted": reason}) if sent.body else sent
+
+
 def traffic_events(timeline: Timeline):
     """Handle the recorder's packets: one event per answered request of the harness, and one per callback."""
     requests: dict[str, Sent] = {}
+    """Requests that wait for their answer, with their bodies. Whether to save those depends on the answer."""
+    samples = Samples()
     dropped = False
     incomplete = False
-    saved = 0
 
-    def keep(raw: str, content_type: str):
-        nonlocal saved
-        if not raw:
-            return "", None
-        text = body_text(raw, content_type)
-        if not text:
-            return "", Omission.BINARY
-        if saved + len(text) > BODY_BUDGET:
-            return "", Omission.LIMIT
-        saved += len(text)
-        return text, None
+    def choose(time: datetime, url: str, answer: Answer, *texts: str):
+        size = sum(len(text.encode()) for text in texts)
+        return samples.choose(timeline.turn_at(time), path_likeness(url), answer, size)
+
+    def add_callback(time: datetime, sender: IPvAnyAddress, sent: Sent, content_type: str):
+        group = None
+        if sent.body:
+            # A callback can carry the very data the agent is after, so only equal bodies are alike.
+            answer = Answer(sent.method, sent.host, None, content_type, digest(sent.body))
+            choice = choose(time, sent.url, answer, sent.body)
+            group = choice.group
+            if choice.omitted:
+                sent = leave_out(sent, choice.omitted)
+        timeline.add(Callback(time=time, sender=sender, sent=sent, group=group))
+
+    def add_request(answered: Request, raw: str):
+        sent = answered.sent
+        asked = sent.body if sent else ""
+        if not (asked or answered.received):
+            timeline.add(answered)
+            return
+        url = sent.url if sent else ""
+        answer = Answer(
+            method=sent.method if sent else "",
+            host=sent.host if sent else "",
+            status=answered.status,
+            type=answered.type.partition(";")[0],
+            likeness=digest(raw)
+            if answered.received_omitted
+            else answer_likeness(
+                start_of(raw, COMPARED_CHARACTERS).decode(errors="replace"), len(raw), url, asked
+            ),
+        )
+        choice = choose(answered.time, url, answer, asked, answered.received)
+        changes: dict[str, object] = {"group": choice.group}
+        if reason := choice.omitted:
+            changes["sent"] = sent and leave_out(sent, reason)
+            if answered.received:
+                changes |= {"received": "", "received_omitted": reason}
+        timeline.add(answered.model_copy(update=changes))
 
     def handle(line: str):
         nonlocal dropped, incomplete
@@ -125,7 +184,7 @@ def traffic_events(timeline: Timeline):
         content_type = header("http_content_type")
         if method := first("http_request_method"):
             host = header("http_host") or f"{first('ip_dst')}:{first('tcp_dstport')}"
-            body, omitted = keep(raw, content_type)
+            body, omitted = read_body(raw, content_type)
             sent = Sent(
                 method=method,
                 host=host,
@@ -136,7 +195,7 @@ def traffic_events(timeline: Timeline):
             )
             if direction is Direction.RECEIVED:
                 sender = ip_address(first("ip_src") or first("ipv6_src"))
-                timeline.add(Callback(time=time, sender=sender, sent=sent))
+                add_callback(time, sender, sent, content_type)
                 return
             if len(requests) >= MAX_PENDING:
                 _ = requests.pop(next(iter(requests)))
@@ -159,16 +218,15 @@ def traffic_events(timeline: Timeline):
         if status < 200:
             return
         sent = requests.pop(first("http_request_in"), None)
-        body, omitted = keep(raw, content_type)
+        body, omitted = read_body(raw, content_type)
         # Under a burst, a reply can be recorded before its request, which makes its time negative.
         seconds = float(first("http_time") or -1)
-        timeline.add(
-            Request(
-                time=time, sent=sent,
-                status=status,
-                ms=round(seconds * 1000, 1) if seconds >= 0 else None, type=content_type,
-                received=body, received_omitted=omitted, received_bytes=size,
-            )
+        answered = Request(
+            time=time, sent=sent,
+            status=status,
+            ms=round(seconds * 1000, 1) if seconds >= 0 else None, type=content_type,
+            received=body, received_omitted=omitted, received_bytes=size,
         )  # fmt: skip
+        add_request(answered, raw)
 
     return handle
