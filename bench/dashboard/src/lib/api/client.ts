@@ -1,6 +1,7 @@
 import { error } from "@sveltejs/kit";
 import { resolve } from "$app/paths";
 import type { z } from "zod";
+import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { batchDetail, batchList, requestBodies, runDetail, turnDetail, type RunDetail } from "./schema";
 
@@ -57,7 +58,8 @@ function question<T>(schema: z.ZodType<T>, missing: string, changes?: Changes<T>
   const answers = new SvelteMap<string, { text: string; data: T; answered: number; message: string }>();
 
   async function ask(fetch: typeof globalThis.fetch, address: string) {
-    const known = answers.get(address);
+    // An effect that asks must not depend on the answer, or each one would make it ask again.
+    const known = untrack(() => answers.get(address));
     const since = known && changes?.version(known.data);
     const url = since ? `${address}?${new URLSearchParams({ since })}` : address;
     const response = await fetch(url).catch(() => null);

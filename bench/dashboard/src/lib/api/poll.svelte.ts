@@ -7,9 +7,10 @@ export function poll(address: () => string, pause: () => number) {
   const path = $derived(address());
 
   $effect(() => {
-    const asked = path;
+    const [pathname] = path.split("?");
     return repeat(
-      () => invalidate(asked),
+      // A question for changes only adds its version to the address.
+      () => invalidate((url) => url.pathname === pathname),
       () => untrack(pause),
     );
   });
