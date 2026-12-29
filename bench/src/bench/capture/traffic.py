@@ -160,12 +160,13 @@ def traffic_events(timeline: Timeline):
             return
         sent = requests.pop(first("http_request_in"), None)
         body, omitted = keep(raw, content_type)
-        seconds = first("http_time")
+        # Under a burst, a reply can be recorded before its request, which makes its time negative.
+        seconds = float(first("http_time") or -1)
         timeline.add(
             Request(
                 time=time, sent=sent,
                 status=status,
-                ms=round(float(seconds) * 1000, 1) if seconds else None, type=content_type,
+                ms=round(seconds * 1000, 1) if seconds >= 0 else None, type=content_type,
                 received=body, received_omitted=omitted, received_bytes=size,
             )
         )  # fmt: skip

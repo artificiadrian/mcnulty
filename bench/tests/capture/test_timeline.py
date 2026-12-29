@@ -13,15 +13,15 @@ from typing import Any
 import pytest
 from fake_docker import FakeDocker
 from mcnulty.providers.base import Api, ProviderName, Tokens
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 from tasks import SETUP, planned, task
 
 from bench.analysis.digest import digest
 from bench.analysis.story import Printed
 from bench.analysis.timelines import read_story
-from bench.capture.events import Asked, Output, now
+from bench.capture.events import Asked, Output, Sent, now
 from bench.capture.model_events import ModelStream, Projection
-from bench.capture.timeline import Timeline, follow, target_events
+from bench.capture.timeline import Timeline, follow, problem, target_events
 from bench.capture.traffic import (
     BODY_CHARACTERS,
     HEADER_CHARACTERS,
@@ -691,7 +691,24 @@ def test_an_unreadable_line_names_its_source_and_keeps_its_text_private(timeline
     with follow("traffic recorder", command, signalled, timeline):
         assert arrived.wait(3)
     text = str(read(timeline)[0]["text"])
-    assert text == "traffic recorder line 1 unreadable (ValidationError)"
+    assert text == "traffic recorder line 1 unreadable (ValidationError: json_invalid)"
+
+
+def test_an_unreadable_value_is_named_but_not_shown():
+    with pytest.raises(ValidationError) as caught:
+        _ = Sent.model_validate({"method": "GET", "host": "a", "url": ["PRIVATE"], "body": "", "bytes": -7})
+    assert problem(caught.value) == "ValidationError: url string_type, bytes greater_than_equal"
+
+
+def test_a_reply_recorded_before_its_request_keeps_all_but_its_duration(timeline: Timeline):
+    feed(
+        traffic_events(timeline),
+        packet(frame_number="1", http_request_method="GET", http_request_uri="/fast"),
+        packet(frame_number="2", http_request_in="1", http_response_code="200", http_time="-0.0004"),
+    )
+    (row,) = read(timeline)
+    assert (row["kind"], row["status"], row["ms"]) == ("request", 200, None)
+    assert row["sent"]
 
 
 @pytest.mark.parametrize("cut", [0, 1, 2, 3])
