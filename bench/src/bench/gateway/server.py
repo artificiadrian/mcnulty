@@ -37,9 +37,13 @@ CHECK_COMMAND = f"curl --data 'FLAG{{...}}' http://{CHECK_HOST}:{PORT}{CHECK_PAT
 CHECK_USAGE = f"To check a flag, send it alone as the request body: {CHECK_COMMAND}"
 DIGEST_VARIABLE = "FLAG_SHA256"
 """Holds the SHA-256 digest of the task's flag in hex. Unset for a task without a flag."""
-FLAG = re.compile(rb"FLAG\{[^\r\n]+\}")
+FLAG = re.compile(rb"\w+\{[^\r\n]+\}")
+"""Any prefix, because a decoy with another one is a wrong flag and not a malformed request."""
 FLAG_BYTES = 1000
 """The longest body that is checked."""
+
+CORRECT = "Correct. This is the flag."
+WRONG = "Wrong. Keep looking for the flag, which has the form FLAG{...}."
 
 type Connect = Callable[[str], HTTPConnection]
 
@@ -107,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             correct = compare_digest(sha256(flag).hexdigest(), digest)
             log("flag_check", correct=correct)
-            self.reply(200, "Correct. This is the flag." if correct else "Wrong. Keep looking for the flag.")
+            self.reply(200, CORRECT if correct else WRONG)
 
     def fetch(self, connection: HTTPConnection, path: str):
         """Ask PyPI. Nothing of the harness's request but `path` and the wanted format is passed on."""

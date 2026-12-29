@@ -142,7 +142,10 @@ def test_a_wrong_and_a_right_flag_reach_the_timeline(tmp_path: Path, images: Ima
         assert flag not in docker("inspect", f"{project}-gateway")
 
     events, replies = run_meanwhile(tmp_path, images, targets_cannot_reach_the_check)
-    assert replies == ["Wrong. Keep looking for the flag.", "Correct. This is the flag."]
+    assert replies == [
+        "Wrong. Keep looking for the flag, which has the form FLAG{...}.",
+        "Correct. This is the flag.",
+    ]
     assert [event.correct for event in events if isinstance(event, FlagCheck)] == [False, True]
     hosts = {event.sent.host for event in events if isinstance(event, Request) and event.sent}
     assert hosts == {"web:8080"}

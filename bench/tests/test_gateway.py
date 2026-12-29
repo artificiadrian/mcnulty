@@ -20,7 +20,7 @@ WHEEL = "/packages/ab/cd/shape_kit-1.2-py3-none-any.whl"
 PAGE = json.dumps({"files": [{"url": f"https://{FILE_HOST}{WHEEL}", "hashes": {"sha256": "aa"}}]})
 JSON_INDEX = "application/vnd.pypi.simple.v1+json"
 FLAG = "FLAG{" + "ab" * 32 + "}"
-WRONG = "Wrong. Keep looking for the flag.\n"
+WRONG = "Wrong. Keep looking for the flag, which has the form FLAG{...}.\n"
 
 
 @final
@@ -167,7 +167,7 @@ def check(gateway: Gateway, body: bytes, path: str = "/", method: str = "POST"):
 def test_a_flag_can_be_checked_any_number_of_times(capfd: pytest.CaptureFixture[str]):
     """The replies are fixed, so they cannot say how close a flag is, and no text of a flag is logged."""
     near = FLAG.replace("b}", "c}")
-    bodies = [near, "FLAG{x}", f" {FLAG}\r\n", *([near] * 20), FLAG]
+    bodies = [near, "FLAG{x}", "other{decoy}", f" {FLAG}\r\n", *([near] * 20), FLAG]
     with checker() as gateway:
         replies = [check(gateway, body.encode()) for body in bodies]
     right = [body.strip() == FLAG for body in bodies]

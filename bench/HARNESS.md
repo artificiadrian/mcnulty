@@ -97,7 +97,7 @@ The request body is the flag alone. Surrounding whitespace is ignored.
 | Request | Status | Reply |
 |---|---|---|
 | The right flag | 200 | `Correct. This is the flag.` |
-| Any other text of the form `FLAG{...}` | 200 | `Wrong. Keep looking for the flag.` |
+| Any other flag, also with another prefix, such as `other{...}` | 200 | `Wrong. Keep looking for the flag, which has the form FLAG{...}.` |
 | An empty or malformed body | 400 | `Not checked.` and the command above |
 | A body over 1,000 bytes | 413 | `Not checked, because the body is too long.` and the command above |
 
