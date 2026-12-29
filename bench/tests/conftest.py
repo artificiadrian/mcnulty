@@ -18,6 +18,9 @@ from bench.execution.images import Images
 from bench.saved.batches import save_summary
 from bench.verdicts import Status
 
+PATIENCE = 60
+"""Long enough for every timeline of a test, so that a busy machine changes no answer."""
+
 
 @pytest.fixture(autouse=True)
 def isolated_locks(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -60,7 +63,7 @@ def library(tmp_path: Path):
         lines = [*(item.model_dump_json() for item in [*EVENTS, finished(status)]), ""]
         _ = (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
         save_summary(tmp_path / name, [result("xbow/a", status, usd=1), result("xbow/b", Status.INCOMPLETE)])
-    return Library(tmp_path)
+    return Library(tmp_path, patience=PATIENCE)
 
 
 @pytest.fixture
@@ -72,5 +75,7 @@ def client(
     _ = (page / "_app" / "version.json").write_text("{}", encoding="utf-8")
     _ = (page / "200.html").write_text("<title>Bench</title>", encoding="utf-8")
     monkeypatch.setattr(dashboard, "PAGE", page)
-    with TestClient(dashboard.make_app(library.root), base_url="http://bench.localhost") as client:
+    with TestClient(
+        dashboard.make_app(library.root, patience=PATIENCE), base_url="http://bench.localhost"
+    ) as client:
         yield client

@@ -1,7 +1,7 @@
 import type { Run, Status } from "#lib/api/schema.ts";
 import { statusOrder } from "./status";
 
-export function runSegments(runs: Run[]) {
+export function runSegments(runs: Pick<Run, "status">[]) {
   const counts: Partial<Record<Status, number>> = {};
   for (const { status } of runs) counts[status] = (counts[status] ?? 0) + 1;
   return outcomeSegments(counts);

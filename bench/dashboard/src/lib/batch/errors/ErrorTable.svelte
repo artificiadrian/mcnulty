@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Run } from "#lib/api/schema.ts";
+  import type { BatchRun } from "#lib/api/schema.ts";
   import { runPath } from "#lib/navigation/here.svelte.ts";
   import { runCost, totalCost } from "#lib/outcome/cost.ts";
   import { gradeNote, resultText } from "#lib/outcome/status.ts";
@@ -9,7 +9,7 @@
   import { attemptId } from "./errors";
 
   /** Errored runs with the text of each error. Without a `cause` they are those of all causes. */
-  let { batch, runs, cause }: { batch: string; runs: Run[]; cause: string | undefined } = $props();
+  let { batch, runs, cause }: { batch: string; runs: BatchRun[]; cause: string | undefined } = $props();
 </script>
 
 <div class="flex items-center gap-3 border-b border-line px-6 py-3">

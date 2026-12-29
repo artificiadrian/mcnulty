@@ -17,10 +17,10 @@ from typing import assert_never
 from mcnulty.providers.registry import PROVIDERS
 
 from bench import paths
-from bench.analysis.comparison import compare, read_side
+from bench.analysis.comparison import compare, describe_side, paired_rows
 from bench.analysis.scores import scores
 from bench.analysis.text import describe_comparison
-from bench.analysis.timelines import Timelines, digest_code
+from bench.analysis.timelines import Timelines
 from bench.arguments import (
     BatchOptions,
     Command,
@@ -286,9 +286,12 @@ def open_batch(folder: Path):
 
 def compare_batches(command: Compare):
     before, after = open_batch(command.before), open_batch(command.after)
-    timelines = Timelines(digest_code())
-    side = read_side(after, after.rows, timelines)
-    comparison = compare(before, side, scores(after.rows, before.rows), timelines)
+    timelines = Timelines()
+    old, new = (
+        describe_side(batch, tuple((row, timelines.summary(batch, row)) for row in rows))
+        for batch, rows in ((before, paired_rows(before, after)), (after, after.rows))
+    )
+    comparison = compare(old, new, scores(after.rows, before.rows))
     print(*describe_comparison(comparison), sep="\n")
 
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Run } from "#lib/api/schema.ts";
-import { makeRun } from "#lib/outcome/made-up.ts";
+import { makeRun, makeUnread } from "#lib/outcome/made-up.ts";
 import { runTime, submissions, suiteRows } from "./summary";
 
 test("submission coverage counts assessed, eligible flag solves only", () => {
@@ -45,6 +45,7 @@ describe("suiteRows", () => {
     ],
     comparison: {
       running: null,
+      unread: 0,
       baseline: {},
       suites: [
         {
@@ -116,5 +117,10 @@ describe("runTime", () => {
     const cut = makeRun("s/b", 1, "incomplete", { seconds: 0, started: 1000 });
     expect(runTime([done, cut], 0, false)).toBe(`≥${runTime([done], 0, false)}`);
     expect(runTime([cut], 0, false)).toBe("Unknown");
+  });
+
+  test("an unfinished run whose timeline is still read makes the time a lower bound", () => {
+    const unread = makeUnread("s/b", 1, "incomplete");
+    expect(runTime([done, { ...unread, seconds: 0 }], 0, false)).toBe(`≥${runTime([done], 0, false)}`);
   });
 });

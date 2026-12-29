@@ -1,12 +1,13 @@
 import type { BatchSummary, Run } from "#lib/api/schema.ts";
 import { atMost, money } from "#lib/ui/format.ts";
 
-type Charged = Pick<Run, "usd" | "lost_usd" | "spent">;
+/** `spent` is unknown while the timeline is still read. */
+type Charged = Pick<Run, "usd" | "lost_usd"> & Partial<Pick<Run, "spent">>;
 
 /** What runs cost together: exact, at most when replies were lost, or at least when a charge is unknown. */
 export function totalCost(runs: readonly Charged[]) {
   return charge({
-    usd: sum(runs.map((run) => run.usd ?? run.spent)),
+    usd: sum(runs.map((run) => run.usd ?? run.spent ?? 0)),
     lost_usd: sum(runs.map((run) => run.lost_usd)),
     unknown: runs.filter((run) => run.usd === null).length,
   });

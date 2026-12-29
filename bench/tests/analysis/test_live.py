@@ -64,7 +64,7 @@ def test_append_during_every_read_preserves_the_published_turn(
     library = Library(tmp_path)
     with exclusive(batch_lock(batch), wait=True):
         first = found(library.run(name, "drost/example", 1))
-        assert first.run.facts.coverage == ()
+        assert found(first.run.facts).coverage == ()
         [row] = first.timeline
         turn = found(library.find_turn(name, "drost/example", 1, 1, row.revision))
         assert turn.revision == row.revision
@@ -78,7 +78,7 @@ def test_append_during_every_read_preserves_the_published_turn(
         assert saved
         assert saved.received == "test"
         second = found(library.run(name, "drost/example", 1))
-        assert second.run.facts.requests > 6
+        assert found(second.run.facts).requests > 6
         latest = found(library.find_turn(name, "drost/example", 1, 1, second.timeline[0].revision))
         assert latest.revision != row.revision
         assert latest.requests[0] is turn.requests[0]

@@ -1,9 +1,10 @@
 <script lang="ts">
-  import type { Run } from "#lib/api/schema.ts";
+  import type { BatchRun } from "#lib/api/schema.ts";
   import Strip from "#lib/batch/Strip.svelte";
   import { endingOf } from "#lib/batch/tasks.ts";
   import { runPath } from "#lib/navigation/here.svelte.ts";
   import { statuses } from "#lib/outcome/status.ts";
+  import Unread from "#lib/outcome/Unread.svelte";
   import StatusMark from "#lib/outcome/StatusMark.svelte";
   import { besideMark } from "./columns";
   import { atLink, type Pointer } from "./pointer";
@@ -18,7 +19,7 @@
     tip,
     onattempt,
   }: {
-    run: Run;
+    run: BatchRun;
     batch: string;
     /** The name of the task, without its suite. */
     task: string;
@@ -64,6 +65,8 @@
     </span>
   {/if}
   {#if beside.strip}
-    <span class={["shrink-0", repeat === 1 ? "w-40" : "w-10 2xl:w-16"]}><Strip {run} /></span>
+    <span class={["shrink-0", repeat === 1 ? "w-40" : "w-10 2xl:w-16"]}>
+      {#if run.read}<Strip {run} />{:else}<Unread wide />{/if}
+    </span>
   {/if}
 </a>

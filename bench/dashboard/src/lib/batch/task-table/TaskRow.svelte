@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { Comparison, Run } from "#lib/api/schema.ts";
+  import type { BatchRun, Comparison } from "#lib/api/schema.ts";
   import { mainRun, type Task } from "#lib/batch/tasks.ts";
   import { here, runPath } from "#lib/navigation/here.svelte.ts";
+  import Unread from "#lib/outcome/Unread.svelte";
   import TargetDown from "#lib/outcome/TargetDown.svelte";
   import { duration, money, percent } from "#lib/ui/format.ts";
   import Value from "#lib/ui/Value.svelte";
@@ -29,8 +30,8 @@
     repeat: number;
     suites: number;
     comparison: Comparison | null;
-    shown: Set<Run> | null;
-    hovered: Run | undefined;
+    shown: Set<BatchRun> | null;
+    hovered: BatchRun | undefined;
     tipId: string;
     onpoint: (over: boolean) => void;
     onattempt: (at: Pointer | null) => void;
@@ -84,10 +85,10 @@
     class={["px-2 py-0 text-right", hidden.repeated]}
     title="Longest stretch of repeated output, share of the run's turns"
   >
-    {#if task.repeated}<Value text="{percent(task.repeated)}%" />{/if}
+    {#if task.unread}<Unread />{:else if task.repeated}<Value text="{percent(task.repeated)}%" />{/if}
   </td>
   <td class="px-2 py-0 text-right">
-    {task.turns === null ? "" : Math.round(task.turns)}
+    {#if task.unread}<Unread />{:else if task.turns !== null}{Math.round(task.turns)}{/if}
   </td>
   <td class={["px-2 py-0 text-right", hidden.time]}>
     {#if task.seconds !== null}<Value text={duration(task.seconds)} />{/if}
@@ -97,13 +98,13 @@
   </td>
   <td
     class={["px-2 py-0 text-right", hidden.down]}
-    title={task.outages || task.serverErrors
+    title={!task.unread && (task.outages || task.serverErrors)
       ? `Target down ${task.outages}×, 5xx ${task.serverErrors}`
       : undefined}
   >
-    {#if task.outages}<TargetDown times={task.outages} />{:else if task.serverErrors}<span
-        class="text-trouble"
-      >
+    {#if task.unread}<Unread />{:else if task.outages}<TargetDown
+        times={task.outages}
+      />{:else if task.serverErrors}<span class="text-trouble">
         {task.serverErrors} × 5xx
       </span>{/if}
   </td>

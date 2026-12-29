@@ -12,13 +12,15 @@ from bench.analysis.comparison import (
     Average,
     Comparison,
     compare,
-    read_side,
+    describe_side,
+    paired_rows,
+    priced,
     suite_means,
 )
 from bench.analysis.delivery import Spending, spending
 from bench.analysis.digest import TrafficSlice
 from bench.analysis.scores import Score, TaskScore, scores
-from bench.analysis.timelines import Reading, Timelines, digest_code
+from bench.analysis.timelines import Reading, Timelines
 from bench.capture.events import HarnessEnded
 from bench.dashboard.answer import SavedAnswer, saved_answer
 from bench.dashboard.runs import RunRow, Shown, describe_run, shown_status
@@ -26,6 +28,7 @@ from bench.dashboard.turns import TurnRow, describe_turn
 from bench.records import Record, frozen
 from bench.saved.attempts import Result, SavedAttempt, Unfinished, evidence_of, save_result
 from bench.saved.batches import BATCH_NAME, Batch, Snapshot, read_settings, snapshot
+from bench.suites.base import suite_of
 from bench.verdicts import MatchSource, Status
 
 logger = logging.getLogger(__name__)
@@ -77,6 +80,7 @@ class BatchDetail(Record):
     tasks: frozendict[str, TaskScore]
     cost: frozendict[str, Average]
     turns: frozendict[str, Average]
+    """By suite. A suite is left out while one of its timelines is still read."""
     runs: tuple[RunRow, ...]
     comparison: Comparison | None
 
@@ -114,13 +118,19 @@ class SavedRun:
     reading: Reading
 
 
+PATIENCE = 0.1
+"""Short timelines are read within it, so their batch opens complete."""
+
+
 @final
 class Library:
     """Only dated batch folders and the attempts listed in their summaries are accessible."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, patience: float = PATIENCE):
+        """`patience` is how many seconds a batch waits for timelines that are not read yet."""
         self.root = root
-        self.timelines = Timelines(digest_code())
+        self.patience = patience
+        self.timelines = Timelines()
 
     def find(self, name: str):
         folder = self.root / name
@@ -147,17 +157,28 @@ class Library:
 
     def describe(self, batch: Snapshot, before: Snapshot | None):
         scoring = scores(batch.rows, before.rows if before else None)
-        after = read_side(batch, batch.rows, self.timelines)
+        rows = paired_rows(before, batch) if before else []
+        facts = self.timelines.gather(
+            [*((batch, row) for row in batch.rows), *((before, row) for row in rows if before)], self.patience
+        )
+        split = len(batch.rows)
+        after = describe_side(batch, tuple(zip(batch.rows, facts[:split], strict=True)))
+        unread = {suite_of(row.planned.task) for row, seen in after.runs if seen is None and priced(row)}
+        turns = suite_means(after.turns)
         return BatchDetail(
             batch=describe_batch(batch, after.settings, scoring.suites),
             tasks=scoring.tasks,
             cost=suite_means(after.cost),
-            turns=suite_means(after.turns),
+            turns=frozen({suite: mean for suite, mean in turns.items() if suite not in unread}),
             runs=tuple(
                 describe_run(row, facts, live=batch.live, settings=after.settings)
                 for row, facts in after.runs
             ),
-            comparison=compare(before, after, scoring, self.timelines) if before else None,
+            comparison=compare(
+                describe_side(before, tuple(zip(rows, facts[split:], strict=True))), after, scoring
+            )
+            if before
+            else None,
         )
 
     def attempt(self, name: str, task: str, attempt: int, revision: str | None = None):
@@ -196,7 +217,7 @@ class Library:
     def describe_attempt(self, found: SavedRun, other: Result):
         # A second read of the open run could be newer than the timeline the page gets.
         opened = other is found.result
-        facts = found.reading.facts if opened else self.timelines.summary(found.batch, other)
+        facts = found.reading.facts if opened else self.timelines.ready(found.batch, other)
         status = shown_status(other, facts, live=found.batch.live)
         return AttemptRow(attempt=other.planned.attempt, status=status)
 

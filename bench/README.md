@@ -109,7 +109,7 @@ pnpm --dir dashboard build
 uv run bench watch
 ```
 
-The server listens on this machine only. It leaves the saved evidence unchanged and only adds a small `digest.json` to each finished attempt, so the batch opens faster next time. It is safe to delete, and Bench ignores it once the timeline or the code that reads it changes.
+The server listens on this machine only. A batch opens at once with its saved results. What comes from the timelines, such as turns, is worked out when a run ends and saved as `digest.json` beside it. Where that file is missing or outdated, the page marks the facts as being read and fills them in. The file is safe to delete, and the saved evidence stays unchanged.
 
 A comparison stays provisional while either side runs. The page shows the current `out/workspace/report.md`, but the saved verdict records what the grader saw at grading time. A later change to the file cannot change that verdict.
 

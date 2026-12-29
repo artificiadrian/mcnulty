@@ -9,7 +9,6 @@ from bench.analysis.conditions import RunningSide, conditions, identities, runni
 from bench.analysis.delivery import Delivery, Spending, delivery, spending
 from bench.analysis.digest import RunFacts
 from bench.analysis.scores import Difference, Exclusions, Scores, by_suite
-from bench.analysis.timelines import Timelines
 from bench.contract import Answer
 from bench.records import Record, frozen
 from bench.saved.attempts import Graded, Result, solved, submission_of
@@ -57,6 +56,8 @@ class Attempt(Record):
 
 class Comparison(Record):
     running: RunningSide | None
+    unread: int
+    """How many timelines are still read. Until none is left, turns and models are not compared."""
     baseline: frozendict[str, tuple[Attempt, ...]]
     suites: tuple[SuiteChange, ...]
     cost: Pair | None
@@ -191,11 +192,11 @@ def suite_changes(
 type Models = Iterable[Set[str | None]]
 
 
-def observed_models(runs: Iterable[tuple[Result, RunFacts]]):
+def observed_models(runs: Iterable[tuple[Result, RunFacts | None]]):
     """The models each task's scored runs called. None stands for a run without a known model."""
     models: defaultdict[str, set[str | None]] = defaultdict(set)
     for row, facts in runs:
-        if isinstance(row, Graded):
+        if isinstance(row, Graded) and facts:
             models[row.planned.task].update(facts.models or (None,))
     return frozen({task: frozenset(names) for task, names in models.items()})
 
@@ -221,7 +222,13 @@ def model_notes(scores: Scores, sample: Pair | None, old: Models, new: Models):
         yield f"Observed models on paired tasks {identities(left)} → {identities(right)}"
 
 
-type Runs = tuple[tuple[Result, RunFacts], ...]
+type Runs = tuple[tuple[Result, RunFacts | None], ...]
+"""Each run with what its timeline says. None while that is still read."""
+
+
+def priced(row: Result):
+    """Whether a run's turns can be compared, if its timeline is complete."""
+    return isinstance(row, Graded) and row.evidence.charges is not None
 
 
 def turn_counts(runs: Runs):
@@ -229,7 +236,7 @@ def turn_counts(runs: Runs):
     return task_means(
         (row.planned.task, solved(row), facts.digest.turns)
         for row, facts in runs
-        if isinstance(row, Graded) and row.evidence.charges and complete(facts)
+        if priced(row) and facts and complete(facts)
     )
 
 
@@ -250,9 +257,14 @@ class Side:
     turns: Means
 
 
-def read_side(batch: Snapshot, rows: Iterable[Result], timelines: Timelines):
-    """A batch with what the timelines of `rows` say."""
-    runs = tuple((row, timelines.summary(batch, row)) for row in rows)
+def paired_rows(baseline: Snapshot, after: Snapshot):
+    """The runs of a baseline whose timelines a comparison needs. Reading one is slow."""
+    tasks = {row.planned.task for row in after.rows if priced(row)}
+    return [row for row in baseline.rows if row.planned.task in tasks and priced(row)]
+
+
+def describe_side(batch: Snapshot, runs: Runs):
+    """A batch with what the timelines of `runs` say."""
     return Side(
         batch=batch,
         settings=read_settings(batch.folder),
@@ -263,29 +275,32 @@ def read_side(batch: Snapshot, rows: Iterable[Result], timelines: Timelines):
     )
 
 
-def compare(baseline: Snapshot, after: Side, scoring: Scores, timelines: Timelines):
-    # Reading a timeline is slow, so only runs that can be paired are read.
-    rows = [
-        row
-        for row in baseline.rows
-        if row.planned.task in after.turns and isinstance(row, Graded) and row.evidence.charges
-    ]
-    before = read_side(baseline, rows, timelines)
+def compare(before: Side, after: Side, scoring: Scores):
     old, new = before.batch, after.batch
-    sample = paired(before.turns, after.turns)
+    unread = sum(facts is None for row, facts in before.runs + after.runs if priced(row))
+    empty: Means = frozendict()
+    # Means over the runs read so far would change under the reader.
+    turns = (empty, empty) if unread else (before.turns, after.turns)
+    sample = paired(*turns)
     shared = before.turns.keys() & after.turns.keys()
     notes = (
         *conditions(old, new, before.settings, after.settings),
-        *model_notes(
-            scoring, sample, [before.models[task] for task in shared], [after.models[task] for task in shared]
+        *(
+            ()
+            if unread
+            else model_notes(
+                scoring,
+                sample,
+                [before.models[task] for task in shared],
+                [after.models[task] for task in shared],
+            )
         ),
     )
     return Comparison(
         running=running_side(old, new),
+        unread=unread,
         baseline=baseline_attempts(old.rows, scoring),
-        suites=suite_changes(
-            scoring, old.rows, new.rows, cost=(before.cost, after.cost), turns=(before.turns, after.turns)
-        ),
+        suites=suite_changes(scoring, old.rows, new.rows, cost=(before.cost, after.cost), turns=turns),
         cost=paired(before.cost, after.cost),
         turns=sample,
         spending=spending_changes(old.rows, new.rows),
