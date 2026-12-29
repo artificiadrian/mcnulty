@@ -84,8 +84,8 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert sent[0].service_tier == "default"
     assert (tmp_path / "workspace/report.md").read_text(encoding="utf-8") == "42"
     first, second = capsys.readouterr().err.splitlines()
-    assert re.fullmatch(r"  turn 1    0:0\d   <\$0\.0001   run", first)
-    assert re.fullmatch(r"  turn 2    0:0\d   <\$0\.0001   done", second)
+    assert re.fullmatch(r"  turn 1    \d:\d\d   <\$0\.0001   run", first)
+    assert re.fullmatch(r"  turn 2    \d:\d\d   <\$0\.0001   done", second)
     trace = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
     events = events_of(tmp_path)
     assert [event["turn"] for event in events] == [0, 1, 1, 1, 2, 2, 2]

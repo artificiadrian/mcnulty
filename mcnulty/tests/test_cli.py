@@ -205,7 +205,7 @@ def test_answer_goes_to_stdout(
     output = capsysbinary.readouterr()
     assert output.out == (tmp_path / "out/workspace/report.md").read_bytes() == reply.encode()
     assert not (tmp_path / "out/answer.txt").exists()
-    assert output.err.decode().splitlines() == [
+    assert re.sub(r"\d:\d\d", "0:00", output.err.decode()).splitlines() == [
         "openai/gpt-6-luna, high effort, at most 200 turns",
         "  turn 1    0:00   <$0.0001   done",
         "",

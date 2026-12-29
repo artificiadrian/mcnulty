@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -77,7 +78,7 @@ cli.main()
     finally:
         os.close(writer)
     assert ran.returncode == 0
-    assert ran.stderr.splitlines()[1:] == [
+    assert re.sub(r"\d:\d\d", "0:00", ran.stderr).splitlines()[1:] == [
         "  turn 1    0:00   <$0.0001   done",
         "",
         f"Report  {tmp_path / 'workspace/report.md'}",

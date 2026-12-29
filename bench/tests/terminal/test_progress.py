@@ -1,6 +1,7 @@
 import io
 import logging
 import os
+import re
 from pathlib import Path
 from threading import Event as Signal
 from typing import override
@@ -66,7 +67,7 @@ def test_a_pipe_gets_plain_lines():
     out, err, console = piped()
     with displayed(console) as show:
         play(show)
-    assert out.getvalue().splitlines() == [
+    assert re.sub(r"attempts in \d+s", "attempts in 0s", out.getvalue()).splitlines() == [
         "solved    s/first        1/2   4m 12s   $0.031",
         "failed    s/second-task  1/2  18m 40s  at most $0.250  flag not found",
         "error     s/first        2/2       9s  cost unknown  harness exited with code 1",
