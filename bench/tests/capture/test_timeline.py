@@ -399,6 +399,8 @@ def test_the_harness_asking_itself_is_not_recorded(timeline: Timeline):
 def limit_turns(monkeypatch: pytest.MonkeyPatch, size: int):
     for name in ("MOST_PER_TURN", "LEAST_PER_TURN"):
         monkeypatch.setattr(sampling, name, size)
+    # Without the exchanges that are saved beyond the limit.
+    monkeypatch.setattr(sampling, "MAX_KINDS", 0)
 
 
 def test_callbacks_share_the_body_limit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):

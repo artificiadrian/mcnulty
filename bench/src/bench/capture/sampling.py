@@ -3,6 +3,7 @@
 import html
 import json
 import re
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
@@ -24,6 +25,9 @@ SAME_ANSWER_PATHS = 20
 RUN_BYTES = 100_000_000
 MOST_PER_TURN = 8_000_000
 LEAST_PER_TURN = 250_000
+# How many kinds of answer, such as another status, keep their first exchanges in a turn even beyond its
+# limits.
+MAX_KINDS = 50
 # Bounds the memory of a turn whose small answers all differ.
 MAX_GROUPS = 20_000
 # Only this much of an answer is compared. The size of a longer one must match too.
@@ -161,6 +165,11 @@ class Answer(NamedTuple):
     type: str
     likeness: bytes
 
+    @property
+    def kind(self):
+        """What stands out in a scan whose answers all differ."""
+        return self.method, self.host, self.status, self.type
+
 
 @dataclass(slots=True)
 class Group:
@@ -183,6 +192,8 @@ class Samples:
 
     def __init__(self):
         self._groups: dict[Answer, dict[str | None, Group]] = {}
+        self._kinds: Counter[tuple[str, str, int | None, str]] = Counter()
+        """How many exchanges of each kind the turn has saved."""
         self._count = 0
         """The run's groups so far, which numbers them."""
         self._turn = -1
@@ -196,6 +207,7 @@ class Samples:
         if turn > self._turn:
             self._turn = turn
             self._groups = {}
+            self._kinds.clear()
             self._first = self._count
             self._turn_left = max(LEAST_PER_TURN, min(MOST_PER_TURN, self._run_left // 10))
         paths = self._groups.get(answer, {})
@@ -204,13 +216,18 @@ class Samples:
         group = paths.get(key)
         if group and group.saved >= SAMPLES:
             return Choice(group.number, Omission.ALIKE)
-        if size > self._turn_left or (group is None and self._count - self._first >= MAX_GROUPS):
+        kind = answer.kind
+        rare = self._kinds[kind] < SAMPLES if kind in self._kinds else len(self._kinds) < MAX_KINDS
+        full = size > self._turn_left or (group is None and self._count - self._first >= MAX_GROUPS)
+        if full and not rare:
             return Choice(group.number if group else None, Omission.TURN_LIMIT)
         if group is None:
             group = Group(self._count)
             self._count += 1
             self._groups.setdefault(answer, {})[key] = group
         group.saved += 1
+        if rare:
+            self._kinds[kind] += 1
         self._turn_left -= size
         self._run_left -= size
         return Choice(group.number, None)

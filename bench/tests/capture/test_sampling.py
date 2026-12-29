@@ -207,6 +207,21 @@ def test_a_turn_of_different_answers_leaves_the_next_turn_its_share(
     assert (last.sent.body, last.received) == ("q=1", '{"page":"small"}')
 
 
+def test_another_status_is_saved_after_the_turns_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sampling, "RUN_BYTES", 0)
+    monkeypatch.setattr(sampling, "LEAST_PER_TURN", 1000)
+    recorder = Recorder(tmp_path)
+    recorder.begin_turn(1, 0)
+    words = [f"{index:03}".translate(str.maketrans("0123456789", "abcdefghij")) * 50 for index in range(60)]
+    for word in words:
+        recorder.exchange(1, "/search", word, status=404)
+    for word in words[: SAMPLES + 1]:
+        recorder.exchange(1, "/search", word, status=200)
+    [turn] = read_story(recorder.timeline.path.parent).turns
+    assert turn.requests[59].received_omitted is Omission.TURN_LIMIT
+    assert [bool(row.received) for row in turn.requests[60:]] == [True] * SAMPLES + [False]
+
+
 def test_each_turn_gets_its_own_samples(recorder: Recorder):
     for turn in (1, 2):
         recorder.begin_turn(turn, turn * 10)
@@ -230,6 +245,7 @@ def test_traffic_that_is_handled_late_still_belongs_to_its_turn(recorder: Record
 
 def test_the_number_of_groups_is_bounded(recorder: Recorder, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(sampling, "MAX_GROUPS", 3)
+    monkeypatch.setattr(sampling, "MAX_KINDS", 0)
     for word in ("a", "b", "c", "d", "a"):
         recorder.exchange(1, "/", word)
     assert [row.received_omitted for row in recorder.requests()] == [
