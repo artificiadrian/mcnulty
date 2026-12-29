@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Comparison } from "#lib/api/schema.ts";
   import { setView } from "#lib/navigation/here.svelte.ts";
+  import { plural } from "#lib/ui/format.ts";
   import TextButton from "#lib/ui/TextButton.svelte";
 
   /** What keeps a comparison from being complete: no baseline, one without data, or runs still to end. */
@@ -20,6 +21,13 @@
       Remove baseline
     </TextButton>
   </div>
+{:else if comparison.unread}
+  <p role="status" class="border-b border-line bg-panel px-6 py-1 text-xs text-text">
+    <strong class="font-semibold text-ink">Turns and models not compared yet</strong> · Reading {plural(
+      comparison.unread,
+      "timeline",
+    )}
+  </p>
 {:else if comparison.running}
   <p role="status" class="border-b border-line bg-panel px-6 py-1 text-xs text-text">
     <strong class="font-semibold text-ink">Provisional comparison</strong> · {comparison.running} running

@@ -2,6 +2,7 @@
   import type { Comparison } from "#lib/api/schema.ts";
   import { atMost, count, money, plural, signed } from "#lib/ui/format.ts";
   import { statuses } from "#lib/outcome/status.ts";
+  import Unread from "#lib/outcome/Unread.svelte";
   import Value from "#lib/ui/Value.svelte";
   import Delivery from "./Delivery.svelte";
   import Samples from "./Samples.svelte";
@@ -41,6 +42,7 @@
         · Cost on {plural(comparison.cost.shared, "paired task")}
         <Value text="{money(comparison.cost.before.value)} → {money(comparison.cost.after.value)}" />
       {:else}· No shared cost data{/if}
+      {#if comparison.unread}· Turns <Unread />{/if}
       {#if comparison.turns}
         · Turns on {plural(comparison.turns.shared, "paired task")}
         <Value
@@ -48,7 +50,7 @@
         />
       {/if}
     </p>
-    <Samples suites={comparison.suites} />
+    <Samples suites={comparison.suites} unread={comparison.unread > 0} />
   {/if}
   {#each gaps as item (item.suite)}
     <div>

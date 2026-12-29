@@ -19,7 +19,7 @@ from bench.verdicts import Status
 def test_batch_facts_and_comparison(library: Library):
     batch = found(library.batch(BATCH, OLDER))
     first, second = batch.runs
-    facts = first.facts
+    facts = found(first.facts)
     assert (facts.turns, facts.requests, facts.server_errors, facts.spent) == (2, 3, 1, 1)
     assert second.status == "incomplete"
     comparison = found(batch.comparison)

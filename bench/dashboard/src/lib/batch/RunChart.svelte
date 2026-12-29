@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { runPath } from "#lib/navigation/here.svelte.ts";
-  import type { Run } from "#lib/api/schema.ts";
+  import type { BatchRun } from "#lib/api/schema.ts";
   import { loudness } from "#lib/ui/chart.ts";
   import RunFacts from "./RunFacts.svelte";
   import Tip from "#lib/ui/Tip.svelte";
@@ -12,7 +12,7 @@
     runs,
     shown,
     pointed,
-  }: { batch: string; runs: Run[]; shown: Set<Run> | null; pointed: string | null } = $props();
+  }: { batch: string; runs: BatchRun[]; shown: Set<BatchRun> | null; pointed: string | null } = $props();
 
   const half = 40;
   const widest = 14;
@@ -22,14 +22,16 @@
 
   const pitch = $derived(Math.min(widest, width / runs.length));
   const bar = $derived(pitch < 3 ? pitch * 0.75 : pitch - Math.max(1, Math.round(pitch * 0.25)));
-  const longest = $derived(Math.max(50, ...runs.map((run) => run.turns)));
+  const longest = $derived(Math.max(50, ...runs.map((run) => (run.read ? run.turns : 0))));
   const grid = $derived([50, 200, 1000].filter((turns) => turns <= longest));
   const attempts = $derived(
     runs.flatMap(({ attempt }, index) => (attempt === runs[index - 1]?.attempt ? [] : [{ attempt, index }])),
   );
   const hovered = $derived(pointer ? runs[pointer.index] : undefined);
 
-  function size(run: Run) {
+  /** Without facts yet, only the mark of the result stands on the line. */
+  function size(run: BatchRun) {
+    if (!run.read) return 2;
     return Math.max(2, loudness(run.turns, longest) * half);
   }
 
@@ -51,6 +53,9 @@
     });
     return { paths, faded };
   });
+
+  /** Full height, because the turns of these runs are not known yet. */
+  const unread = $derived(runs.map((run, index) => (run.read ? "" : rectangle(index, 0, 2 * half))).join(""));
 
   function point(event: PointerEvent & { currentTarget: SVGSVGElement }) {
     const index = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left) / pitch);
@@ -99,6 +104,7 @@
       {#if pointer}
         <rect x={pointer.index * pitch} width={Math.max(bar, 1)} height={2 * half} class="fill-edge/60" />
       {/if}
+      <path d={unread} class="animate-pulse fill-line motion-reduce:animate-none" />
       <g class="opacity-20">{@render bars(shapes.faded)}</g>
       {@render bars(shapes.paths)}
       {#if pointed}

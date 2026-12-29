@@ -3,16 +3,22 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
+from time import sleep
 
 import pytest
-from timelines import BATCH, asked, found, request, result
+from tasks import CODE, SETUP, task
+from timelines import BATCH, OLDER, VARIED, asked, found, request, result
 
+from bench import batch as batches
 from bench.analysis import timelines
+from bench.analysis.digest import run_facts
+from bench.analysis.story import tell
 from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
 from bench.saved.archive import pack, packed
-from bench.saved.attempts import Unfinished
-from bench.saved.batches import attempt_folder, save_summary
+from bench.saved.attempts import Planned, Unfinished
+from bench.saved.batches import Batch, attempt_folder, save_summary
+from bench.suites.suite import Task
 from bench.verdicts import Status
 
 
@@ -44,7 +50,7 @@ def test_an_unchanged_timeline_is_read_once(library: Library, reads: list[Path])
     with source.open("a", encoding="utf-8") as file:
         print(request(8, "/append", 404).model_dump_json(), file=file)
     run = found(library.run(BATCH, "xbow/a", 1))
-    assert run.run.facts.client_errors == 1
+    assert found(run.run.facts).client_errors == 1
 
 
 def test_a_scan_of_many_runs_leaves_the_open_run_in_memory(library: Library, reads: list[Path]):
@@ -138,7 +144,7 @@ def test_a_restart_reads_the_saved_digest(library: Library, reads: list[Path]):
     assert run_dir not in reads
 
 
-@pytest.mark.parametrize("change", ["timeline", "code", "format", "damage"])
+@pytest.mark.parametrize("change", ["timeline", "version", "format", "damage"])
 def test_an_outdated_digest_is_worked_out_again(
     library: Library, monkeypatch: pytest.MonkeyPatch, change: str
 ):
@@ -150,8 +156,8 @@ def test_an_outdated_digest_is_worked_out_again(
         with (run_dir / "events.jsonl").open("a", encoding="utf-8") as file:
             print(asked(9, 3).model_dump_json(), file=file)
         turns = 3
-    elif change == "code":
-        monkeypatch.setattr("bench.dashboard.library.digest_code", lambda: "other")
+    elif change == "version":
+        monkeypatch.setattr(timelines, "FACTS_VERSION", timelines.FACTS_VERSION + 1)
     elif change == "format":
         older = json.loads(saved)
         older["facts"] |= older["facts"].pop("digest") | {"repeated": 0}
@@ -159,20 +165,101 @@ def test_an_outdated_digest_is_worked_out_again(
     else:
         _ = (run_dir / timelines.DIGEST).write_bytes(saved[:50])
     batch = found(Library(library.root).batch(BATCH, None))
-    assert batch.runs[0].facts.turns == turns
+    assert found(batch.runs[0].facts).turns == turns
     if change in ("format", "damage"):
         assert (run_dir / timelines.DIGEST).read_bytes() == saved
 
 
-def test_a_digest_names_the_code_that_worked_it_out(
-    library: Library, reads: list[Path], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.usefixtures("no_docker")
+def test_a_batch_works_out_the_facts_of_each_run_as_it_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reads: list[Path]
 ):
-    """The source can change while `bench watch` runs the older code."""
-    monkeypatch.setattr(timelines, "source_revision", lambda *_: "newer")
-    assert library.batch(BATCH, None)
-    reads.clear()
-    assert Library(library.root).batch(BATCH, None)
-    assert library.root / BATCH / "xbow/a/1" in reads
+    def run_task(chosen: Task, planned: Planned, *_args: object, run_dir: Path, **_kwargs: object):
+        run_dir.mkdir(parents=True)
+        lines = [event.model_dump_json() for event in VARIED]
+        _ = (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
+        return result(chosen.id, Status.PASS, planned.attempt)
+
+    monkeypatch.setattr(batches, "run_task", run_task)
+    tasks = [task("xbow", "a"), task("xbow", "b")]
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, tmp_path, CODE) == 0
+    assert len(reads) == 2
+    [folder] = (path for path in tmp_path.iterdir() if path.name != "locks")
+    batch = found(Library(tmp_path, patience=0).batch(folder.name, None))
+    assert [found(run.facts).turns for run in batch.runs] == [6, 6]
+    assert len(reads) == 2
+
+
+FACTS = Path(__file__).with_name("facts.json")
+
+
+def test_other_facts_need_another_version():
+    """Bench reads saved timelines again only when `FACTS_VERSION` changes. Raise it when this fails, unless
+    it is already higher than in the last commit. The file is rewritten, so the change shows in the diff."""
+    facts = run_facts(tell(VARIED)).model_dump(mode="json")
+    text = json.dumps({"version": timelines.FACTS_VERSION, "facts": facts}, indent=2, sort_keys=True) + "\n"
+    old = FACTS.read_text(encoding="utf-8") if FACTS.exists() else ""
+    if text != old:
+        _ = FACTS.write_text(text, encoding="utf-8")
+    assert text == old, f"{FACTS} was stale and is rewritten"
+
+
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch):
+    """Timelines are read only once this is set."""
+    released = Event()
+    read = timelines.read_story
+
+    def delayed(folder: Path):
+        assert released.wait(60)
+        return read(folder)
+
+    monkeypatch.setattr(timelines, "read_story", delayed)
+    return released
+
+
+def test_a_batch_opens_before_its_timelines_are_read(library: Library, held: Event):
+    impatient = Library(library.root, patience=0)
+    batch = found(impatient.batch(BATCH, OLDER))
+    first, waiting = batch.runs
+    assert (first.status, first.usd, first.seconds, first.facts) == ("pass", 1, 7, None)
+    assert found(waiting.facts).coverage == ("Timeline missing",)
+    assert batch.batch.scores[0].solved == 1
+    assert batch.cost["xbow"].value == 1
+    assert not batch.turns
+    comparison = found(batch.comparison)
+    assert (comparison.unread, comparison.turns) == (2, None)
+    assert comparison.cost
+    assert not any("Model" in line or "models" in line for line in comparison.conditions)
+
+    held.set()
+    patient = found(library.batch(BATCH, OLDER))
+    for _ in range(600):
+        batch = found(impatient.batch(BATCH, OLDER))
+        if not found(batch.comparison).unread:
+            break
+        sleep(0.1)
+    assert batch == patient
+    assert found(batch.comparison).turns
+
+
+def test_a_live_run_without_facts_yet_is_running(library: Library):
+    folder = library.root / BATCH
+    save_summary(folder, [result("xbow/a", Status.INCOMPLETE, attempt) for attempt in (1, 2)])
+    with exclusive(batch_lock(folder), wait=True):
+        batch = found(Library(library.root, patience=0).batch(BATCH, None))
+    assert batch.runs[1].status == "waiting"
+    assert batch.runs[0].status == "running"
+
+
+def test_an_unreadable_timeline_is_not_read_again_and_again(library: Library, reads: list[Path]):
+    folder = library.root / BATCH / "xbow/a/1"
+    pack(folder / "events.jsonl")
+    _ = packed(folder / "events.jsonl").write_bytes(b"not zstd")
+    for _ in range(3):
+        batch = found(library.batch(BATCH, None))
+        assert found(batch.runs[0].facts).coverage == ("Timeline unreadable",)
+    assert reads == [folder]
 
 
 def test_a_live_attempt_saves_no_digest(library: Library):

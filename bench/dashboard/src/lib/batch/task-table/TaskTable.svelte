@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Comparison, Run } from "#lib/api/schema.ts";
+  import type { BatchRun, Comparison } from "#lib/api/schema.ts";
   import RunFacts from "#lib/batch/RunFacts.svelte";
   import { groupByChange, groups, type Task } from "#lib/batch/tasks.ts";
   import { here } from "#lib/navigation/here.svelte.ts";
@@ -21,7 +21,7 @@
   }: {
     batch: string;
     tasks: Task[];
-    shown: Set<Run> | null;
+    shown: Set<BatchRun> | null;
     repeat: number;
     suites: number;
     comparison: Comparison | null;

@@ -24,7 +24,8 @@ type Shown = Status | Progress
 
 
 class RunRow(Record):
-    facts: Digest
+    facts: Digest | None
+    """None in a batch while the run's timeline is still read. An open run always has them."""
     task: str
     attempt: int
     status: Shown
@@ -43,21 +44,21 @@ class RunRow(Record):
     proxy: ProxyDiagnostics | None
 
 
-def shown_status(result: Result, seen: RunFacts, *, live: bool) -> Shown:
+def shown_status(result: Result, seen: RunFacts | None, *, live: bool) -> Shown:
     if live and result.status is Status.INCOMPLETE:
-        # One run at a time has started without a saved result.
-        return Progress.RUNNING if seen.digest.started else Progress.WAITING
+        # One run at a time has started without a saved result. Only a started run has a timeline to read.
+        return Progress.RUNNING if seen is None or seen.digest.started else Progress.WAITING
     return result.status
 
 
-def describe_run(result: Result, seen: RunFacts, *, live: bool, settings: Batch | None = None):
+def describe_run(result: Result, seen: RunFacts | None, *, live: bool, settings: Batch | None = None):
     saved = save_result(result)
-    facts = seen.digest
     status = shown_status(result, seen, live=live)
-    counted = status is Progress.RUNNING and not facts.coverage and not seen.uncertain
+    running = seen if status is Progress.RUNNING else None
+    counted = running if running and not running.digest.coverage and not running.uncertain else None
     unfinished = isinstance(status, Progress)
     return RunRow(
-        facts=facts,
+        facts=seen.digest if seen else None,
         task=saved.task,
         attempt=saved.attempt,
         status=status,
@@ -65,13 +66,13 @@ def describe_run(result: Result, seen: RunFacts, *, live: bool, settings: Batch 
         detail="" if unfinished else saved.detail,
         stop_reason=saved.stop_reason,
         seconds=saved.seconds,
-        usd=facts.spent if counted else saved.usd,
-        lost_usd=seen.lost if counted or saved.usd is None else saved.lost_usd,
+        usd=counted.digest.spent if counted else saved.usd,
+        lost_usd=seen.lost if seen and (counted or saved.usd is None) else saved.lost_usd,
         grade=saved.grade,
         submission=submission_of(result),
         has_flag=saved.answer is Answer.FLAG,
         # A run killed before its result was saved has its end only in the timeline.
-        timed_out=saved.timed_out or facts.ending is StopCause.TIME,
+        timed_out=saved.timed_out or bool(seen and seen.digest.ending is StopCause.TIME),
         proxy=saved.proxy,
         over_budget=over_budget(charges_of(result), settings),
     )

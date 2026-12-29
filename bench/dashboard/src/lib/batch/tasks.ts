@@ -1,4 +1,4 @@
-import type { BatchDetail, Ending, Run, TaskScore } from "#lib/api/schema.ts";
+import type { BatchDetail, BatchRun, Ending, TaskScore } from "#lib/api/schema.ts";
 import { outages } from "#lib/outcome/outages.ts";
 import { loopLength } from "#lib/outcome/repeats.ts";
 import { splitTask } from "#lib/outcome/task.ts";
@@ -11,7 +11,9 @@ export interface Task extends TaskScore {
   id: string;
   suite: string;
   name: string;
-  runs: Run[];
+  runs: BatchRun[];
+  /** The server still reads the timeline of one of its runs, so what follows from timelines is not final. */
+  unread: boolean;
   /** The largest share of a lost run's turns spent in its longest stretch of repeated output, or 0. */
   repeated: number;
   /** Means over the runs that ended. */
@@ -28,7 +30,8 @@ function mean(values: (number | null)[]) {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-export function errorLabel(run: Run) {
+export function errorLabel(run: BatchRun) {
+  if (!run.read) return sentence(run.reason) || "No error detail";
   if (run.ending === "startup") return endings.startup.word;
   return (
     sentence(run.reason) ||
@@ -37,32 +40,39 @@ export function errorLabel(run: Run) {
 }
 
 /** The most useful short label beside a result. The tooltip keeps overlapping outcomes. */
-export function endingOf(run: Run) {
+export function endingOf(run: BatchRun) {
   if (errored(run)) return errorLabel(run);
   if (run.timed_out) return endings.time.word;
   if (wrongAnswer(run)) return "Wrong answer";
-  if (lost(run)) return run.ending ? endingWord(run.ending, run.stop_reason) : sentence(run.reason);
+  if (lost(run))
+    return run.read && run.ending ? endingWord(run.ending, run.stop_reason) : sentence(run.reason);
   if (unsubmitted(run)) return "Not submitted";
   return run.over_budget ? "Over budget" : null;
 }
 
-function describe(id: string, runs: Run[], score: TaskScore): Task {
+function describe(id: string, runs: BatchRun[], score: TaskScore): Task {
   const done = runs.filter((run) => run.status === "pass" || lost(run));
-  const losses = done.filter(lost);
+  const read = runs.filter((run) => run.read);
+  const losses = read.filter(lost);
   return {
     id,
     ...splitTask(id),
     runs,
     ...score,
+    unread: read.length < runs.length,
     repeated: Math.max(
       0,
       ...losses.map((run) => (run.turns ? loopLength(run.longest_repeat) / run.turns : 0)),
     ),
-    turns: mean(done.filter((run) => run.started !== null && !run.coverage.length).map((run) => run.turns)),
+    turns: mean(
+      read
+        .filter((run) => done.includes(run) && run.started !== null && !run.coverage.length)
+        .map((run) => run.turns),
+    ),
     seconds: mean(done.map((run) => run.seconds)),
     usd: done.length ? mean(done.map((run) => run.usd)) : undefined,
-    serverErrors: runs.reduce((sum, run) => sum + run.server_errors, 0),
-    outages: runs.reduce((sum, run) => sum + outages(run), 0),
+    serverErrors: read.reduce((sum, run) => sum + run.server_errors, 0),
+    outages: read.reduce((sum, run) => sum + outages(run), 0),
   };
 }
 
@@ -74,11 +84,11 @@ export function groupTasks({ runs, tasks }: Pick<BatchDetail, "runs" | "tasks">)
   });
 }
 
-function wrongAnswer(run: Run) {
+function wrongAnswer(run: BatchRun) {
   return failed(run) && run.submission === "incorrect";
 }
 
-function unsubmitted(run: Run) {
+function unsubmitted(run: BatchRun) {
   return run.status === "pass" && run.submission !== null && run.submission !== "correct";
 }
 
@@ -86,7 +96,7 @@ function endedBy(ending: Ending) {
   return {
     label: endings[ending].word,
     hint: endings[ending].hint,
-    picks: (run: Run) => lost(run) && run.ending === ending,
+    picks: (run: BatchRun) => run.read && lost(run) && run.ending === ending,
   };
 }
 
@@ -96,17 +106,20 @@ interface TaskTest {
 
 /** Keeps the tasks with such a run. */
 interface RunTest {
-  picks: (run: Run) => boolean;
+  picks: (run: BatchRun) => boolean;
 }
 
 /** The chart, table and row link must agree on which repeat matched. */
 export function runMatch(filter: Filter, query: string) {
   const test: TaskTest | RunTest = filters[filter];
   const matches = matcher(query);
-  return (run: Run) => {
+  return (run: BatchRun) => {
     if ("picks" in test && !test.picks(run)) return false;
     // Counting every filter asks this of each run many times, so a text is only put together for a search.
-    return !query || matches([run.task, endingOf(run), run.reason, run.detail, ...run.coverage].join(" "));
+    return (
+      !query ||
+      matches([run.task, endingOf(run), run.reason, run.detail, ...(run.read ? run.coverage : [])].join(" "))
+    );
   };
 }
 
@@ -168,19 +181,19 @@ export const filters = {
   coverage: {
     label: "Capture gaps",
     hint: "Missing or incomplete evidence",
-    picks: (run) => run.coverage.length > 0,
+    picks: (run) => run.read && run.coverage.length > 0,
   },
   server: {
     label: "5xx",
     hint: "At least one recorded 5xx response",
-    picks: (run) => run.server_errors > 0,
+    picks: (run) => run.read && run.server_errors > 0,
   },
   budget: endedBy("budget"),
   model: endedBy("model"),
   calls: {
     label: "Failed calls",
     hint: "Any failed model call, including calls followed by a reply",
-    picks: (run) => run.model_errors > 0,
+    picks: (run) => run.read && run.model_errors > 0,
   },
   proxy: {
     label: "Proxy refusals",
@@ -202,7 +215,7 @@ export const filters = {
   down: {
     label: "Target down",
     hint: "A task service exited or went unhealthy",
-    picks: (run) => outages(run) > 0,
+    picks: (run) => run.read && outages(run) > 0,
   },
   error: {
     label: statuses.error.word,

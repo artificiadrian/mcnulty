@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Comparison } from "#lib/api/schema.ts";
   import { count, money, percent } from "#lib/ui/format.ts";
+  import Unread from "#lib/outcome/Unread.svelte";
   import Value from "#lib/ui/Value.svelte";
 
   type Change = Comparison["suites"][number];
 
   /** How many tasks and runs stand behind each compared mean. */
-  let { suites }: { suites: Change[] } = $props();
+  let { suites, unread }: { suites: Change[]; /** Whether timelines are still read. */ unread: boolean } =
+    $props();
 </script>
 
 {#snippet sample(row: Change, label: string, pair: Change["cost"], format: (value: number) => string)}
@@ -42,7 +44,14 @@
   <tbody class="text-text">
     {#each suites as row (row.suite)}
       {@render sample(row, "Cost", row.cost, money)}
-      {@render sample(row, "Turns", row.turns, (value) => value.toFixed(1))}
+      {#if unread}
+        <tr>
+          <th scope="row" class="text-left font-normal">{row.suite} · Turns</th>
+          <td colspan="4"><Unread /></td>
+        </tr>
+      {:else}
+        {@render sample(row, "Turns", row.turns, (value) => value.toFixed(1))}
+      {/if}
       {#if row.submissions}
         {@render sample(row, "Correct answers", row.submissions.sample, (value) => percent(value, 1) + "%")}
         {#if row.submissions.before_unknown || row.submissions.after_unknown}

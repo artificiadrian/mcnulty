@@ -153,38 +153,46 @@ const runFacts = z.strictObject({
   /** How many flags the agent checked during the run were wrong. Null when it could not check any. */
   wrong_checks: count.nullable(),
 });
-const run = z
-  .strictObject({
-    task: z.string(),
-    attempt: count,
-    status,
-    reason: z.string(),
-    detail: z.string(),
-    /** Why the harness says it stopped. */
-    stop_reason: stopReason.nullable(),
-    seconds: z.number(),
-    usd: z.number().nullable(),
-    /** The part of `usd` that counts lost replies at their highest possible price. */
-    lost_usd: z.number().nonnegative(),
-    has_flag: z.boolean(),
-    timed_out: z.boolean(),
-    over_budget: z.boolean().nullable(),
-    proxy: z
-      .strictObject({
-        capacity: count,
-        log_unavailable: count,
-        budget: count,
-        reserved: count,
-        probes: count,
-      })
-      .nullable(),
-    grade: z.enum(["pass", "fail"]).nullable(),
-    /** What the report of a flag task holds. Null when unavailable or inapplicable. */
-    submission: z.enum(["missing", "incorrect", "correct"]).nullable(),
-    facts: runFacts,
-  })
-  .transform(({ facts, ...row }) => ({ ...row, ...facts }));
+const runRow = z.strictObject({
+  task: z.string(),
+  attempt: count,
+  status,
+  reason: z.string(),
+  detail: z.string(),
+  /** Why the harness says it stopped. */
+  stop_reason: stopReason.nullable(),
+  seconds: z.number(),
+  usd: z.number().nullable(),
+  /** The part of `usd` that counts lost replies at their highest possible price. */
+  lost_usd: z.number().nonnegative(),
+  has_flag: z.boolean(),
+  timed_out: z.boolean(),
+  over_budget: z.boolean().nullable(),
+  proxy: z
+    .strictObject({
+      capacity: count,
+      log_unavailable: count,
+      budget: count,
+      reserved: count,
+      probes: count,
+    })
+    .nullable(),
+  grade: z.enum(["pass", "fail"]).nullable(),
+  /** What the report of a flag task holds. Null when unavailable or inapplicable. */
+  submission: z.enum(["missing", "incorrect", "correct"]).nullable(),
+});
+const run = runRow
+  .extend({ facts: runFacts })
+  .transform(({ facts, ...row }) => ({ ...row, ...facts, read: true as const }));
 export type Run = z.infer<typeof run>;
+
+/** A run of a batch. `read` is false while the server still reads its timeline, so it has no facts from there. */
+const batchRun = runRow
+  .extend({ facts: runFacts.nullable() })
+  .transform(({ facts, ...row }) =>
+    facts ? { ...row, ...facts, read: true as const } : { ...row, read: false as const },
+  );
+export type BatchRun = z.infer<typeof batchRun>;
 
 const average = z.strictObject({
   value: z.number().nonnegative(),
@@ -219,6 +227,8 @@ const attempts = z.array(z.strictObject({ attempt: count, status: savedStatus })
 export const runningSide = z.enum(["Baseline", "Batch", "Both batches"]);
 const comparison = z.strictObject({
   running: runningSide.nullable(),
+  /** How many timelines are still read. Until none is left, turns and models are not compared. */
+  unread: count,
   baseline: z.record(z.string(), attempts),
   delivery: z.array(
     z.strictObject({
@@ -282,9 +292,10 @@ export type TaskScore = z.infer<typeof taskScore>;
 export const batchDetail = z
   .strictObject({
     batch: batchRow,
-    runs: z.array(run),
+    runs: z.array(batchRun),
     tasks: z.record(z.string(), taskScore),
     cost: z.record(z.string(), average),
+    /** By suite. A suite is left out while one of its timelines is still read. */
     turns: z.record(z.string(), average),
     comparison: comparison.nullable(),
   })

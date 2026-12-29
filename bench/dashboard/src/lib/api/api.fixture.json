@@ -160,7 +160,8 @@
           "value": 2.0
         },
         "shared": 1
-      }
+      },
+      "unread": 0
     },
     "cost": {
       "xbow": {

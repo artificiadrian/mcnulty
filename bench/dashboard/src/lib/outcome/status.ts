@@ -45,11 +45,11 @@ export function resultText(run: Pick<Run, "reason" | "detail">) {
   return [run.reason, run.detail].filter(Boolean).join("; ");
 }
 
-export function refusals({ proxy }: Run) {
+export function refusals({ proxy }: Pick<Run, "proxy">) {
   return proxy && proxy.capacity + proxy.log_unavailable + proxy.budget + proxy.reserved;
 }
 
-export function gradeNote(run: Run) {
+export function gradeNote(run: Pick<Run, "grade" | "status">) {
   if (!run.grade || run.grade === run.status) return null;
   return `Grade ${statuses[run.grade].word.toLowerCase()} · excluded from score`;
 }
@@ -60,7 +60,7 @@ const submissions = {
   missing: "Not submitted · No report",
 } satisfies Record<NonNullable<Run["submission"]>, string>;
 
-export function submission(run: Run) {
+export function submission(run: Pick<Run, "has_flag" | "status" | "submission">) {
   if (!run.has_flag || unfinished(run)) return null;
   return run.submission ? submissions[run.submission] : "Submission unknown";
 }

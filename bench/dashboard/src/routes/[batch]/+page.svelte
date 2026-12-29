@@ -4,7 +4,7 @@
   import { batchTime } from "#lib/batches/batches.ts";
   import { here, setView } from "#lib/navigation/here.svelte.ts";
   import { Clock } from "#lib/ui/clock.svelte.ts";
-  import { plural } from "#lib/ui/format.ts";
+  import { count, plural } from "#lib/ui/format.ts";
   import { TaskOrder } from "#lib/batch/order.svelte.ts";
   import { returnToRow } from "#lib/batch/scroll.svelte.ts";
   import { countTasks, groupTasks, matchingRuns } from "#lib/batch/tasks.ts";
@@ -33,11 +33,17 @@
   const section = $derived(here.view.section);
   const against = $derived(section === "compare" ? here.view.against : null);
   const missing = $derived(against !== null && !batch.comparison);
+  /** How many timelines of the batch the server still reads. */
+  const unread = $derived(batch.runs.filter((run) => !run.read).length);
   const clock = new Clock(() => live);
   poll(
     () => data.address,
     () =>
-      live || batch.comparison?.running ? 1000 : missing || askBatch.stale(data.address) ? 2000 : 15_000,
+      live || unread || batch.comparison?.unread || batch.comparison?.running
+        ? 1000
+        : missing || askBatch.stale(data.address)
+          ? 2000
+          : 15_000,
   );
 
   // The list of batches is asked for less often, so it can lag behind the open batch.
@@ -94,7 +100,14 @@
     {#if batch.comparison}<Comparison comparison={batch.comparison} />{/if}
     {#if !missing}
       <details bind:open={timeline} class="border-b border-line bg-panel px-6">
-        <summary class="cursor-pointer py-2 text-xs">Run timeline</summary>
+        <summary class="cursor-pointer py-2 text-xs">
+          Run timeline
+          {#if unread}
+            <span role="status" class="ml-3 text-dim">
+              {count(runs.length - unread)} of {plural(runs.length, "timeline")} read
+            </span>
+          {/if}
+        </summary>
         <div class="pb-2">
           {#if live}<LiveRun batch={name} run={running} now={clock.now} />{/if}
           <RunChart batch={name} {runs} {shown} {pointed} />

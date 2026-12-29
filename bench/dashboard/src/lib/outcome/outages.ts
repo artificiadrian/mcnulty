@@ -26,6 +26,6 @@ export function findOutages(incidents: Incident[], end: number) {
   return outages;
 }
 
-export function outages(run: Run) {
+export function outages(run: Pick<Run, "incidents">) {
   return findOutages(run.incidents, run.incidents.at(-1)?.time ?? 0).length;
 }

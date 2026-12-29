@@ -1,8 +1,8 @@
 import fixture from "#lib/api/api.fixture.json";
-import { batchDetail, type Run, type Status } from "#lib/api/schema.ts";
+import { batchDetail, type BatchRun, type Run, type Status } from "#lib/api/schema.ts";
 
 const [sample] = batchDetail.parse(fixture.batchDetail).runs;
-if (!sample) throw new Error("The fixture holds a run");
+if (!sample?.read) throw new Error("The fixture holds a run with facts");
 
 /** The fixture fills in the fields that no test here is about. */
 const plain: Run = {
@@ -24,6 +24,20 @@ const plain: Run = {
 
 export function makeRun(task: string, attempt: number, status: Status, facts: Partial<Run> = {}): Run {
   return { ...plain, task, attempt, status, ...facts };
+}
+
+/** A run whose timeline the server still reads. */
+export function makeUnread(
+  task: string,
+  attempt: number,
+  status: Status,
+  row: { reason?: string } = {},
+): BatchRun {
+  const [first] = fixture.batchDetail.runs;
+  const runs = [{ ...first, task, attempt, status, facts: null, ...row }];
+  const [run] = batchDetail.parse({ ...fixture.batchDetail, runs }).runs;
+  if (!run) throw new Error("The batch holds the run");
+  return run;
 }
 
 export const down = { time: 0, service: "web", text: "is unhealthy", bad: true, turn: 1 };

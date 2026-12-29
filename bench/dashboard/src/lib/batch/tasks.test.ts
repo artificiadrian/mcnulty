@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { down, makeRun } from "#lib/outcome/made-up.ts";
+import { down, makeRun, makeUnread } from "#lib/outcome/made-up.ts";
 import { gradeNote, submission } from "#lib/outcome/status.ts";
 import { find, start, tasks } from "./made-up";
 import {
@@ -234,7 +234,19 @@ test("repeated bad events count once until their service recovers", () => {
     tasks: { "s/a": { rate: 0, before: null, change: null } },
   });
   expect(task?.outages).toBe(2);
-  expect(task?.runs[0]?.incidents).toHaveLength(4);
+  expect(task?.runs[0]).toMatchObject({ incidents: { length: 4 } });
+});
+
+test("a run whose timeline is still read shows its result and marks what is missing", () => {
+  const unread = makeUnread("s/a", 2, "fail", { reason: "no answer submitted" });
+  const [task] = groupTasks({
+    runs: [makeRun("s/a", 1, "fail", { turns: 8, server_errors: 2 }), unread],
+    tasks: { "s/a": { rate: 0, before: null, change: null } },
+  });
+  expect(task).toMatchObject({ unread: true, rate: 0, seconds: expect.any(Number) as number });
+  expect(endingOf(unread)).toBe("No answer submitted");
+  expect(matchingRuns(task ? [task] : [], { filter: "failed", query: "" })?.has(unread)).toBe(true);
+  expect(matchingRuns(task ? [task] : [], { filter: "server", query: "" })?.has(unread)).toBe(false);
 });
 
 test("a live filter drops obsolete rows and appends new matches without reshuffling", () => {

@@ -5,6 +5,7 @@ It changes nothing about a run, and only adds a `digest.json` to each finished a
 
 import gc
 import socket
+import sys
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,11 +22,12 @@ from litestar.params import FromPath, FromQuery, QueryParameter
 from litestar.response import File
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
-from bench.dashboard.library import BatchDetail, BatchSummary, Library, RunDetail
+from bench.dashboard.library import PATIENCE, BatchDetail, BatchSummary, Library, RunDetail
 from bench.dashboard.turns import Bodies, TurnDetail, bodies, show_turn
 from bench.suites.base import task_id
 
 GC_THRESHOLD = 100_000
+SWITCH_SECONDS = 0.0001
 PAGE = Path(__file__).parents[1] / "page"
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
 FALLBACK = "200.html"
@@ -78,8 +80,8 @@ def local(connection: ASGIConnection[BaseRouteHandler, object, object, State], _
         raise PermissionDeniedException
 
 
-def make_app(runs: Path):
-    library = Library(runs)
+def make_app(runs: Path, patience: float = PATIENCE):
+    library = Library(runs, patience)
 
     @get("/api/batches", sync_to_thread=True)
     def batches() -> list[BatchSummary]:
@@ -157,6 +159,8 @@ def watch(runs: Path, port: int, *, browser: bool):
         return f"Cannot listen on port {port}: {error.strerror}. Choose another with --port."
     # The default rescans a timeline many times while it loads, which doubles the time.
     gc.set_threshold(GC_THRESHOLD)
+    # Every file that a request looks at makes it wait for a thread that reads a timeline, by default 5 ms.
+    sys.setswitchinterval(SWITCH_SECONDS)
     # The page asks every second, so requests stay out of the log.
     server = uvicorn.Server(uvicorn.Config(make_app(runs), log_level="warning", access_log=False))
     url = f"http://localhost:{listener.getsockname()[1]}"

@@ -2,6 +2,7 @@
   import Score from "#lib/batches/Score.svelte";
   import { totalCost } from "#lib/outcome/cost.ts";
   import { count, money } from "#lib/ui/format.ts";
+  import Unread from "#lib/outcome/Unread.svelte";
   import Value from "#lib/ui/Value.svelte";
   import { runTime, type SuiteRow } from "./summary";
 
@@ -29,7 +30,7 @@
     </tr>
   </thead>
   <tbody class="text-text">
-    {#each rows as { score, runs, cost, turns } (score.suite)}
+    {#each rows as { score, runs, unread, cost, turns } (score.suite)}
       <tr class="h-8 border-t border-line/60">
         <th scope="row" class="max-w-40 truncate text-left font-semibold text-ink" title={score.suite}>
           {score.suite}
@@ -46,7 +47,7 @@
           {#if cost}<Value text={money(cost.value)} />{:else}—{/if}
         </td>
         <td>
-          {#if turns}<Value text={turns.value.toFixed(1)} />{:else}—{/if}
+          {#if turns}<Value text={turns.value.toFixed(1)} />{:else if unread}<Unread />{:else}—{/if}
         </td>
         <td title={runTime(runs, now, live)}><Value text={totalCost(runs)} /></td>
       </tr>

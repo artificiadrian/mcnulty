@@ -1,10 +1,12 @@
 <script lang="ts">
   import { count, money, percent, signed } from "#lib/ui/format.ts";
+  import Unread from "#lib/outcome/Unread.svelte";
   import Value from "#lib/ui/Value.svelte";
   import type { SuiteRow } from "./summary";
 
   /** Each suite against the baseline, over the tasks that both have scored. */
-  let { rows }: { rows: SuiteRow[] } = $props();
+  let { rows, unread }: { rows: SuiteRow[]; /** Whether timelines are still read. */ unread: boolean } =
+    $props();
 </script>
 
 <table class="my-2 w-full text-right whitespace-nowrap" aria-label="Paired scores">
@@ -59,7 +61,7 @@
           <td>
             {#if change.turns}<Value
                 text="{change.turns.before.value.toFixed(1)} → {change.turns.after.value.toFixed(1)}"
-              />{:else}—{/if}
+              />{:else if unread}<Unread />{:else}—{/if}
           </td>
         {:else}
           <td colspan="7" class="pl-4 text-left text-dim">No paired tasks</td>

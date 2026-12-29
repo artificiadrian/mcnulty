@@ -52,5 +52,9 @@
   {#if segments.length}
     <OutcomeBar {segments} total={batch.runs.length} />
   {/if}
-  {#if batch.comparison}<PairedScores {rows} />{:else}<SuiteScores {rows} {now} {live} />{/if}
+  {#if batch.comparison}<PairedScores {rows} unread={batch.comparison.unread > 0} />{:else}<SuiteScores
+      {rows}
+      {now}
+      {live}
+    />{/if}
 </section>
