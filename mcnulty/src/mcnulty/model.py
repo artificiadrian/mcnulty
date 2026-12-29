@@ -96,6 +96,10 @@ class StopReason(StrEnum):
     CANCELLED = "cancelled"
     ERROR = "error"
 
+    @property
+    def words(self):
+        return self.replace("_", " ")
+
 
 type Failure = Literal[StopReason.REFUSAL, StopReason.INCOMPLETE, StopReason.ERROR]
 """A reply that ends the run at once."""

@@ -1,5 +1,6 @@
 import io
 import re
+import shlex
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
@@ -10,7 +11,7 @@ from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
 from mcnulty import cli
-from mcnulty.cli import parse_args, read_access, read_task
+from mcnulty.cli import describe_run, parse_args, read_access, read_task
 from mcnulty.kernel.background import Jobs
 from mcnulty.kernel.helpers import helpers
 from mcnulty.kernel.runtime import Runtime
@@ -21,6 +22,7 @@ from mcnulty.providers.clients import connect
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import select
+from mcnulty.terminal import clock, dollars, fit
 from mcnulty.tool import CALL_SECONDS, MAX_CALL_SECONDS, RUN, Script
 from tests.responses import CHOICES, GPT_OSS, MESSAGE, MODEL, openai_client
 
@@ -63,8 +65,115 @@ def test_invalid_options(args: list[str]):
 def test_an_invalid_limit_is_named_in_one_line(capsys: pytest.CaptureFixture[str]):
     with pytest.raises(SystemExit):
         _ = parse_args(["--turns", "0"], PROVIDERS)
-    message = capsys.readouterr().err.splitlines()[-1]
-    assert message.endswith("error: turns: Input should be greater than 0")
+    assert capsys.readouterr().err.splitlines() == [
+        "--turns: Input should be greater than 0",
+        "Usage: mcnulty TASK",
+        "Help: docker run --rm mcnulty:local --help",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("args", "problem"),
+    [
+        (
+            ["--model", "gpt-6-luna"],
+            "unknown model 'gpt-6-luna'. Did you mean openai/gpt-6-luna? Models: "
+            + ", ".join(choice.id for choice in CHOICES),
+        ),
+        (
+            ["--effort", "hgih"],
+            "argument --effort: 'hgih' is not one of none, low, medium, high, xhigh, max. Did you mean high?",
+        ),
+        (["--compact-at", "0"], "argument --compact-at: '0' is not a whole number above 0"),
+        (["--trun", "\x1b[2J"], r"unrecognized arguments: --trun"),
+    ],
+)
+def test_a_wrong_option_is_named(capsys: pytest.CaptureFixture[str], args: list[str], problem: str):
+    with pytest.raises(SystemExit):
+        _ = parse_args(args, PROVIDERS)
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines()[0] == problem
+
+
+def test_the_help_starts_with_an_example(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit) as stop:
+        _ = parse_args(["--help"], PROVIDERS)
+    assert stop.value.code == 0
+    example, usage = capsys.readouterr().out.split("\n\n")[:2]
+    assert usage == "usage: mcnulty TASK [options]"
+    first, *command = example.replace("\\\n", " ").split("\n")
+    assert first == "Example:"
+    words = shlex.split("".join(command))
+    chosen = parse_args(words[words.index("mcnulty:local") + 1 :], PROVIDERS)
+    assert chosen.limits == Limits(minutes=30, usd=5)
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "problem"),
+    [
+        ([], 2, "no task: give it as the first argument, or mount a file at /task/instructions.md"),
+        (["-"], 2, "the task is empty"),
+        ([" "], 2, "the task is empty"),
+        (["--prompt", "{tmp}/none"], 1, "cannot read the task from {tmp}/none: No such file or directory. "),
+        (["--prompt", "{tmp}"], 1, "cannot read the task from {tmp}: Is a directory. Give --prompt "),
+        (["--prompt", "{tmp}/bytes"], 1, "cannot read the task from {tmp}/bytes: it is not UTF-8 text. "),
+        (["hi", "--out", "{tmp}/used"], 1, "{tmp}/used/workspace/report.md: already exists. "),
+        (["hi", "--out", "{tmp}/traced"], 1, "{tmp}/traced/trace.jsonl: already exists. "),
+        (["hi", "--out", "{tmp}/bytes"], 1, "{tmp}/bytes/workspace: Not a directory. "),
+        (["hi", "--out", "{tmp}/closed"], 1, "unusable output folder: {tmp}/closed"),
+    ],
+)
+def test_a_run_that_cannot_start_says_why_in_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    args: list[str], code: int, problem: str,
+):  # fmt: skip
+    _ = (tmp_path / "bytes").write_bytes(b"\xff")
+    for used in ("used/workspace/report.md", "traced/trace.jsonl"):
+        (tmp_path / used).parent.mkdir(parents=True)
+        (tmp_path / used).touch()
+    (tmp_path / "closed/workspace").mkdir(parents=True)
+    (tmp_path / "closed").chmod(0o500)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setattr("sys.argv", ["mcnulty", *(text.format(tmp=tmp_path) for text in args)])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    out, err = capsys.readouterr()
+    assert out == ""
+    # Python writes a text exit code to stderr itself and exits with 1.
+    shown = (err, stop.value.code) if code == 2 else (str(stop.value.code), 1)
+    assert problem.format(tmp=tmp_path) in shown[0].splitlines()[0]
+    assert shown[1] == code
+    assert len(shown[0].splitlines()) == (3 if code == 2 else 1)
+
+
+def test_a_broken_access_file_is_one_line(tmp_path: Path):
+    path = tmp_path / "model.json"
+    _ = path.write_text('{"providers": {"openai": {"key": "secret"}}}', encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"model\.json is unusable: .*base_url") as stop:
+        _ = read_access(MODEL.provider, path, {})
+    assert "secret" not in str(stop.value.code)
+
+
+def test_lines_fit_the_terminal():
+    path = "/out/a-folder-with-a-long-name/workspace/report.md"
+    hostile = "one two three \x1b[2J\x9b four five six"
+    assert fit(f"{hostile} {path}", None) == rf"one two three \x1b[2J\x9b four five six {path}"
+    lines = fit(f"{hostile} {path}", 20).splitlines()
+    assert lines[-1].strip() == path
+    assert max(map(len, lines[:-1])) <= 20
+
+
+def test_amounts():
+    assert [clock(seconds) for seconds in (0, 65, 3725.9)] == ["0:00", "1:05", "1:02:05"]
+    amounts = {0: "$0.0000", 0.00001: "<$0.0001", 0.0002: "$0.0002", 1.5: "$1.5000"}
+    assert {usd: dollars(usd) for usd in amounts} == amounts
+
+
+def test_the_start_names_model_effort_and_limits():
+    assert describe_run(MODEL, Limits()) == "openai/gpt-6-luna, high effort, at most 200 turns"
+    limits = Limits(turns=1, minutes=30, usd=2.5)
+    assert describe_run(MODEL, limits).endswith("at most 1 turn, 30 minutes, $2.50")
 
 
 def test_task_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -96,7 +205,13 @@ def test_answer_goes_to_stdout(
     output = capsysbinary.readouterr()
     assert output.out == (tmp_path / "out/workspace/report.md").read_bytes() == reply.encode()
     assert not (tmp_path / "out/answer.txt").exists()
-    assert output.err == b"turn 1: answered, 110 tokens, $0.00\n"
+    assert output.err.decode().splitlines() == [
+        "openai/gpt-6-luna, high effort, at most 200 turns",
+        "  turn 1    0:00   <$0.0001   done",
+        "",
+        f"Report  {tmp_path / 'out/workspace/report.md'}",
+        f"Trace   {tmp_path / 'out/trace.jsonl'}",
+    ]
 
 
 def test_a_failed_model_request_stops_with_one_line(
@@ -137,7 +252,7 @@ def test_rejects_linked_folders_before_launch(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr(cli, "connect", unexpected)
     monkeypatch.setattr("sys.argv", ["mcnulty", "calculate", "--out", str(out)])
-    with pytest.raises(OSError, match=linked):
+    with pytest.raises(SystemExit, match=f"{linked}: is a link"):
         cli.main()
     assert not list(other.iterdir())
 

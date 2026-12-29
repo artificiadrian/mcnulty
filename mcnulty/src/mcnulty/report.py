@@ -3,6 +3,7 @@
 import os
 import secrets
 from contextlib import suppress
+from errno import EACCES, EEXIST, ENOTDIR
 from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
@@ -16,18 +17,21 @@ def workspace_of(out: Path):
     workspace = out / "workspace"
     for folder in (out, workspace):
         if folder.is_symlink():
-            raise NotADirectoryError(folder)
+            raise NotADirectoryError(ENOTDIR, "is a link", str(folder))
     return workspace
 
 
 def prepare(out: Path):
-    """Create the output folder and its workspace before a run. Refuses links and a report that is already
-    there, so from then on a file at the report path is the model's."""
+    """Create the output folder and its workspace before a run. Refuses links, folders it cannot write to, and
+    a report or trace that is already there, so from then on a file at the report path is the model's."""
     workspace = workspace_of(out)
     workspace.mkdir(parents=True, exist_ok=True)
-    report = workspace / "report.md"
-    if report.exists(follow_symlinks=False):
-        raise FileExistsError(report)
+    for folder in (out, workspace):
+        if not os.access(folder, os.W_OK):
+            raise PermissionError(EACCES, "not writable", str(folder))
+    for file in (workspace / "report.md", out / "trace.jsonl"):
+        if file.exists(follow_symlinks=False):
+            raise FileExistsError(EEXIST, "already exists", str(file))
 
 
 def set_aside(report: Path):

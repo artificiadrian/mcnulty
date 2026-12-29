@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import resource
 import signal
 import time
@@ -40,7 +41,7 @@ from mcnulty.providers.openai import client as openai
 from mcnulty.providers.selection import Selection
 from mcnulty.report import prepare
 from mcnulty.tool import RUN, Script
-from mcnulty.worker import Execution, SessionError, session
+from mcnulty.worker import Cause, Execution, Loss, SessionError, session
 from tests.responses import (
     CALL,
     CHAT_CALL,
@@ -52,6 +53,7 @@ from tests.responses import (
     INVALID_USAGE,
     MESSAGE,
     MODEL,
+    USAGE,
     ChatRequest,
     OpenAIRequest,
     chat,
@@ -82,9 +84,8 @@ def test_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert sent[0].service_tier == "default"
     assert (tmp_path / "workspace/report.md").read_text(encoding="utf-8") == "42"
     first, second = capsys.readouterr().err.splitlines()
-    assert first.startswith("turn 1: exit 0 in ")
-    assert first.endswith(" s, 110 tokens, $0.00")
-    assert second == "turn 2: answered, 220 tokens, $0.00"
+    assert re.fullmatch(r"  turn 1    0:0\d   <\$0\.0001   run", first)
+    assert re.fullmatch(r"  turn 2    0:0\d   <\$0\.0001   done", second)
     trace = (tmp_path / "trace.jsonl").read_text(encoding="utf-8")
     events = events_of(tmp_path)
     assert [event["turn"] for event in events] == [0, 1, 1, 1, 2, 2, 2]
@@ -559,6 +560,37 @@ def test_a_full_disk_does_not_end_the_run(tmp_path: Path, capsys: pytest.Capture
         resource.setrlimit(resource.RLIMIT_FSIZE, limits)
     assert reason is StopReason.COMPLETED
     assert capsys.readouterr().out == "42"
+
+
+def test_each_turn_says_what_it_did(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """Nothing of the task, the code or its output is shown."""
+    usage = USAGE | {"input_tokens": 100_000, "total_tokens": 100_010}
+    crash = Execution(3, "secret", loss=Loss(Cause.EXIT, "gone"))
+    results = iter([Execution(1, "secret"), Execution(2, "secret", 3), crash])
+    long: dict[str, object] = {"output": [CALL], "usage": usage}
+    with client_for(long, long, {"output": [CALL]}, {"output": []}, {"output": [CALL]}) as respond:
+        reason = run(respond, MODEL, "secret", tmp_path, Limits(turns=5), lambda _request: next(results))
+    assert reason is StopReason.TURN_LIMIT
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert [" ".join(line.split()[3:]) for line in err.splitlines()] == [
+        "$0.0100 run",
+        "$0.0200 run, exit 3",
+        "$0.0200 run, interpreter lost (exit)",
+        "$0.0200 reply rejected",
+        "$0.0200 turn limit",
+    ]
+    assert "secret" not in err
+
+
+def test_a_closed_terminal_does_not_end_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, "w", encoding="utf-8") as closed:
+        monkeypatch.setattr("sys.stderr", closed)
+        with client_for({"output": [CALL]}, {"output": [MESSAGE]}) as respond:
+            reason = run(respond, MODEL, "test", tmp_path, Limits(), lambda _request: Execution(1, ""))
+    assert reason is StopReason.COMPLETED
 
 
 def test_turn_limit(tmp_path: Path):

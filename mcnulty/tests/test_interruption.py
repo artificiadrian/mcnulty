@@ -76,7 +76,13 @@ cli.main()
         )
     finally:
         os.close(writer)
-    assert (ran.returncode, ran.stderr) == (0, "turn 1: answered, 110 tokens, $0.00\n")
+    assert ran.returncode == 0
+    assert ran.stderr.splitlines()[1:] == [
+        "  turn 1    0:00   <$0.0001   done",
+        "",
+        f"Report  {tmp_path / 'workspace/report.md'}",
+        f"Trace   {tmp_path / 'trace.jsonl'}",
+    ]
     assert (tmp_path / "stop_reason.txt").read_text(encoding="utf-8") == "completed\n"
 
 
