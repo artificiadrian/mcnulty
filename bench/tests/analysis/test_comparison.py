@@ -193,7 +193,7 @@ def test_usage_counts_only_shared_tasks_with_timelines(library: Library):
 def test_small_charges_remain_visible_in_both_directions(library: Library):
     for folder, usd in ((OLDER, 0), (BATCH, 0.00001345)):
         save_summary(library.root / folder, [result("xbow/a", Status.PASS, usd=usd)])
-    for name, old, label in ((BATCH, OLDER, "$0.0000 → <$0.0001"), (OLDER, BATCH, "<$0.0001 → $0.0000")):
+    for name, old, label in ((BATCH, OLDER, "$0 → <$0.0001"), (OLDER, BATCH, "<$0.0001 → $0,")):
         comparison = found(found(library.batch(name, old)).comparison)
         assert any(label in line for line in describe_comparison(comparison))
 
@@ -249,7 +249,7 @@ def test_missing_timeline_shrinks_one_usage_sample(library: Library):
     assert (change.turns.before.runs, change.turns.after.runs) == (2, 1)
     assert [row.usd for row in batch.runs] == [1, 9]
     lines = list(describe_comparison(comparison))
-    assert any("Cost $5.0000 → $5.0000" in line and "2/2 → 2/2" in line for line in lines)
+    assert any("Cost $5.00 → $5.00" in line and "2/2 → 2/2" in line for line in lines)
     assert any("Turns" in line and "2/2 → 1/2" in line for line in lines)
 
 

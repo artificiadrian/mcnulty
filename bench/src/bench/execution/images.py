@@ -48,7 +48,7 @@ def batch_images(harness: str, batch: str):
         details = docker("image", "inspect", "--format", "{{.Id}} {{len .RepoTags}}", "--", harness)
         image, tags = details.split()
     except DockerError, ValueError:
-        message = f"Docker has no image {harness}"
+        message = f"Docker has no image {harness}. Build or pull it first"
         raise DockerError(message) from None
     try:
         images = Images(

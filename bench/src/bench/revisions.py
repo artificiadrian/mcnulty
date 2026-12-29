@@ -13,8 +13,8 @@ from bench.checkouts import checkout_revision, git
 from bench.records import frozen
 from bench.saved.batches import Version
 
-# These only read finished runs. `page` is the built dashboard.
-READERS = ("analysis", "conversion", "dashboard", "page")
+# These only read finished runs or show what happens. `page` is the built dashboard.
+READERS = ("analysis", "conversion", "dashboard", "page", "terminal")
 
 # McNulty's own side of its providers. Bench uses the rest, to price replies and to give the harness its
 # model access.

@@ -31,7 +31,7 @@ def lock(name: str, kind: int, patience: float = 0):
                 break
             except BlockingIOError:
                 if monotonic() >= deadline:
-                    message = f"another run of {name} is active"
+                    message = f"another run of {name} is active. Wait until it ends"
                     raise BusyError(message) from None
             sleep(0.02)
         yield

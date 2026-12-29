@@ -64,9 +64,9 @@ def test_points_preserve_small_changes():
 
 def test_scores_count_only_pass_and_fail_per_suite():
     assert describe_scores(BEFORE) == [
-        "xbow: 25.0 ± 25.0% solved (SE across tasks), 2 tasks, 4 runs, 1 runs not scored",
-        "argus: 100.0% solved, 1 tasks, 1 runs",
-        "drost: no score, 1 runs not scored",
+        "xbow: 25.0 ± 25.0% solved (SE across tasks), 2 tasks, 4 runs, 1 run not scored",
+        "argus: 100.0% solved, 1 task, 1 run",
+        "drost: no score, 1 run not scored",
     ]
 
 
@@ -156,7 +156,8 @@ def test_compare_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     argv = ["compare", str(tmp_path / "before"), str(tmp_path / "after")]
     assert run_command(argv, installation(tmp_path)) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared scored tasks (SE across tasks)"
+    assert lines[:3] == [f"Baseline  {tmp_path / 'before'}", f"Batch     {tmp_path / 'after'}", ""]
+    assert lines[3] == "xbow: 25.0% → 75.0%, +50.0 ± 0.0 points over 2 shared scored tasks (SE across tasks)"
     assert "  Cost unavailable on 2 shared tasks (0/4 → 0/4)" in lines
     assert "  Turns unavailable on 2 shared tasks (0/4 → 0/4)" in lines
     assert "drost exclusions: 1 baseline only, 0 batch only, shared but unscored 0 baseline, 0 batch" in lines

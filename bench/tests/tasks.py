@@ -1,5 +1,6 @@
 """Tasks, a setup and an installation for tests."""
 
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from bench.revisions import Code
 from bench.saved.batches import Version, plan_attempt
 from bench.suites.registry import SUITES
 from bench.suites.suite import Suite, Task
+from bench.terminal.output import read_console
 
 NOWHERE = Path("no-checkout")
 SETUP = Setup(
@@ -45,6 +47,11 @@ def installation(root: Path, suites: tuple[Suite, ...] = SUITES, models: ModelSo
     return Installation(
         suites=suites, models=models, checkouts=root / "checkouts", runs=root / "runs", code=CODE,
     )  # fmt: skip
+
+
+def console():
+    """Writes where the test's own output goes, as a pipe."""
+    return read_console(sys.stdout, sys.stderr, {})
 
 
 def add_checkouts(here: Installation, *names: str):

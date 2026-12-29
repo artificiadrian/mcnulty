@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from bench.analysis.database import open_timeline
+from bench.analysis.text import counted
 from bench.analysis.timelines import read_story, save_facts
 from bench.capture.layout import FINISHED, LIVE
 from bench.capture.timeline import CopyError, Writer, finish
@@ -25,6 +26,7 @@ from bench.conversion.rewrite import Rewriting
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.saved.archive import is_file, locate, open_log, packed
 from bench.saved.batches import BATCH_NAME
+from bench.terminal.output import Color, Console, Mark
 
 OLD = "events.jsonl"
 BACKUP = "old-timelines"
@@ -42,6 +44,15 @@ class Outcome(StrEnum):
     FAILED = "failed"
     BUSY = "busy"
     """Its batch is running."""
+
+
+MARKS = {
+    Outcome.CONVERTED: Mark("✓", Outcome.CONVERTED, Color.GREEN),
+    Outcome.DIFFERENT: Mark("✗", Outcome.DIFFERENT, Color.RED),
+    Outcome.UNREADABLE: Mark("✗", Outcome.UNREADABLE, Color.RED),
+    Outcome.FAILED: Mark("✗", Outcome.FAILED, Color.RED),
+    Outcome.BUSY: Mark("-", Outcome.BUSY, Color.YELLOW),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +135,8 @@ def convert_run(run_dir: Path, backup: Path):
         _ = path.replace(backup / path.name)
     save_facts(run_dir)
     counts = rewritten.counts
-    detail = f"{counts['turns']} turns, {counts['requests']} requests, {counts['gaps']} gaps added"
+    parts = [counted(counts[f"{noun}s"], noun) for noun in ("turn", "request", "gap")]
+    detail = f"{', '.join(parts)} added"
     return Report(Outcome.CONVERTED, detail, before, target.stat().st_size, counts["gaps"])
 
 
@@ -157,21 +169,30 @@ def megabytes(size: int):
     return f"{size / 1_000_000:.1f} MB"
 
 
-def convert(runs: Path):
+def sizes(before: int, after: int):
+    return f"{megabytes(before)} → {megabytes(after)}"
+
+
+def convert(runs: Path, console: Console):
     """Convert every run in the folder. Returns whether no earlier timeline is left."""
+    out = console.out
     outcomes: Counter[Outcome] = Counter()
     before = after = gaps = 0
     for name, report in iter_reports(runs):
         outcomes[report.outcome] += 1
-        sizes = f"{megabytes(report.before)} -> {megabytes(report.after)}"
-        about = f"{sizes}, {report.detail}" if report.outcome is Outcome.CONVERTED else report.detail
-        print(f"{report.outcome:10} {name}{f': {about}' if about else ''}", flush=True)
         if report.outcome is Outcome.CONVERTED:
+            out.row(MARKS[report.outcome], name, sizes(report.before, report.after), report.detail)
             before += report.before
             after += report.after
             gaps += report.gaps
-    print(", ".join(f"{outcomes[outcome]} {outcome}" for outcome in Outcome))
+        else:
+            out.row(MARKS[report.outcome], name, note=report.detail)
+    if not outcomes:
+        out.line(f"No earlier timelines in {runs}")
+        return True
+    out.line()
+    out.line(", ".join(f"{count} {outcome}" for outcome in Outcome if (count := outcomes[outcome])))
     if outcomes[Outcome.CONVERTED]:
-        print(f"{megabytes(before)} -> {megabytes(after)}, {gaps} gaps added")
-        print(f"The earlier files are in {runs / BACKUP}")
+        out.line(f"{sizes(before, after)}, {counted(gaps, 'gap')} added")
+        out.line(f"The earlier files are in {runs / BACKUP}")
     return outcomes.total() == outcomes[Outcome.CONVERTED]

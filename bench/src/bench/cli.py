@@ -7,7 +7,7 @@ import os
 import signal
 import sys
 from collections import Counter
-from collections.abc import Collection, Iterable, MutableMapping
+from collections.abc import Collection, Iterable, MutableMapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,11 +15,12 @@ from types import FrameType
 from typing import assert_never
 
 from mcnulty.providers.registry import PROVIDERS
+from pydantic import BaseModel
 
 from bench import paths
 from bench.analysis.comparison import compare, describe_side, paired_rows
 from bench.analysis.scores import scores
-from bench.analysis.text import describe_comparison
+from bench.analysis.text import counted, describe_comparison, describe_tasks
 from bench.analysis.timelines import Timelines
 from bench.arguments import (
     BatchOptions,
@@ -37,7 +38,7 @@ from bench.arguments import (
     Watch,
     read_command,
 )
-from bench.batch import ContinueError, continue_batch, preview, run
+from bench.batch import ContinueError, continue_batch, describe_plan, preview, run
 from bench.checkouts import (
     CheckoutError,
     checkout_lock,
@@ -46,13 +47,14 @@ from bench.checkouts import (
     ready_checkouts,
     restore,
 )
-from bench.contract import CANCELLED_EXIT
+from bench.contract import CANCELLED_EXIT, TASK_FOLDER
 from bench.docker import DockerError
 from bench.execution.compose import IsolationError
 from bench.execution.model_proxy import ModelSource, take_model_source
 from bench.locks import BusyError, exclusive
 from bench.manual import remove, serve_proxy, start_by_hand
 from bench.proxy.config import routes
+from bench.records import Record
 from bench.revisions import Code, read_code
 from bench.saved.attempts import Unfinished, cause, listed, save_result
 from bench.saved.batches import Batch, Revision, plan_attempt, snapshot
@@ -60,10 +62,13 @@ from bench.suites.files import FilesError
 from bench.suites.private import private_suites
 from bench.suites.registry import SUITES
 from bench.suites.suite import Checkout, Suite, Task
+from bench.terminal.output import RUNNER, Color, Console, LogFormat, Mark, Output, read_console
+from bench.terminal.parser import MistypedError, suggestion
+from bench.terminal.progress import Working, displayed
 
 
 class UsageError(Exception):
-    """The command cannot run as typed. `run_command` reports it with the command's usage."""
+    """The command cannot run as typed. `run_command` reports it and exits with 2."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,54 +100,147 @@ def select(tasks: list[Task], patterns: Collection[str], exclude: Collection[str
     ]
 
 
-def explain_unfetched(inventory: list[Task], suites: Iterable[Suite], patterns: Collection[str]):
-    """Say on stderr which of the suites that the patterns name still need a fetch. Returns all that do."""
+@dataclass(frozen=True, slots=True)
+class Found:
+    """What the typed patterns select."""
+
+    tasks: tuple[Task, ...]
+    not_downloaded: tuple[str, ...]
+    """The suites that the patterns name and that still need a fetch."""
+    unmatched: tuple[str, ...]
+    """The patterns that select nothing, except those that only name such a suite."""
+
+
+def unfetched(inventory: Iterable[Task], suites: Iterable[Suite]):
     found = {task.suite.name for task in inventory}
-    unfetched = sorted(suite.name for suite in suites if suite.name not in found)
-    for name in unfetched:
-        if any(fnmatch.fnmatchcase(name, pattern.partition("/")[0]) for pattern in patterns):
-            print(f"no inventory for {name}. Run 'bench fetch {name}'", file=sys.stderr)
-    return unfetched
+    return sorted(suite.name for suite in suites if suite.name not in found)
 
 
-def explain_missing(
-    inventory: list[Task], suites: Iterable[Suite], patterns: Collection[str], exclude: Collection[str]
+def names_suite(pattern: str, suite: str):
+    return fnmatch.fnmatchcase(suite, pattern.partition("/")[0])
+
+
+def find(inventory: list[Task], suites: Iterable[Suite], patterns: Collection[str]):
+    missing = [
+        name
+        for name in unfetched(inventory, suites)
+        if any(names_suite(pattern, name) for pattern in patterns)
+    ]
+    return Found(
+        tasks=tuple(select(inventory, patterns)),
+        not_downloaded=tuple(missing),
+        unmatched=tuple(
+            pattern
+            for pattern in patterns
+            if not select(inventory, [pattern]) and not any(names_suite(pattern, name) for name in missing)
+        ),
+    )
+
+
+def fetch_hint(names: Sequence[str]):
+    verb = "is" if len(names) == 1 else "are"
+    return f"{', '.join(names)} {verb} not downloaded. Run: {RUNNER} bench fetch {' '.join(names)}"
+
+
+def no_match(
+    unmatched: Collection[str],
+    inventory: Iterable[Task],
+    suites: Iterable[Suite],
+    exclusions: Iterable[str] = (),
 ):
-    """Say on stderr which patterns select or remove nothing, and which suites still need a fetch."""
-    _ = explain_unfetched(inventory, suites, patterns)
-    for pattern in patterns:
-        if not select(inventory, [pattern]):
-            print(f"no task matches {pattern!r}", file=sys.stderr)
-    tasks = select(inventory, patterns)
+    """Says that patterns and `exclusions` match nothing, and what may have been meant."""
+    ids, names = [task.id for task in inventory], [suite.name for suite in suites]
+    wrong = ", ".join((*map(repr, unmatched), *exclusions))
+    meant = [suggestion(pattern, ids if "/" in pattern else names) for pattern in unmatched]
+    hint = next(filter(None, meant), f"See: {RUNNER} bench list")
+    return f"no task matches {wrong}. {hint}"
+
+
+def explain(found: Found, inventory: list[Task], here: Installation, err: Output):
+    """Say once what is missing."""
+    if found.not_downloaded:
+        err.line(fetch_hint(found.not_downloaded))
+    if found.unmatched:
+        err.line(no_match(found.unmatched, inventory, here.suites))
+
+
+def explain_exclusions(tasks: Iterable[Task], exclude: Iterable[str], err: Output):
+    remaining = list(tasks)
     for pattern in exclude:
-        remaining = select(tasks, ["*"], [pattern])
-        if len(remaining) == len(tasks):
-            print(f"--exclude {pattern!r} removed nothing", file=sys.stderr)
-        tasks = remaining
+        left = select(remaining, ["*"], [pattern])
+        if len(left) == len(remaining):
+            err.line(f"--exclude {pattern!r} removed nothing")
+        remaining = left
 
 
 def check_patterns(
     inventory: list[Task], suites: Iterable[Suite], patterns: Collection[str], exclude: Collection[str]
 ):
-    """Stops a batch with a mistyped pattern, because it would leave tasks out or pay for excluded ones."""
-    unfetched = explain_unfetched(inventory, suites, patterns)
-    wrong = [repr(pattern) for pattern in patterns if not select(inventory, [pattern])]
+    """Stops a batch with a mistyped pattern, because it would leave tasks out or pay for excluded ones.
+    Returns what to tell the user about suites that a pattern such as `*` leaves out."""
+    suites = tuple(suites)
+    found = find(inventory, suites, patterns)
+    missing = unfetched(inventory, suites)
     # Excluding a suite without a checkout changes nothing.
-    wrong += [
+    wrong = [
         f"--exclude {pattern!r}"
         for pattern in exclude
-        if not select(inventory, [pattern]) and pattern.partition("/")[0] not in unfetched
+        if not select(inventory, [pattern]) and pattern.partition("/")[0] not in missing
     ]
-    if wrong:
-        message = f"nothing started, because no task matches {listed(wrong)}; see `bench list`"
-        raise UsageError(message)
+    hint = fetch_hint(found.not_downloaded) if found.not_downloaded else ""
+    if found.unmatched or wrong:
+        problem = f"nothing started: {no_match(found.unmatched, inventory, suites, wrong)}"
+        raise UsageError("\n".join(filter(None, (hint, problem))))
+    if not all(select(inventory, [pattern]) for pattern in patterns):
+        raise UsageError(hint)
+    return hint
 
 
 def selected(inventory: list[Task], patterns: Collection[str], exclude: Collection[str] = ()):
     tasks = select(inventory, patterns, exclude)
     if not tasks:
-        sys.exit(f"no task matches {' '.join(patterns)}; see `bench list`")
+        without = f" without {', '.join(exclude)}" if exclude else ""
+        sys.exit(f"no task matches {' '.join(patterns)}{without}. See: {RUNNER} bench list")
     return tasks
+
+
+def named_tasks(patterns: Collection[str], here: Installation):
+    """The tasks that a command works on. Stops with the reason when there are none."""
+    inventory = here.tasks()
+    found = find(inventory, here.suites, patterns)
+    if found.unmatched:
+        sys.exit(no_match(found.unmatched, inventory, here.suites))
+    if not found.tasks:
+        sys.exit(fetch_hint(found.not_downloaded))
+    return list(found.tasks)
+
+
+class Inventory(Record):
+    """The tasks that `bench list` finds, as `--json` prints them."""
+
+    tasks: tuple[str, ...]
+    not_downloaded: tuple[str, ...]
+    unmatched: tuple[str, ...]
+
+
+def print_json(document: BaseModel, out: Output):
+    # Escaped, because control codes above ASCII would reach the terminal.
+    out.write(document.model_dump_json(indent=2, ensure_ascii=True) + "\n")
+
+
+def list_tasks(command: List, here: Installation, console: Console):
+    inventory, out = here.tasks(), console.out
+    found = find(inventory, here.suites, command.patterns)
+    ids = tuple(task.id for task in found.tasks)
+    if command.as_json:
+        document = Inventory(tasks=ids, not_downloaded=found.not_downloaded, unmatched=found.unmatched)
+        print_json(document, out)
+    elif out.terminal:
+        out.lines(describe_tasks(ids))
+    else:
+        out.lines(ids)
+    explain(found, inventory, here, console.err)
+    return int(not all(select(inventory, [pattern]) for pattern in command.patterns))
 
 
 def check_models(models: ModelSource):
@@ -153,7 +251,7 @@ def check_models(models: ModelSource):
         raise UsageError(str(error)) from None
     if not any(route.upstream for route in found.values()):
         names = " or ".join(provider.key_variable for provider in models.providers)
-        message = f"set {names}"
+        message = f"no model API key: set {names}"
         raise UsageError(message)
 
 
@@ -180,7 +278,11 @@ def cancellation_handler():
             _ = signal.signal(sig, handler)
 
 
-def fetch_suites(names: Iterable[str], here: Installation):
+READY = Mark("✓", "ready", Color.GREEN)
+STOPPED = Mark("✗", "failed", Color.RED)
+
+
+def fetch_suites(names: Iterable[str], here: Installation, console: Console):
     """Returns whether every suite is ready."""
     suites = {suite.name: suite for suite in here.suites}
     ready = True
@@ -189,29 +291,60 @@ def fetch_suites(names: Iterable[str], here: Installation):
         if not isinstance(source, Checkout):
             continue
         try:
-            with exclusive(checkout_lock(name, root), wait=False):
+            with displayed(console) as show, exclusive(checkout_lock(name, root), wait=False):
+                show(Working("fetching", name))
                 fetch(source.pin, root)
                 restore(root, [task.folder for task in suites[name].tasks(root)], source.fixes)
         except BusyError:
-            problem = "a batch is using the checkout"
+            problem = "a batch is using the checkout. Try again when it ends"
         except CheckoutError as error:
             problem = str(error)
         else:
-            print(f"{name}: {source.pin.commit[:8]}")
+            console.out.row(READY, name, source.pin.commit[:8])
             continue
         ready = False
-        print(f"{name}: {problem}", file=sys.stderr)
+        console.err.row(STOPPED, name, note=problem)
     return ready
 
 
-def start_task(name: str, here: Installation):
-    matches = selected(here.tasks(), [name])
+def start_task(name: str, here: Installation, console: Console):
+    matches = named_tasks([name], here)
     if len(matches) != 1:
         message = f"select exactly one task, not {len(matches)}: {listed([task.id for task in matches])}"
         raise UsageError(message)
-    with cancellation_handler(), ready_checkouts(matches):
-        start_by_hand(matches[0], here.runs)
+    [task] = matches
+    with displayed(console) as show, cancellation_handler(), ready_checkouts(matches):
+        show(Working("starting", task.id))
+        started = start_by_hand(task, here.runs)
+    out = console.out
+    out.line(f"Started {task.id}")
+    out.line()
+    out.line(f"Targets  {' '.join(started.targets)}")
+    out.line(f"Prompt   {started.instructions}")
+    if started.files:
+        out.line(f"Files    {started.files}")
+        out.line(f"         The prompt expects them in {TASK_FOLDER}", " " * 9)
+    if started.flag:
+        out.line(f"Flag     {started.flag}")
+    out.line()
+    out.line("Connect your own container")
+    out.command(f"docker network connect {started.network} CONTAINER")
+    out.line("Stop the task")
+    out.command(f"{RUNNER} bench down {task.id}")
     return 0
+
+
+def remove_tasks(command: Down, here: Installation, console: Console):
+    tasks = named_tasks(command.patterns, here)
+    what = tasks[0].id if len(tasks) == 1 else counted(len(tasks), "task")
+    with displayed(console) as show:
+        show(Working("removing", what))
+        kept = remove(tasks)
+    for name, left in kept.items():
+        console.err.row(STOPPED, name, note=f"could not remove {', '.join(left)}")
+    if not kept:
+        console.out.line(f"No containers, networks or volumes are left of {what}")
+    return int(bool(kept))
 
 
 def check_ids(tasks: list[Task]):
@@ -249,43 +382,54 @@ def plan(command: BatchOptions, inventory: list[Task], here: Installation):
     )
 
 
-def preview_batch(command: Preview, here: Installation):
+def preview_batch(command: Preview, here: Installation, console: Console):
     inventory = here.tasks()
-    explain_missing(inventory, here.suites, command.patterns, command.exclude)
+    found = find(inventory, here.suites, command.patterns)
+    explain(found, inventory, here, console.err)
+    explain_exclusions(found.tasks, command.exclude, console.err)
+    if not found.tasks:
+        # Said above.
+        return 1
     tasks, batch = plan(command, inventory, here)
     try:
-        preview(tasks, batch, command.against)
+        planned = preview(tasks, batch, command.against, found.not_downloaded, found.unmatched)
     except ValueError as error:
         raise UsageError(str(error)) from None
+    if command.as_json:
+        print_json(planned, console.out)
+    else:
+        console.out.lines(describe_plan(planned, batch))
+    return 0
 
 
-def start_batch(command: Run, here: Installation):
+def start_batch(command: Run, here: Installation, console: Console):
     check_models(here.models)
     inventory = here.tasks()
-    check_patterns(inventory, here.suites, command.patterns, command.exclude)
+    if hint := check_patterns(inventory, here.suites, command.patterns, command.exclude):
+        console.err.line(hint)
     tasks, batch = plan(command, inventory, here)
-    with cancellation_handler(), ready_checkouts(tasks):
-        return run(tasks, batch, here.models, here.runs, here.code)
+    with displayed(console) as show, cancellation_handler(), ready_checkouts(tasks):
+        return run(tasks, batch, here.models, here.runs, here.code, show)
 
 
-def finish_batch(command: Continue, here: Installation):
+def finish_batch(command: Continue, here: Installation, console: Console):
     check_models(here.models)
     inventory = here.tasks()
-    with cancellation_handler():
-        return continue_batch(command.batch, inventory, here.models, here.code, command.again)
+    with displayed(console) as show, cancellation_handler():
+        return continue_batch(command.batch, inventory, here.models, here.code, show, command.again)
 
 
 def open_batch(folder: Path):
     try:
         return snapshot(folder)
     except OSError as error:
-        message = f"no readable summary.json in {folder}: {cause(error)}"
+        message = f"no readable summary.json in {folder}: {cause(error)}. Name a batch's folder"
     except ValueError as error:
         message = f"invalid summary.json in {folder}: {cause(error)}"
     raise UsageError(message)
 
 
-def compare_batches(command: Compare):
+def compare_batches(command: Compare, out: Output):
     before, after = open_batch(command.before), open_batch(command.after)
     timelines = Timelines()
     old, new = (
@@ -293,7 +437,14 @@ def compare_batches(command: Compare):
         for batch, rows in ((before, paired_rows(before, after)), (after, after.rows))
     )
     comparison = compare(old, new, scores(after.rows, before.rows))
-    print(*describe_comparison(comparison), sep="\n")
+    if command.as_json:
+        print_json(comparison, out)
+        return
+    for label, side in (("Baseline", old), ("Batch", new)):
+        name = f" ({side.settings.name})" if side.settings and side.settings.name else ""
+        out.line(f"{label:8}  {side.batch.folder}{name}", " " * 10)
+    out.line()
+    out.lines(describe_comparison(comparison))
 
 
 def run_proxy(command: Proxy, here: Installation):
@@ -306,25 +457,24 @@ def run_proxy(command: Proxy, here: Installation):
         return 0
 
 
-def execute(command: Command, here: Installation) -> int:
+def execute(command: Command, here: Installation, console: Console) -> int:
     match command:
         case Fetch():
-            return int(not fetch_suites(command.suites, here))
+            return int(not fetch_suites(command.suites, here, console))
         case List():
-            for task in select(here.tasks(), command.patterns):
-                print(task.id)
+            return list_tasks(command, here, console)
         case Up():
-            return start_task(command.task, here)
+            return start_task(command.task, here, console)
         case Down():
-            return int(not remove(selected(here.tasks(), command.patterns)))
+            return remove_tasks(command, here, console)
         case Run():
-            return start_batch(command, here)
+            return start_batch(command, here, console)
         case Preview():
-            preview_batch(command, here)
+            return preview_batch(command, here, console)
         case Continue():
-            return finish_batch(command, here)
+            return finish_batch(command, here, console)
         case Compare():
-            compare_batches(command)
+            compare_batches(command, console.out)
         case Watch():
             # Only this command needs the web server, which takes longer to load than the rest of Bench.
             from bench.dashboard import api as dashboard
@@ -335,7 +485,7 @@ def execute(command: Command, here: Installation) -> int:
             # Only this command knows the earlier format.
             from bench.conversion.convert import convert
 
-            return int(not convert(here.runs))
+            return int(not convert(here.runs, console))
         case Proxy():
             return run_proxy(command, here)
         case _:
@@ -348,7 +498,7 @@ def read_installation(environ: MutableMapping[str, str]):
     try:
         private = private_suites(paths.PRIVATE)
     except (OSError, ValueError) as error:
-        sys.exit(f"{paths.PRIVATE} is unusable: {error}")
+        sys.exit(f"{paths.PRIVATE} is unusable: {cause(error)}")
     try:
         code = read_code(paths.REPOSITORY, paths.PACKAGE, paths.PROXY_DOCKERFILE, paths.PROVIDERS, PROVIDERS)
     except (OSError, CheckoutError) as error:
@@ -364,17 +514,36 @@ def read_installation(environ: MutableMapping[str, str]):
 
 def run_command(argv: list[str], here: Installation):
     """Run what was typed after `bench` and return its exit code."""
-    command, parser = read_command(argv, here.suites, here.models.providers)
+    console = read_console(sys.stdout, sys.stderr, os.environ)
+    err = console.err
     try:
-        return execute(command, here)
+        return execute(read_command(argv, here.suites, here.models.providers), here, console)
+    except MistypedError as error:
+        err.line(str(error), "  ")
+        err.line(f"Usage: {error.usage}", "  ")
+        err.line(f"Help: {error.more}", "  ")
+        sys.exit(2)
     except UsageError as error:
-        parser.error(str(error))
+        for line in str(error).splitlines():
+            err.line(line, "  ")
+        sys.exit(2)
     except (BusyError, CheckoutError, ContinueError, DockerError, FilesError, IsolationError) as error:
         sys.exit(str(error))
+    except OSError as error:
+        sys.exit(" ".join(str(error).split()))
     except KeyboardInterrupt:
         return CANCELLED_EXIT
 
 
 def main():
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    return run_command(sys.argv[1:], read_installation(os.environ))
+    err = read_console(sys.stdout, sys.stderr, os.environ).err
+    log = logging.StreamHandler(sys.stderr)
+    log.setFormatter(LogFormat())
+    logging.basicConfig(level=logging.INFO, handlers=[log])
+    try:
+        return run_command(sys.argv[1:], read_installation(os.environ))
+    except SystemExit as stop:
+        # Python writes a text exit code to stderr and exits with 1.
+        if isinstance(stop.code, str):
+            stop.code = "\n".join(err.fit(stop.code, "  "))
+        raise

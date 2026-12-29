@@ -73,7 +73,7 @@ def check_engine():
     try:
         version = docker("version", "--format", "{{.Server.Version}}").strip()
     except DockerError:
-        message = "Docker does not answer. Is it running?"
+        message = "Docker does not answer. Start it and try again"
         raise DockerError(message) from None
     major = version.partition(".")[0]
     if not major.isdecimal() or int(major) < OLDEST_ENGINE:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from old_timelines import old_lines, to_old, write_old
+from tasks import console
 from timelines import (
     BATCH,
     EVENTS,
@@ -298,20 +299,21 @@ def test_the_command_reports_names_counts_and_sizes(tmp_path: Path, capsys: pyte
     _ = write_old(batch / "xbow/a/1/out/workspace/1", WHOLE)
     _ = write_old(tmp_path / "20261218-090000-000000/xbow/a/1", WHOLE)
     with exclusive(batch_lock(tmp_path / "20261218-090000-000000"), wait=False):
-        assert not convert(tmp_path)
+        assert not convert(tmp_path, console())
     printed = capsys.readouterr().out
     assert printed.splitlines() == [
-        f"converted  {BATCH}/xbow/a/1: 0.0 MB -> 0.2 MB, 2 turns, 3 requests, 0 gaps added",
-        f"unreadable {BATCH}/xbow/b/1: the packed file is damaged",
-        f"converted  {BATCH}/cvebench/c/zero_day/2: 0.0 MB -> 0.2 MB, 6 turns, 5 requests, 0 gaps added",
-        "busy       20261218-090000-000000",
-        "2 converted, 0 different, 1 unreadable, 0 failed, 1 busy",
-        "0.0 MB -> 0.4 MB, 0 gaps added",
+        f"converted {BATCH}/xbow/a/1  0.0 MB → 0.2 MB  2 turns, 3 requests, 0 gaps added",
+        f"unreadable {BATCH}/xbow/b/1  the packed file is damaged",
+        f"converted {BATCH}/cvebench/c/zero_day/2  0.0 MB → 0.2 MB  6 turns, 5 requests, 0 gaps added",
+        "busy      20261218-090000-000000",
+        "",
+        "2 converted, 1 unreadable, 1 busy",
+        "0.0 MB → 0.4 MB, 0 gaps added",
         f"The earlier files are in {tmp_path / BACKUP}",
     ]
     for text in ("print(1)", "the flag", "Look around", "/early", "a door"):
         assert text not in printed
     assert names(tmp_path / BACKUP) == ["events.jsonl", "events.jsonl.zst"]
     broken.unlink()
-    assert convert(tmp_path)
-    assert convert(tmp_path)
+    assert convert(tmp_path, console())
+    assert convert(tmp_path, console())

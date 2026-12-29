@@ -13,7 +13,7 @@ from fake_docker import FakeDocker, Problem, options
 from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from saved import facts
-from tasks import SETUP, installation, planned, suite, task
+from tasks import SETUP, console, installation, planned, suite, task
 from timelines import coverage, found, rows, table
 
 from bench import paths
@@ -34,6 +34,7 @@ from bench.saved.batches import Batch, snapshot
 from bench.suites.grading import TargetState
 from bench.suites.prompts import CHECK_TEXT, PERSIST
 from bench.suites.suite import Services
+from bench.terminal.progress import BatchStarted, displayed
 from bench.verdicts import Failed, Grade, Status
 
 PRODUCT = task("arithmetic", "product")
@@ -51,7 +52,12 @@ BATCH_NAME = "20261218-121212-000000"
     ],
 )
 def test_private_failure(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, docker: FakeDocker, step: str, problem: Problem
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    docker: FakeDocker,
+    step: str,
+    problem: Problem,
 ):
     """No text that a failed command printed, no token and no flag reaches what Bench saves or shows."""
     built = step == "compose build"
@@ -59,7 +65,9 @@ def test_private_failure(
     docker.fail(step, problem)
     folder = tmp_path / BATCH_NAME
     folder.mkdir()
-    assert run_batch(folder, [product], BATCH, SETUP) == 1
+    with displayed(console()) as show:
+        show(BatchStarted(folder, BATCH, (planned(product),)))
+        assert run_batch(folder, [product], BATCH, replace(SETUP, show=show)) == 1
     api = found(Library(tmp_path).run(folder.name, product.id, 1))
     assert api.run.has_flag == built
     attempt = folder / product.id / "1"
@@ -68,7 +76,7 @@ def test_private_failure(
     secrets = ("PRIVATE_", *flags_given(docker), *tokens)
     assert len(secrets) == 2
     for text in (
-        caplog.text,
+        capsys.readouterr().out + caplog.text,
         str(rows(attempt)),
         (attempt / "result.json").read_text(encoding="utf-8"),
         (folder / "summary.json").read_text(encoding="utf-8"),

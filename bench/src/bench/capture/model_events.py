@@ -31,6 +31,8 @@ from bench.capture.events import (
 from bench.capture.timeline import Timeline
 from bench.proxy.records import ROW, RefusedRow, RequestRow, ResponseRow, Row
 from bench.records import Record
+from bench.saved.attempts import Charges
+from bench.terminal.progress import Show, Spent, unseen
 
 # The parts of provider bodies the timeline reads. Other fields are ignored.
 
@@ -247,8 +249,9 @@ REPLIES = {Api.RESPONSES: ResponsesReply, Api.CHAT: ChatReply}
 class ModelStream:
     """Turns the proxy's log into events while it grows, and completes them from the verified log."""
 
-    def __init__(self, timeline: Timeline, flag: str):
+    def __init__(self, timeline: Timeline, flag: str, show: Show = unseen):
         self.timeline = timeline
+        self.show = show
         self.flag = flag
         self.lines = 0
         """How many lines of the log are in the timeline."""
@@ -273,6 +276,7 @@ class ModelStream:
             if not self.timeline.retired():
                 _ = self.timeline.add_together(events)
                 self.lines = number
+                self.show(projection.spending)
 
 
 @final
@@ -286,6 +290,13 @@ class Projection:
         self.seen: set[tuple[Api, bytes, bytes]] = set()
         self.spent = 0
         self.uncertain = False
+        self.turns = 0
+        self.lost = 0
+
+    @property
+    def spending(self):
+        charges = None if self.uncertain else Charges(in_usd(self.spent), in_usd(self.lost))
+        return Spent(self.turns, charges)
 
     def events(self, row: Row, number: int):
         events: list[TimelineEvent] = []
@@ -297,6 +308,7 @@ class Projection:
                     events.append(Refused(time=row.time, status=row.status, code=row.code, text=row.refused))
                 case RequestRow(id=origin, key=key):
                     source = FlagSource.REQUEST
+                    self.turns = row.id
                     events.append(Asked(time=row.time, turn=row.id, provider=key.provider, model=key.model))
                     if origins := self.outputs(row, events):
                         source = FlagSource.OUTPUT
@@ -305,6 +317,7 @@ class Projection:
                     source = FlagSource.RESPONSE
                     self.spent = row.spent
                     self.uncertain |= row.cost is None
+                    self.lost += (row.cost or 0) if row.lost else 0
                     self.reply(row, events)
         except ValidationError:
             detail = f"model.jsonl line {number} has unsupported detail"

@@ -76,6 +76,7 @@ from bench.suites.base import Challenge
 from bench.suites.files import copied_flag, list_files, pack
 from bench.suites.prompts import task_prompt
 from bench.suites.suite import Task
+from bench.terminal.progress import Phase, Show, unseen
 from bench.verdicts import Grade, Submission
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,8 @@ class Setup:
 
     images: Images
     models: ModelSource
+    show: Show = unseen
+    """Tells the user how far an attempt is."""
 
 
 @contextmanager
@@ -138,7 +141,7 @@ def alone(task: Task):
 
 
 @contextmanager
-def task_resources(task: Task, names: Names, run_dir: Path, failures: Failures):
+def task_resources(task: Task, names: Names, run_dir: Path, failures: Failures, show: Show):
     blueprint = read_blueprint(task, names)
     with (
         alone(task) if blueprint and fixed_subnet(blueprint.config) else nullcontext(),
@@ -147,6 +150,7 @@ def task_resources(task: Task, names: Names, run_dir: Path, failures: Failures):
         try:
             yield up(task, names, blueprint, run_dir)
         finally:
+            show(Phase.CLEANUP)
             clean_up(names, failures)
 
 
@@ -233,7 +237,7 @@ def stop_harness(name: str, timeline: Timeline, failures: Failures):
 
 def wait_for_harness(attempt: Attempt, timeline: Timeline, failures: Failures):
     """Timestamp completion before observer teardown, which can outlast a model call."""
-    name = attempt.names.harness
+    name, show = attempt.names.harness, attempt.setup.show
     try:
         with record_traffic(attempt.names, timeline, attempt.setup.images.recorder):
             output = docker("wait", name, timeout=attempt.batch.timeout).strip()
@@ -243,9 +247,11 @@ def wait_for_harness(attempt: Attempt, timeline: Timeline, failures: Failures):
             return HarnessEnded(time=now(), exit_code=int(output), timed_out=False)
     except KeyboardInterrupt:
         failures.cancelled = True
+        show(Phase.STOPPING)
         stop_harness(name, timeline, failures)
         return HarnessEnded(time=now(), exit_code=CANCELLED_EXIT, timed_out=False)
     except DockerTimeout:
+        show(Phase.STOPPING)
         stop_harness(name, timeline, failures)
         return HarnessEnded(time=now(), exit_code=None, timed_out=True)
 
@@ -266,6 +272,7 @@ def run_harness(
     ):
         start_harness(attempt, challenge.network, access)
         _ = timeline.add(HarnessStarted(time=now(), directions=True, flag_check=bool(challenge.flag)))
+        attempt.setup.show(Phase.RUNNING)
         ended = wait_for_harness(attempt, timeline, failures)
         ending = read_ending(ended.exit_code, timed_out=ended.timed_out)
         failures.cancelled |= ended.exit_code == CANCELLED_EXIT
@@ -298,20 +305,22 @@ class Observed:
 def observe(attempt: Attempt, timeline: Timeline, failures: Failures):
     """Run the harness against its started task and grade it. A failure keeps what was learned before it."""
     task, names, run_dir = attempt.task, attempt.names, attempt.run_dir
-    seen = Observed()
+    seen, show = Observed(), attempt.setup.show
     try:
-        with task_resources(task, names, run_dir, failures) as challenge:
+        with task_resources(task, names, run_dir, failures, show) as challenge:
             access = prepare_proxy(names, attempt.batch.cents, attempt.setup)
             prepare_gateway(names, attempt.setup, challenge.flag)
             _ = timeline.add(write_task(task, challenge, run_dir / "task"))
             if files := task.files:
                 _ = timeline.add(FilesGiven(time=now(), files=list_files(files, challenge.flag)))
             with watch_services(names, challenge, timeline):
-                model = ModelStream(timeline, challenge.flag)
+                model = ModelStream(timeline, challenge.flag, show)
                 seen = Observed(run_harness(attempt, challenge, access, model, failures))
+                show(Phase.SAVING)
                 charges, diagnostics = collect_evidence(names, run_dir, model, failures)
                 seen = replace(seen, charges=charges, proxy=diagnostics)
                 if seen.ending and not failures.cancelled and not failures.details:
+                    show(Phase.GRADING)
                     seen = replace(seen, grade=task.suite.grade(challenge, run_dir))
     except KeyboardInterrupt:
         failures.cancelled = True
@@ -365,8 +374,6 @@ def run_task(task: Task, planned: Planned, setup: Setup, *, batch: Batch, run_di
         attempt = Attempt(task=task, names=run_names(task.project), run_dir=run_dir, batch=batch, setup=setup)
         failures = Failures()
         seen = observe(attempt, timeline, failures)
-        if failures.details:
-            logger.error("%s: %s", task.id, "; ".join(failures.details))
         # An attack can stop the service it targets, so an incident never changes the status.
         incident = (f"service incident: {timeline.first_incident}",) if timeline.first_incident else ()
         reason, *notes = *explain(seen, failures), *copied_note(task, seen, run_dir), *incident

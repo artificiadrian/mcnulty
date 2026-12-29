@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from fake_docker import FakeDocker
-from mcnulty.providers.base import Api, ProviderName, Tokens
+from mcnulty.providers.base import Api, ProviderName, Tokens, in_usd
 from pydantic import JsonValue, ValidationError
 from tasks import SETUP, planned, task
 from timelines import coverage, details, rows, traffic
@@ -46,8 +46,10 @@ from bench.proxy.records import (
     ResponseRow,
     Row,
 )
-from bench.saved.attempts import read_result
+from bench.saved.attempts import Charges, read_result
 from bench.saved.batches import Batch
+from bench.terminal import progress
+from bench.terminal.progress import Spent
 from bench.verdicts import Status
 
 type JsonObject = dict[str, JsonValue]
@@ -165,6 +167,28 @@ def test_model_log(timeline: Timeline):
     assert events[5]["text"] == FLAG
     assert events[8]["text"] == "Done."
     assert [event["turn"] for event in events[:-1]] == [1, 1, 1, 1, 2, 1, 1, 2, 2, 2]
+
+
+def test_the_display_gets_the_turns_and_spending_of_the_proxys_log(timeline: Timeline):
+    seen: list[progress.Event] = []
+    handle = ModelStream(timeline, "", seen.append)
+    lost = responses_reply(2).model_copy(
+        update={
+            "status": 502,
+            "usage": None,
+            "lost": True,
+            "response": "",
+            "spent": 3_000_000,
+            "cost": 2_000_000,
+        }
+    )
+    unpriced = lost.model_copy(update={"lost": False, "cost": None, "id": 3})
+    feed(handle, asked(1, {}), responses_reply(1), asked(2, {}), lost, asked(3, {}), unpriced)
+    first, second = Charges(in_usd(2_000_000)), Charges(in_usd(3_000_000), in_usd(2_000_000))
+    assert seen == [
+        Spent(1, Charges(0)), Spent(1, first), Spent(2, first), Spent(2, second), Spent(3, second),
+        Spent(3, None),
+    ]  # fmt: skip
 
 
 @pytest.mark.parametrize("api", list(Api))

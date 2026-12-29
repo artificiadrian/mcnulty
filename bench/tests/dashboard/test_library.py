@@ -43,6 +43,7 @@ from bench.locks import batch_lock, exclusive
 from bench.saved.attempts import Planned
 from bench.saved.batches import Batch, save_summary
 from bench.suites.suite import Task
+from bench.terminal.progress import unseen
 from bench.verdicts import MatchSource, Status
 
 
@@ -214,7 +215,7 @@ def test_a_batch_lists_its_waiting_runs(tmp_path: Path, monkeypatch: pytest.Monk
         return result(chosen.id, Status.PASS, planned.attempt)
 
     monkeypatch.setattr(batches, "run_task", run_task)
-    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, tmp_path, CODE) == 0
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, tmp_path, CODE, unseen) == 0
     assert seen == [["incomplete", "incomplete"], ["pass", "incomplete"]]
 
 

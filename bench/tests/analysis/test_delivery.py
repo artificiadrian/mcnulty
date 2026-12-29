@@ -85,7 +85,7 @@ def test_excluded_spend_can_reverse_a_cost_gain(tmp_path: Path):
     assert item.bounds
     assert item.bounds.low == 0
     assert any(
-        "Batch 2/4 solved, 2 scored, 2 errors" in line and "$9.0000 known" in line
+        "Batch 2/4 solved, 2 scored, 2 errors" in line and "$9.00 known" in line
         for line in describe_comparison(comparison)
     )
 

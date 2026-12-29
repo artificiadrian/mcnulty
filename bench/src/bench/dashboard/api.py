@@ -288,7 +288,8 @@ def watch(runs: Path, port: int, *, browser: bool):
     # The page asks every second, so requests stay out of the log.
     server = uvicorn.Server(uvicorn.Config(make_app(runs), log_level="warning", access_log=False))
     url = f"http://localhost:{listener.getsockname()[1]}"
-    print(f"{url}\nCtrl-C stops it.", flush=True)
+    print(url, flush=True)
+    print("Ctrl-C stops the dashboard.", file=sys.stderr, flush=True)
     if browser:
         _ = webbrowser.open(url)
     server.run(sockets=[listener])

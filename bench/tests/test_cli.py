@@ -1,4 +1,6 @@
+import json
 import os
+import shlex
 import sys
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -8,6 +10,7 @@ from mcnulty.providers.registry import PROVIDERS
 from tasks import SETUP, add_checkouts, installation, suite, task
 
 from bench import cli, paths
+from bench.arguments import read_command
 from bench.cli import Installation, read_installation, run_command, select
 from bench.contract import CANCELLED_EXIT
 from bench.saved.attempts import Unfinished
@@ -89,16 +92,149 @@ def test_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     here = installation(tmp_path)
     assert run_command(["list"], here) == 0
     assert capsys.readouterr().out.split() == [PRODUCT.id, "demo/coupon-shop"]
-    assert run_command(["list", "nothing"], here) == 0
-    assert capsys.readouterr().out == ""
+    assert run_command(["list", "nothing"], here) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == "no task matches 'nothing'. See: uv run bench list\n"
+
+
+def test_list_names_what_is_not_downloaded(here: Installation, capsys: pytest.CaptureFixture[str]):
+    hint = "drost is not downloaded. Run: uv run bench fetch drost\n"
+    for argv, code, ids in (
+        (["list", "drost"], 1, []),
+        (["list", "drost/DBEN-v1-001"], 1, []),
+        (["list", "drost", "xbow"], 1, [XBEN.id]),
+        (["list"], 0, [each.id for each in TASKS]),
+    ):
+        assert run_command(argv, here) == code
+        out, err = capsys.readouterr()
+        assert (out.splitlines(), err) == (ids, hint)
+    for argv in (["preview", "drost", "--image", "x"], ["up", "drost/a"], ["down", "drost"]):
+        code, err = failure(argv, here, capsys)
+        assert (code, err) == (1, hint)
+    assert failure(["run", "drost", "--image", "x"], here, capsys) == (2, hint)
+
+
+def failure(argv: list[str], here: Installation, capsys: pytest.CaptureFixture[str]):
+    """The exit code and what reaches stderr, where Python itself writes a text exit code."""
+    try:
+        code = run_command(argv, here)
+    except SystemExit as stop:
+        code = stop.code
+    out, err = capsys.readouterr()
+    assert not out
+    return (1, f"{code}\n") if isinstance(code, str) else (code, err)
+
+
+@pytest.mark.parametrize(
+    ("argv", "problem"),
+    [
+        (
+            ["list", "arithmetic/prodct"],
+            "no task matches 'arithmetic/prodct'. Did you mean arithmetic/product?",
+        ),
+        (["down", "arithmtic"], "no task matches 'arithmtic'. Did you mean arithmetic?"),
+        (
+            ["up", "arithmetic/prodct"],
+            "no task matches 'arithmetic/prodct'. Did you mean arithmetic/product?",
+        ),
+    ],
+)
+def test_a_mistyped_task_gets_a_suggestion(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], argv: list[str], problem: str
+):
+    assert failure(argv, installation(tmp_path), capsys) == (1, f"{problem}\n")
+
+
+@pytest.mark.parametrize(
+    ("argv", "lines"),
+    [
+        ([], ["missing COMMAND", "Usage: uv run bench COMMAND", "Help: uv run bench --help"]),
+        (
+            ["lst"],
+            [
+                "argument COMMAND: invalid choice: 'lst', maybe you meant 'list'?",
+                "Usage: uv run bench COMMAND",
+                "Help: uv run bench --help",
+            ],
+        ),
+        (
+            ["run"],
+            [
+                "missing TASK, --image",
+                "Usage: uv run bench run TASK --image IMAGE",
+                "Help: uv run bench run --help",
+            ],
+        ),
+        (
+            ["compare", "a", "b", "\x1b[2Jc"],
+            [
+                r"unrecognized arguments: \x1b[2Jc",
+                "Usage: uv run bench COMMAND",
+                "Help: uv run bench --help",
+            ],
+        ),
+    ],
+)
+def test_wrong_arguments_get_a_short_answer(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], argv: list[str], lines: list[str]
+):
+    code, err = failure(argv, installation(tmp_path), capsys)
+    assert (code, err.splitlines()) == (2, lines)
+
+
+COMMANDS = (
+    "fetch", "list", "up", "down", "run", "preview", "continue", "compare", "watch", "convert", "proxy",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("command", ["", *COMMANDS])
+def test_help_starts_with_an_example(tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str):
+    argv = [command] if command else []
+    with pytest.raises(SystemExit) as stop:
+        _ = run_command([*argv, "--help"], installation(tmp_path))
+    assert stop.value.code == 0
+    first, example, blank, usage, *_ = capsys.readouterr().out.splitlines()
+    assert (first, blank) == ("Example:", "")
+    assert example.startswith(f"  uv run bench {command}")
+    assert usage.startswith(f"usage: bench {command}".rstrip())
+    # The parser accepts the example. A redirection belongs to the shell.
+    words = shlex.split(example.partition(">")[0].removeprefix("  uv run bench"))
+    assert read_command(words, SUITES, PROVIDERS).command == words[0]
+
+
+def test_json_documents(tmp_path: Path, here: Installation, capsys: pytest.CaptureFixture[str]):
+    """README.md documents these fields."""
+    assert run_command(["list", "xbow", "drost", "typo", "--json"], here) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "tasks": [XBEN.id], "not_downloaded": ["drost"], "unmatched": ["typo"]
+    }  # fmt: skip
+    for name in ("before", "after"):
+        (tmp_path / name).mkdir()
+        save_summary(tmp_path / name, [Unfinished(plan_attempt(APEX, 1))])
+    argv = ["preview", "xbow", "drost", "typo", "--image", "agent", "--repeat", "2", "--name", "caf\x9b"]
+    assert run_command([*argv, "--against", str(tmp_path / "before"), "--json"], here) == 0
+    out = capsys.readouterr().out
+    assert out.isascii()
+    assert json.loads(out) == {
+        "name": "caf\x9b", "image": "agent", "attempts": 2, "rounds": 2, "tasks": [XBEN.id],
+        "limit_usd": 1.0, "limit_seconds": 7200.0, "not_downloaded": ["drost"], "unmatched": ["typo"],
+        "against": {
+            "folder": str(tmp_path / "before"), "attempts": 1, "added": [XBEN.id], "removed": [APEX.id],
+            "settings": ["Settings unknown → recorded"],
+        },
+    }  # fmt: skip
+    assert run_command(["compare", str(tmp_path / "before"), str(tmp_path / "after"), "--json"], here) == 0
+    assert set(json.loads(capsys.readouterr().out)) == {
+        "running", "unread", "baseline", "suites", "cost", "turns", "spending", "delivery", "exclusions",
+        "conditions",
+    }  # fmt: skip
 
 
 def test_option_defaults(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert run_command(["preview", "arithmetic", "--image", "agent"], installation(tmp_path)) == 0
     out = capsys.readouterr().out
-    assert "Attempts  1 " in out
-    assert "spending limit $0.50" in out
-    assert "timeouts 3600s" in out
+    assert "1 attempt, 1 task, at most $0.50 and 1h\n" in out
 
 
 @pytest.mark.parametrize(
@@ -146,18 +282,15 @@ def test_preview_is_read_only(tmp_path: Path, here: cli.Installation, capsys: py
     # It needs no provider key either.
     assert run_command(argv, replace(here, models=replace(here.models, settings=frozendict()))) == 0
     out, err = capsys.readouterr()
-    assert "private" not in out + err
-    assert "Attempts  6" in out
-    assert "$3.00" in out
-    assert "15s" in out
-    assert "one call per attempt can pass it" in out
-    assert "Attempts in cvebench  3" in out
-    assert "Attempts in argus  3" in out
+    # Not only "private", which is also in the path of a temporary folder on macOS.
+    assert not [text for text in ("old-private", "new-private") if text in out + err]
+    assert "6 attempts, 2 tasks × 3 rounds, at most $3.00 and 15s" in out  # noqa: RUF001
+    assert "One model call per attempt can pass the spending limit" in out
     assert f"Added {CVE_ONE.id}" in out
     assert f"Removed {CVE_ZERO.id}" in out
     assert "Repeats 1 → 3" in out
     assert "Harness arguments differ" in out
-    assert "no inventory for drost" in err
+    assert "drost is not downloaded" in err
     assert "typo" in err
     assert CVE_ZERO.id in err
     assert "xbow" in err
@@ -185,7 +318,7 @@ def test_preview_matches_run_order(here: cli.Installation, capsys: pytest.Captur
     assert not err
     order = [line.strip() for line in out.splitlines() if line.startswith("  ")]
     assert order == [XBEN.id, APEX.id]
-    assert f"Attempts  {2 * repeat} " in out
+    assert f"{2 * repeat} attempts, 2 tasks" in out
 
 
 def test_run_refuses_patterns_that_match_nothing(
@@ -197,15 +330,19 @@ def test_run_refuses_patterns_that_match_nothing(
         _ = run_command([*argv, "--image", "agent"], here)
     err = capsys.readouterr().err
     assert error.value.code == 2
-    assert "no task matches 'xbow/typo', 'drost', --exclude 'argus/typo'; see" in err
-    assert "Run 'bench fetch drost'" in err
+    assert err.splitlines() == [
+        "drost is not downloaded. Run: uv run bench fetch drost",
+        "nothing started: no task matches 'xbow/typo', --exclude 'argus/typo'. See: uv run bench list",
+    ]
     assert contents(tmp_path) == before
 
 
 def test_run_accepts_exclusions_that_change_nothing(here: cli.Installation):
     # One already excluded, one not selected, and a suite without a checkout.
     exclude = ["cvebench", CVE_ONE.id, "argus", "drost"]
-    cli.check_patterns(TASKS, here.suites, ["xbow", "cvebench"], exclude)
+    assert not cli.check_patterns(TASKS, here.suites, ["xbow", "cvebench"], exclude)
+    # A glob goes on without the suite, and says so.
+    assert "bench fetch drost" in cli.check_patterns(TASKS, here.suites, ["*"], exclude)
 
 
 @pytest.mark.parametrize(

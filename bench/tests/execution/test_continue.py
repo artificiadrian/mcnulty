@@ -27,6 +27,7 @@ from bench.saved.batches import (
     save_summary,
     snapshot,
 )
+from bench.terminal.progress import Event, Remark, unseen
 from bench.verdicts import Status
 
 PRODUCT = task("arithmetic", "product")
@@ -81,7 +82,7 @@ def contents(folder: Path):
 
 def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int]):
     kept = (stopped / PRODUCT.id / "1/result.json").read_bytes()
-    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE) == 1
+    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, unseen) == 1
     assert ran == [2, 4, 5]
     assert statuses(stopped) == [Status.PASS, Status.PASS, Status.FAIL, Status.PASS, Status.PASS]
     assert (stopped / PRODUCT.id / "1/result.json").read_bytes() == kept
@@ -94,16 +95,15 @@ def test_only_attempts_without_a_result_run_again(stopped: Path, ran: list[int])
     assert settings.versions == (CODE.version,)
 
 
-def test_a_finished_batch_has_nothing_to_continue(
-    stopped: Path, ran: list[int], capsys: pytest.CaptureFixture[str]
-):
-    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE)
+def test_a_finished_batch_has_nothing_to_continue(stopped: Path, ran: list[int]):
+    shown: list[Event] = []
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, unseen)
     ran.clear()
     before = contents(stopped)
-    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE) == 0
+    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, shown.append) == 0
     assert not ran
     assert contents(stopped) == before
-    assert "Nothing to continue" in capsys.readouterr().out
+    assert shown == [Remark("Nothing to continue. Every attempt has an outcome.")]
 
 
 def test_a_continued_batch_can_stop_and_continue_again(
@@ -116,11 +116,11 @@ def test_a_continued_batch_can_stop_and_continue_again(
         return row(planned.attempt, Status.CANCELLED)
 
     monkeypatch.setattr(batches, "run_task", cancelled)
-    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE) == CANCELLED_EXIT
+    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, unseen) == CANCELLED_EXIT
     assert statuses(stopped)[1:] == [Status.CANCELLED, Status.FAIL, Status.INCOMPLETE, Status.INCOMPLETE]
     assert tag in docker.images, "the batch still needs its harness image"
     monkeypatch.setattr(batches, "run_task", finish)
-    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE)
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, unseen)
     assert tag not in docker.images
     assert ran == [2, 4, 5]
     assert sorted(path.name for path in (stopped / "replaced" / PRODUCT.id / "2").iterdir()) == ["1", "2"]
@@ -130,38 +130,37 @@ def test_a_result_saved_before_a_hard_kill_is_kept(stopped: Path, ran: list[int]
     path = stopped / PRODUCT.id / "5"
     path.mkdir()
     _ = (path / "result.json").write_text(json.dumps(result_json(row(5, Status.PASS))), encoding="utf-8")
-    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE)
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, unseen)
     assert ran == [2, 4]
 
 
-def test_changed_code_is_recorded_beside_the_old(
-    stopped: Path, ran: list[int], capsys: pytest.CaptureFixture[str]
-):
+def test_changed_code_is_recorded_beside_the_old(stopped: Path, ran: list[int]):
+    shown: list[Event] = []
     prices = {"openai/gpt-6-luna": Pricing(fresh=200, cached=10, written=125, output=500)}
     version = Version("d" * 40, patched=True, digest="b" * 64, prices=frozen(prices))
     changed = Code(version, patch="diff --git a b\n")
-    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, changed)
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, changed, shown.append)
     assert ran
     settings = read_settings(stopped)
     assert settings
     assert settings.versions == (CODE.version, version)
     assert (stopped / version.patch_name).read_text(encoding="utf-8") == changed.patch
-    printed = capsys.readouterr().out
-    assert "code changed" in printed
-    assert "Price of openai/gpt-6-luna input $0.10 → $0.20 per 1M tokens\n" in printed
+    remarks = [event.text for event in shown if isinstance(event, Remark)]
+    assert "code changed" in remarks[0]
+    assert "Price of openai/gpt-6-luna input $0.10 → $0.20 per 1M tokens" in remarks
 
 
 def test_the_agents_own_errors_stay(stopped: Path, ran: list[int]):
     crashed = row(1, Status.ERROR, exit_code=1)
     late = changed(row(2, Status.ERROR), timed_out=True)
     save_summary(stopped, [crashed, late, row(3, Status.ERROR)])
-    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE)
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, unseen)
     assert ran == [3]
     assert snapshot(stopped).rows[:2] == (crashed, late)
 
 
 def test_a_named_attempt_runs_again_whatever_its_result(stopped: Path, ran: list[int]):
-    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, [f"{PRODUCT.id}/3"])
+    _ = batches.continue_batch(stopped, [PRODUCT], SETUP.models, CODE, unseen, [f"{PRODUCT.id}/3"])
     assert ran == [2, 3, 4, 5]
     assert (stopped / "replaced" / PRODUCT.id / "3/1/result.json").is_file()
 
@@ -182,7 +181,7 @@ def test_a_refused_batch_stays_untouched(stopped: Path, ran: list[int], problem:
     before = contents(stopped)
     with pytest.raises(batches.ContinueError):
         _ = batches.continue_batch(
-            stopped, inventory, SETUP.models, CODE, [f"{PRODUCT.id}/9"] if problem == "name" else []
+            stopped, inventory, SETUP.models, CODE, unseen, [f"{PRODUCT.id}/9"] if problem == "name" else []
         )
     assert not ran
     assert contents(stopped) == before
@@ -202,12 +201,12 @@ def test_the_record_of_the_code_changes_only_with_the_code(stopped: Path, ran: l
     _ = kept.write_text("the first patch", encoding="utf-8")
     recorded = path.read_text(encoding="utf-8")
     other = Code(replace(CODE.version, patched=True), "a change to the dashboard")
-    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, other) == 1
+    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, other, unseen) == 1
     assert ran == [2, 4, 5]
     assert kept.read_text(encoding="utf-8") == "the first patch"
     assert path.read_text(encoding="utf-8") == recorded
 
     _ = path.write_text(older, encoding="utf-8")
     again = [f"{PRODUCT.id}/1"]
-    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, other, again) == 1
+    assert batches.continue_batch(stopped, [PRODUCT], SETUP.models, other, unseen, again) == 1
     assert path.read_text(encoding="utf-8") == older

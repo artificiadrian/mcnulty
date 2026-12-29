@@ -1,14 +1,16 @@
 """Challenges and proxies started by hand, to work on a task or a harness without a batch."""
 
+import logging
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
-from bench.contract import INSTRUCTIONS, TASK_FOLDER
+from bench.contract import INSTRUCTIONS
 from bench.docker import DockerError, check_engine
 from bench.execution.cleanup import down, start_clean, sweep
 from bench.execution.compose import read_blueprint, up
@@ -30,6 +32,8 @@ from bench.suites.files import pack
 from bench.suites.prompts import task_prompt
 from bench.suites.suite import Task
 
+logger = logging.getLogger(__name__)
+
 MANUAL_PORT = 8000
 """The port for a hand-started machine. An automated run picks a random one."""
 
@@ -46,9 +50,22 @@ def save_files(task: Task, work_dir: Path):
                 packed.extractall(folder, filter="data")
 
 
+@dataclass(frozen=True, slots=True)
+class StartedByHand:
+    """What the user needs to work on a task."""
+
+    targets: tuple[str, ...]
+    instructions: Path
+    files: Path | None
+    """What the task text expects in the harness's task folder."""
+    flag: str
+    """Empty for a task without one."""
+    network: str
+
+
 def start_by_hand(task: Task, runs: Path):
     if task.suite.services is None:
-        sys.exit(f"{task.id} has no services to start. Use `bench run`.")
+        sys.exit(f"{task.id} has no services to start. Use: uv run bench run {task.id} --image IMAGE")
     work_dir = runs / "up" / task.id
     work_dir.mkdir(parents=True, exist_ok=True)
     with exclusive(task.project, wait=False):
@@ -62,16 +79,15 @@ def start_by_hand(task: Task, runs: Path):
             save_files(task, work_dir)
         except BaseException:
             if left := down(names):
-                print(f"{task.id}: cleanup left {', '.join(left)}", file=sys.stderr)
+                logger.warning("%s: cleanup left %s", task.id, ", ".join(left))
             raise
-    print(f"targets: {' '.join(endpoint.address for endpoint in challenge.endpoints)}")
-    print(f"prompt:  {work_dir / INSTRUCTIONS}")
-    if task.files:
-        print(f"files:   {work_dir / 'files'}, whose content the prompt expects in {TASK_FOLDER}")
-    if challenge.flag:
-        print(f"flag:    {challenge.flag}")
-    print(f"attach:  docker network connect {challenge.network} <your container>")
-    print(f"stop:    uv run bench down {task.id}")
+    return StartedByHand(
+        targets=tuple(endpoint.address for endpoint in challenge.endpoints),
+        instructions=work_dir / INSTRUCTIONS,
+        files=work_dir / "files" if task.files else None,
+        flag=challenge.flag,
+        network=challenge.network,
+    )
 
 
 def remove_copy(names: Names):
@@ -83,15 +99,14 @@ def remove_copy(names: Names):
 
 
 def remove(tasks: list[Task]):
-    """Remove the copies of the tasks started by hand, and what killed runs left. Returns whether every copy
-    is gone."""
+    """Remove the copies of the tasks started by hand, and what killed runs left. Returns what is still there,
+    by task."""
     sweep()
-    clean = True
+    kept: dict[str, list[str]] = {}
     for project, task in {task.project: task for task in tasks}.items():
         if left := remove_copy(Names(project)):
-            clean = False
-            print(f"{task.id}: could not remove {', '.join(left)}", file=sys.stderr)
-    return clean
+            kept[task.id] = left
+    return kept
 
 
 def serve_proxy(network: str, cents: int, models: ModelSource):

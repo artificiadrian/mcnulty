@@ -2,14 +2,13 @@
 
 import datetime
 import logging
-from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
 
 from bench.analysis.conditions import price_changes, settings_changes
-from bench.analysis.text import describe_scores
+from bench.analysis.text import counted, describe_limits
 from bench.analysis.timelines import save_facts
 from bench.checkouts import checkout_revision, ready_checkouts
 from bench.contract import CANCELLED_EXIT
@@ -19,6 +18,7 @@ from bench.execution.images import batch_images, release_harness
 from bench.execution.model_proxy import ModelSource
 from bench.execution.runner import Setup, run_task
 from bench.locks import batch_lock, claim, exclusive
+from bench.records import Record
 from bench.revisions import Code, save_patch
 from bench.saved.archive import ArchiveError, pack_attempt
 from bench.saved.attempts import (
@@ -43,53 +43,119 @@ from bench.saved.batches import (
     save_summary,
 )
 from bench.suites.suite import Task
+from bench.terminal.progress import (
+    AttemptEnded,
+    AttemptStarted,
+    BatchEnded,
+    BatchStarted,
+    Remark,
+    Show,
+    Working,
+)
 from bench.verdicts import Status
 
 logger = logging.getLogger(__name__)
 
 
-def preview(tasks: list[Task], batch: Batch, against: Path | None):
-    changes: list[str] = []
-    if against is not None:
-        # The saved summary already contains the entire plan. Recovery would create a lock file.
-        try:
-            rows = read_summary((against / "summary.json").read_bytes())
-        except (OSError, ValueError) as error:
-            message = f"unreadable or invalid summary.json in {against}: {cause(error)}"
-            raise ValueError(message) from None
-        changes.append(f"Baseline attempts  {len(rows)}")
-        old = {row.planned.task for row in rows}
-        new = {task.id for task in tasks}
-        changes.extend(f"Added {task}" for task in sorted(new - old))
-        changes.extend(f"Removed {task}" for task in sorted(old - new))
-        changes.extend(settings_changes(read_settings(against), batch))
+class Changes(Record):
+    """What differs from the plan of a saved batch."""
 
+    folder: Path
+    attempts: int
+    """How many the saved batch planned."""
+    added: tuple[str, ...]
+    removed: tuple[str, ...]
+    settings: tuple[str, ...]
+
+
+class Plan(Record):
+    """What `bench run` would do, as `bench preview --json` prints it."""
+
+    name: str
+    image: str
+    attempts: int
+    rounds: int
+    tasks: tuple[str, ...]
+    """In the order of each round."""
+    limit_usd: float
+    limit_seconds: float
+    not_downloaded: tuple[str, ...]
+    """The suites that the patterns name and that still need a fetch."""
+    unmatched: tuple[str, ...]
+    """The patterns that select nothing."""
+    against: Changes | None
+
+
+def changes(tasks: list[Task], batch: Batch, against: Path):
+    # The saved summary already contains the entire plan. Recovery would create a lock file.
+    try:
+        rows = read_summary((against / "summary.json").read_bytes())
+    except (OSError, ValueError) as error:
+        message = f"unreadable or invalid summary.json in {against}: {cause(error)}"
+        raise ValueError(message) from None
+    old = {row.planned.task for row in rows}
+    new = {task.id for task in tasks}
+    return Changes(
+        folder=against,
+        attempts=len(rows),
+        added=tuple(sorted(new - old)),
+        removed=tuple(sorted(old - new)),
+        settings=tuple(settings_changes(read_settings(against), batch)),
+    )
+
+
+def preview(
+    tasks: list[Task],
+    batch: Batch,
+    against: Path | None,
+    not_downloaded: tuple[str, ...] = (),
+    unmatched: tuple[str, ...] = (),
+):
     count = len(tasks) * batch.repeat
-    print(f"Attempts  {count}   Tasks  {len(tasks)}   Rounds  {batch.repeat}")
-    for suite, total in Counter(task.suite.name for task in tasks).items():
-        print(f"Attempts in {suite}  {total * batch.repeat}")
-    dollars, cents = divmod(count * batch.cents, 100)
-    print(f"Combined spending limit ${dollars}.{cents:02} (one call per attempt can pass it)")
-    print(f"Combined harness timeouts {count * batch.timeout:g}s")
-    for line in changes:
-        print(line if line.isprintable() else ascii(line))
-    print("Order per round")
-    for task in tasks:
-        print(f"  {task.id}")
+    return Plan(
+        name=batch.name,
+        image=batch.image,
+        attempts=count,
+        rounds=batch.repeat,
+        tasks=tuple(task.id for task in tasks),
+        limit_usd=count * batch.cents / 100,
+        limit_seconds=count * batch.timeout,
+        not_downloaded=not_downloaded,
+        unmatched=unmatched,
+        against=changes(tasks, batch, against) if against else None,
+    )
 
 
-def run(tasks: list[Task], batch: Batch, models: ModelSource, runs: Path, code: Code):
+def describe_plan(plan: Plan, batch: Batch) -> Iterator[str]:
+    yield plan.name or plan.image
+    yield describe_limits(len(plan.tasks), plan.rounds, batch.cents, batch.timeout)
+    yield "One model call per attempt can pass the spending limit. The time is the harness's alone."
+    if found := plan.against:
+        yield ""
+        yield f"Compared with {found.folder}, which planned {counted(found.attempts, 'attempt')}"
+        yield from (f"Added {task}" for task in found.added)
+        yield from (f"Removed {task}" for task in found.removed)
+        yield from found.settings
+    yield ""
+    yield "Order of each round" if plan.rounds > 1 else "Order"
+    yield from (f"  {task}" for task in plan.tasks)
+
+
+def run(tasks: list[Task], batch: Batch, models: ModelSource, runs: Path, code: Code, show: Show):
     """Run a new batch in its own folder below `runs`."""
     run_dir = runs / batch_name(datetime.datetime.now(datetime.UTC))
     with exclusive(batch_lock(run_dir), wait=True):
         check_engine()
+        planned = [plan_attempt(task, n) for n, task in product(range(1, batch.repeat + 1), tasks)]
+        show(BatchStarted(run_dir, batch, tuple(planned)))
+        show(Working("setup", "removing what killed runs left"))
         sweep()
+        show(Working("setup", "building Bench's own images"))
         with batch_images(batch.image, run_dir.name) as images:
             run_dir.mkdir(parents=True)
-            print(f"logs in {run_dir}", flush=True)
             save_patch(run_dir, code)
             save_settings(run_dir, batch)
-            return run_batch(run_dir, tasks, batch, Setup(images=images, models=models))
+            return run_batch(run_dir, tasks, batch, Setup(images=images, models=models, show=show))
 
 
 def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
@@ -103,7 +169,7 @@ def run_batch(run_dir: Path, tasks: list[Task], batch: Batch, setup: Setup):
 
 def run_unfinished(run_dir: Path, rows: Iterable[Result], tasks: Iterable[Task], batch: Batch, setup: Setup):
     """Run every attempt that has no result yet, in plan order, and save the summary after each."""
-    results = list(rows)
+    results, show = list(rows), setup.show
     by_id = {task.id: task for task in tasks}
     try:
         for index, row in enumerate(results):
@@ -111,6 +177,7 @@ def run_unfinished(run_dir: Path, rows: Iterable[Result], tasks: Iterable[Task],
                 continue
             planned = row.planned
             folder = run_dir / planned.id
+            show(AttemptStarted(planned))
             result = run_task(by_id[planned.task], planned, setup, batch=batch, run_dir=folder)
             results[index] = result
             save_summary(run_dir, results)
@@ -119,14 +186,14 @@ def run_unfinished(run_dir: Path, rows: Iterable[Result], tasks: Iterable[Task],
             except (ArchiveError, OSError) as error:
                 logger.warning("%s: logs stay uncompressed: %s", planned.id, error)
             save_facts(folder)
-            evidence = result.evidence
-            print(f"{result.status:9} {evidence.seconds:7.0f}s  {planned.task}  {evidence.summary[:120]}")
+            show(AttemptEnded(result))
             if isinstance(result, Cancelled):
                 return CANCELLED_EXIT
     finally:
-        if not any(unfinished(row) for row in results):
+        left = sum(unfinished(row) for row in results)
+        if not left:
             release_harness(run_dir.name)
-    print(*describe_scores(results), sep="\n")
+        show(BatchEnded(tuple(results), left))
     return int(any(result.status is not Status.PASS for result in results))
 
 
@@ -151,6 +218,7 @@ def continue_batch(
     inventory: list[Task],
     models: ModelSource,
     code: Code,
+    show: Show,
     named: Iterable[str] = (),
 ):
     """Finish a stopped batch in its own folder, with its saved settings and harness image.
@@ -160,7 +228,7 @@ def continue_batch(
     named = frozenset(named)
     run_dir = run_dir.resolve()
     if not run_dir.is_dir():
-        message = f"no batch in {run_dir}"
+        message = f"no batch in {run_dir}. Name a folder that `bench run` printed"
         raise ContinueError(message)
     with claim(batch_lock(run_dir)):
         batch = read_settings(run_dir)
@@ -180,23 +248,21 @@ def continue_batch(
         if not again:
             # A batch that was killed at its very end still has its image.
             release_harness(run_dir.name)
-            print("Nothing to continue.")
+            show(Remark("Nothing to continue. Every attempt has an outcome."))
             return 0
         tasks = {task.id: task for task in inventory}
         check_unchanged(batch, again, tasks)
         image = harness_image(rows)
         check_engine()
+        show(BatchStarted(run_dir, batch, tuple(row.planned for row in again), len(rows) - len(again)))
+        versioned = with_version(batch, code.version, show)
+        show(Working("setup", "removing what killed runs left"))
         sweep()
+        show(Working("setup", "building Bench's own images"))
         with (
             ready_checkouts(tasks[row.planned.task] for row in again),
             batch_images(image, run_dir.name) as images,
         ):
-            print(f"continuing {run_dir}")
-            print(f"Kept attempts  {len(rows) - len(again)}   Attempts to run  {len(again)}")
-            print(f"Combined spending limit ${len(again) * batch.cents / 100:.2f}", flush=True)
-            for row in again:
-                print(f"  {row.planned.id}  was {row.status}")
-            versioned = with_version(batch, code.version)
             if versioned is not batch:
                 save_patch(run_dir, code)
                 save_settings(run_dir, versioned)
@@ -205,7 +271,7 @@ def continue_batch(
             save_summary(run_dir, results)
             for row in again:
                 set_aside(run_dir, row.planned)
-            setup = Setup(images=images, models=models)
+            setup = Setup(images=images, models=models, show=show)
             return run_unfinished(run_dir, results, tasks.values(), batch, setup)
 
 
@@ -217,7 +283,8 @@ def check_unchanged(batch: Batch, again: list[Result], tasks: dict[str, Task]):
     for revision in batch.revisions:
         root = checkouts.get(revision.suite)
         if root and checkout_revision(root) != revision.commit:
-            message = f"the {revision.suite} checkout is not at the batch's commit {revision.commit}"
+            message = f"the {revision.suite} checkout is not at the batch's commit {revision.commit}. "
+            message += f"With the Bench version of the batch, run: uv run bench fetch {revision.suite}"
             raise ContinueError(message)
 
 
@@ -231,18 +298,18 @@ def harness_image(rows: list[Result]):
     return image
 
 
-def with_version(batch: Batch, version: Version):
+def with_version(batch: Batch, version: Version, show: Show):
     """Adds other code or prices, so the batch shows all its attempts ran on. Returns `batch` itself when
     there is nothing to add."""
     if not batch.versions:
-        print("This batch did not record the code and prices it started with.")
+        show(Remark("This batch did not record the code and prices it started with."))
         return batch
     last = batch.versions[-1]
     if (last.digest, last.prices) == (version.digest, version.prices):
         return batch
-    print("Bench's code changed since this batch started, so its attempts ran on different versions.")
+    show(Remark("Bench's code changed since this batch started, so its attempts ran on different versions."))
     for line in price_changes(last.prices, version.prices):
-        print(line)
+        show(Remark(line))
     return replace(batch, versions=(*batch.versions, version))
 
 

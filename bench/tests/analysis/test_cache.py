@@ -32,6 +32,7 @@ from bench.locks import batch_lock, exclusive
 from bench.saved.attempts import Planned, Unfinished
 from bench.saved.batches import Batch, attempt_folder, save_summary
 from bench.suites.suite import Task
+from bench.terminal.progress import unseen
 from bench.verdicts import Status
 
 
@@ -169,7 +170,7 @@ def test_a_batch_works_out_the_facts_of_each_run_as_it_ends(
 
     monkeypatch.setattr(batches, "run_task", run_task)
     tasks = [task("xbow", "a"), task("xbow", "b")]
-    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, tmp_path, CODE) == 0
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, tmp_path, CODE, unseen) == 0
     assert len(reads) == 2
     [folder] = (path for path in tmp_path.iterdir() if path.name != "locks")
     batch = found(Library(tmp_path, patience=0).batch(folder.name, None))
