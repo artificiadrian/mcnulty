@@ -67,6 +67,14 @@ def test_bad_settings_leave_other_batches_available(library: Library, bad: dict[
     assert old.batch.scores[0].solved == 0
 
 
+def test_an_unreadable_summary_is_logged_once(library: Library, caplog: pytest.LogCaptureFixture):
+    _ = (library.root / OLDER / "summary.json").write_text("[{}]", encoding="utf-8")
+    for _ in range(3):
+        [batch] = library.batches()
+        assert batch.batch.name == BATCH
+    assert caplog.text.count("has a summary.json the dashboard cannot read") == 1
+
+
 def test_file_only_grade_and_submission_survive_a_harness_error():
     saved = result("xbow/a", Status.ERROR, grade=Status.PASS, submitted=False)
     row = describe_run(saved, run_facts(tell([])), live=False)

@@ -39,16 +39,6 @@ from bench.verdicts import MatchSource, Status
 logger = logging.getLogger(__name__)
 
 
-def read_batch(folder: Path):
-    try:
-        return snapshot(folder)
-    except OSError:
-        return None
-    except ValueError:
-        logger.warning("%s has a summary.json the dashboard cannot read", folder.name)
-        return None
-
-
 class BatchState(StrEnum):
     RUNNING = "running"
     STOPPED = "stopped"
@@ -164,12 +154,22 @@ class Library:
         self.root = root
         self.patience = patience
         self.timelines = Timelines()
+        self.refused: set[str] = set()
+        """Batches with a warning in the log. The page asks for the list every few seconds."""
 
     def find(self, name: str):
         folder = self.root / name
         if not BATCH_NAME.fullmatch(name) or folder.is_symlink() or (folder / "summary.json").is_symlink():
             return None
-        return read_batch(folder)
+        try:
+            return snapshot(folder)
+        except OSError:
+            return None
+        except ValueError:
+            if name not in self.refused:
+                self.refused.add(name)
+                logger.warning("%s has a summary.json the dashboard cannot read", name)
+            return None
 
     def batches(self):
         names = sorted((path.name for path in self.root.glob("*")), reverse=True)
