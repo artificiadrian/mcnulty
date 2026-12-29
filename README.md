@@ -22,11 +22,11 @@
 </p>
 
 <p align="center">
-  <img alt="McNulty solving the demo shop task, shown live in the dashboard" src="mcnulty/images/demo.webp" width="100%">
+  <img alt="McNulty solving the demo shop task, shown in the dashboard" src="mcnulty/images/demo.webp" width="100%">
 </p>
 
 <p align="center">
-  <sub>A real run against a small demo shop we wrote: 8 turns, 34 seconds, about $0.002 with <code>gpt-6-luna</code>. Shown at 2.8× speed.</sub>
+  <sub>A real run against a small demo shop we wrote: 12 turns, 2 minutes 30 seconds, about $0.003 with <code>gpt-6-luna</code>. Replayed from the recording at 12× speed.</sub>
 </p>
 
 McNulty is an agent loop around a single tool: a persistent Python interpreter in a container with common pentest tools. The model sends HTTP requests, runs scanners and writes exploits from Python, and it keeps its findings in a Markdown report.
