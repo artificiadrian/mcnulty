@@ -69,16 +69,18 @@ def descendants(root: int):
     return below(processes(), root)
 
 
-def kill_all(find: Callable[[], list[int]]):
-    """SIGKILL what `find` returns until it returns nothing, so processes forked meanwhile go too."""
-    for _ in range(5):
+def kill_all(find: Callable[[], list[int]], rounds: int = 5):
+    """SIGKILL what `find` returns until it returns nothing, so processes forked meanwhile go too. Returns
+    whether it came to that."""
+    for _ in range(rounds):
         found = find()
         if not found:
-            return
+            return True
         for pid in found:
             with suppress(ProcessLookupError, PermissionError):
                 os.kill(pid, signal.SIGKILL)
         sleep(0.05)
+    return False
 
 
 def kill_group(pid: int):
@@ -128,4 +130,4 @@ def stop_new_children(before: Snapshot, job_groups: Set[int]):
         keep = before.existing | {pid for pid, process in table.items() if process.group in spared}
         return below(table, os.getpid(), keep)
 
-    kill_all(started)
+    _ = kill_all(started)

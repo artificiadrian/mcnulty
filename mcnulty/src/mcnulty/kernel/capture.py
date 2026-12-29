@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from io import FileIO
 from pathlib import Path
+from stat import S_ISREG
 from threading import Lock, Thread
 from typing import final
 
@@ -24,6 +25,11 @@ OUTPUT_BYTES = HEAD_BYTES + TAIL_BYTES
 def call_file(root: Path, number: int):
     """Where a call's full output is saved. The worker names it in replies and the prompt describes it."""
     return root / "calls" / f"{number:04d}.out"
+
+
+def text(data: bytes):
+    # NUL reaches providers as is, and some reject it.
+    return data.decode(errors="replace").replace("\x00", "\ufffd")
 
 
 def save_code(path: Path, code: str):
@@ -61,6 +67,23 @@ class Captured:
     cut: int
     """Bytes left out between head and tail."""
     saved: Saved
+
+
+def read_transcript(path: Path):
+    """What a call's file holds, for a call that sent no reply. Model code may have put a link or a pipe
+    there, which could lead to the controller's secrets or block, so only a plain file is read."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            entry = os.fstat(descriptor)
+            size = entry.st_size if S_ISREG(entry.st_mode) else 0
+            if size <= OUTPUT_BYTES:
+                return Captured(1, stream.read(size), b"", 0, Saved.PART)
+            head = stream.read(HEAD_BYTES)
+            _ = stream.seek(size - TAIL_BYTES)
+            return Captured(1, head, stream.read(TAIL_BYTES), size - OUTPUT_BYTES, Saved.PART)
+    except OSError:
+        return Captured(1, b"", b"", 0, Saved.PART)
 
 
 def unstarted(error: BaseException):

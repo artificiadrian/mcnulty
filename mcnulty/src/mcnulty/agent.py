@@ -34,11 +34,13 @@ from mcnulty.providers.base import Pricing, cost, in_usd
 from mcnulty.providers.selection import Selection
 from mcnulty.report import finish_report, keep_plain_report, report_stop
 from mcnulty.tool import COMPACT, Compact, Script
-from mcnulty.worker import Execution, SessionError
+from mcnulty.worker import Execution, Loss, SessionError
 
 type Worker = Callable[[Script], Execution]
 MISTAKES = 3
 """Malformed replies in a row that end the run."""
+LOSSES = 3
+"""Calls in a row that end the run because each lost the interpreter."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +87,8 @@ class State:
     """Billionths of a USD."""
     mistakes: int = 0
     """Malformed replies in a row."""
+    losses: int = 0
+    """Calls in a row that lost the interpreter."""
     cells: tuple[Cell, ...] = ()
     names: str = ""
     """What the interpreter holds, as it last said."""
@@ -239,9 +243,9 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> State |
         request = request.model_copy(update={"timeout": min(request.seconds, left)})
     before = monotonic()
 
-    def record(output: str, exit_code: int, truncated: bool = False):
+    def record(output: str, exit_code: int, truncated: bool = False, loss: Loss | None = None):
         seconds = monotonic() - before
-        trace.result(context.trace, state.turn, call.call_id, seconds, output, exit_code, truncated)
+        trace.result(context.trace, state.turn, call.call_id, seconds, output, exit_code, truncated, loss)
         return seconds
 
     try:
@@ -250,15 +254,26 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> State |
         _ = record("interrupted", 1)
         raise
     except SessionError as error:
-        # Model code ended the interpreter or ignored its timeout, so this is the model's outcome.
-        _ = record(str(error), 1)
+        # A call lost the interpreter and none could take its place, so this is the model's outcome.
+        _ = record(str(error), 1, loss=error.loss)
+        progress(state, StopReason.INTERPRETER_LOST)
         return StopReason.INTERPRETER_LOST
-    seconds = record(result.output, result.exit_code, result.truncated)
-    progress(state, f"exit {result.exit_code} in {seconds:.1f} s")
+    seconds = record(result.output, result.exit_code, result.truncated, result.loss)
+    ended = f"interpreter lost ({result.loss.cause})" if result.loss else f"exit {result.exit_code}"
+    progress(state, f"{ended} in {seconds:.1f} s")
+    losses = state.losses + 1 if result.loss else 0
+    if losses >= LOSSES:
+        return StopReason.INTERPRETER_LOST
     output = FunctionCallOutput(call_id=call.call_id, output=result.message)
     added = (reply, output, Message(content=context.spent(state)))
     cell = Cell(
-        result.call, call.request.code, result.output, result.exit_code, reply.reasoning, result.whole
+        result.call,
+        call.request.code,
+        result.output,
+        result.exit_code,
+        reply.reasoning,
+        result.whole,
+        lost=result.loss is not None,
     )
     after = replace(
         state,
@@ -266,6 +281,7 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> State |
         cells=(*state.cells, cell),
         names=result.names,
         jobs=result.jobs,
+        losses=losses,
     )
     return with_notes_asked(context, after, reply)
 

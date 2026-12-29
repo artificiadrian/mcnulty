@@ -12,6 +12,8 @@ Options: `--model` (`openai/gpt-6-luna` by default, `deepinfra/openai/gpt-oss-12
 
 Long runs get expensive because the model rereads its whole conversation each turn. After 100,000 tokens (60,000 for gpt-oss-120b), McNulty asks it for notes and for the calls worth keeping, through a second tool, `compact`, that it offers only then. The conversation then starts over with the task, those notes, the chosen calls with the functions they use, and the last five calls. Every other call shrinks to one line or stays only in its file. The interpreter and all files stay as they were.
 
+A call can kill the interpreter, for example by using too much memory, or block it for good. McNulty then stops everything that the interpreter had started and gives the model a fresh one in the same workspace. The model reads why the interpreter was lost, as far as Linux tells, and that its variables, sessions and jobs are gone while the files remain. The trace records the cause in the call's `loss`. The run ends with `interpreter_lost` after three such calls in a row, or when no new interpreter can start.
+
 To look things up, the model can import `history`, a short module that McNulty then adds to the workspace. It opens earlier calls and searches their code, full output, reasoning and notes. `--compact-at` sets another number of tokens, and a very high one turns this off.
 
 Model code can read the key you pass. For anything beyond a quick local test, keep the key in a proxy and the run on an internal network that holds only the target. Run these from `mcnulty/`, with `OPENAI_API_KEY` or `DEEPINFRA_API_KEY` exported for the proxy:

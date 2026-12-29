@@ -15,7 +15,7 @@ from mcnulty.agent import Worker
 from mcnulty.kernel.capture import HEAD_BYTES, OUTPUT_BYTES, call_file
 from mcnulty.kernel.shell import CAPTURE_BYTES
 from mcnulty.tool import Script
-from mcnulty.worker import SessionError, session
+from mcnulty.worker import Cause, Loss, session
 
 
 @pytest.fixture
@@ -188,8 +188,9 @@ print('five', end='')"""
 
 def test_interpreter_exit(tmp_path: Path):
     directory = tmp_path / "workspace"
-    with session(directory) as worker, pytest.raises(SessionError, match="interpreter"):
-        _ = call(worker, "import os; open('partial', 'w').write('ok'); os._exit(5)")
+    with session(directory) as worker:
+        result = call(worker, "import os; open('partial', 'w').write('ok'); os._exit(5)")
+    assert result.loss == Loss(Cause.EXIT, "The interpreter exited with status 5.")
     assert (directory / "partial").read_text(encoding="utf-8") == "ok"
 
 
@@ -261,8 +262,12 @@ while True:
         time.sleep(20)
     except BaseException:
         pass"""
-    with session(tmp_path / "workspace") as worker, pytest.raises(SessionError, match="did not stop"):
-        _ = call(worker, code)
+    with session(tmp_path / "workspace") as worker:
+        lost = call(worker, code)
+        assert lost.loss
+        assert lost.loss.cause is Cause.NOT_STOPPED
+        assert "The call did not stop within 1 seconds of its time limit" in lost.message
+        assert call(worker, "print(6 * 7)").output == "42\n"
 
 
 def test_machine_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -342,8 +347,7 @@ print('left')"""
     with session(tmp_path / "workspace") as worker:
         assert worker(Script(timeout=15, code=code)).output == "['1\\n', '2\\n']\nleft\n"
         started = monotonic()
-        with pytest.raises(SessionError):
-            _ = worker(Script(timeout=15, code=lose))
+        assert worker(Script(timeout=15, code=lose)).loss
         assert monotonic() - started < 10
 
 
@@ -382,6 +386,7 @@ def test_a_final_expression_is_shown(worker: Worker):
     assert call(worker, "x = 20\nx + 22").output == "42\n"
     assert call(worker, "x = 5").output == ""
     assert call(worker, "None").output == ""
+    assert call(worker, "").output == ""
     assert call(worker, "print('a')\n'b'").output == "a\n'b'\n"
     assert call(worker, "_").output == "'b'\n"
     bad = "class Bad:\n    def __repr__(self):\n        raise ValueError('no')\nBad()"
@@ -872,13 +877,15 @@ def test_a_program_that_makes_the_pipe_non_blocking_does_not_break_print(worker:
     assert call(worker, "os.path.getsize('calls/0001.out')").output == "3000001\n"
 
 
-def test_a_stalled_interpreter_ends_the_session(worker: Worker, monkeypatch: pytest.MonkeyPatch):
+def test_a_stalled_interpreter_is_replaced(worker: Worker, monkeypatch: pytest.MonkeyPatch):
     """A request the interpreter does not read cannot hang the controller."""
     monkeypatch.setattr(worker_module, "GRACE_SECONDS", 1)
     pid = int(call(worker, "import os\nos.getpid()").output)
     os.kill(pid, signal.SIGSTOP)
-    with pytest.raises(SessionError, match="did not stop the call"):
-        _ = call(worker, "x = '" + "y" * 1_000_000 + "'", 1)
+    lost = call(worker, "x = '" + "y" * 1_000_000 + "'", 1)
+    assert lost.loss
+    assert lost.loss.cause is Cause.NOT_STOPPED
+    assert call(worker, "print(6 * 7)").output == "42\n"
 
 
 def test_a_bg_job_started_in_a_call_that_times_out_survives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

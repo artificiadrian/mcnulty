@@ -68,7 +68,7 @@ scan = bg(f"ffuf -u http://shop:3000/FUZZ -w {words}")   # keeps running between
 
 State persists between calls, so the next one can reuse the `alice` session and read new output from `scan`.
 
-- **Interpreter:** globals, the working directory and environment variables persist for the whole run. Top-level `await` works. A call that hits its timeout (300 seconds by default) is stopped, and the interpreter keeps its state.
+- **Interpreter:** globals, the working directory and environment variables persist for the whole run. Top-level `await` works. A call that hits its timeout (300 seconds by default) is stopped, and the interpreter keeps its state. If a call kills or blocks the interpreter, McNulty starts a fresh one and tells the model what is gone.
 - **Helpers:** `sh()` and `ash()` run shell commands, and `bg()` starts background jobs. HTTP goes through `httpx` or `requests` directly.
 - **Installed tools:** `nmap`, `sqlmap`, `ffuf` with SecLists wordlists, `whatweb`, `curl`, `git`, `nc`, `strings`, `file`, Node.js, and Playwright with headless Firefox.
 - **Output:** a call returns at most 8 KiB to the model, the start and the end. The full output is saved to `workspace/calls/`, where the model can search it.

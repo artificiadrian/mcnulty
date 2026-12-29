@@ -11,6 +11,8 @@ from typing import cast
 PR_SET_DUMPABLE = 4
 PR_SET_NAME = 15
 PR_SET_CHILD_SUBREAPER = 36
+MEMORY_EVENTS = Path("/sys/fs/cgroup/memory.events")
+"""The container's own counts, with cgroup v2."""
 
 
 def prepare_linux():
@@ -23,7 +25,23 @@ def prepare_linux():
         _ = Path("/proc/self/oom_score_adj").write_text("1000", encoding="ascii")
     _ = prctl(PR_SET_NAME, b"mcnulty-kernel")
     # A host that refuses still runs. Ordinary children remain visible without it.
-    return prctl(PR_SET_CHILD_SUBREAPER, 1)
+    return adopt_orphans()
+
+
+def adopt_orphans():
+    """On Linux: become the parent of every process below whose own parent ends, unless a process in between
+    adopts it. Returns whether this works."""
+    return sys.platform == "linux" and prctl(PR_SET_CHILD_SUBREAPER, 1)
+
+
+def memory_kills():
+    """How many processes of this container Linux has killed because memory ran out. 0 where that is not
+    known."""
+    try:
+        lines = MEMORY_EVENTS.read_text(encoding="ascii").splitlines()
+    except OSError:
+        return 0
+    return next((int(line.split()[1]) for line in lines if line.startswith("oom_kill ")), 0)
 
 
 def prctl(option: int, argument: int | bytes):

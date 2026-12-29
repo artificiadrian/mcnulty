@@ -293,7 +293,7 @@ from mcnulty.worker import Execution, KernelReply, execution
 def cut(call):
     reply = {
         "call": call, "status": 0, "head": "start", "tail": "end", "cut": 9, "saved": "all",
-        "kept": "", "names": "", "jobs": "", "reminders": [],
+        "kept": "", "names": "", "jobs": "", "reminders": [], "last_job": 0,
     }
     return execution(KernelReply.model_validate_json(json.dumps(reply)), Path("/out")).message
 

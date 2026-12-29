@@ -1,10 +1,12 @@
 """Run as the controller's child process on the machine's own Python, so it uses only the standard library.
 
-Each request arrives on stdin as one line: the call's time limit in seconds, a space and the base64 code.
-Each reply leaves on stdout as one JSON line: the call's number and exit status, the start and end of its
-output with the number of bytes cut between them, the names a call that failed had saved, all names the
-namespace holds, a reminder when the call rebuilt something that exists and the state of background jobs.
-Every call's code and full output are kept in files under the starting directory.
+Its argument is the highest job number of an earlier interpreter. An empty line on stdout says that it is
+ready. Each request then arrives on stdin as one line: the call's number, its time limit in seconds and the
+base64 code, with spaces between them. Each reply leaves on stdout as one JSON line: the call's number and
+exit status, the start and end of its output with the number of bytes cut between them, the names a call
+that failed had saved, all names the namespace holds, a reminder when the call rebuilt something that
+exists, the state of background jobs and the highest job number. Every call's code and full output are kept
+in files under the starting directory.
 
 Two asyncio event loops run on their own threads for the whole task. The model loop runs top-level `await`
 and `bg` tasks, which keep running between calls. The helper loop runs every command, from `sh`, `ash` and
@@ -28,7 +30,7 @@ from pathlib import Path
 from types import FrameType, ModuleType
 
 from mcnulty.kernel.background import Jobs
-from mcnulty.kernel.capture import call_file, capture, save_code
+from mcnulty.kernel.capture import call_file, capture, save_code, text
 from mcnulty.kernel.execution import execute
 from mcnulty.kernel.helpers import helpers
 from mcnulty.kernel.linux import prepare_linux
@@ -59,11 +61,6 @@ def out_of_reach():
             os.close(descriptor)
 
 
-def text(data: bytes):
-    # NUL reaches providers as is, and some reject it.
-    return data.decode(errors="replace").replace("\x00", "\ufffd")
-
-
 def ignore(_signum: int, _frame: FrameType | None):
     """A handler that does nothing. Unlike SIG_IGN, exec resets it, so commands still get the signal."""
 
@@ -88,13 +85,15 @@ def prepare_workers(runtime: Runtime, pipes: list[int]):
 
 
 def main():
+    # Model code that parses arguments must not find ours.
+    last_job = int(sys.argv.pop())
     with out_of_reach():
         requests = os.fdopen(os.dup(0), "rb")
         replies = os.fdopen(os.dup(1), "wb")
         null = os.open(os.devnull, os.O_RDWR)
         origin = Path.cwd()
         runtime = Runtime(reap_orphans=prepare_linux())
-        jobs = Jobs(runtime, origin / "bg")
+        jobs = Jobs(runtime, origin / "bg", last_job)
     for descriptor in (0, 1, 2):
         _ = os.dup2(null, descriptor)
     # The controller stops the kernel with SIGKILL; a model's `pkill` or `kill` of its own listener must not.
@@ -123,15 +122,17 @@ def main():
     owner = os.getpid()
     try:
         with requests, replies:
-            for number, request in enumerate(requests, start=1):
-                seconds, encoded = request.split(b" ", 1)
+            _ = replies.write(b"\n")
+            replies.flush()
+            for request in requests:
+                number, seconds, encoded = request.split(b" ")
                 code = base64.b64decode(encoded).decode()
-                runtime.call = call = CallState(number)
+                runtime.call = call = CallState(int(number))
                 # Each call starts with the kernel's streams and helpers, whatever earlier calls replaced.
                 sys.stdout, sys.stderr = streams
                 for name, value in installed.items():
                     setattr(builtins, name, value)
-                file = call_file(origin, number)
+                file = call_file(origin, call.number)
                 save_code(file.with_suffix(".py"), code)
                 reminders.begin(namespace)
                 names.begin(namespace)
@@ -145,9 +146,9 @@ def main():
                 runtime.call = None
                 if os.getpid() != owner:
                     os._exit(captured.status)
-                changed = names.end(namespace, number, None if captured.status else call.tree)
+                changed = names.end(namespace, call.number, None if captured.status else call.tree)
                 reply = {
-                    "call": number,
+                    "call": call.number,
                     "status": captured.status,
                     "head": text(captured.head),
                     "tail": text(captured.tail),
@@ -157,6 +158,7 @@ def main():
                     "names": names.inventory(namespace),
                     "reminders": reminders.end(namespace, call.tree),
                     "jobs": jobs.notes(),
+                    "last_job": jobs.last,
                 }
                 _ = replies.write(ENCODE(reply).encode("utf-8", "replace") + b"\n")
                 replies.flush()

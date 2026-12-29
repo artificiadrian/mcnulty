@@ -25,12 +25,15 @@ def responses(name: str):
     return trace.stdout.count('"event": "response"')
 
 
-def run_in_image(script: str, *args: str, python: str = "/opt/mcnulty/.venv/bin/python"):
-    """Runs `script` with the controller's Python, which fails when an assertion in it does."""
+def run_in_image(
+    script: str, *args: str, python: str = "/opt/mcnulty/.venv/bin/python", options: tuple[str, ...] = ()
+):
+    """Runs `script` with the controller's Python, which fails when an assertion in it does. `options` are
+    for `docker run`."""
     result = subprocess.run(
         [
             "docker", "run", "--rm", "--network", "none", "--init", "--pids-limit", "1024",
-            "--entrypoint", python, IMAGE, "-P", "-c", script, *args,
+            *options, "--entrypoint", python, IMAGE, "-P", "-c", script, *args,
         ],
         check=False,
         text=True,
@@ -152,7 +155,51 @@ def test_process_ownership_on_linux():
     run_in_image(OWNERSHIP_ON_LINUX)
 
 
-@pytest.mark.parametrize(("task", "status"), [("calculate", 0), ("compact", 0), ("hang", 130), ("crash", 0)])
+LOSS_ON_LINUX = """
+import os, socket
+from pathlib import Path
+from mcnulty.tool import Script
+from mcnulty.worker import Cause, session
+def call(run, code):
+    return run(Script(code=code, timeout=60))
+def others():
+    return sorted({int(path.name) for path in Path('/proc').glob('[0-9]*')} - {1, os.getpid()})
+ORPHANS = r'''
+sh('setsid python3 -m http.server 8123 >/dev/null 2>&1 & setsid sleep 301 &')
+job = bg('setsid sleep 302 & sleep 303')
+while sh('curl -s 127.0.0.1:8123').returncode: pass
+'''
+EAT = "print('before', flush=True); import time; time.sleep(0.5); x = bytearray(2 ** 30)"
+with session(Path('/tmp/loss')) as run:
+    started = call(run, ORPHANS)
+    assert started.exit_code == 0, started.message
+    lost = call(run, 'os = __import__("os"); os._exit(5)')
+    assert lost.loss.cause is Cause.EXIT, lost
+    # Beside init and this process, only the new interpreter is left, not even a zombie. The port is free.
+    assert len(others()) == 1, others()
+    socket.create_server(('127.0.0.1', 8123)).close()
+    # When only a child ran out of memory, the interpreter's own end is not blamed on that.
+    code = f'import os, subprocess, sys; print(subprocess.run([sys.executable, "-c", {EAT!r}]).returncode)'
+    child = call(run, code + '; os._exit(6)')
+    assert child.output.startswith('before'), child
+    assert child.loss.cause is Cause.EXIT, child
+    full = call(run, EAT)
+    assert full.loss.cause is Cause.MEMORY, full
+    assert full.output.startswith('before'), full
+    assert call(run, '6 * 7').message == '[call 5]\\n42\\n'
+assert not others(), others()
+"""
+
+
+def test_a_lost_interpreter_on_linux():
+    """It leaves no process or port behind, not even orphans in a session of their own, and a call that runs
+    out of memory is named as such. The container has a small limit, so the machine keeps its memory."""
+    run_in_image(LOSS_ON_LINUX, options=("--memory", "256m", "--memory-swap", "256m"))
+
+
+@pytest.mark.parametrize(
+    ("task", "status"), [("calculate", 0), ("compact", 0), ("hang", 130), ("crash", 0), ("crashes", 0)]
+)
 def test_runtime(tmp_path: Path, task: str, status: int):
     (tmp_path / "task").mkdir()
     _ = (tmp_path / "task/instructions.md").write_text(task, encoding="utf-8")
@@ -183,7 +230,7 @@ def test_runtime(tmp_path: Path, task: str, status: int):
     assert events[3]["exit_code"] == 0, events[3]["output"]
     if status == 130:
         assert events[-1]["reason"] == "cancelled"
-    elif task == "crash":
+    elif task == "crashes":
         assert events[-1]["reason"] == "interpreter_lost"
     else:
         outputs = [str(event["output"]) for event in events if event["event"] == "tool_result"]
