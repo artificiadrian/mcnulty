@@ -29,6 +29,10 @@
           <dd>{run.stop_reason ? stopReasons[run.stop_reason].word : missing(run)}</dd>
           <dt class="text-dim">Exit code</dt>
           <dd>{run.exit === "timeout" ? "Timed out" : (run.exit ?? missing(run))}</dd>
+          {#if run.wrong_checks !== null}
+            <dt class="text-dim">Wrong flag checks</dt>
+            <dd>{count(run.wrong_checks)}</dd>
+          {/if}
           <dt class="text-dim">Image ID</dt>
           <dd class="font-mono wrap-anywhere">{run.image ?? missing(run)}</dd>
         </dl>

@@ -11,6 +11,7 @@
   import Compaction from "./Compaction.svelte";
   import { hasMore, isEmpty } from "./contents";
   import { TurnLoader } from "./loader.svelte";
+  import FlagChecks from "./FlagChecks.svelte";
   import ModelError from "./ModelError.svelte";
   import ModelReply from "./ModelReply.svelte";
   import Packages from "./Packages.svelte";
@@ -84,6 +85,7 @@
     {#each detail?.steps as step, index (index)}<ToolCall {step} {running} />{/each}
     {#if detail && turn.answered}<ModelReply text={detail.answer} />{/if}
     {#if detail?.packages.length}<Packages packages={detail.packages} since={turn.asked} />{/if}
+    {#if detail?.flag_checks.total}<FlagChecks checks={detail.flag_checks} since={turn.asked} />{/if}
     {#if current && current.value.chart.bars.length}
       <Requests
         requests={current.value.requests}

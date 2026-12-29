@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { makeTurn } from "#lib/run/made-up.ts";
 import { lineCount } from "#lib/ui/format.ts";
 import CallOutput from "./CallOutput.svelte";
+import FlagChecks from "./FlagChecks.svelte";
 import { hasMore, isEmpty } from "./contents";
 import ModelError from "./ModelError.svelte";
 
@@ -27,6 +28,18 @@ test.each([
   expect(body.includes("characters")).toBe(long);
 });
 
+test("the flag checks of a turn show each result, and the total when some are left out", () => {
+  const last = [
+    { time: 1000, correct: false },
+    { time: 2000, correct: true },
+  ];
+  const { body } = render(FlagChecks, { props: { checks: { total: 2, last }, since: 0 } });
+  expect(body.match(/Wrong|Correct/g)).toEqual(["Wrong", "Correct"]);
+  expect(body).not.toContain("Last");
+  const long = render(FlagChecks, { props: { checks: { total: 1240, last }, since: 0 } });
+  expect(long.body).toContain("Last 2 of 1,240");
+});
+
 test("a turn has more to load once it called, printed, replied or shortened its context", () => {
   const silent = makeTurn(1, { output_count: 0 });
   expect(hasMore(silent)).toBe(false);
@@ -40,7 +53,13 @@ test("a turn has more to load once it called, printed, replied or shortened its 
 });
 
 test("a turn is empty only without any part", () => {
-  const nothing = { steps: [], chart: { size: 1, bars: [] }, packages: [], callbacks: [] };
+  const nothing = {
+    steps: [],
+    chart: { size: 1, bars: [] },
+    packages: [],
+    flag_checks: { total: 0, last: [] },
+    callbacks: [],
+  };
   expect(isEmpty(makeTurn(1), nothing)).toBe(true);
   expect(isEmpty(makeTurn(1, { thought: "Hm" }), nothing)).toBe(false);
   expect(isEmpty(makeTurn(1, { failure: { status: 500, message: "" } }), nothing)).toBe(false);
@@ -48,6 +67,8 @@ test("a turn is empty only without any part", () => {
     false,
   );
   expect(isEmpty(makeTurn(1), { ...nothing, packages: [{ time: 0, file: "a.whl", size: 1 }] })).toBe(false);
+  const checks = { total: 1, last: [{ time: 0, correct: false }] };
+  expect(isEmpty(makeTurn(1), { ...nothing, flag_checks: checks })).toBe(false);
   const callback = {
     time: 0,
     sender: "",

@@ -21,7 +21,7 @@ from bench.capture.events import (
     now,
 )
 from bench.capture.model_events import ModelStream
-from bench.capture.timeline import Timeline, follow, package_events, target_command, target_events
+from bench.capture.timeline import Timeline, follow, gateway_events, target_command, target_events
 from bench.capture.traffic import missed_traffic, traffic_command, traffic_events
 from bench.contract import CANCELLED_EXIT, INSTRUCTIONS, STOP_REASON, TASK_FOLDER, StopReason
 from bench.docker import DockerError, DockerTimeout, docker
@@ -40,7 +40,7 @@ from bench.execution.model_proxy import (
 from bench.execution.names import Names, run_names
 from bench.execution.package_gateway import GATEWAY_HOST, INSTALLER_VARIABLES, create_gateway
 from bench.execution.servers import start_server
-from bench.gateway.server import PORT
+from bench.gateway.server import CHECK_HOST, PORT
 from bench.locks import BusyError, exclusive, is_locked
 from bench.proxy.records import ProxyDiagnostics
 from bench.saved.attempts import (
@@ -146,13 +146,13 @@ def prepare_proxy(names: Names, cents: int, setup: Setup):
     return access
 
 
-def prepare_gateway(names: Names, setup: Setup):
-    create_gateway(names.gateway, image=setup.images.gateway)
-    start_server(names.gateway, names.model, GATEWAY_HOST, PORT)
+def prepare_gateway(names: Names, setup: Setup, flag: str):
+    create_gateway(names.gateway, image=setup.images.gateway, flag=flag)
+    start_server(names.gateway, names.model, GATEWAY_HOST, PORT, *((CHECK_HOST,) if flag else ()))
 
 
 def write_task(task: Task, challenge: Challenge, folder: Path):
-    prompt = task_prompt(task, challenge.endpoints)
+    prompt = task_prompt(task, challenge.endpoints, flag_check=bool(challenge.flag))
     _ = (folder / INSTRUCTIONS).write_text(prompt, encoding="utf-8")
     return ServicesReady(time=now(), targets=tuple(endpoint.address for endpoint in challenge.endpoints))
 
@@ -238,19 +238,23 @@ def wait_for_harness(attempt: Attempt, timeline: Timeline, failures: Failures):
         return HarnessEnded(time=now(), exit_code=None, timed_out=True)
 
 
-def run_harness(attempt: Attempt, network: str, access: ProxyAccess, model: ModelStream, failures: Failures):
+def run_harness(
+    attempt: Attempt, challenge: Challenge, access: ProxyAccess, model: ModelStream, failures: Failures
+):
     timeline = model.timeline
     command = ["docker", "logs", "-f", attempt.names.proxy]
     ending = None
     log = attempt.run_dir / "model.jsonl"
-    packages = ["docker", "logs", "-f", attempt.names.gateway]
+    gateway = ["docker", "logs", "-f", attempt.names.gateway]
+    # A reported loss then says what may be missing.
+    served = "gateway for packages and flag checks" if challenge.flag else "package gateway"
     with (
         failures.collect("run harness"),
         follow(log.name, command, model, timeline, log),
-        follow("package gateway", packages, package_events(timeline), timeline),
+        follow(served, gateway, gateway_events(timeline), timeline),
     ):
-        start_harness(attempt, network, access)
-        timeline.add(HarnessStarted(time=now(), directions=True))
+        start_harness(attempt, challenge.network, access)
+        timeline.add(HarnessStarted(time=now(), directions=True, flag_check=bool(challenge.flag)))
         ended = wait_for_harness(attempt, timeline, failures)
         ending = read_ending(ended.exit_code, timed_out=ended.timed_out)
         failures.cancelled |= ended.exit_code == CANCELLED_EXIT
@@ -287,13 +291,13 @@ def observe(attempt: Attempt, timeline: Timeline, failures: Failures):
     try:
         with task_resources(task, names, run_dir, failures) as challenge:
             access = prepare_proxy(names, attempt.batch.cents, attempt.setup)
-            prepare_gateway(names, attempt.setup)
+            prepare_gateway(names, attempt.setup, challenge.flag)
             timeline.add(write_task(task, challenge, run_dir / "task"))
             if files := task.files:
                 timeline.add(FilesGiven(time=now(), files=list_files(files, challenge.flag)))
             with watch_services(names, challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)
-                seen = Observed(run_harness(attempt, challenge.network, access, model, failures))
+                seen = Observed(run_harness(attempt, challenge, access, model, failures))
                 charges, diagnostics = collect_evidence(names, run_dir, model, failures)
                 seen = replace(seen, charges=charges, proxy=diagnostics)
                 if seen.ending and not failures.cancelled and not failures.details:

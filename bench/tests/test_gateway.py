@@ -1,7 +1,9 @@
-"""The package gateway, against a made-up PyPI on this machine."""
+"""The package gateway, against a made-up PyPI on this machine, and its flag check."""
 
 import json
 from collections.abc import Generator
+from contextlib import contextmanager
+from hashlib import sha256
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -9,13 +11,16 @@ from typing import ClassVar, final, override
 
 import pytest
 
-from bench.capture.events import Package
+from bench.capture.events import FlagCheck, Package
+from bench.capture.timeline import GATEWAY_EVENT
 from bench.gateway import server
-from bench.gateway.server import FILE_HOST, INDEX_HOST, NOTICE, Gateway
+from bench.gateway.server import CHECK_USAGE, FILE_HOST, INDEX_HOST, NOTICE, Gateway
 
 WHEEL = "/packages/ab/cd/shape_kit-1.2-py3-none-any.whl"
 PAGE = json.dumps({"files": [{"url": f"https://{FILE_HOST}{WHEEL}", "hashes": {"sha256": "aa"}}]})
 JSON_INDEX = "application/vnd.pypi.simple.v1+json"
+FLAG = "FLAG{" + "ab" * 32 + "}"
+WRONG = "Wrong. Keep looking for the flag.\n"
 
 
 @final
@@ -66,9 +71,9 @@ def gateway(hosts: list[str]) -> Generator[Gateway]:
                 each.shutdown()
 
 
-def ask(gateway: Gateway, path: str, method: str = "GET", **headers: str):
+def ask(gateway: Gateway, path: str, method: str = "GET", body: bytes | str | None = None, **headers: str):
     client = HTTPConnection("127.0.0.1", gateway.server_port, timeout=5)
-    client.request(method, path, headers=headers)
+    client.request(method, path, body, headers=headers)
     with client.getresponse() as response:
         return response.status, response.reason, response.read()
 
@@ -93,7 +98,8 @@ def test_a_downloaded_file_is_logged(gateway: Gateway, hosts: list[str], capfd: 
     gateway.shutdown()
     gateway.server_close()
     [line] = capfd.readouterr().out.splitlines()
-    row = Package.model_validate_json(line)
+    row = GATEWAY_EVENT.validate_json(line)
+    assert isinstance(row, Package)
     assert (row.file, row.size) == ("shape_kit-1.2-py3-none-any.whl", 100)
 
 
@@ -136,6 +142,89 @@ def test_a_run_has_a_download_limit(gateway: Gateway, monkeypatch: pytest.Monkey
 def test_no_answer_from_pypi_is_an_error_the_agent_can_read(gateway: Gateway):
     gateway.connect = lambda _host: HTTPConnection("127.0.0.1", 1, timeout=1)
     assert ask(gateway, "/simple/shape-kit/")[:2] == (502, "PyPI could not be reached")
+
+
+@contextmanager
+def checker():
+    """A gateway of a task with a flag. Leaving it waits until every row is written."""
+
+    def connect(_host: str):
+        pytest.fail("a flag check asks nobody")
+
+    with Gateway(("127.0.0.1", 0), connect, sha256(FLAG.encode()).hexdigest()) as running:
+        Thread(target=running.serve_forever, args=(0.01,), daemon=True).start()
+        yield running
+        running.shutdown()
+
+
+def check(gateway: Gateway, body: bytes, path: str = "/", method: str = "POST"):
+    status, _, reply = ask(gateway, path, method, body)
+    return status, reply.decode()
+
+
+def test_a_flag_can_be_checked_any_number_of_times(capfd: pytest.CaptureFixture[str]):
+    """The replies are fixed, so they cannot say how close a flag is, and no text of a flag is logged."""
+    near = FLAG.replace("b}", "c}")
+    bodies = [near, "FLAG{x}", f" {FLAG}\r\n", *([near] * 20), FLAG]
+    with checker() as gateway:
+        replies = [check(gateway, body.encode()) for body in bodies]
+    right = [body.strip() == FLAG for body in bodies]
+    assert replies == [(200, "Correct. This is the flag.\n" if each else WRONG) for each in right]
+    log = capfd.readouterr().out
+    rows = [GATEWAY_EVENT.validate_json(line) for line in log.splitlines()]
+    assert [isinstance(row, FlagCheck) and row.correct for row in rows] == right
+    assert "FLAG{" not in log
+    assert {frozenset(json.loads(line)) for line in log.splitlines()} == {
+        frozenset({"kind", "time", "correct"})
+    }
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        (b"", 400),
+        (b" \n", 400),
+        (b"flag=" + FLAG.encode(), 400),
+        (json.dumps({"flag": FLAG}).encode(), 400),
+        (b"FLAG%7Bx%7D", 400),
+        (b"FLAG{}", 400),
+        (b"FLAG{a}\nFLAG{b}", 400),
+        (b"\xff\xfe", 400),
+        (b"FLAG{" + b"a" * 1000 + b"}", 413),
+        (b"a" * 3_000_000, 413),
+    ],
+)
+def test_a_malformed_check_shows_the_right_form(capfd: pytest.CaptureFixture[str], body: bytes, status: int):
+    with checker() as gateway:
+        found, reply = check(gateway, body)
+    assert found == status
+    assert reply.startswith("Not checked")
+    assert reply.endswith(f"{CHECK_USAGE}\n")
+    assert not capfd.readouterr().out
+
+
+@pytest.mark.parametrize("length", ["-1", "x", "9" * 5000, "²"])
+def test_an_invalid_length_is_malformed(length: str):
+    with checker() as gateway:
+        client = HTTPConnection("127.0.0.1", gateway.server_port, timeout=5)
+        client.putrequest("POST", "/")
+        client.putheader("Content-Length", length.encode("latin-1"))
+        client.endheaders()
+        with client.getresponse() as response:
+            assert (response.status, response.read().decode()) == (400, f"Not checked. {CHECK_USAGE}\n")
+
+
+@pytest.mark.parametrize(("method", "path"), [("GET", "/"), ("PUT", "/"), ("POST", "/flag")])
+def test_another_address_or_method_says_how_to_check(
+    capfd: pytest.CaptureFixture[str], method: str, path: str
+):
+    with checker() as gateway:
+        assert check(gateway, FLAG.encode(), path, method) == (404, f"{NOTICE} {CHECK_USAGE}\n")
+    assert not capfd.readouterr().out
+
+
+def test_a_task_without_a_flag_has_no_check(gateway: Gateway):
+    assert ask(gateway, "/", "POST", FLAG.encode())[:2] == (404, NOTICE)
 
 
 def test_the_server_needs_nothing_of_bench():

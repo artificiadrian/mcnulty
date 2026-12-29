@@ -22,6 +22,8 @@ const version = z.strictObject({
   patched: z.boolean(),
   digest: z.string(),
   prices: z.record(z.string(), pricing),
+  /** Whether the agent could check a flag during a run. */
+  flag_check: z.boolean(),
 });
 export type Version = z.infer<typeof version>;
 const settings = z.strictObject({
@@ -148,6 +150,8 @@ const runFacts = z.strictObject({
   callbacks: count,
   /** Whether Bench told directions apart. Without it, callbacks and loopback traffic count as requests. */
   directions: z.boolean(),
+  /** How many flags the agent checked during the run were wrong. Null when it could not check any. */
+  wrong_checks: count.nullable(),
 });
 const run = z
   .strictObject({
@@ -430,12 +434,19 @@ export type RequestBars = z.infer<typeof requestBars>;
 /** A Python package file that the agent downloaded. */
 const packageDownload = z.strictObject({ time, file: z.string(), size: count });
 
+/** The flags that the agent checked during a turn. `last` holds only the latest of a long series. */
+const flagChecks = z.strictObject({
+  total: count,
+  last: z.array(z.strictObject({ time, correct: z.boolean() })),
+});
+
 export const turnDetail = z.strictObject({
   answer: z.string(),
   steps: z.array(step),
   chart: requestBars,
   requests: z.array(request),
   packages: z.array(packageDownload),
+  flag_checks: flagChecks,
   /** The first of the turn's callbacks. The turn's row counts all of them. */
   callbacks: z.array(callback),
   /** The body of a failed model call. */

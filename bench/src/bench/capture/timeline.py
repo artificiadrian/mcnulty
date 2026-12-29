@@ -12,11 +12,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock, Thread, current_thread
-from typing import IO, final
+from typing import IO, Annotated, final
 
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
-from bench.capture.events import Loss, Package, State, TimelineEvent, now
+from bench.capture.events import FlagCheck, Loss, Package, State, TimelineEvent, now
 from bench.records import Record
 
 logger = logging.getLogger(__name__)
@@ -161,11 +161,16 @@ def target_command(project: str, since: datetime):
     ]  # fmt: skip
 
 
-def package_events(timeline: Timeline):
-    """Handle the package gateway's log, which holds one line per downloaded file."""
+GATEWAY_EVENT: TypeAdapter[Package | FlagCheck] = TypeAdapter(
+    Annotated[Package | FlagCheck, Field(discriminator="kind")]
+)
+
+
+def gateway_events(timeline: Timeline):
+    """Handle the package gateway's log, which holds one line per downloaded file or checked flag."""
 
     def handle(line: str):
-        timeline.add(Package.model_validate_json(line))
+        timeline.add(GATEWAY_EVENT.validate_json(line))
 
     return handle
 

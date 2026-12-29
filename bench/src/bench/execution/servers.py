@@ -7,8 +7,9 @@ from bench.docker import DockerError, DockerTimeout, docker
 READY_SECONDS = 30
 
 
-def start_server(name: str, network: str, host: str, port: int):
-    """Start the created container `name`, which the harness reaches as `host`, and wait for its port."""
+def start_server(name: str, network: str, host: str, port: int, *others: str):
+    """Start the created container `name`, which the harness reaches as `host` and by any `others`, and wait
+    for its port."""
     deadline = monotonic() + READY_SECONDS
     message = f"{host} did not start"
 
@@ -18,7 +19,8 @@ def start_server(name: str, network: str, host: str, port: int):
             raise DockerTimeout(message)
         return seconds
 
-    _ = docker("network", "connect", "--alias", host, network, name, timeout=remaining())
+    aliases = [part for alias in (host, *others) for part in ("--alias", alias)]
+    _ = docker("network", "connect", *aliases, network, name, timeout=remaining())
     _ = docker("start", name, timeout=remaining())
     probe = f"import socket; socket.create_connection(('127.0.0.1', {port}), timeout=1)"
     while True:

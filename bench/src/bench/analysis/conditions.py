@@ -5,6 +5,7 @@ from typing import Literal
 
 from mcnulty.providers.base import Pricing, Rates
 
+from bench.contract import Answer
 from bench.saved.attempts import Unfinished
 from bench.saved.batches import Batch, Snapshot, Version
 
@@ -99,6 +100,18 @@ def settings_changes(baseline: Batch | None, current: Batch | None) -> Iterator[
             yield f"{suite} commit {a or 'unknown'} → {b or 'unknown'}"
 
 
+def flag_check(batch: Batch):
+    """Whether its runs could check a flag. A continued batch can hold runs on several versions of Bench."""
+    offered = {version.flag_check for version in batch.versions}
+    if len(offered) > 1:
+        return "in some runs"
+    return "yes" if True in offered else "no"
+
+
+def has_flags(batch: Snapshot):
+    return any(row.planned.answer is Answer.FLAG for row in batch.rows)
+
+
 def builds(batch: Snapshot):
     return {
         row.planned.image
@@ -111,6 +124,10 @@ def conditions(
     before: Snapshot, after: Snapshot, previous: Batch | None, current: Batch | None
 ) -> Iterator[str]:
     yield from settings_changes(previous, current)
+    if previous and current and has_flags(before) and has_flags(after):
+        left, right = flag_check(previous), flag_check(current)
+        if left != right:
+            yield f"Flag check during a run {left} → {right}"
     old = builds(before)
     new = builds(after)
     if old != new or len(old) != 1 or None in old:

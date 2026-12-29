@@ -1,15 +1,16 @@
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from compression import zstd
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
 from subprocess import TimeoutExpired
 
 import pytest
-from fake_docker import FakeDocker, Problem
+from fake_docker import FakeDocker, Problem, options
 from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from saved import facts
@@ -25,12 +26,13 @@ from bench.contract import CANCELLED_EXIT
 from bench.dashboard.library import Library
 from bench.execution import evidence, runner
 from bench.execution.package_gateway import INSTALLER_VARIABLES
+from bench.gateway.server import CHECK_HOST, DIGEST_VARIABLE
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
 from bench.saved.archive import packed
 from bench.saved.attempts import Completed, Crashed, Ending, TimedOut
 from bench.saved.batches import Batch, snapshot
 from bench.suites.grading import TargetState
-from bench.suites.prompts import PERSIST
+from bench.suites.prompts import CHECK_TEXT, PERSIST
 from bench.suites.suite import Services
 from bench.verdicts import Failed, Grade, Status
 
@@ -82,11 +84,17 @@ def flags_given(docker: FakeDocker):
     return tuple(dict.fromkeys(flags))
 
 
-def test_every_attempt_has_a_flag_of_its_own(tmp_path: Path, docker: FakeDocker):
+def xbow_sample(root: Path, docker: FakeDocker):
+    """A made-up task with a flag and one service."""
     docker.config = '{"services": {"web": {"ports": [{"target": 80}]}}}'
-    sample = task("xbow", "sample", root=tmp_path)
+    sample = task("xbow", "sample", root=root)
     sample.folder.mkdir(parents=True)
     _ = (sample.folder / "benchmark.json").write_text('{"description": "A shop."}', encoding="utf-8")
+    return sample
+
+
+def test_every_attempt_has_a_flag_of_its_own(tmp_path: Path, docker: FakeDocker):
+    sample = xbow_sample(tmp_path, docker)
     _ = runner.run_task(sample, planned(sample, 1), SETUP, batch=BATCH, run_dir=tmp_path / "1")
     [first] = flags_given(docker)
     docker.output = {"workspace/report.md": first}
@@ -94,6 +102,50 @@ def test_every_attempt_has_a_flag_of_its_own(tmp_path: Path, docker: FakeDocker)
     assert late.status is Status.FAIL
     assert len(flags_given(docker)) == 2
     assert len(first) == len("FLAG{}") + 64
+
+
+def test_only_a_task_with_a_flag_offers_the_check(tmp_path: Path, docker: FakeDocker):
+    """The gateway's container gets the flag's digest, never the flag."""
+    sample = xbow_sample(tmp_path, docker)
+    for each in (sample, PRODUCT):
+        folder = tmp_path / each.name
+        _ = runner.run_task(each, planned(each), SETUP, batch=BATCH, run_dir=folder)
+    [flag] = flags_given(docker)
+    checked, plain = (container for container in docker.created if container.name.endswith("-gateway"))
+    digest = sha256(flag.encode()).hexdigest()
+    assert options(checked.options, "-e") == [f"{DIGEST_VARIABLE}={digest}"]
+    assert not options(plain.options, "-e")
+    assert flag not in str(checked)
+    names = [options(call.args, "--alias") for call in docker.called("network connect gateway")]
+    assert names == [["package-index", CHECK_HOST], ["package-index"]]
+    folders = [tmp_path / "sample", tmp_path / "product"]
+    texts = [(folder / "task/instructions.md").read_text(encoding="utf-8") for folder in folders]
+    assert [CHECK_TEXT in text for text in texts] == [True, False]
+    assert CHECK_HOST not in texts[1]
+    assert [read_story(folder).wrong_checks for folder in folders] == [0, None]
+
+
+def test_a_correct_check_alone_earns_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
+):
+    sample = xbow_sample(tmp_path, docker)
+
+    @contextmanager
+    def observer(
+        source: str, _command: object, handle: Callable[[str], None], *_args: object, **_kwargs: object
+    ):
+        if "flag checks" in source:
+            for correct in ("false", "true"):
+                handle(f'{{"kind": "flag_check", "time": "2026-12-18T07:00:00Z", "correct": {correct}}}\n')
+        yield
+
+    monkeypatch.setattr(runner, "follow", observer)
+    done = runner.run_task(sample, planned(sample), SETUP, batch=BATCH, run_dir=tmp_path / "1")
+    assert (done.status, done.evidence.reason) == (Status.FAIL, "flag not found")
+    log = (tmp_path / "1/events.jsonl").read_text(encoding="utf-8")
+    assert log.count('"kind":"flag_check"') == 2
+    assert "FLAG{" not in log
+    assert read_story(tmp_path / "1").wrong_checks == 1
 
 
 @pytest.mark.parametrize("valid_ledger", [True, False])
@@ -338,6 +390,7 @@ def test_offline_lifecycle(
                 "commit": "c" * 40,
                 "patched": False,
                 "digest": "a" * 64,
+                "flag_check": False,
                 "prices": {
                     "openai/gpt-6-luna": {
                         "fresh": 100,

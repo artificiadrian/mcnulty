@@ -143,6 +143,8 @@ class Digest(Record):
     callbacks: int
     directions: bool
     """False for a run whose `requests` can include callbacks and the harness's requests to itself."""
+    wrong_checks: int | None
+    """How many flags the harness checked during the run were wrong. None when it could not check any."""
     incidents: tuple[Incident, ...]
     strip: tuple[StripPart, ...]
 
@@ -180,6 +182,7 @@ def digest(story: Story):
         server_errors=errors(statuses, 5),
         callbacks=story.unassigned_callbacks + sum(len(turn.callbacks) for turn in story.turns),
         directions=story.directions,
+        wrong_checks=story.wrong_checks,
         incidents=story.incidents,
         strip=tuple(strip(story.turns)),
     )

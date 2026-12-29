@@ -27,6 +27,7 @@ from bench.dashboard.turns import (
     FIRST_LINE_CHARS,
     SHOWN_CALLBACKS,
     SHOWN_CHARS,
+    SHOWN_CHECKS,
     TURN_BARS,
     clip,
     describe_turn,
@@ -151,6 +152,42 @@ def test_a_package_download_is_no_request_to_the_target():
     assert first.statuses == {"2xx": 1}
     assert not second.packages
     assert digest(tell([asked(1), package])).requests == 0
+
+
+def checked(second: float, *, correct: bool):
+    return event(second, "flag_check", correct=correct)
+
+
+def test_a_flag_check_belongs_to_its_turn_and_is_no_request():
+    start = event(0, "harness_started", directions=True, flag_check=True)
+    wrong, right = checked(2, correct=False), checked(4, correct=True)
+    story = tell([start, asked(1), request(1.5, "/", 200), wrong, asked(3, 2), right])
+    first, second = story.turns
+    assert (first.flag_checks, second.flag_checks) == ((wrong,), (right,))
+    facts = digest(story)
+    assert (facts.wrong_checks, facts.requests, facts.callbacks) == (1, 1, 0)
+    assert show_turn(first).flag_checks.model_dump(mode="json") == {
+        "total": 1, "last": [{"time": "2026-12-18T07:00:02Z", "correct": False}],
+    }  # fmt: skip
+    assert first.revision != tell([start, asked(1), request(1.5, "/", 200)]).turns[0].revision
+
+
+def test_wrong_checks_are_counted_only_when_a_run_could_check():
+    """A saved run from before the check, or on a task without a flag, shows no count."""
+    old, new = (event(0, "harness_started", **given) for given in ({}, {"flag_check": True}))
+    assert digest(tell([old, asked(1)])).wrong_checks is None
+    assert digest(tell([])).wrong_checks is None
+    assert digest(tell([new, asked(1)])).wrong_checks == 0
+    # A stand-in harness calls no model, so its run has no turn.
+    assert digest(tell([new, checked(1, correct=False)])).wrong_checks == 1
+
+
+def test_a_turn_lists_its_last_flag_checks():
+    rows = [checked(2 + index, correct=index == SHOWN_CHECKS) for index in range(SHOWN_CHECKS + 1)]
+    [turn] = tell([asked(1), *rows]).turns
+    shown = show_turn(turn).flag_checks
+    assert (shown.total, len(shown.last)) == (SHOWN_CHECKS + 1, SHOWN_CHECKS)
+    assert shown.last[-1].correct
 
 
 def test_overlapping_replies_use_request_ids_and_keep_display_numbers_dense():

@@ -1,10 +1,10 @@
 # bench
 
-`bench` runs a harness Docker image on two built-in tasks and on six web CTF suites. The harness has no internet access. It reaches the model API only through Bench's proxy, and Python packages only through a gateway. Bench saves the output and grades each run.
+`bench` runs a harness Docker image on two built-in tasks and on six web CTF suites. The harness has no internet access. It reaches the model API only through Bench's proxy, and Python packages only through a gateway. On flag tasks it can check a flag while it works, as on a CTF scoreboard. Bench saves the output and grades each run.
 
 This page is for running Bench. Three more files cover the rest:
 
-- [`HARNESS.md`](HARNESS.md) describes what an image receives and must leave behind, the model proxy and the package gateway.
+- [`HARNESS.md`](HARNESS.md) describes what an image receives and must leave behind, the model proxy, the package gateway and the flag check.
 - [`SUITES.md`](SUITES.md) lists what Bench changes in the suites and what to mention when you publish a score. It also shows how to add a suite or private tasks.
 - [`METHOD.md`](METHOD.md) explains how Bench collects evidence, grades it and compares two batches.
 

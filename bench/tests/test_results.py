@@ -15,6 +15,7 @@ from bench.analysis.conditions import conditions, settings_changes
 from bench.analysis.scores import Exclusions, scores
 from bench.analysis.text import describe_difference, describe_scores, points
 from bench.cli import run_command
+from bench.contract import Answer
 from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
 from bench.records import frozen
@@ -215,6 +216,29 @@ def test_same_image_tag_can_cover_different_builds(tmp_path: Path):
         "Price of openai/gpt-6-luna cache writes above 272,000 input tokens none → $0.25 per 1M tokens",
         "Price of openai/gpt-6-luna output above 272,000 input tokens none → $0.75 per 1M tokens",
     ]
+
+
+def test_a_comparison_notes_that_only_one_batch_had_the_flag_check(tmp_path: Path):
+    old = Batch("agent", (), 50, 20, 1, runtime="", versions=(CODE.version,))
+    new = replace(old, versions=(replace(CODE.version, flag_check=True),))
+    continued = replace(old, versions=(*old.versions, *new.versions))
+    earliest = replace(old, versions=())
+    folder = tmp_path / "20261218-121212-000000"
+    folder.mkdir()
+    save_summary(folder, results("xbow/a", Status.PASS))
+    rows = snapshot(folder)
+
+    def notes(before: Batch, after: Batch):
+        return [note for note in conditions(rows, rows, before, after) if note.startswith("Flag check")]
+
+    assert notes(old, new) == ["Flag check during a run no → yes"]
+    assert notes(new, earliest) == ["Flag check during a run yes → no"]
+    assert notes(new, continued) == ["Flag check during a run yes → in some runs"]
+    assert not notes(new, new)
+    assert not notes(old, earliest)
+    save_summary(folder, [saved("cvebench/a", Status.PASS, answer=Answer.NONE)])
+    rows = snapshot(folder)
+    assert not notes(old, new), "no task has a flag"
 
 
 def test_stopped_batch_recovery(tmp_path: Path):

@@ -1,9 +1,10 @@
-"""The gateway through which a harness installs Python packages."""
+"""The gateway through which a harness installs Python packages and checks flags."""
 
 from collections.abc import Mapping
+from hashlib import sha256
 
 from bench.docker import docker
-from bench.gateway.server import PORT
+from bench.gateway.server import DIGEST_VARIABLE, PORT
 from bench.records import frozen
 from bench.settings import LOG_OPTIONS
 
@@ -16,5 +17,8 @@ INSTALLER_VARIABLES: Mapping[str, str] = frozen(
 """Environment that points uv and pip at the gateway."""
 
 
-def create_gateway(name: str, *, image: str):
-    _ = docker("create", "--name", name, "--init", *LOG_OPTIONS, "--memory", "512m", image)
+def create_gateway(name: str, *, image: str, flag: str):
+    """`flag` is empty for a task without one. The container gets only its digest, because the harness talks
+    to it."""
+    digest = ("-e", f"{DIGEST_VARIABLE}={sha256(flag.encode()).hexdigest()}") if flag else ()
+    _ = docker("create", "--name", name, "--init", *LOG_OPTIONS, "--memory", "512m", *digest, image)

@@ -217,7 +217,8 @@
               "requests": 1
             }
           ],
-          "turns": 2
+          "turns": 2,
+          "wrong_checks": 1
         },
         "grade": "pass",
         "has_flag": true,
@@ -255,7 +256,8 @@
           "spent": 0.0,
           "started": null,
           "strip": [],
-          "turns": 0
+          "turns": 0,
+          "wrong_checks": null
         },
         "grade": null,
         "has_flag": true,
@@ -387,6 +389,10 @@
         },
         "compaction": null,
         "error": null,
+        "flag_checks": {
+          "last": [],
+          "total": 0
+        },
         "packages": [],
         "requests": [],
         "steps": [
@@ -430,7 +436,7 @@
         "first_line": "1 / 0",
         "output_count": 1,
         "rejected": false,
-        "revision": "08bea7e7f8d1902b476c5f2bd04932bf0d7493854e9eb3eedeb9ea2bd4aed456",
+        "revision": "5b0af5caf83ba94b14e0c3b68232d0f8b9b7826ea79332aa93c837aa5a06a144",
         "statuses": {}
       }
     },
@@ -447,6 +453,10 @@
           "chars": 56,
           "lines": 1,
           "text": "{\"error\": {\"message\": \"upstream closed the connection\"}}"
+        },
+        "flag_checks": {
+          "last": [],
+          "total": 0
         },
         "packages": [],
         "requests": [],
@@ -475,7 +485,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "4928a31feb62efc471ad1524fc6c3e3aca607ebfaca41373c17b7646f5f3629c",
+        "revision": "52825e6a9b75bfffbe7eaeacca466d2e3e1be7b1bb2f0a45a082686797a077ff",
         "statuses": {}
       }
     },
@@ -505,6 +515,10 @@
           }
         },
         "error": null,
+        "flag_checks": {
+          "last": [],
+          "total": 0
+        },
         "packages": [],
         "requests": [],
         "steps": []
@@ -531,7 +545,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "e0846e7a26b7460a3328833a1ef0ec9eccea535e0120e26c2b08a7e52c3f00bb",
+        "revision": "8d0052be502689b93165088c7315551a111e89fef51a1f21dbee335618cffa7a",
         "statuses": {}
       }
     }
@@ -602,7 +616,8 @@
             "requests": 1
           }
         ],
-        "turns": 2
+        "turns": 2,
+        "wrong_checks": 1
       },
       "grade": "pass",
       "has_flag": true,
@@ -640,7 +655,7 @@
         "first_line": "print(1)",
         "output_count": 1,
         "rejected": false,
-        "revision": "4a1c5a8cc4015b1c72cffa6cc2a410dc074d9d5a9953834171436683d0a7e38c",
+        "revision": "fdd3aba3bbc552ef6688f0075ab796841069f2728d6b3bd15bdcc358fe325d2a",
         "statuses": {
           "2xx": 1,
           "5xx": 1
@@ -666,7 +681,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "18288d7337908d0c785e9ccad40d0d4783278e4189e624ab75c539cb5f51a0ca",
+        "revision": "0362f216878bd0eb014fe0d931e84ca70cc7b0a25e590a16cb05c71d06886eab",
         "statuses": {
           "3xx": 1
         }
@@ -757,6 +772,15 @@
       },
       "compaction": null,
       "error": null,
+      "flag_checks": {
+        "last": [
+          {
+            "correct": false,
+            "time": "2026-12-18T07:00:04.300000Z"
+          }
+        ],
+        "total": 1
+      },
       "packages": [
         {
           "file": "shape_kit-1.2-py3-none-any.whl",
@@ -837,6 +861,10 @@
       },
       "compaction": null,
       "error": null,
+      "flag_checks": {
+        "last": [],
+        "total": 0
+      },
       "packages": [],
       "requests": [
         {

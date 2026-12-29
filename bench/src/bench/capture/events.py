@@ -35,6 +35,7 @@ class Kind(StrEnum):
     REQUEST = "request"
     CALLBACK = "callback"
     PACKAGE = "package"
+    FLAG_CHECK = "flag_check"
     STATE = "state"
     LOSS = "loss"
 
@@ -80,6 +81,8 @@ class HarnessStarted(Event):
     directions: bool = False
     """Whether the recorder tells callbacks and the harness's requests to itself from requests to a target.
     Without it, all three are saved as requests."""
+    flag_check: bool = False
+    """Whether the harness could check a flag during the run."""
 
 
 class HarnessEnded(Event):
@@ -247,6 +250,13 @@ class Package(Event):
     size: NonNegativeInt
 
 
+class FlagCheck(Event):
+    """A flag that the harness checked during the run. The submitted text is not saved."""
+
+    kind: Literal[Kind.FLAG_CHECK] = Kind.FLAG_CHECK
+    correct: bool
+
+
 class State(Event):
     kind: Literal[Kind.STATE] = Kind.STATE
     service: str
@@ -275,6 +285,7 @@ type TimelineEvent = Annotated[
     | Request
     | Callback
     | Package
+    | FlagCheck
     | State,
     Field(discriminator="kind"),
 ]

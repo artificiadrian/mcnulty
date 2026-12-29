@@ -49,6 +49,8 @@ class Version:
     two batches ran alike."""
     prices: frozendict[str, Pricing]
     """In billionths of a USD per token, by the model's full name, such as `openai/gpt-6-luna`."""
+    flag_check: bool = False
+    """Whether this code lets a harness check a flag during a run."""
 
     @property
     def patch_name(self):

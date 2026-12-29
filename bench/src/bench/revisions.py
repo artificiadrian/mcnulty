@@ -72,7 +72,7 @@ def read_code(
         f"{provider.name}/{model.name}": model.pricing for provider in providers for model in provider.models
     }
     digest = source_revision(package, dockerfile, *iter_files(pricing, CLIENTS), exclude=READERS)
-    return Code(Version(commit, bool(patch), digest, frozen(prices)), patch)
+    return Code(Version(commit, bool(patch), digest, frozen(prices), flag_check=True), patch)
 
 
 def save_patch(run_dir: Path, code: Code):

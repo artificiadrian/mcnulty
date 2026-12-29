@@ -153,6 +153,7 @@ class Turn(Record):
     requests: tuple[events.Request, ...]
     callbacks: tuple[events.Callback, ...] = ()
     packages: tuple[events.Package, ...] = ()
+    flag_checks: tuple[events.FlagCheck, ...] = ()
     error: str | None = None
     """The whole body of a failed model call."""
     compaction: Compaction | None = None
@@ -196,6 +197,7 @@ class _Turn:
     requests: list[events.Request] = field(default_factory=list)
     callbacks: list[events.Callback] = field(default_factory=list)
     packages: list[events.Package] = field(default_factory=list)
+    flag_checks: list[events.FlagCheck] = field(default_factory=list)
     compacted: events.Compacted | None = None
 
     def add_output(self, event: events.Output):
@@ -242,6 +244,7 @@ class _Turn:
             requests=tuple(self.requests),
             callbacks=tuple(self.callbacks),
             packages=tuple(self.packages),
+            flag_checks=tuple(self.flag_checks),
             error=self.failure.text if self.failure else None,
             compaction=compaction,
         )
@@ -276,6 +279,8 @@ class Story:
     harness_started: datetime | None = None
     directions: bool = False
     """Whether the recorder told callbacks from requests."""
+    wrong_checks: int | None = None
+    """How many checked flags were wrong. None when the harness could not check any."""
     end: events.HarnessEnded | None = None
     budget_spent: bool = False
     spent: float = 0
@@ -305,7 +310,8 @@ def labelled(text: str, choice: int | None):
 def tell(timeline: Iterable[TimelineEvent | Gap]):
     """Match model events by request ID. Unlabelled traffic follows the latest question."""
     started = harness_started = None
-    directions = False
+    directions = flag_check = False
+    wrong_checks = 0
     observation: Observation | None = None
     models: set[str] = set()
     uncertain = False
@@ -313,7 +319,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
     spent = lost = 0.0
     budget_spent = False
     coverage: list[str] = []
-    traffic: list[events.Request | events.Callback | events.Package | State] = []
+    traffic: list[events.Request | events.Callback | events.Package | events.FlagCheck | State] = []
     turns: list[_Turn] = []
     by_id: dict[int, _Turn] = {}
     for event in timeline:
@@ -338,6 +344,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             case events.HarnessStarted():
                 harness_started = time
                 directions = event.directions
+                flag_check = event.flag_check
             case events.HarnessEnded():
                 end = event
             case events.FlagSeen():
@@ -387,6 +394,10 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             case events.Compacted():
                 if turn:
                     turn.compacted = event
+            case events.FlagCheck():
+                # The count includes checks before the first turn, which a run without any turn cannot show.
+                wrong_checks += not event.correct
+                traffic.append(event)
             case events.Request() | events.Callback() | events.Package() | State():
                 traffic.append(event)
 
@@ -411,6 +422,9 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
         elif isinstance(item, events.Package):
             if ordered:
                 ordered[max(index, 0)].packages.append(item)
+        elif isinstance(item, events.FlagCheck):
+            if ordered:
+                ordered[max(index, 0)].flag_checks.append(item)
         elif isinstance(item, events.Callback):
             if ordered:
                 ordered[max(index, 0)].callbacks.append(item)
@@ -424,6 +438,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
         started=started,
         harness_started=harness_started,
         directions=directions,
+        wrong_checks=wrong_checks if flag_check else None,
         end=end,
         budget_spent=budget_spent,
         spent=spent,

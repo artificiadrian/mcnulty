@@ -66,7 +66,7 @@ def finished(status: Status):
 
 EVENTS = [
     event(0, "preparing"),
-    event(0.5, "harness_started", directions=True),
+    event(0.5, "harness_started", directions=True, flag_check=True),
     request(1, "/early", 200),
     event(2, "asked", turn=1, model="sample", provider="openai"),
     replied(3),
@@ -74,6 +74,7 @@ EVENTS = [
     request(4, "/", 500, body="q=1", received="oops"),
     callback(4.1, "/hook", body="found=1"),
     event(4.2, "package", file="shape_kit-1.2-py3-none-any.whl", size=38_000_000),
+    event(4.3, "flag_check", correct=False),
     event(4.5, "state", service="web", text="is unhealthy", bad=True),
     event(5, "output", turn=1, call_index=0, text="the flag"),
     asked(5, 2),

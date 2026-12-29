@@ -9,7 +9,13 @@ export function hasMore(turn: Pick<Turn, "first_line" | "compaction" | "answered
 /** Whether a loaded turn shows nothing below its header. */
 export function isEmpty(
   turn: Pick<Turn, "thought" | "answered" | "failure" | "compaction">,
-  { steps, chart, packages, callbacks }: Pick<TurnDetail, "steps" | "chart" | "packages" | "callbacks">,
+  {
+    steps,
+    chart,
+    packages,
+    flag_checks,
+    callbacks,
+  }: Pick<TurnDetail, "steps" | "chart" | "packages" | "flag_checks" | "callbacks">,
 ) {
   return (
     !turn.thought &&
@@ -19,6 +25,7 @@ export function isEmpty(
     !steps.length &&
     !chart.bars.length &&
     !packages.length &&
+    !flag_checks.total &&
     !callbacks.length
   );
 }

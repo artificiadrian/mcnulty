@@ -19,6 +19,9 @@ SHOWN_CHARS = 100_000
 # A target can call back in a loop. The row still counts every callback.
 SHOWN_CALLBACKS = 100
 
+# An agent can check guessed flags in a loop.
+SHOWN_CHECKS = 100
+
 # The page asks for every row each second while a run is live, and a row shows one line.
 FIRST_LINE_CHARS = 300
 
@@ -216,6 +219,19 @@ class PackageRow(Record):
     size: int
 
 
+class FlagCheckRow(Record):
+    time: datetime
+    correct: bool
+
+
+class FlagChecks(Record):
+    """The flags that the harness checked during a turn."""
+
+    total: int
+    last: tuple[FlagCheckRow, ...]
+    """The turn's last checks, because an agent stops after a correct one."""
+
+
 class TurnDetail(Record):
     answer: str
     steps: tuple[ClippedStep, ...]
@@ -224,6 +240,7 @@ class TurnDetail(Record):
     callbacks: tuple[CallbackRow, ...]
     """The turn's first callbacks."""
     packages: tuple[PackageRow, ...]
+    flag_checks: FlagChecks
     error: Clipped | None
     """The body of a failed model call."""
     compaction: ClippedCompaction | None
@@ -262,6 +279,12 @@ def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_erro
         requests=tuple(RequestPreview.of(index, request) for index, request in islice(chosen, limit)),
         callbacks=tuple(CallbackRow.of(callback) for callback in turn.callbacks[:SHOWN_CALLBACKS]),
         packages=tuple(PackageRow(time=row.time, file=row.file, size=row.size) for row in turn.packages),
+        flag_checks=FlagChecks(
+            total=len(turn.flag_checks),
+            last=tuple(
+                FlagCheckRow(time=row.time, correct=row.correct) for row in turn.flag_checks[-SHOWN_CHECKS:]
+            ),
+        ),
         error=clip(turn.error) if turn.error is not None else None,
         compaction=ClippedCompaction(notes=clip(turn.compaction.notes), kept=turn.compaction.kept)
         if turn.compaction

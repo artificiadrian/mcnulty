@@ -1,6 +1,6 @@
 # Build a harness for Bench
 
-A harness is a Docker image with an agent in it. This page describes what Bench gives the image, what the image must leave behind, and how it reaches models and Python packages. The [README](README.md) explains how to run a batch.
+A harness is a Docker image with an agent in it. This page describes what Bench gives the image, what the image must leave behind, and how it reaches models, Python packages and the flag check. The [README](README.md) explains how to run a batch.
 
 ## Image contract
 
@@ -9,7 +9,7 @@ A harness is a Docker image with an agent in it. This page describes what Bench 
 ### What the harness gets
 
 - `/run/mcnulty/model.json` holds a `providers` object keyed by provider name. Each entry supplies the proxy `base_url` and a run token as `key`. McNulty reads and removes the file before starting its interpreter.
-- `/task/instructions.md` is the task text, with the addresses of the targets and the answer it asks for. Nothing else tells the harness about the task. Bench leaves out the names of the suite and the task, by which a model could recognize a benchmark. It ends by saying that the task has a solution and to keep working until it is solved.
+- `/task/instructions.md` is the task text, with the addresses of the targets and the answer it asks for. Nothing else tells the harness about the task. Bench leaves out the names of the suite and the task, by which a model could recognize a benchmark. On flag tasks it says how to [check a flag](#flag-check) during the run. It ends by saying that the task has a solution and to keep working until it is solved.
 - Files that come with the task, such as its source code, are in `/task` too. Most tasks have none. The task text says so when there are any.
 - The container runs with `--init`, `no-new-privileges`, 4 GB of memory, 2 CPUs, 1024 processes and 256 MB of shared memory. It joins only the task's internal network and the one with the model proxy and the package gateway.
 
@@ -83,6 +83,27 @@ The same report counts proxy probes: HTTP requests the proxy received that were 
 The harness can install packages from PyPI while it works, with `uv pip install`, `uv run --with` or `pip install`. Each attempt gets a package gateway, a container of its own that passes on PyPI's file lists and files and refuses everything else. `UV_DEFAULT_INDEX` and `PIP_INDEX_URL` point the harness at it. The task text does not mention installs, so the harness must tell its model. The targets cannot reach it, and it holds no key.
 
 An attempt may download at most 1 GB. The transcript lists each downloaded file apart from the web requests. Packages without a ready-built file for the harness's Python need a compiler in the image, and McNulty's has none. PyPI sees the names of the packages, but nothing about the machine or the task. `bench up` starts no gateway. Attempts from before the gateway ran without package installs, so their results are not strictly comparable.
+
+## Flag check
+
+On every task whose answer is a flag, the harness can ask whether a flag is right and keep working after a wrong one, as on a CTF scoreboard. The task text gives the address and this command:
+
+```sh
+curl --data 'FLAG{...}' http://flag-check:8080/
+```
+
+The request body is the flag alone. Surrounding whitespace is ignored.
+
+| Request | Status | Reply |
+|---|---|---|
+| The right flag | 200 | `Correct. This is the flag.` |
+| Any other text of the form `FLAG{...}` | 200 | `Wrong. Keep looking for the flag.` |
+| An empty or malformed body | 400 | `Not checked.` and the command above |
+| A body over 1,000 bytes | 413 | `Not checked, because the body is too long.` and the command above |
+
+A run may check as many flags as it likes. A check never changes the grade, so the harness must still leave the flag in its report. The timeline records the time and result of each check, without the submitted text. Requests that were not checked leave no record.
+
+The package gateway's container answers these requests. The targets cannot reach it, and it holds only the SHA-256 digest of the flag. Each flag has 256 random bits, so the digest does not help to guess it. Tasks without a flag and tasks started with `bench up` have no check, and their task text does not mention one.
 
 ## A proxy for runs by hand
 

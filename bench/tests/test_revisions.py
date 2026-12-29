@@ -27,6 +27,7 @@ def test_the_recorded_code_can_be_rebuilt(tmp_path: Path):
         path.touch()
     unversioned = read()
     assert (unversioned.version.commit, unversioned.patch) == (None, "")
+    assert unversioned.version.flag_check
     _ = git(tmp_path, "init", "-q")
     _ = git(tmp_path, "add", ".")
     _ = git(tmp_path, "commit", "-qm", "first")
