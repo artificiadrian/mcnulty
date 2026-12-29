@@ -70,7 +70,7 @@ State persists between calls, so the next one can reuse the `alice` session and 
 
 - **Interpreter:** globals, the working directory and environment variables persist for the whole run. Top-level `await` works. A call that hits its timeout (300 seconds by default) is stopped, and the interpreter keeps its state. If a call kills or blocks the interpreter, McNulty starts a fresh one and tells the model what is gone.
 - **Helpers:** `sh()` and `ash()` run shell commands, and `bg()` starts background jobs. HTTP goes through `httpx` or `requests` directly.
-- **Installed tools:** `nmap`, `sqlmap`, `ffuf` with SecLists wordlists, `whatweb`, `curl`, `git`, `nc`, `strings`, `file`, Node.js, and Playwright with headless Firefox.
+- **Installed tools:** `nmap`, `sqlmap`, `ffuf` with SecLists wordlists, `whatweb`, `curl`, `git`, `nc`, `strings`, `file`, Node.js, and Playwright with headless Firefox and Chromium.
 - **Output:** a call returns at most 8 KiB to the model, the start and the end. The full output is saved to `workspace/calls/`, where the model can search it.
 - **Long runs:** when the conversation gets long, McNulty replaces it with the model's notes and the calls it chose to keep. The interpreter keeps its state, and the model can search its earlier calls.
 - **Prompt:** it sets no procedure. It requires a test result for each finding and a known reason before ruling an approach out. The text is in [`prompts.py`](mcnulty/src/mcnulty/prompts.py).
@@ -104,7 +104,9 @@ flowchart LR
 
 ## Benchmark
 
-The repository includes a benchmark that shows whether a change to McNulty helps. It runs the agent on public web CTF tasks, records each run and grades it.
+The repository includes a benchmark that shows whether a change to McNulty helps. It runs the agent on public web CTF tasks, records each run and grades it. As on a CTF scoreboard, the agent can check a flag while it works.
+
+A local dashboard shows what the agent did in each turn: its reasoning, its code, the output and the web requests it sent. Similar requests share one row, so an odd answer among thousands of login attempts stands out. A search finds text anywhere in a run.
 
 ![A finished run of the demo task in the dashboard, with its cost, turns and time](mcnulty/images/dashboard.png)
 

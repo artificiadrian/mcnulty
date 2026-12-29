@@ -42,7 +42,7 @@ uv run bench list arithmetic
 OPENAI_API_KEY=unused uv run bench run arithmetic/product --image bench-arithmetic
 ```
 
-For the five external web suites, fetch their repositories first.
+For the six external web suites, fetch their repositories first.
 
 ```sh
 uv run bench fetch                         # check out the suites at their pinned commits
