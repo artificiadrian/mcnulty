@@ -3,6 +3,7 @@
   import { bytes } from "#lib/ui/format.ts";
   import Frame from "#lib/ui/Frame.svelte";
   import LongText from "#lib/ui/LongText.svelte";
+  import TextButton from "#lib/ui/TextButton.svelte";
   import { cutBody, layOut, requestColors, requestKind } from "./message";
   import PartHeading from "./PartHeading.svelte";
 
@@ -14,6 +15,7 @@
     size,
     text,
     omitted,
+    onsample,
     failed = false,
   }: {
     title: "Request" | "Response";
@@ -26,12 +28,16 @@
     /** The start of the body: null while it loads, empty when it was not saved. */
     text: string | null;
     omitted: Omission | null;
+    /** Opens a saved exchange like this one, if the turn has one. */
+    onsample?: () => void;
     /** Whether the text could not load. */
     failed?: boolean;
   } = $props();
 
   const omissions: Record<Omission, string> = {
     binary: "Binary, not saved",
+    alike: "Like the ones shown above, not saved",
+    turn_limit: "Turn's body limit reached",
     limit: "Not saved, run's body limit reached",
   };
 </script>
@@ -47,7 +53,12 @@
   {:else if text === null}
     <p class="text-dim">{failed ? "Preview unavailable" : "Loading"}</p>
   {:else if !text}
-    <p class="text-dim">{omitted ? omissions[omitted] : "Not saved"}</p>
+    <p class="text-dim">
+      {omitted ? omissions[omitted] : "Not saved"}
+      {#if omitted === "alike" && onsample}
+        <span class="ml-2"><TextButton underlined onclick={onsample}>Open sample</TextButton></span>
+      {/if}
+    </p>
   {:else}
     <Frame><LongText text={layOut(text, type)} cut={cutBody(text, size)} /></Frame>
   {/if}

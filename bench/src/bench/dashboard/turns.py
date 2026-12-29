@@ -1,6 +1,7 @@
 """A turn as the page shows it: its row in the list, and its code, output and requests once opened."""
 
 import hashlib
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from itertools import batched, islice
 
@@ -122,6 +123,28 @@ class SentPreview(Record):
     bytes: int
 
 
+def find_samples(exchanges: Iterable[events.Request | events.Callback]):
+    """The position of the first exchange with a saved body in each group."""
+    found: dict[int, int] = {}
+    for index, exchange in enumerate(exchanges):
+        saved = exchange.sent and exchange.sent.body
+        if exchange.group is not None and (
+            saved or (isinstance(exchange, events.Request) and exchange.received)
+        ):
+            _ = found.setdefault(exchange.group, index)
+    return found
+
+
+def find_sample(exchange: events.Request | events.Callback, samples: Mapping[int, int]):
+    """The position of a similar exchange, for one whose bodies were left out for it."""
+    omitted = {exchange.sent.omitted} if exchange.sent else set[events.Omission | None]()
+    if isinstance(exchange, events.Request):
+        omitted.add(exchange.received_omitted)
+    if exchange.group is None or events.Omission.ALIKE not in omitted:
+        return None
+    return samples.get(exchange.group)
+
+
 def preview_revision(text: str):
     return hashlib.sha256(text.encode()).hexdigest() if text else None
 
@@ -138,9 +161,12 @@ class RequestPreview(Record):
     received_bytes: int
     sent_preview: str | None
     received_preview: str | None
+    sample: int | None
+    """The position of a similar request with its bodies. None when this one was not left out for it, or when
+    the similar one is in the turn before."""
 
     @classmethod
-    def of(cls, index: int, request: events.Request):
+    def of(cls, index: int, request: events.Request, samples: Mapping[int, int]):
         return cls(
             index=index,
             time=request.time,
@@ -152,6 +178,7 @@ class RequestPreview(Record):
             received_bytes=request.received_bytes,
             sent_preview=preview_revision(request.sent.body) if request.sent else None,
             received_preview=preview_revision(request.received),
+            sample=find_sample(request, samples),
         )
 
 
@@ -195,9 +222,11 @@ class CallbackRow(Record):
     body: str
     omitted: events.Omission | None
     bytes: int
+    sample: int | None
+    """The position of an equal callback with its body, as for a request."""
 
     @classmethod
-    def of(cls, callback: events.Callback):
+    def of(cls, callback: events.Callback, samples: Mapping[int, int]):
         sent = callback.sent
         return cls(
             time=callback.time,
@@ -208,6 +237,7 @@ class CallbackRow(Record):
             body=sent.body,
             omitted=sent.omitted,
             bytes=sent.bytes,
+            sample=find_sample(callback, samples),
         )
 
 
@@ -260,6 +290,7 @@ def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_erro
         for index, request in enumerate(turn.requests[first:], first)
         if not only_errors or request.status >= 400
     )
+    samples, equal_callbacks = find_samples(turn.requests), find_samples(turn.callbacks)
     return TurnDetail(
         answer=turn.answer,
         steps=tuple(
@@ -276,8 +307,12 @@ def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_erro
             for step in turn.steps
         ),
         chart=draw_bars(turn.requests),
-        requests=tuple(RequestPreview.of(index, request) for index, request in islice(chosen, limit)),
-        callbacks=tuple(CallbackRow.of(callback) for callback in turn.callbacks[:SHOWN_CALLBACKS]),
+        requests=tuple(
+            RequestPreview.of(index, request, samples) for index, request in islice(chosen, limit)
+        ),
+        callbacks=tuple(
+            CallbackRow.of(callback, equal_callbacks) for callback in turn.callbacks[:SHOWN_CALLBACKS]
+        ),
         packages=tuple(PackageRow(time=row.time, file=row.file, size=row.size) for row in turn.packages),
         flag_checks=FlagChecks(
             total=len(turn.flag_checks),

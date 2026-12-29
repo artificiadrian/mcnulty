@@ -12,7 +12,7 @@ from timelines import BATCH, OLDER, asked, event, request, result
 from bench.analysis.conditions import RunningSide
 from bench.analysis.digest import STRIP_COLUMNS, RunFacts, StopCause, digest
 from bench.analysis.story import tell
-from bench.capture.events import FlagSource, Language
+from bench.capture.events import FlagSource, Language, Omission
 from bench.contract import StopReason
 from bench.dashboard import api as dashboard
 from bench.dashboard import library as batches
@@ -208,6 +208,7 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
         "stopReasons": sorted(StopReason),
         "languages": sorted(Language),
         "flagSources": sorted(FlagSource),
+        "omissions": sorted(Omission),
         "runningSides": sorted(get_args(RunningSide.__value__)),
         "stripColumns": STRIP_COLUMNS,
     }

@@ -106,7 +106,7 @@ def test_a_callback_is_no_request_to_the_target():
     assert [row.model_dump(mode="json") for row in detail.callbacks] == [
         {
             "time": "2026-12-18T07:00:02Z", "sender": "10.0.0.2", "method": "POST", "host": "agent:9000",
-            "url": "/hook", "body": "found=1", "omitted": None, "bytes": 7,
+            "url": "/hook", "body": "found=1", "omitted": None, "bytes": 7, "sample": None,
         }
     ]  # fmt: skip
 

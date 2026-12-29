@@ -106,7 +106,7 @@
       {/if}
       {#each requests as request (request.index)}
         <RequestRow {request} {start} host={hosts > 1} open={open === request.index} onselect={select}>
-          <OpenedRequest {request} {address} {revision} />
+          <OpenedRequest {request} {address} {revision} onpick={pick} />
         </RequestRow>
       {/each}
       {#if cut}

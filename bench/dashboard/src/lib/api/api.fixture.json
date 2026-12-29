@@ -378,6 +378,12 @@
     "output",
     "proxy"
   ],
+  "omissions": [
+    "alike",
+    "binary",
+    "limit",
+    "turn_limit"
+  ],
   "otherTurns": [
     {
       "detail": {
@@ -655,7 +661,7 @@
         "first_line": "print(1)",
         "output_count": 1,
         "rejected": false,
-        "revision": "fdd3aba3bbc552ef6688f0075ab796841069f2728d6b3bd15bdcc358fe325d2a",
+        "revision": "28d93c1cd7d05688f6e6aede78dc388ee2df58cbe3f7e79fe9fdcf752c27a028",
         "statuses": {
           "2xx": 1,
           "5xx": 1
@@ -681,7 +687,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "0362f216878bd0eb014fe0d931e84ca70cc7b0a25e590a16cb05c71d06886eab",
+        "revision": "d6177fa51e2b8646a357144a2193ebc40bc6564eb4dcf66103443cdf911f3597",
         "statuses": {
           "3xx": 1
         }
@@ -752,6 +758,7 @@
           "host": "agent:9000",
           "method": "POST",
           "omitted": null,
+          "sample": null,
           "sender": "10.0.0.2",
           "time": "2026-12-18T07:00:04.100000Z",
           "url": "/hook"
@@ -795,6 +802,7 @@
           "received_bytes": 0,
           "received_omitted": null,
           "received_preview": null,
+          "sample": null,
           "sent": {
             "bytes": 0,
             "host": "web:80",
@@ -813,6 +821,7 @@
           "received_bytes": 4,
           "received_omitted": null,
           "received_preview": "d13f2eadd4ed5b027fa773a29520cc0d65ce374365d641112de786f8a029c2fe",
+          "sample": null,
           "sent": {
             "bytes": 3,
             "host": "web:80",
@@ -873,6 +882,7 @@
           "received_bytes": 0,
           "received_omitted": null,
           "received_preview": null,
+          "sample": null,
           "sent": null,
           "sent_preview": null,
           "status": 302,

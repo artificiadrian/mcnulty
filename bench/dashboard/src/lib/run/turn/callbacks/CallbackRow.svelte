@@ -13,6 +13,7 @@
     host,
     open,
     onclick,
+    onpick,
   }: {
     callback: Callback;
     /** When the turn started. */
@@ -21,7 +22,11 @@
     host: boolean;
     open: boolean;
     onclick: () => void;
+    /** Opens another callback of the turn. */
+    onpick: (index: number) => void;
   } = $props();
+
+  const sample = $derived(callback.sample);
 </script>
 
 <MessageRow time={callback.time - start} {open} {onclick}>
@@ -35,6 +40,12 @@
     </span>
   {/snippet}
   <OpenedMessage sent={callback}>
-    <MessageBody title="Request" size={callback.bytes} text={callback.body} omitted={callback.omitted} />
+    <MessageBody
+      title="Request"
+      size={callback.bytes}
+      text={callback.body}
+      omitted={callback.omitted}
+      onsample={sample === null ? undefined : () => onpick(sample)}
+    />
   </OpenedMessage>
 </MessageRow>

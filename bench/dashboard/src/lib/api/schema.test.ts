@@ -9,6 +9,7 @@ import {
   flagSource,
   language,
   matchSource,
+  omission,
   requestBodies,
   runDetail,
   runningSide,
@@ -48,6 +49,7 @@ test("the enums hold every value the API sends", () => {
   expect(new Set(stopReason.options)).toEqual(new Set(fixture.stopReasons));
   expect(new Set(language.options)).toEqual(new Set(fixture.languages));
   expect(new Set(flagSource.options)).toEqual(new Set(fixture.flagSources));
+  expect(new Set(omission.options)).toEqual(new Set(fixture.omissions));
   expect(new Set(runningSide.options)).toEqual(new Set(fixture.runningSides));
 });
 

@@ -7,7 +7,12 @@
    * An opened request's bodies, loaded once. While a run is live its turn's `revision` keeps changing: loaded
    * bodies stay, and a failed load is tried again.
    */
-  let { request, address, revision }: { request: Request; address: string; revision: string } = $props();
+  let {
+    request,
+    address,
+    revision,
+    onsample,
+  }: { request: Request; address: string; revision: string; onsample?: () => void } = $props();
 
   const url = $derived(
     request.sent_preview || request.received_preview ? paths.detail(address, revision, request.index) : null,
@@ -41,6 +46,7 @@
       size={request.sent.bytes}
       text={request.sent_preview ? (bodies?.sent ?? null) : ""}
       omitted={request.sent.omitted}
+      onsample={request.received_omitted === "alike" ? undefined : onsample}
       {failed}
     />
   {/if}
@@ -51,6 +57,7 @@
     size={request.received_bytes}
     text={request.received_preview ? (bodies?.received ?? null) : ""}
     omitted={request.received_omitted}
+    {onsample}
     {failed}
   />
 </div>
