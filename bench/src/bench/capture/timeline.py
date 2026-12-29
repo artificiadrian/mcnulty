@@ -14,7 +14,7 @@ from pathlib import Path
 from threading import RLock, Thread, current_thread
 from typing import IO, final
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from bench.capture.events import Loss, Package, State, TimelineEvent, now
 from bench.records import Record
@@ -67,6 +67,15 @@ class Timeline:
 FOLLOW_SECONDS = 1
 
 
+def problem(error: Exception):
+    """What is wrong with a line. Leaves out messages, because they can quote the line and so run output."""
+    name = type(error).__name__
+    if not isinstance(error, ValidationError):
+        return name
+    rows = error.errors(include_url=False, include_context=False, include_input=False)
+    return f"{name}: " + ", ".join(" ".join((*map(str, row["loc"]), row["type"])) for row in rows[:3])
+
+
 @contextmanager
 def follow(
     source: str,
@@ -115,8 +124,7 @@ def follow(
                     try:
                         handle(line)
                     except Exception as error:
-                        # The message can quote the line, which may hold run output.
-                        timeline.loss(f"{source} line {number} unreadable ({type(error).__name__})")
+                        timeline.loss(f"{source} line {number} unreadable ({problem(error)})")
 
     thread = Thread(target=read, daemon=True)
     thread.start()
