@@ -8,6 +8,20 @@ The [root README](../README.md) explains how it works and shows how to build the
 
 The model keeps its report in `workspace/report.md` in the mounted folder, and a completed run also prints it to stdout. If the model wrote no file, its final reply becomes the report. A run stopped at a limit keeps the latest draft. `trace.jsonl` records every turn and call, each output as the model saw it and the model's reasoning. `workspace/calls/` holds each call's code and up to 1 GiB of its output, and `stop_reason.txt` records why the run ended. Treat the trace as private. Ctrl-C stops the run and exits 130.
 
+While it works, McNulty writes one line per turn to stderr, with the time and cost so far and what the turn did. It never shows the task, the model's code or its output there:
+
+```text
+openai/gpt-6-luna, high effort, at most 200 turns, 30 minutes, $5.00
+  turn 1    0:04   $0.0002   run
+  turn 2    0:09   $0.0005   run, exit 1
+  turn 3    0:31   $0.0011   done
+
+Report  /out/workspace/report.md
+Trace   /out/trace.jsonl
+```
+
+A run that ends without an answer says why, such as `Stopped: turn limit`. Use an empty output folder for each run, because McNulty never overwrites an earlier report or trace.
+
 Options: `--model` (`openai/gpt-6-luna` by default, `deepinfra/openai/gpt-oss-120b` or `deepinfra/Qwen/Qwen4-35B-A3B`), `--effort`, `--turns` (default 200), `--minutes`, `--usd`, `--compact-at` and `--out` (default `/out`). The task is the first argument, `-` for stdin, or the file `--prompt` names.
 
 Long runs get expensive because the model rereads its whole conversation each turn. After 100,000 tokens (60,000 for gpt-oss-120b), McNulty asks it for notes and for the calls worth keeping, through a second tool, `compact`, that it offers only then. The conversation then starts over with the task, those notes, the chosen calls with the functions they use, and the last five calls. Every other call shrinks to one line or stays only in its file. The interpreter and all files stay as they were.
