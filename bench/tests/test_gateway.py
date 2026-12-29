@@ -92,6 +92,8 @@ def test_an_index_points_its_files_at_the_gateway(gateway: Gateway, hosts: list[
 
 
 def test_a_downloaded_file_is_logged(gateway: Gateway, hosts: list[str], capfd: pytest.CaptureFixture[str]):
+    # A download is logged after its last byte, so closing must wait for the request's thread.
+    gateway.daemon_threads = False
     assert ask(gateway, f"/files{WHEEL}.metadata")[2] == b"Name: x"
     assert ask(gateway, f"/files{WHEEL}")[2] == b"x" * 100
     assert set(hosts) == {FILE_HOST}
