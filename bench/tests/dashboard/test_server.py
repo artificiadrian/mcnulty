@@ -12,6 +12,7 @@ from timelines import (
     EVENTS,
     OLDER,
     asked,
+    callback,
     event,
     finished,
     record,
@@ -182,6 +183,41 @@ def test_a_page_of_requests_keeps_their_positions(client: TestClient[Litestar]):
     assert [row["index"] for row in client.get(f"{root}/turns/1", params=page).json()["requests"]] == [1]
     for wrong in ({"first": -1}, {"limit": 0}):
         assert client.get(f"{root}/turns/1", params=page | wrong).status_code == 400
+
+
+def test_a_turn_opens_by_groups(client: TestClient[Litestar], library: Library):
+    items = [asked(1), *(request(2 + index / 100, "/a", 200, likeness=str(index)) for index in range(30))]
+    _ = rerecord(
+        library.root / BATCH / "xbow/a/1", [*items, callback(3, "/hook", "id=1"), finished(Status.PASS)]
+    )
+    run = f"/api/batches/{BATCH}/runs/xbow/a/1"
+    turn = f"{run}/turns/1"
+    params = {"revision": client.get(run).json()["timeline"][0]["revision"]}
+    groups = client.get(f"{turn}/groups", params=params).json()
+    [many], [hook] = groups["requests"], groups["callbacks"]
+    assert (many["kind"], many["answers"]) == ("many", 30)
+    page = client.get(f"{turn}/many/{many['id']}", params=params | {"first": 25, "limit": 10}).json()
+    assert (page["total"], len(page["groups"])) == (30, 5)
+    group = f"{turn}/groups/{page['groups'][0]['id']}"
+    [row] = client.get(group, params=params).json()["requests"]
+    assert (row["index"], row["sent"]["url"]) == (25, "/a")
+    called = client.get(f"{turn}/callbacks/{hook['id']}", params=params).json()
+    assert [callback["body"] for callback in called["callbacks"]] == ["id=1"]
+    for kind in ("groups", "many", "callbacks"):
+        assert client.get(f"{turn}/{kind}/99999", params=params).status_code == 404
+    assert client.get(group, params=params | {"limit": 1001}).status_code == 400
+    assert client.get(group, params={"revision": "1-2"}).status_code == 409
+
+
+def test_a_run_can_be_searched(client: TestClient[Litestar]):
+    url = f"/api/batches/{BATCH}/runs/xbow/a/1/search"
+    result = client.get(url, params={"text": "OOPS"}).json()
+    [hit] = result["hits"]
+    assert (hit["turn"], hit["place"], hit["excerpt"]["match"]) == (1, "request", "oops")
+    assert result["partial"] is False
+    assert client.get(url, params={"text": ""}).status_code == 400
+    assert client.get(url).status_code == 400
+    assert client.get(url.replace("/a/1/", "/a/9/"), params={"text": "x"}).status_code == 404
 
 
 OTHER_TURNS = [

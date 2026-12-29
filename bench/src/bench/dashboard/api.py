@@ -24,6 +24,17 @@ from litestar.response import File
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
 from bench.analysis.exchanges import Bodies, read_bodies
+from bench.analysis.groups import (
+    CallbackPage,
+    GroupPage,
+    RequestPage,
+    TurnGroups,
+    group_turn,
+    open_callbacks,
+    open_group,
+    open_many,
+)
+from bench.analysis.search import SearchResult, search
 from bench.dashboard.library import (
     PATIENCE,
     AbsentError,
@@ -38,6 +49,11 @@ from bench.suites.base import task_id
 
 GC_THRESHOLD = 100_000
 SWITCH_SECONDS = 0.0001
+# How many rows of a group a page gets unless it asks for another number.
+PAGE_ROWS = 100
+SEARCH_CHARACTERS = 1000
+First = Annotated[int, QueryParameter(ge=0)]
+Limit = Annotated[int, QueryParameter(ge=1, le=1000)]
 PAGE = Path(__file__).parents[1] / "page"
 # SvelteKit's page for every address: its router in the browser reads the rest of the address.
 FALLBACK = "200.html"
@@ -120,7 +136,7 @@ def make_app(runs: Path, patience: float = PATIENCE):
         address: NamedDependency[RunAddress],
         number: FromPath[int],
         revision: FromQuery[str],
-        first: Annotated[int, QueryParameter(ge=0)] = 0,
+        first: First = 0,
         limit: Annotated[int | None, QueryParameter(ge=1)] = None,
         errors: FromQuery[bool] = False,
     ) -> TurnDetail:
@@ -137,6 +153,60 @@ def make_app(runs: Path, patience: float = PATIENCE):
         with opened(address, number, revision) as shown:
             return found(read_bodies(shown.database, shown.turn, row))
 
+    @get(run_paths("/turns/{number:int}/groups"), sync_to_thread=True)
+    def groups(
+        address: NamedDependency[RunAddress], number: FromPath[int], revision: FromQuery[str]
+    ) -> TurnGroups:
+        with opened(address, number, revision) as shown:
+            return group_turn(shown.database, shown.turn)
+
+    @get(run_paths("/turns/{number:int}/groups/{row:int}"), sync_to_thread=True)
+    def group(
+        address: NamedDependency[RunAddress],
+        number: FromPath[int],
+        row: FromPath[int],
+        revision: FromQuery[str],
+        first: First = 0,
+        limit: Limit = PAGE_ROWS,
+    ) -> RequestPage:
+        with opened(address, number, revision) as shown:
+            return found(open_group(shown.database, shown.turn, row, first=first, limit=limit))
+
+    @get(run_paths("/turns/{number:int}/many/{row:int}"), sync_to_thread=True)
+    def many(
+        address: NamedDependency[RunAddress],
+        number: FromPath[int],
+        row: FromPath[int],
+        revision: FromQuery[str],
+        first: First = 0,
+        limit: Limit = PAGE_ROWS,
+    ) -> GroupPage:
+        with opened(address, number, revision) as shown:
+            return found(open_many(shown.database, shown.turn, row, first=first, limit=limit))
+
+    @get(run_paths("/turns/{number:int}/callbacks/{row:int}"), sync_to_thread=True)
+    def callbacks(
+        address: NamedDependency[RunAddress],
+        number: FromPath[int],
+        row: FromPath[int],
+        revision: FromQuery[str],
+        first: First = 0,
+        limit: Limit = PAGE_ROWS,
+    ) -> CallbackPage:
+        with opened(address, number, revision) as shown:
+            return found(open_callbacks(shown.database, shown.turn, row, first=first, limit=limit))
+
+    @get(run_paths("/search"), sync_to_thread=True)
+    def find(
+        address: NamedDependency[RunAddress],
+        text: Annotated[str, QueryParameter(min_length=1, max_length=SEARCH_CHARACTERS)],
+    ) -> SearchResult:
+        try:
+            with library.open_run(address.batch, address.task, address.attempt) as database:
+                return search(database, text)
+        except AbsentError as error:
+            raise NotFoundException from error
+
     # Every other address is the page's own. It never reaches a file of a run.
     @get(["/", "/{path:path}"])
     async def page() -> File:
@@ -149,6 +219,11 @@ def make_app(runs: Path, patience: float = PATIENCE):
             run,
             turn,
             request,
+            groups,
+            group,
+            many,
+            callbacks,
+            find,
             page,
             # After a new build, an old tab asks for scripts that are gone. They must fail as missing.
             # This router skips the app's headers; an open tab finds a new build through _app/version.json.
