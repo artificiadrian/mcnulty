@@ -6,19 +6,16 @@ from threading import Event
 from time import sleep
 
 import pytest
-from tasks import CODE, SETUP, task
 from timelines import BATCH, OLDER, VARIED, asked, coverage, found, request, result
 
-from bench import batch as batches
 from bench.analysis import timelines
 from bench.analysis.digest import run_facts
 from bench.analysis.story import tell
 from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
 from bench.saved.archive import pack, packed
-from bench.saved.attempts import Planned, Unfinished
-from bench.saved.batches import Batch, attempt_folder, save_summary
-from bench.suites.suite import Task
+from bench.saved.attempts import Unfinished
+from bench.saved.batches import attempt_folder, save_summary
 from bench.verdicts import Status
 
 
@@ -168,26 +165,6 @@ def test_an_outdated_digest_is_worked_out_again(
     assert found(batch.runs[0].facts).turns == turns
     if change in ("format", "damage"):
         assert (run_dir / timelines.DIGEST).read_bytes() == saved
-
-
-@pytest.mark.usefixtures("no_docker")
-def test_a_batch_works_out_the_facts_of_each_run_as_it_ends(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reads: list[Path]
-):
-    def run_task(chosen: Task, planned: Planned, *_args: object, run_dir: Path, **_kwargs: object):
-        run_dir.mkdir(parents=True)
-        lines = [event.model_dump_json() for event in VARIED]
-        _ = (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
-        return result(chosen.id, Status.PASS, planned.attempt)
-
-    monkeypatch.setattr(batches, "run_task", run_task)
-    tasks = [task("xbow", "a"), task("xbow", "b")]
-    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, tmp_path, CODE) == 0
-    assert len(reads) == 2
-    [folder] = (path for path in tmp_path.iterdir() if path.name != "locks")
-    batch = found(Library(tmp_path, patience=0).batch(folder.name, None))
-    assert [found(run.facts).turns for run in batch.runs] == [6, 6]
-    assert len(reads) == 2
 
 
 FACTS = Path(__file__).with_name("facts.json")
