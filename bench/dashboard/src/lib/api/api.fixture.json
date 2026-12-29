@@ -186,7 +186,7 @@
               "bad": true,
               "service": "web",
               "text": "is unhealthy",
-              "time": "2026-12-18T07:00:04.500+00:00",
+              "time": "2026-12-18T07:00:04.500000Z",
               "turn": 1
             }
           ],
@@ -196,7 +196,7 @@
           "observation": {
             "source": "output",
             "spent": 0.5,
-            "time": "2026-12-18T07:00:05.000+00:00",
+            "time": "2026-12-18T07:00:05Z",
             "turn": 1,
             "uncertain": true
           },
@@ -446,7 +446,7 @@
         "first_line": "1 / 0",
         "output_count": 1,
         "rejected": false,
-        "revision": "5b0af5caf83ba94b14e0c3b68232d0f8b9b7826ea79332aa93c837aa5a06a144",
+        "revision": "0-4",
         "statuses": {}
       }
     },
@@ -496,7 +496,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "52825e6a9b75bfffbe7eaeacca466d2e3e1be7b1bb2f0a45a082686797a077ff",
+        "revision": "0-6",
         "statuses": {}
       }
     },
@@ -557,7 +557,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "8d0052be502689b93165088c7315551a111e89fef51a1f21dbee335618cffa7a",
+        "revision": "0-7",
         "statuses": {}
       }
     }
@@ -596,7 +596,7 @@
             "bad": true,
             "service": "web",
             "text": "is unhealthy",
-            "time": "2026-12-18T07:00:04.500+00:00",
+            "time": "2026-12-18T07:00:04.500000Z",
             "turn": 1
           }
         ],
@@ -606,7 +606,7 @@
         "observation": {
           "source": "output",
           "spent": 0.5,
-          "time": "2026-12-18T07:00:05.000+00:00",
+          "time": "2026-12-18T07:00:05Z",
           "turn": 1,
           "uncertain": true
         },
@@ -670,7 +670,7 @@
         "first_line": "print(1)",
         "output_count": 1,
         "rejected": false,
-        "revision": "28d93c1cd7d05688f6e6aede78dc388ee2df58cbe3f7e79fe9fdcf752c27a028",
+        "revision": "1797577200000-16",
         "statuses": {
           "2xx": 1,
           "5xx": 1
@@ -697,7 +697,7 @@
         "first_line": "",
         "output_count": 0,
         "rejected": false,
-        "revision": "d6177fa51e2b8646a357144a2193ebc40bc6564eb4dcf66103443cdf911f3597",
+        "revision": "1797577200000-21",
         "statuses": {
           "3xx": 1
         }
@@ -729,7 +729,9 @@
         "time": "2026-12-18T07:00:05.500000Z"
       }
     ],
-    "unplaced_gaps": []
+    "unplaced_gaps": [],
+    "version": null,
+    "whole": true
   },
   "runningSides": [
     "Baseline",
@@ -767,6 +769,7 @@
           "body": "found=1",
           "bytes": 7,
           "host": "agent:9000",
+          "id": 11,
           "method": "POST",
           "omitted": null,
           "sample": null,
@@ -808,6 +811,7 @@
       ],
       "requests": [
         {
+          "id": 4,
           "index": 0,
           "ms": 1.0,
           "received_bytes": 0,
@@ -827,6 +831,7 @@
           "type": "text/plain"
         },
         {
+          "id": 10,
           "index": 1,
           "ms": 1.0,
           "received_bytes": 4,
@@ -888,6 +893,7 @@
       "packages": [],
       "requests": [
         {
+          "id": 19,
           "index": 0,
           "ms": null,
           "received_bytes": 0,

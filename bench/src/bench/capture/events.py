@@ -1,12 +1,11 @@
-"""The events of a run's timeline, `events.jsonl`: one model per kind, written by `capture` and the runner
-and read by `analysis` for the dashboard and `bench compare`."""
+"""What Bench sees of a run, one model per kind. `Timeline` writes each into the tables of `layout`."""
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Literal
 
 from mcnulty.providers.base import ProviderName
-from pydantic import AwareDatetime, Field, NonNegativeInt, PlainSerializer, TypeAdapter
+from pydantic import AwareDatetime, Field, NonNegativeInt, PositiveInt
 from pydantic.networks import IPvAnyAddress
 
 from bench.proxy.records import RefusalCode
@@ -15,69 +14,62 @@ from bench.suites.files import GivenFile
 from bench.verdicts import Status
 
 
-class Kind(StrEnum):
-    PREPARING = "preparing"
-    SERVICES_READY = "services_ready"
-    FILES_GIVEN = "files_given"
-    HARNESS_STARTED = "harness_started"
-    HARNESS_ENDED = "harness_ended"
-    FINISHED = "finished"
-    FLAG_SEEN = "flag_seen"
-    ASKED = "asked"
-    REPLIED = "replied"
-    THOUGHT = "thought"
-    ANSWER = "answer"
-    FAILED = "failed"
-    REFUSED = "refused"
-    CALL = "call"
-    OUTPUT = "output"
-    COMPACTED = "compacted"
-    REQUEST = "request"
-    CALLBACK = "callback"
-    PACKAGE = "package"
-    FLAG_CHECK = "flag_check"
-    STATE = "state"
-    LOSS = "loss"
-
-
 def now():
     return datetime.now(UTC)
 
 
-def milliseconds(time: datetime):
-    return time.astimezone(UTC).isoformat(timespec="milliseconds")
-
-
-type EventTime = Annotated[AwareDatetime, PlainSerializer(milliseconds)]
-
-
 class Event(Record):
-    time: EventTime
+    time: AwareDatetime
 
 
-class Loss(Event):
-    kind: Literal[Kind.LOSS] = Kind.LOSS
-    text: str
+class GapKind(StrEnum):
+    """What was lost."""
+
+    REQUESTS = "requests"
+    """Lines of the traffic recorder that Bench could not read. Each held a request or an answer."""
+    PACKETS = "packets"
+    """What the traffic recorder was too slow for."""
+    DETAILS = "details"
+    """Requests that waited too long for their answer, so only the answers are saved."""
+    RESPONSES = "responses"
+    """Responses without a status code."""
+    TRAFFIC = "traffic"
+    """The traffic recorder did not run all the time."""
+    MODEL = "model"
+    SERVICES = "services"
+    GATEWAY = "gateway"
+    """Package downloads and flag checks."""
+    OUTPUT = "output"
+    """Files the harness wrote."""
+    TIMELINE = "timeline"
+    """Lines of an earlier format's timeline that could not be read."""
+    OTHER = "other"
+
+
+class Gap(Event):
+    """Something Bench could not record. Its time is when Bench noticed it."""
+
+    kind: GapKind
+    count: PositiveInt = 1
+    detail: str
+    """The technical report, without run content."""
 
 
 class Preparing(Event):
-    kind: Literal[Kind.PREPARING] = Kind.PREPARING
+    pass
 
 
 class ServicesReady(Event):
-    kind: Literal[Kind.SERVICES_READY] = Kind.SERVICES_READY
     targets: tuple[str, ...]
 
 
 class FilesGiven(Event):
     """The task's own files that the harness got. The pinned commit holds their content."""
 
-    kind: Literal[Kind.FILES_GIVEN] = Kind.FILES_GIVEN
     files: tuple[GivenFile, ...]
 
 
 class HarnessStarted(Event):
-    kind: Literal[Kind.HARNESS_STARTED] = Kind.HARNESS_STARTED
     directions: bool = False
     """Whether the recorder tells callbacks and the harness's requests to itself from requests to a target.
     Without it, all three are saved as requests."""
@@ -86,14 +78,12 @@ class HarnessStarted(Event):
 
 
 class HarnessEnded(Event):
-    kind: Literal[Kind.HARNESS_ENDED] = Kind.HARNESS_ENDED
     exit_code: int | None
     """None when Bench stopped the harness at its timeout."""
     timed_out: bool
 
 
 class Finished(Event):
-    kind: Literal[Kind.FINISHED] = Kind.FINISHED
     status: Status
     text: str
 
@@ -111,7 +101,6 @@ class FlagSource(StrEnum):
 
 
 class FlagSeen(Event):
-    kind: Literal[Kind.FLAG_SEEN] = Kind.FLAG_SEEN
     turn: int | None = None
     """The originating request ID when known. Its time can precede the observation."""
     source: FlagSource | None = None
@@ -121,13 +110,11 @@ class FlagSeen(Event):
 
 
 class Asked(TurnEvent):
-    kind: Literal[Kind.ASKED] = Kind.ASKED
     model: str | None = None
     provider: ProviderName | None = None
 
 
 class Replied(TurnEvent):
-    kind: Literal[Kind.REPLIED] = Kind.REPLIED
     usd: float = Field(ge=0, allow_inf_nan=False)
     total_usd: float = Field(ge=0, allow_inf_nan=False)
     input_tokens: NonNegativeInt
@@ -136,18 +123,15 @@ class Replied(TurnEvent):
 
 class Thought(TurnEvent):
     choice: int | None = None
-    kind: Literal[Kind.THOUGHT] = Kind.THOUGHT
     text: str
 
 
 class ModelText(TurnEvent):
     choice: int | None = None
-    kind: Literal[Kind.ANSWER] = Kind.ANSWER
     text: str
 
 
 class ModelFailed(TurnEvent):
-    kind: Literal[Kind.FAILED] = Kind.FAILED
     usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     """The highest possible charge for a lost reply. None when unknown."""
     status: int
@@ -155,7 +139,6 @@ class ModelFailed(TurnEvent):
 
 
 class Refused(Event):
-    kind: Literal[Kind.REFUSED] = Kind.REFUSED
     status: int
     code: RefusalCode
     text: str
@@ -174,7 +157,6 @@ COMPACT = "compact"
 
 class Call(TurnEvent):
     choice: int | None = None
-    kind: Literal[Kind.CALL] = Kind.CALL
     name: str
     call_id: str | None = None
     text: str
@@ -183,7 +165,6 @@ class Call(TurnEvent):
 
 
 class Output(TurnEvent):
-    kind: Literal[Kind.OUTPUT] = Kind.OUTPUT
     call_index: int | None = None
     """Zero-based call within the originating turn, absent for unmatched observations."""
     call_id: str | None = None
@@ -193,7 +174,6 @@ class Output(TurnEvent):
 class Compacted(TurnEvent):
     """The model shortened its context with the reply's only call."""
 
-    kind: Literal[Kind.COMPACTED] = Kind.COMPACTED
     notes: str
     keep: tuple[int, ...]
     """The numbers of the calls it asked to keep. McNulty also keeps the latest ones."""
@@ -211,51 +191,65 @@ class Omission(StrEnum):
     """The run had already saved as much body text as one run may. Only earlier runs hold this."""
 
 
-class Sent(Record):
-    """What the recorder saw of a request."""
-
-    method: str
-    host: str
-    url: str
-    body: str
+class Body(Record):
+    text: str = ""
     """The body's start."""
     omitted: Omission | None = None
-    bytes: NonNegativeInt
+    bytes: NonNegativeInt = 0
     """The whole body's size."""
 
 
-class Exchange(Event):
-    group: NonNegativeInt | None = None
-    """The number of its group of similar exchanges within a turn, whose first ones keep their bodies. None
-    without any body text, when the turn's limit left out the whole group, and in earlier runs."""
+class ExchangeGroup(Record):
+    """What similar requests of a turn share."""
+
+    method: str | None
+    """This, `host` and `path` are None when the recorder saw only the response, because the request came too
+    early or was dropped."""
+    host: str | None
+    path: str | None
+    """Numbers and tokens are replaced by a mark. None beside a method when many paths gave this answer."""
+    status: NonNegativeInt
+    type: str
+    """The response's content type."""
+    alike: bool
+    """Whether the answers are similar. False when they were not compared."""
 
 
-class Request(Exchange):
+class Request(Event):
     """An answered HTTP request of the harness."""
 
-    kind: Literal[Kind.REQUEST] = Kind.REQUEST
-    sent: Sent | None
-    """None when the recorder saw only the response, because the request came too early or was dropped."""
-    status: NonNegativeInt
+    group: int
+    """The row of its `ExchangeGroup`."""
+    url: str | None
+    """This and `sent` are None when the recorder saw only the response."""
     ms: float | None = Field(ge=0, allow_inf_nan=False)
-    type: str
-    received: str
-    received_omitted: Omission | None = None
-    received_bytes: NonNegativeInt
+    sent: Body | None
+    received: Body
 
 
-class Callback(Exchange):
+class Callback(Event):
     """An HTTP request that another machine sent to the harness. The harness's answer is not saved."""
 
-    kind: Literal[Kind.CALLBACK] = Kind.CALLBACK
     sender: IPvAnyAddress
-    sent: Sent
+    method: str
+    host: str
+    url: str
+    body: Body
+    sample: int | None = None
+    """The row of an equal callback with its body, for one that was left out for it."""
+
+
+class GatewayKind(StrEnum):
+    """What a line of the package gateway's log holds."""
+
+    PACKAGE = "package"
+    FLAG_CHECK = "flag_check"
 
 
 class Package(Event):
     """A Python package file that the harness downloaded. Its install may still have failed."""
 
-    kind: Literal[Kind.PACKAGE] = Kind.PACKAGE
+    kind: Literal[GatewayKind.PACKAGE] = GatewayKind.PACKAGE
     file: str
     size: NonNegativeInt
 
@@ -263,20 +257,19 @@ class Package(Event):
 class FlagCheck(Event):
     """A flag that the harness checked during the run. The submitted text is not saved."""
 
-    kind: Literal[Kind.FLAG_CHECK] = Kind.FLAG_CHECK
+    kind: Literal[GatewayKind.FLAG_CHECK] = GatewayKind.FLAG_CHECK
     correct: bool
 
 
 class State(Event):
-    kind: Literal[Kind.STATE] = Kind.STATE
     service: str
     text: str
     bad: bool
 
 
-type TimelineEvent = Annotated[
+type TimelineEvent = (
     Preparing
-    | Loss
+    | Gap
     | ServicesReady
     | FilesGiven
     | HarnessStarted
@@ -296,7 +289,5 @@ type TimelineEvent = Annotated[
     | Callback
     | Package
     | FlagCheck
-    | State,
-    Field(discriminator="kind"),
-]
-EVENT: TypeAdapter[TimelineEvent] = TypeAdapter(TimelineEvent)
+    | State
+)

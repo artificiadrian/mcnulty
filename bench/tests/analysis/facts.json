@@ -12,14 +12,14 @@
           "bad": true,
           "service": "web",
           "text": "is unhealthy",
-          "time": "2026-12-18T07:00:01.600+00:00",
+          "time": "2026-12-18T07:00:01.600000Z",
           "turn": null
         },
         {
           "bad": false,
           "service": "web",
           "text": "is healthy",
-          "time": "2026-12-18T07:00:09.000+00:00",
+          "time": "2026-12-18T07:00:09Z",
           "turn": 3
         }
       ],
@@ -32,7 +32,7 @@
       "observation": {
         "source": "output",
         "spent": 0.78,
-        "time": "2026-12-18T07:00:11.000+00:00",
+        "time": "2026-12-18T07:00:11Z",
         "turn": 2,
         "uncertain": true
       },
@@ -90,5 +90,5 @@
     ],
     "uncertain": false
   },
-  "version": 2
+  "version": 3
 }

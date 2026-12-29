@@ -1,20 +1,17 @@
 """What the dashboard says about a whole run, worked out from its story."""
 
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import StrEnum
 from itertools import batched, groupby
 
 from bench.analysis.gaps import Problem
-from bench.analysis.story import Incident, Observation, Story, Turn, count_statuses, errors
+from bench.analysis.story import Incident, Observation, Story, Turn
+from bench.analysis.traffic import count_errors
 from bench.contract import CANCELLED_EXIT
 from bench.records import Record
 
 STRIP_COLUMNS = 40
-
-
-# A scan can send hundreds of thousands of requests, far more than either chart has pixels.
-TRAFFIC_SLICES = 3000
 
 
 class StopCause(StrEnum):
@@ -63,45 +60,9 @@ def ending(story: Story):
         return StopCause.MODEL
     if end.exit_code:
         return StopCause.HARNESS if last else StopCause.STARTUP
-    if last and last.answers and not last.compaction and not any(step.call for step in last.steps):
+    if last and last.answered and not last.called and not last.facts.compaction:
         return StopCause.REPLY
     return StopCause.STOPPED
-
-
-class TrafficSlice(Record):
-    """The requests and callbacks of a short time from `time` on."""
-
-    time: datetime
-    requests: int
-    failed: int
-    """The requests with a server error."""
-    callbacks: int
-
-
-def slice_traffic(turns: tuple[Turn, ...]):
-    """The run's traffic over time. A slice lasts a power of two milliseconds and starts at a multiple of it,
-    so a live run's slices stay in place as it grows."""
-    moments = [
-        (round(request.time.timestamp() * 1000), request.status >= 500)
-        for turn in turns
-        for request in turn.requests
-    ]
-    called = [round(callback.time.timestamp() * 1000) for turn in turns for callback in turn.callbacks]
-    times = [*(moment for moment, _ in moments), *called]
-    if not times:
-        return
-    length = max(times) - min(times)
-    step = 1
-    while length // step >= TRAFFIC_SLICES - 1:
-        step *= 2
-    requests = Counter(moment // step for moment, _ in moments)
-    failed = Counter(moment // step for moment, bad in moments if bad)
-    callbacks = Counter(moment // step for moment in called)
-    for index in sorted(requests.keys() | callbacks.keys()):
-        start = datetime.fromtimestamp(index * step / 1000, UTC)
-        yield TrafficSlice(
-            time=start, requests=requests[index], failed=failed[index], callbacks=callbacks[index]
-        )
 
 
 class StripPart(Record):
@@ -118,8 +79,8 @@ def strip(turns: tuple[Turn, ...]):
         StripPart(
             first=group[0].facts.number,
             last=group[-1].facts.number,
-            requests=sum(len(turn.requests) for turn in group),
-            failed=sum(errors(turn.statuses, 5) for turn in group),
+            requests=sum(sum(turn.statuses.values()) for turn in group),
+            failed=sum(count_errors(turn.statuses, 5) for turn in group),
         )
         for group in batched(turns, size, strict=False)
     ]
@@ -168,7 +129,7 @@ def run_facts(story: Story):
 
 
 def digest(story: Story):
-    statuses = Counter(count_statuses(story.unassigned_statuses))
+    statuses = Counter(story.unassigned_statuses)
     for turn in story.turns:
         statuses.update(turn.statuses)
     return Digest(
@@ -186,8 +147,8 @@ def digest(story: Story):
         requests=statuses.total(),
         model_errors=sum(bool(turn.facts.failure) for turn in story.turns),
         client_errors=statuses["4xx"],
-        server_errors=errors(statuses, 5),
-        callbacks=story.unassigned_callbacks + sum(len(turn.callbacks) for turn in story.turns),
+        server_errors=count_errors(statuses, 5),
+        callbacks=story.unassigned_callbacks + sum(turn.callbacks for turn in story.turns),
         directions=story.directions,
         wrong_checks=story.wrong_checks,
         incidents=story.incidents,

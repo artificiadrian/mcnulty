@@ -17,8 +17,9 @@ from bench.capture.events import (
     Compacted,
     FlagSeen,
     FlagSource,
+    Gap,
+    GapKind,
     Language,
-    Loss,
     ModelFailed,
     ModelText,
     Output,
@@ -268,13 +269,9 @@ class ModelStream:
 
     def _publish(self, projection: Projection, row: Row, number: int):
         events = projection.events(row, number)
-        text = "\n".join(event.model_dump_json() for event in events)
         with self.timeline.lock:
             if not self.timeline.retired():
-                for event in events:
-                    if isinstance(event, Asked):
-                        self.timeline.begin_turn(event.time)
-                self.timeline.append(text)
+                _ = self.timeline.add_together(events)
                 self.lines = number
 
 
@@ -310,7 +307,8 @@ class Projection:
                     self.uncertain |= row.cost is None
                     self.reply(row, events)
         except ValidationError:
-            events.append(Loss(time=row.time, text=f"model.jsonl line {number} has unsupported detail"))
+            detail = f"model.jsonl line {number} has unsupported detail"
+            events.append(Gap(time=row.time, kind=GapKind.MODEL, detail=detail))
 
         # The grade uses the full proxy record, including fields the timeline cannot display.
         if self.flag and not self.flag_seen and self.flag in row.model_dump_json(exclude_unset=True):

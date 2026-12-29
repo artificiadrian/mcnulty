@@ -2,6 +2,8 @@
 
 import logging
 from collections import Counter
+from collections.abc import Generator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -17,18 +19,20 @@ from bench.analysis.comparison import (
     priced,
     suite_means,
 )
+from bench.analysis.database import Database, open_timeline
 from bench.analysis.delivery import Spending, spending
-from bench.analysis.digest import TrafficSlice
 from bench.analysis.gaps import GapLine
+from bench.analysis.opened import Opened, open_turn
 from bench.analysis.scores import Score, TaskScore, scores
-from bench.analysis.timelines import Reading, Timelines
-from bench.capture.events import HarnessEnded
+from bench.analysis.story import HarnessEnd, read_origin
+from bench.analysis.timelines import UNREADABLE, Reading, Timelines
+from bench.analysis.traffic import TrafficSlice
 from bench.dashboard.answer import SavedAnswer, saved_answer
 from bench.dashboard.runs import RunRow, Shown, describe_run, shown_status
-from bench.dashboard.turns import TurnRow, describe_turn
+from bench.dashboard.turns import TurnRow, describe_turn, read_revision
 from bench.records import Record, frozen
 from bench.saved.attempts import Result, SavedAttempt, Unfinished, evidence_of, save_result
-from bench.saved.batches import BATCH_NAME, Batch, Snapshot, read_settings, snapshot
+from bench.saved.batches import BATCH_NAME, Batch, Snapshot, attempt_folder, read_settings, snapshot
 from bench.suites.base import suite_of
 from bench.verdicts import MatchSource, Status
 
@@ -86,7 +90,7 @@ class BatchDetail(Record):
     comparison: Comparison | None
 
 
-def describe_exit(end: HarnessEnded | SavedAttempt | None):
+def describe_exit(end: HarnessEnd | SavedAttempt | None):
     if end is None:
         return None
     return "timeout" if end.timed_out else end.exit_code
@@ -107,11 +111,37 @@ class RunDetail(Record):
     harness_ended: datetime | None
     exit: int | Literal["timeout"] | None
     """The harness's exit code, or that Bench's timeout stopped it. None when unknown."""
+    version: str | None
+    """Names this state of a live run. A page that asks with it gets only what changed since."""
+    whole: bool
+    """False when `timeline` and `traffic` hold only the turns and slices that changed."""
     timeline: tuple[TurnRow, ...]
     unplaced_gaps: tuple[GapLine, ...]
     """What could not be recorded outside any turn."""
     traffic: tuple[TrafficSlice, ...]
     attempts: tuple[AttemptRow, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Listed:
+    batch: Snapshot
+    result: Result
+
+
+class AbsentError(Exception):
+    """There is no such run, turn or request, or its timeline cannot be read."""
+
+
+class RevisionError(Exception):
+    """The page's turn is not from this timeline."""
+
+
+@dataclass(frozen=True, slots=True)
+class OpenedTurn:
+    """Usable until its timeline is closed again."""
+
+    database: Database
+    turn: Opened
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,18 +214,21 @@ class Library:
             else None,
         )
 
-    def attempt(self, name: str, task: str, attempt: int, revision: str | None = None):
+    def attempt(self, name: str, task: str, attempt: int):
         if not (batch := self.find(name)):
             return None
         for result in batch.rows:
             if (result.planned.task, result.planned.attempt) == (task, attempt):
-                return SavedRun(batch, result, self.timelines.detail(batch, result, revision))
+                return Listed(batch, result)
         return None
 
-    def run(self, name: str, task: str, attempt: int):
-        if not (found := self.attempt(name, task, attempt)):
+    def run(self, name: str, task: str, attempt: int, since: str | None = None):
+        """A run, or only what changed in a live one since the version that the page has."""
+        if not (listed := self.attempt(name, task, attempt)):
             return None
+        found = SavedRun(listed.batch, listed.result, self.timelines.detail(listed.batch, listed.result))
         story, result = found.reading.story, found.result
+        news = found.reading.since(since)
         saved = save_result(result)
         return RunDetail(
             run=describe_run(
@@ -208,9 +241,11 @@ class Library:
             harness_started=story.harness_started,
             harness_ended=story.end.time if story.end else None,
             exit=describe_exit(story.end if isinstance(result, Unfinished) else saved),
-            timeline=tuple(describe_turn(turn) for turn in story.turns),
+            version=found.reading.marks.version if found.reading.marks else None,
+            whole=news.whole,
+            timeline=tuple(describe_turn(turn, story.origin) for turn in news.turns),
             unplaced_gaps=story.gaps,
-            traffic=found.reading.traffic,
+            traffic=news.traffic,
             attempts=tuple(
                 self.describe_attempt(found, other)
                 for other in found.batch.rows
@@ -225,8 +260,33 @@ class Library:
         status = shown_status(other, facts, live=found.batch.live)
         return AttemptRow(attempt=other.planned.attempt, status=status)
 
-    def find_turn(self, name: str, task: str, attempt: int, number: int, revision: str | None = None):
-        if not (found := self.attempt(name, task, attempt, revision)):
-            return None
-        turns = found.reading.story.turns
-        return turns[number - 1] if 0 < number <= len(turns) else None
+    @contextmanager
+    def open_run(self, name: str, task: str, attempt: int) -> Generator[Database]:
+        """Raises `AbsentError` when there is no such run with a timeline that can be read."""
+        listed = self.attempt(name, task, attempt)
+        if listed is None:
+            raise AbsentError
+        with ExitStack() as opened:
+            try:
+                run_dir = attempt_folder(listed.batch.folder, listed.result.planned)
+                database = opened.enter_context(open_timeline(run_dir))
+            except UNREADABLE as error:
+                raise AbsentError from error
+            yield database
+
+    @contextmanager
+    def open_turn(
+        self, name: str, task: str, attempt: int, number: int, revision: str
+    ) -> Generator[OpenedTurn]:
+        """A turn as it was at the revision that the page has.
+
+        Raises `RevisionError` when this timeline has no such revision, as after the attempt was repeated.
+        """
+        with self.open_run(name, task, attempt) as database:
+            named = read_revision(revision)
+            if named is None or named[0] != read_origin(database):
+                raise RevisionError
+            turn = open_turn(database, number, named[1])
+            if turn is None:
+                raise AbsentError
+            yield OpenedTurn(database, turn)

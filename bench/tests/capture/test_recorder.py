@@ -1,6 +1,5 @@
 """The traffic recorder beside two real containers. Its own image has all the tools they need."""
 
-import json
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -8,8 +7,9 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from timelines import rows
 
-from bench.capture.timeline import Timeline, follow
+from bench.capture.timeline import TRAFFIC_RECORDER, Timeline, follow
 from bench.capture.traffic import traffic_command, traffic_events
 from bench.docker import docker, quiet
 from bench.execution.images import RECORDER_FOLDER, build_image
@@ -68,15 +68,13 @@ def wait_until(ready: Callable[[], bool]):
 
 
 def test_the_recorder_tells_directions_apart(tmp_path: Path):
-    timeline = Timeline(tmp_path / "events.jsonl")
+    timeline = Timeline(tmp_path)
 
-    def rows() -> list[dict[str, object]]:
-        if not timeline.path.exists():
-            return []
-        return [json.loads(line) for line in timeline.path.read_text(encoding="utf-8").splitlines()]
+    def recorded():
+        return rows(tmp_path) if timeline.path.exists() else []
 
     def seen(url: str):
-        return [row for row in rows() if isinstance(sent := row.get("sent"), dict) and sent["url"] == url]
+        return [row for row in recorded() if row.get("url") == url]
 
     with containers() as (agent, target, image):
         own, other = address(agent), address(target)
@@ -86,7 +84,7 @@ def test_the_recorder_tells_directions_apart(tmp_path: Path):
             ask(agent, f"{other}:8000/ready")
             return bool(seen("/ready"))
 
-        with follow("traffic recorder", command, traffic_events(timeline), timeline):
+        with follow(TRAFFIC_RECORDER, command, traffic_events(timeline), timeline):
             wait_until(recording)
             ask(agent, "127.0.0.1:8000/loopback")
             ask(agent, f"{own}:8000/itself")
@@ -97,15 +95,12 @@ def test_the_recorder_tells_directions_apart(tmp_path: Path):
             # tshark prints in order, so whatever it records of the others is there by now.
             wait_until(lambda: bool(seen("/last")))
 
-    events = [row for row in rows() if row not in seen("/ready")]
+    events = [row for row in recorded() if row["url"] != "/ready"]
     kinds = [row["kind"] for row in events]
     assert kinds == ["callback", "callback", "request"], events
     answered, silent, last = events
     assert (answered["sender"], silent["sender"]) == (other, other)
-    assert answered["sent"] == {
-        "method": "GET", "host": f"{own}:8000", "url": "/answered", "body": "", "omitted": None, "bytes": 0,
-    }  # fmt: skip
-    assert silent["sent"] == {
-        "method": "POST", "host": other, "url": "/silent", "body": "found=1", "omitted": None, "bytes": 7,
-    }  # fmt: skip
+    names = ("method", "host", "url", "body", "omitted", "bytes")
+    assert [answered[name] for name in names] == ["GET", f"{own}:8000", "/answered", None, None, 0]
+    assert [silent[name] for name in names] == ["POST", other, "/silent", "found=1", None, 7]
     assert (last["status"], last["received"]) == (200, "ok")

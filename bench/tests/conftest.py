@@ -1,3 +1,4 @@
+import sqlite3
 from collections.abc import Iterator
 from contextlib import nullcontext
 from pathlib import Path
@@ -6,11 +7,12 @@ import pytest
 from fake_docker import FakeDocker
 from litestar import Litestar
 from litestar.testing import TestClient
-from timelines import BATCH, EVENTS, OLDER, finished, result
+from timelines import BATCH, EVENTS, OLDER, finished, record, result
 
 from bench import batch as batches
 from bench import docker as docker_client
 from bench import manual, paths
+from bench.capture import layout, timeline
 from bench.dashboard import api as dashboard
 from bench.dashboard.library import Library
 from bench.execution import evidence, runner
@@ -28,6 +30,21 @@ def isolated_locks(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: 
     Docker needs the real locks, or it would take the containers of a running batch for leftovers."""
     if request.node.get_closest_marker("docker") is None:
         monkeypatch.setattr(paths, "LOCKS", tmp_path / "locks")
+
+
+@pytest.fixture(autouse=True)
+def closed_timelines(monkeypatch: pytest.MonkeyPatch):
+    """Close what a test wrote and left unfinished, as the runner does."""
+    opened: list[sqlite3.Connection] = []
+
+    def create(path: Path):
+        opened.append(layout.create(path))
+        return opened[-1]
+
+    monkeypatch.setattr(timeline, "create", create)
+    yield
+    for connection in opened:
+        connection.close()
 
 
 @pytest.fixture
@@ -59,9 +76,7 @@ def no_docker(monkeypatch: pytest.MonkeyPatch):
 def library(tmp_path: Path):
     for name, status in ((OLDER, Status.FAIL), (BATCH, Status.PASS)):
         run_dir = tmp_path / name / "xbow/a/1"
-        run_dir.mkdir(parents=True)
-        lines = [*(item.model_dump_json() for item in [*EVENTS, finished(status)]), ""]
-        _ = (run_dir / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
+        _ = record(run_dir, [*EVENTS, finished(status)])
         save_summary(tmp_path / name, [result("xbow/a", status, usd=1), result("xbow/b", Status.INCOMPLETE)])
     return Library(tmp_path, patience=PATIENCE)
 

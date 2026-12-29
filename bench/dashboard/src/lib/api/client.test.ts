@@ -48,7 +48,50 @@ test("variant IDs and comparison names survive URL encoding", () => {
   );
 });
 
-test("body indexes belong to one revision and conflicts cannot reuse old data", async () => {
+test("a live run asks only for changes and joins them with what it has", async () => {
+  const asked: string[] = [];
+  const answer = (value: unknown) => (url: RequestInfo | URL) => {
+    asked.push(url as string);
+    return Promise.resolve(new Response(JSON.stringify(value)));
+  };
+  const whole = { ...fixture.runDetail, version: "s-1" };
+  const [first, second] = whole.timeline;
+  const [slice] = whole.traffic;
+  const changed = { ...second, revision: "0-99" };
+  const later = { requests: 7, failed: 0, callbacks: 0, time: "2027-01-01T00:00:00Z" };
+  const news = {
+    ...whole,
+    version: "s-2",
+    whole: false,
+    timeline: [changed],
+    traffic: [{ ...slice, requests: 9 }, later],
+  };
+  const before = await askRun(answer(whole), "live");
+  const after = await askRun(answer(news), "live");
+  expect(after.timeline.map((turn) => turn.revision)).toEqual([first?.revision, "0-99"]);
+  expect(after.timeline[0]).toBe(before.timeline[0]);
+  expect(after.traffic).toHaveLength(whole.traffic.length + 1);
+  expect([after.traffic[0]?.requests, after.traffic.at(-1)?.requests]).toEqual([9, 7]);
+
+  const nothing = { ...news, timeline: [], traffic: [] };
+  const same = await askRun(answer(nothing), "live");
+  expect(same.timeline).toEqual(after.timeline);
+  expect(await askRun(answer(nothing), "live")).toBe(same);
+  // The run has ended, or the server started again.
+  const ended = await askRun(answer(fixture.runDetail), "live");
+  expect(ended.timeline.map((turn) => turn.revision)).toEqual(whole.timeline.map((turn) => turn.revision));
+  await askRun(answer(fixture.runDetail), "live");
+  expect(asked).toEqual([
+    "live",
+    "live?since=s-1",
+    "live?since=s-2",
+    "live?since=s-2",
+    "live?since=s-2",
+    "live",
+  ]);
+});
+
+test("bodies belong to one revision and conflicts cannot reuse old data", async () => {
   const turn = paths.turn({ batch: "b", task: "s/t", attempt: 1 }, 1);
   const old = paths.detail(turn, "old", 0);
   expect(old).toBe(turn + "/requests/0?revision=old");

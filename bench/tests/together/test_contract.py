@@ -19,10 +19,9 @@ import pytest
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import default_selections
 from pydantic import JsonValue
-from timelines import START, asked, event
+from timelines import START, asked, event, found, show, tell
 
 from bench import paths
-from bench.analysis.story import Printed, tell
 from bench.capture.events import COMPACT, RUN, Compacted, Language
 from bench.capture.model_events import arguments_text, call, read_compaction
 from bench.contract import StopReason
@@ -310,7 +309,7 @@ print(json.dumps([
 ]))
 """
     messages: list[str] = json.loads(run_mcnulty(script))
-    rows = [
+    items = [
         row
         for turn, message in enumerate(messages, 1)
         for row in (
@@ -319,9 +318,9 @@ print(json.dumps([
             event(turn, "output", turn=turn, call_index=0, text=message),
         )
     ]
-    first, second, third, long, again = tell(rows).turns
-    assert first.steps[0].output == Printed(text="same", call=12)
-    assert second.steps[0].output
-    assert (second.steps[0].output.call, second.facts.exit, second.facts.repeats) == (13, 1, 1)
-    assert third.steps[0].output == Printed(text="", call=14)
+    _, second, _, long, again = tell(items).turns
+    outputs = [found(show(items, number).steps[0].output) for number in (1, 2, 3)]
+    assert [output.call for output in outputs] == [12, 13, 14]
+    assert (outputs[0].text, outputs[2].text) == ("same", "")
+    assert (second.facts.exit, second.facts.repeats) == (1, 1)
     assert (long.facts.repeats, again.facts.repeats) == (None, long.facts.number)

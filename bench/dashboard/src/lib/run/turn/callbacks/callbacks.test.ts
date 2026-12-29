@@ -13,6 +13,7 @@ test("the count names the whole only when the list lacks some", () => {
 
 test("a callback's method, URL and sender are shown as text", () => {
   const callback: Callback = {
+    id: 1,
     time: 1000,
     sender: "<i>172.18.0.2</i>",
     method: "<b>GET</b>",

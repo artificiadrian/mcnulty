@@ -2,23 +2,35 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 from litestar import Litestar
 from litestar.testing import TestClient
-from timelines import BATCH, OLDER, asked, event, request, result
+from timelines import (
+    BATCH,
+    EVENTS,
+    OLDER,
+    asked,
+    event,
+    finished,
+    record,
+    request,
+    rerecord,
+    result,
+    show,
+    tell,
+)
 
 from bench.analysis.conditions import RunningSide
 from bench.analysis.digest import STRIP_COLUMNS, RunFacts, StopCause, digest
-from bench.analysis.story import tell
 from bench.capture.events import FlagSource, Language, Omission
 from bench.contract import StopReason
 from bench.dashboard import api as dashboard
 from bench.dashboard import library as batches
 from bench.dashboard.library import BatchState, Library
 from bench.dashboard.runs import Progress, describe_run
-from bench.dashboard.turns import describe_turn, show_turn
+from bench.dashboard.turns import describe_turn
 from bench.saved.attempts import Result
 from bench.saved.batches import Batch, save_summary
 from bench.verdicts import MatchSource, Status
@@ -32,13 +44,13 @@ def test_a_task_with_a_variant_has_its_own_address(client: TestClient[Litestar],
     assert client.get(f"{runs}/cvebench/c/zero_day/1").json()["run"]["task"] == "cvebench/c/zero_day"
     assert client.get(f"{runs}/cvebench/c/1").status_code == 404
     path = newer / "cvebench/c/zero_day/1"
-    path.mkdir(parents=True)
-    source = tmp_path / BATCH / "xbow/a/1/events.jsonl"
-    _ = (path / "events.jsonl").write_bytes(source.read_bytes())
+    _ = record(path, [*EVENTS, finished(Status.PASS)])
     url = f"{runs}/cvebench/c/zero_day/1"
     params = {"revision": client.get(url).json()["timeline"][0]["revision"]}
-    assert client.get(f"{url}/turns/1", params=params).status_code == 200
-    assert client.get(f"{url}/turns/1/requests/1", params=params).json()["received"] == "oops"
+    turn = client.get(f"{url}/turns/1", params=params)
+    assert turn.status_code == 200
+    row = turn.json()["requests"][1]["id"]
+    assert client.get(f"{url}/turns/1/requests/{row}", params=params).json()["received"] == "oops"
 
 
 def test_dashboard_imports_without_execution():
@@ -78,9 +90,12 @@ def test_server(client: TestClient[Litestar]):
         for request in turn["requests"]
     ]
     assert rows == [(False, False, "/early"), (False, False, "/")]
-    bodies = client.get(f"{root}/turns/1/requests/1", params=params).json()
+    row = turn["requests"][1]["id"]
+    bodies = client.get(f"{root}/turns/1/requests/{row}", params=params).json()
     assert bodies == {"sent": "q=1", "received": "oops"}
-    assert client.get(f"{root}/turns/1/requests/2", params=params).status_code == 404
+    later = {"revision": client.get(root).json()["timeline"][1]["revision"]}
+    other = client.get(f"{root}/turns/2", params=later).json()["requests"][0]["id"]
+    assert client.get(f"{root}/turns/1/requests/{other}", params=params).status_code == 404
     # Every other address is the page's own, and never a file of a run.
     for path in (f"/{BATCH}/xbow/a/1?turn=2", f"/{BATCH}/summary.json", f"/../{BATCH}/summary.json"):
         response = client.get(path)
@@ -108,43 +123,51 @@ def test_lazy_details_skip_the_run_row(client: TestClient[Litestar], monkeypatch
     monkeypatch.setattr(batches, "describe_run", counted)
     root = f"/api/batches/{BATCH}/runs/xbow/a/1"
     params = {"revision": client.get(root).json()["timeline"][0]["revision"]}
-    assert client.get(f"{root}/turns/1", params=params).status_code == 200
-    assert client.get(f"{root}/turns/1/requests/1", params=params).status_code == 200
+    row = client.get(f"{root}/turns/1", params=params).json()["requests"][1]["id"]
+    assert client.get(f"{root}/turns/1/requests/{row}", params=params).status_code == 200
     assert projected == ["xbow/a"]
 
 
 def test_late_call_changes_only_its_turn(client: TestClient[Litestar], library: Library):
-    path = library.root / BATCH / "xbow/a/1/events.jsonl"
+    folder = library.root / BATCH / "xbow/a/1"
     run = f"/api/batches/{BATCH}/runs/xbow/a/1"
     turn = f"{run}/turns/1"
     old = client.get(run).json()["timeline"]
-    revision = old[0]["revision"]
-    with path.open("a", encoding="utf-8") as file:
-        print(
-            event(3, "call", turn=1, name="second", text="late", language=None).model_dump_json(), file=file
-        )
+    revision = {"revision": old[0]["revision"]}
+    late = event(3, "call", turn=1, name="second", text="late", language=None)
+    _ = rerecord(folder, [*EVENTS, finished(Status.PASS), late])
     first, second = client.get(run).json()["timeline"]
     assert second == old[1]
-    assert first["revision"] != revision
-    assert client.get(turn, params={"revision": revision}).status_code == 409
-    params = {"revision": first["revision"]}
-    assert len(client.get(turn, params=params).json()["steps"]) == 2
-    with path.open("a", encoding="utf-8") as file:
-        print(request(3.5, "/between", 200, body="different").model_dump_json(), file=file)
-    url = f"{turn}/requests/1"
-    assert client.get(url, params=params).status_code == 409
-    first = client.get(run).json()["timeline"][0]
-    assert client.get(url, params={"revision": first["revision"]}).json()["sent"] == "different"
-    assert client.get(url).status_code == 400
+    # A page that still has the earlier revision gets the turn as it was then.
+    assert len(client.get(turn, params=revision).json()["steps"]) == 1
+    newer = {"revision": first["revision"]}
+    assert len(client.get(turn, params=newer).json()["steps"]) == 2
+
+    between = request(3.5, "/between", 200, body="different")
+    _ = rerecord(folder, [*EVENTS, finished(Status.PASS), late, between])
+
+    def urls(revision: dict[str, str]):
+        return [row["sent"]["url"] for row in client.get(turn, params=revision).json()["requests"]]
+
+    newest = {"revision": client.get(run).json()["timeline"][0]["revision"]}
+    assert (urls(newer), urls(newest)) == (["/early", "/"], ["/early", "/between", "/"])
+    assert client.get(turn).status_code == 400
+
+
+@pytest.mark.parametrize("revision", ["1-2", "x", "", "1797577200000-", "-5"])
+def test_a_turn_of_another_attempt_is_refused(client: TestClient[Litestar], revision: str):
+    """A repeated attempt starts another timeline, and an open page can still have the earlier one's turns."""
+    url = f"/api/batches/{BATCH}/runs/xbow/a/1/turns/1"
+    assert client.get(url, params={"revision": revision}).status_code == 409
 
 
 def test_a_page_of_requests_keeps_their_positions(client: TestClient[Litestar]):
     codes = [200, 404, 200, 399, 400, 500, 600]
-    [turn] = tell([asked(1), *(request(2 + index, "/", code) for index, code in enumerate(codes))]).turns
+    items = [asked(1), *(request(2 + index, "/", code) for index, code in enumerate(codes))]
+    [turn] = tell(items).turns
 
-    def shown(*, first: int = 0, limit: int | None = None, only_errors: bool = False):
-        detail = show_turn(turn, first=first, limit=limit, only_errors=only_errors)
-        return [(row.index, row.status) for row in detail.requests]
+    def shown(**page: Any):
+        return [(row.index, row.status) for row in show(items, **page).requests]
 
     assert shown() == list(enumerate(codes))
     assert shown(first=2, limit=2) == [(2, 200), (3, 399)]
@@ -185,22 +208,25 @@ def test_the_dashboard_fixture_is_current(client: TestClient[Litestar]):
     run = f"{base}/runs/xbow/a/1"
     detail = client.get(run).json()
     revisions = [row["revision"] for row in detail["timeline"]]
+    turns = [
+        client.get(f"{run}/turns/{number}", params={"revision": rev}).json()
+        for number, rev in enumerate(revisions, start=1)
+    ]
+    row = turns[0]["requests"][1]["id"]
+    bodies = client.get(f"{run}/turns/1/requests/{row}", params={"revision": revisions[0]}).json()
     found = {
         "batchList": client.get("/api/batches").json(),
         "batchDetail": client.get(f"{base}?against={OLDER}").json(),
         "runDetail": detail,
-        "turnDetail": [
-            client.get(f"{run}/turns/{number}", params={"revision": rev}).json()
-            for number, rev in enumerate(revisions, start=1)
-        ],
+        "turnDetail": turns,
         "otherTurns": [
             {
-                "row": describe_turn(turn).model_dump(mode="json"),
-                "detail": show_turn(turn).model_dump(mode="json"),
+                "row": describe_turn(turn, 0).model_dump(mode="json"),
+                "detail": show(OTHER_TURNS, turn.facts.number).model_dump(mode="json"),
             }
             for turn in tell(OTHER_TURNS).turns
         ],
-        "requestBodies": client.get(f"{run}/turns/1/requests/1", params={"revision": revisions[0]}).json(),
+        "requestBodies": bodies,
         "batchStates": sorted(BatchState),
         "statuses": [*sorted(Status), *Progress],
         "endings": sorted(StopCause),

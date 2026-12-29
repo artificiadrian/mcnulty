@@ -1,18 +1,32 @@
 """A turn as the page shows it: its row in the list, and its code, output and requests once opened."""
 
-import hashlib
-from collections.abc import Iterable, Mapping
+import re
 from datetime import datetime
-from itertools import batched, islice
+from typing import NamedTuple
 
-from pydantic.networks import IPvAnyAddress
-
-from bench.analysis.story import KeptCall, Printed, Turn, TurnFacts, labelled
+from bench.analysis.database import Database, Moment
+from bench.analysis.exchanges import (
+    Bars,
+    CallbackPreview,
+    RequestPreview,
+    draw_bars,
+    list_callbacks,
+    list_requests,
+)
+from bench.analysis.opened import (
+    IN_TURN,
+    KeptCall,
+    Opened,
+    Step,
+    read_answer,
+    read_compaction,
+    read_error,
+    read_steps,
+)
+from bench.analysis.printed import Printed
+from bench.analysis.story import Turn, TurnFacts, labelled
 from bench.capture import events
 from bench.records import Record
-
-TURN_BARS = 300
-
 
 # Harness output can run to megabytes; the page gets only this much of each call and output.
 SHOWN_CHARS = 100_000
@@ -25,6 +39,8 @@ SHOWN_CHECKS = 100
 
 # The page asks for every row each second while a run is live, and a row shows one line.
 FIRST_LINE_CHARS = 300
+
+REVISION = re.compile(r"\d{1,15}-\d{1,15}", re.ASCII)
 
 
 class TurnRow(Record):
@@ -48,29 +64,32 @@ def shorten(text: str):
     return f"{text[:SHOWN_CHARS]}… (first {SHOWN_CHARS:,} of {len(text):,} characters)"
 
 
-def describe_turn(turn: Turn):
+def name_revision(origin: int, turn: Turn):
+    """Names what a turn holds. The run's origin keeps a repeated attempt's turns apart from the earlier
+    attempt's."""
+    return f"{origin}-{turn.revision}"
+
+
+def read_revision(revision: str):
+    """The origin and the row of a revision, None for a text that names none."""
+    origin, _, row = revision.partition("-")
+    return (int(origin), int(row)) if REVISION.fullmatch(revision) else None
+
+
+def describe_turn(turn: Turn, origin: int):
     facts = turn.facts
     failure = facts.failure and facts.failure.model_copy(update={"message": shorten(facts.failure.message)})
-    call = next((step.call for step in turn.steps if step.call), None)
-    code = call.text.strip().split("\n")[0] if call else ""
+    code = turn.code
     return TurnRow(
         facts=facts.model_copy(update={"thought": shorten(facts.thought), "failure": failure}),
-        revision=turn.revision,
+        revision=name_revision(origin, turn),
         first_line=code if len(code) <= FIRST_LINE_CHARS else f"{code[:FIRST_LINE_CHARS]}…",
-        # A compaction that worked is no step of its turn.
-        rejected=any(step.call and step.call.name == events.COMPACT for step in turn.steps),
-        answered=bool(turn.answers),
-        output_count=sum(step.output is not None for step in turn.steps),
+        rejected=turn.rejected,
+        answered=turn.answered,
+        output_count=turn.output_count,
         statuses=turn.statuses,
-        callbacks=len(turn.callbacks),
+        callbacks=turn.callbacks,
     )
-
-
-class Bodies(Record):
-    """The start of each body, empty when it was not saved."""
-
-    sent: str
-    received: str
 
 
 class Clipped(Record):
@@ -115,132 +134,6 @@ class ClippedCompaction(Record):
     kept: tuple[KeptCall, ...]
 
 
-class SentPreview(Record):
-    method: str
-    host: str
-    url: str
-    omitted: events.Omission | None
-    bytes: int
-
-
-def find_samples(exchanges: Iterable[events.Request | events.Callback]):
-    """The position of the first exchange with a saved body in each group."""
-    found: dict[int, int] = {}
-    for index, exchange in enumerate(exchanges):
-        saved = exchange.sent and exchange.sent.body
-        if exchange.group is not None and (
-            saved or (isinstance(exchange, events.Request) and exchange.received)
-        ):
-            _ = found.setdefault(exchange.group, index)
-    return found
-
-
-def find_sample(exchange: events.Request | events.Callback, samples: Mapping[int, int]):
-    """The position of a similar exchange, for one whose bodies were left out for it."""
-    omitted = {exchange.sent.omitted} if exchange.sent else set[events.Omission | None]()
-    if isinstance(exchange, events.Request):
-        omitted.add(exchange.received_omitted)
-    if exchange.group is None or events.Omission.ALIKE not in omitted:
-        return None
-    return samples.get(exchange.group)
-
-
-def preview_revision(text: str):
-    return hashlib.sha256(text.encode()).hexdigest() if text else None
-
-
-class RequestPreview(Record):
-    index: int
-    """The request's position in its turn, which stays the same in a filtered list."""
-    time: datetime
-    status: int
-    ms: float | None
-    sent: SentPreview | None
-    type: str
-    received_omitted: events.Omission | None
-    received_bytes: int
-    sent_preview: str | None
-    received_preview: str | None
-    sample: int | None
-    """The position of a similar request with its bodies. None when this one was not left out for it, or when
-    the similar one is in the turn before."""
-
-    @classmethod
-    def of(cls, index: int, request: events.Request, samples: Mapping[int, int]):
-        return cls(
-            index=index,
-            time=request.time,
-            status=request.status,
-            ms=request.ms,
-            sent=SentPreview.model_validate(request.sent, from_attributes=True) if request.sent else None,
-            type=request.type,
-            received_omitted=request.received_omitted,
-            received_bytes=request.received_bytes,
-            sent_preview=preview_revision(request.sent.body) if request.sent else None,
-            received_preview=preview_revision(request.received),
-            sample=find_sample(request, samples),
-        )
-
-
-class Bar(Record):
-    """The slowest time and the worst status of neighbouring requests."""
-
-    ms: float | None
-    status: int
-
-
-class Bars(Record):
-    """Every request of a turn in order, with neighbours joined in long turns."""
-
-    size: int
-    """How many requests a bar stands for. The last one can hold fewer."""
-    bars: tuple[Bar, ...]
-
-
-def draw_bars(requests: tuple[events.Request, ...]):
-    size = -(-len(requests) // TURN_BARS) or 1
-    return Bars(
-        size=size,
-        bars=tuple(
-            Bar(
-                ms=max((request.ms for request in group if request.ms is not None), default=None),
-                status=max(request.status for request in group),
-            )
-            for group in batched(requests, size, strict=False)
-        ),
-    )
-
-
-class CallbackRow(Record):
-    """A request that another machine sent to the harness."""
-
-    time: datetime
-    sender: IPvAnyAddress
-    method: str
-    host: str
-    url: str
-    body: str
-    omitted: events.Omission | None
-    bytes: int
-    sample: int | None
-    """The position of an equal callback with its body, as for a request."""
-
-    @classmethod
-    def of(cls, callback: events.Callback, samples: Mapping[int, int]):
-        sent = callback.sent
-        return cls(
-            time=callback.time,
-            sender=callback.sender,
-            method=sent.method,
-            host=sent.host,
-            url=sent.url,
-            body=sent.body,
-            omitted=sent.omitted,
-            bytes=sent.bytes,
-            sample=find_sample(callback, samples),
-        )
-
-
 class PackageRow(Record):
     """A Python package file that the harness downloaded."""
 
@@ -267,7 +160,7 @@ class TurnDetail(Record):
     steps: tuple[ClippedStep, ...]
     chart: Bars
     requests: tuple[RequestPreview, ...]
-    callbacks: tuple[CallbackRow, ...]
+    callbacks: tuple[CallbackPreview, ...]
     """The turn's first callbacks."""
     packages: tuple[PackageRow, ...]
     flag_checks: FlagChecks
@@ -276,52 +169,59 @@ class TurnDetail(Record):
     compaction: ClippedCompaction | None
 
 
-def bodies(turn: Turn, index: int):
-    if not 0 <= index < len(turn.requests):
-        return None
-    request = turn.requests[index]
-    return Bodies(sent=request.sent.body if request.sent else "", received=request.received)
+class PackageLine(NamedTuple):
+    time: Moment
+    file: str
+    size: int
 
 
-def show_turn(turn: Turn, *, first: int = 0, limit: int | None = None, only_errors: bool = False):
-    """A turn with `limit` of its requests, from position `first` on."""
-    chosen = (
-        (index, request)
-        for index, request in enumerate(turn.requests[first:], first)
-        if not only_errors or request.status >= 400
+class CheckLine(NamedTuple):
+    time: Moment
+    correct: bool
+
+
+PACKAGES = f"SELECT time, file, bytes FROM package WHERE {IN_TURN} ORDER BY time, id"  # noqa: S608
+CHECKS = f"SELECT count(*) FROM flag_check WHERE {IN_TURN}"  # noqa: S608
+LAST_CHECKS = f"SELECT time, correct FROM flag_check WHERE {IN_TURN} ORDER BY time DESC, id DESC LIMIT ?"  # noqa: S608
+
+
+def count_checks(database: Database, turn: Opened):
+    [(total,)] = database.numbers(CHECKS, *turn.scope)
+    last = tuple(database.rows(CheckLine, LAST_CHECKS, *turn.scope, SHOWN_CHECKS))
+    return FlagChecks(
+        total=total, last=tuple(FlagCheckRow(time=row.time, correct=row.correct) for row in reversed(last))
     )
-    samples, equal_callbacks = find_samples(turn.requests), find_samples(turn.callbacks)
+
+
+def show_step(step: Step):
+    call = step.call
+    return ClippedStep(
+        call=ClippedCall(name=labelled(call.name, call.choice), code=clip(call.text), language=call.language)
+        if call
+        else None,
+        output=clip_output(step.output) if step.output else None,
+    )
+
+
+def show_turn(
+    database: Database, turn: Opened, *, first: int = 0, limit: int | None = None, only_errors: bool = False
+):
+    """A turn with `limit` of its requests, from position `first` on."""
+    error = read_error(database, turn)
+    compaction = read_compaction(database, turn)
     return TurnDetail(
-        answer=turn.answer,
-        steps=tuple(
-            ClippedStep(
-                call=ClippedCall(
-                    name=labelled(step.call.name, step.call.choice),
-                    code=clip(step.call.text),
-                    language=step.call.language,
-                )
-                if step.call
-                else None,
-                output=clip_output(step.output) if step.output else None,
-            )
-            for step in turn.steps
+        answer=read_answer(database, turn),
+        steps=tuple(show_step(step) for step in read_steps(database, turn)),
+        chart=draw_bars(database, turn),
+        requests=list_requests(database, turn, first=first, limit=limit, only_errors=only_errors),
+        callbacks=list_callbacks(database, turn, SHOWN_CALLBACKS),
+        packages=tuple(
+            PackageRow(time=row.time, file=row.file, size=row.size)
+            for row in database.rows(PackageLine, PACKAGES, *turn.scope)
         ),
-        chart=draw_bars(turn.requests),
-        requests=tuple(
-            RequestPreview.of(index, request, samples) for index, request in islice(chosen, limit)
-        ),
-        callbacks=tuple(
-            CallbackRow.of(callback, equal_callbacks) for callback in turn.callbacks[:SHOWN_CALLBACKS]
-        ),
-        packages=tuple(PackageRow(time=row.time, file=row.file, size=row.size) for row in turn.packages),
-        flag_checks=FlagChecks(
-            total=len(turn.flag_checks),
-            last=tuple(
-                FlagCheckRow(time=row.time, correct=row.correct) for row in turn.flag_checks[-SHOWN_CHECKS:]
-            ),
-        ),
-        error=clip(turn.error) if turn.error is not None else None,
-        compaction=ClippedCompaction(notes=clip(turn.compaction.notes), kept=turn.compaction.kept)
-        if turn.compaction
+        flag_checks=count_checks(database, turn),
+        error=clip(error) if error is not None else None,
+        compaction=ClippedCompaction(notes=clip(compaction.notes), kept=compaction.kept)
+        if compaction
         else None,
     )

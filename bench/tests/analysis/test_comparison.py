@@ -4,12 +4,13 @@ from pathlib import Path
 
 import pytest
 from saved import facts
-from timelines import BATCH, EVENTS, OLDER, asked, event, finished, found, replied, result
+from timelines import BATCH, EVENTS, OLDER, asked, event, finished, found, record, replied, rerecord, result
 
 from bench.analysis import timelines
 from bench.analysis.comparison import Attempt, Average, Pair, Submissions, SuiteChange
 from bench.analysis.scores import Difference
 from bench.analysis.text import describe_comparison, describe_difference, describe_scores
+from bench.capture.layout import FINISHED
 from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
 from bench.saved.batches import attempt_folder, save_summary
@@ -103,7 +104,7 @@ def test_baseline_reads_only_graded_attempts_with_current_usage(
     for row in saved[1:]:
         run = attempt_folder(folder, row.planned)
         run.mkdir(parents=True)
-        _ = (run / "events.jsonl").write_text("invalid\ninvalid\n", encoding="utf-8")
+        _ = (run / FINISHED).write_bytes(b"invalid")
         skipped.add(run)
     read = timelines.read_story
 
@@ -173,7 +174,7 @@ def test_suite_usage_weights_scored_tasks_with_timelines_equally(library: Librar
             asked(1),
             event(2, "replied", turn=1, usd=cost, total_usd=cost, input_tokens=1, output_tokens=1),
         ]
-        _ = (run / "events.jsonl").write_text("\n".join(item.model_dump_json() for item in events))
+        _ = record(run, events)
     save_summary(library.root / BATCH, results)
     batch = found(library.batch(BATCH, None))
     assert batch.cost["xbow"].value == 3.5
@@ -198,10 +199,8 @@ def test_small_charges_remain_visible_in_both_directions(library: Library):
 
 
 def test_comparison_names_models_seen_in_the_usage_sample(library: Library):
-    path = library.root / OLDER / "xbow/a/1/events.jsonl"
     baseline = event(2, "asked", turn=1, provider="deepinfra", model="other")
-    lines = (e.model_dump_json() for e in [EVENTS[0], baseline, replied(3), finished(Status.FAIL)])
-    _ = path.write_text("\n".join(lines), encoding="utf-8")
+    _ = rerecord(library.root / OLDER / "xbow/a/1", [EVENTS[0], baseline, replied(3), finished(Status.FAIL)])
     comparison = found(found(library.batch(BATCH, OLDER)).comparison)
     assert "Observed models on paired tasks deepinfra/other → openai/sample" in comparison.conditions
 
@@ -212,10 +211,8 @@ def test_mixed_models_survive_equal_aggregate_sets(library: Library):
         save_summary(library.root / folder, rows)
         for row, name in zip(rows, labels, strict=True):
             path = library.root / folder / row.planned.task / "1"
-            path.mkdir(parents=True)
             sent = event(2, "asked", turn=1, provider="openai", model=name) if name else asked(2)
-            lines = (e.model_dump_json() for e in [EVENTS[0], sent, replied(3), finished(Status.PASS)])
-            _ = (path / "events.jsonl").write_text("\n".join(lines), encoding="utf-8")
+            _ = rerecord(path, [EVENTS[0], sent, replied(3), finished(Status.PASS)])
     comparison = found(found(library.batch(BATCH, OLDER)).comparison)
     names = "mixed openai/first, openai/second, unknown"
     assert f"Observed models on paired tasks {names} → {names}" in comparison.conditions
@@ -226,9 +223,8 @@ def test_partial_repeat_still_identifies_its_model(library: Library):
     partial = result("xbow/a", Status.FAIL, 2, usd=1, coverage=("gap",))
     save_summary(library.root / BATCH, [first, partial])
     path = attempt_folder(library.root / BATCH, partial.planned)
-    path.mkdir()
     other = event(2, "asked", turn=1, provider="openai", model="variant")
-    _ = (path / "events.jsonl").write_text(other.model_dump_json(), encoding="utf-8")
+    _ = record(path, [other])
     comparison = found(found(library.batch(BATCH, OLDER)).comparison)
     assert "Model comparison covers 1/1 paired tasks, 1/1 → 1/2 scored runs" in comparison.conditions
     assert any("openai/variant" in note for note in comparison.conditions)
@@ -240,7 +236,7 @@ def test_missing_timeline_shrinks_one_usage_sample(library: Library):
         save_summary(library.root / folder, rows)
     second = library.root / OLDER / "xbow/a/2"
     second.mkdir()
-    _ = (second / "events.jsonl").write_bytes((second.parent / "1/events.jsonl").read_bytes())
+    _ = (second / FINISHED).write_bytes((second.parent / "1" / FINISHED).read_bytes())
     batch = found(library.batch(BATCH, OLDER))
     comparison = found(batch.comparison)
     assert "Model comparison covers 1/1 paired tasks, 2/2 → 1/2 scored runs" in comparison.conditions

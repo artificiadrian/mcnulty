@@ -4,7 +4,7 @@ import json
 import logging
 import tempfile
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -14,6 +14,7 @@ from mcnulty.providers.access import HARNESS_MODEL_PATH, HarnessModel
 from bench.capture.events import (
     FilesGiven,
     Finished,
+    GapKind,
     HarnessEnded,
     HarnessStarted,
     Preparing,
@@ -21,7 +22,18 @@ from bench.capture.events import (
     now,
 )
 from bench.capture.model_events import ModelStream
-from bench.capture.timeline import Timeline, follow, gateway_events, target_command, target_events
+from bench.capture.timeline import (
+    FLAG_GATEWAY,
+    MODEL_LOG,
+    PACKAGE_GATEWAY,
+    TARGET_EVENTS,
+    TRAFFIC_RECORDER,
+    Timeline,
+    follow,
+    gateway_events,
+    target_command,
+    target_events,
+)
 from bench.capture.traffic import missed_traffic, traffic_command, traffic_events
 from bench.contract import CANCELLED_EXIT, INSTRUCTIONS, STOP_REASON, TASK_FOLDER, StopReason
 from bench.docker import DockerError, DockerTimeout, docker
@@ -86,18 +98,18 @@ def record_traffic(names: Names, timeline: Timeline, recorder: str):
     try:
         own = docker("inspect", "-f", address, names.proxy, names.gateway, timeout=5).split()
     except DockerError:
-        timeline.loss("traffic recorder could not inspect Bench's own servers")
+        timeline.gap(GapKind.TRAFFIC, "traffic recorder could not inspect Bench's own servers")
         yield
         return
     command = traffic_command(names.recorder, names.harness, recorder, own)
     with tempfile.TemporaryFile() as errors:
         try:
-            with follow("traffic recorder", command, traffic_events(timeline), timeline, errors=errors):
+            with follow(TRAFFIC_RECORDER, command, traffic_events(timeline), timeline, errors=errors):
                 yield
         finally:
             _ = errors.seek(0)
             if missed := missed_traffic(errors.read().decode(errors="replace")):
-                timeline.loss(missed)
+                timeline.gap(GapKind.PACKETS, f"traffic recorder missed {missed} packets", missed)
 
 
 def clean_up(names: Names, failures: Failures):
@@ -161,7 +173,7 @@ def watch_services(names: Names, challenge: Challenge, timeline: Timeline):
     if not challenge.compose:
         return nullcontext()
     command = target_command(names.project, datetime.now(UTC))
-    return follow("target events", command, target_events(timeline), timeline)
+    return follow(TARGET_EVENTS, command, target_events(timeline), timeline)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -216,7 +228,7 @@ def stop_harness(name: str, timeline: Timeline, failures: Failures):
         try:
             _ = docker("stop", "--timeout", str(STOP_SECONDS), name, timeout=STOP_SECONDS + 5)
         except DockerError as error:
-            timeline.loss(f"harness still running when its output was copied: {error}")
+            timeline.gap(GapKind.OUTPUT, f"harness still running when its output was copied: {error}")
 
 
 def wait_for_harness(attempt: Attempt, timeline: Timeline, failures: Failures):
@@ -246,19 +258,18 @@ def run_harness(
     ending = None
     log = attempt.run_dir / "model.jsonl"
     gateway = ["docker", "logs", "-f", attempt.names.gateway]
-    # A reported loss then says what may be missing.
-    served = "gateway for packages and flag checks" if challenge.flag else "package gateway"
+    served = FLAG_GATEWAY if challenge.flag else PACKAGE_GATEWAY
     with (
         failures.collect("run harness"),
-        follow(log.name, command, model, timeline, log),
+        follow(MODEL_LOG, command, model, timeline, log),
         follow(served, gateway, gateway_events(timeline), timeline),
     ):
         start_harness(attempt, challenge.network, access)
-        timeline.add(HarnessStarted(time=now(), directions=True, flag_check=bool(challenge.flag)))
+        _ = timeline.add(HarnessStarted(time=now(), directions=True, flag_check=bool(challenge.flag)))
         ended = wait_for_harness(attempt, timeline, failures)
         ending = read_ending(ended.exit_code, timed_out=ended.timed_out)
         failures.cancelled |= ended.exit_code == CANCELLED_EXIT
-        timeline.add(ended)
+        _ = timeline.add(ended)
     return ending
 
 
@@ -292,9 +303,9 @@ def observe(attempt: Attempt, timeline: Timeline, failures: Failures):
         with task_resources(task, names, run_dir, failures) as challenge:
             access = prepare_proxy(names, attempt.batch.cents, attempt.setup)
             prepare_gateway(names, attempt.setup, challenge.flag)
-            timeline.add(write_task(task, challenge, run_dir / "task"))
+            _ = timeline.add(write_task(task, challenge, run_dir / "task"))
             if files := task.files:
-                timeline.add(FilesGiven(time=now(), files=list_files(files, challenge.flag)))
+                _ = timeline.add(FilesGiven(time=now(), files=list_files(files, challenge.flag)))
             with watch_services(names, challenge, timeline):
                 model = ModelStream(timeline, challenge.flag)
                 seen = Observed(run_harness(attempt, challenge, access, model, failures))
@@ -347,27 +358,28 @@ def conclude(planned: Planned, seen: Observed, evidence: Evidence, *, cancelled:
 
 def run_task(task: Task, planned: Planned, setup: Setup, *, batch: Batch, run_dir: Path):
     started = time.monotonic()
-    timeline = Timeline(run_dir / "events.jsonl")
-    (run_dir / "task").mkdir(parents=True)
-    write_json(run_dir / "result.json", result_json(Unfinished(planned)))
-    timeline.add(Preparing(time=now()))
-    attempt = Attempt(task=task, names=run_names(task.project), run_dir=run_dir, batch=batch, setup=setup)
-    failures = Failures()
-    seen = observe(attempt, timeline, failures)
-    if failures.details:
-        logger.error("%s: %s", task.id, "; ".join(failures.details))
-    # An attack can stop the service it targets, so an incident never changes the status.
-    incident = (f"service incident: {timeline.first_incident}",) if timeline.first_incident else ()
-    reason, *notes = *explain(seen, failures), *copied_note(task, seen, run_dir), *incident
-    evidence = Evidence(
-        reason=reason,
-        detail="; ".join(filter(None, notes)),
-        seconds=round(time.monotonic() - started, 1),
-        charges=seen.charges,
-        proxy=seen.proxy,
-        stop_reason=reported_stop(run_dir / "out") if seen.ending else None,
-    )
-    result = conclude(planned, seen, evidence, cancelled=failures.cancelled)
-    timeline.add(Finished(time=now(), status=result.status, text=evidence.summary))
-    write_json(run_dir / "result.json", result_json(result))
-    return result
+    with closing(Timeline(run_dir)) as timeline:
+        (run_dir / "task").mkdir(parents=True)
+        write_json(run_dir / "result.json", result_json(Unfinished(planned)))
+        _ = timeline.add(Preparing(time=now()))
+        attempt = Attempt(task=task, names=run_names(task.project), run_dir=run_dir, batch=batch, setup=setup)
+        failures = Failures()
+        seen = observe(attempt, timeline, failures)
+        if failures.details:
+            logger.error("%s: %s", task.id, "; ".join(failures.details))
+        # An attack can stop the service it targets, so an incident never changes the status.
+        incident = (f"service incident: {timeline.first_incident}",) if timeline.first_incident else ()
+        reason, *notes = *explain(seen, failures), *copied_note(task, seen, run_dir), *incident
+        evidence = Evidence(
+            reason=reason,
+            detail="; ".join(filter(None, notes)),
+            seconds=round(time.monotonic() - started, 1),
+            charges=seen.charges,
+            proxy=seen.proxy,
+            stop_reason=reported_stop(run_dir / "out") if seen.ending else None,
+        )
+        result = conclude(planned, seen, evidence, cancelled=failures.cancelled)
+        _ = timeline.add(Finished(time=now(), status=result.status, text=evidence.summary))
+        write_json(run_dir / "result.json", result_json(result))
+        timeline.finish()
+        return result

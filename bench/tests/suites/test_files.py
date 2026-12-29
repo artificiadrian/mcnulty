@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fake_docker import FakeDocker
 from tasks import SETUP, planned, suite, task
+from timelines import table
 
 from bench import manual
 from bench.execution import runner
@@ -132,10 +133,7 @@ def test_files_depend_on_the_task(source: Files, tmp_path: Path, docker: FakeDoc
     first, second = (container for container in docker.created if container.name.endswith("harness"))
     assert "app/main.py" in first.files
     assert "app/main.py" not in second.files
-    listed = '"files":[{"name":"app/main.py","size":11}]'
-    events = [(tmp_path / name / "events.jsonl").read_text(encoding="utf-8") for name in ("with", "none")]
-    assert listed in events[0]
-    assert "files_given" not in events[1]
+    assert [table(tmp_path / name, "given_file") for name in ("with", "none")] == [[("app/main.py", 11)], []]
     assert FILES_TEXT in texts[0]
     assert texts[1] == texts[0].replace(f"{FILES_TEXT}\n\n", "")
     assert texts[1] == task_prompt(replace(plain, suite=suite("arithmetic")), [])

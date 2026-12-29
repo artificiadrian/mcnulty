@@ -1,10 +1,11 @@
 """Read the timelines of saved and running attempts, and keep what was read."""
 
 import logging
+import secrets
+import sqlite3
 import tempfile
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
-from compression.zstd import ZstdError
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import cached_property, lru_cache, partial
@@ -15,64 +16,91 @@ from threading import Lock
 from time import monotonic
 from typing import final
 
-from pydantic import ValidationError
-
 from bench.analysis.backlog import Backlog, Work
-from bench.analysis.digest import RunFacts, run_facts, slice_traffic
+from bench.analysis.database import Database, locate, open_timeline
+from bench.analysis.digest import RunFacts, run_facts
 from bench.analysis.gaps import Problem
-from bench.analysis.story import Gap, Story, tell
-from bench.capture import events
-from bench.capture.events import EVENT, TimelineEvent
+from bench.analysis.story import Story, Telling, Turn
+from bench.analysis.traffic import TrafficSlice
+from bench.capture.layout import FINISHED, LIVE
 from bench.records import Record
-from bench.saved.archive import is_file, locate, open_log, packed
+from bench.saved.archive import is_file
 from bench.saved.attempts import Result, Unfinished
 from bench.saved.batches import Snapshot, attempt_folder
 
 logger = logging.getLogger(__name__)
 
 
-def read_events(
-    lines: Iterable[bytes], *, live: bool, offset: int = 0
-) -> Iterator[TimelineEvent | Gap | Problem]:
-    number = 0
-    last: TimelineEvent | None = None
-    for number, line in enumerate(lines, start=offset + 1):
-        try:
-            last = EVENT.validate_json(line)
-        except ValidationError as error:
-            if live and not line.endswith(b"\n") and error.errors()[0]["type"] == "json_invalid":
-                return
-            yield Gap(f"Invalid events.jsonl line {number}")
-        else:
-            yield last
-    if not live:
-        if not number:
-            yield Problem.EMPTY
-        elif last is not None and not isinstance(last, events.Finished | events.Loss):
-            yield Problem.INCOMPLETE
-
-
-def read_story(run_dir: Path):
-    path = run_dir / "events.jsonl"
-    if not is_file(locate(path)):
-        return Story(problem=Problem.MISSING)
-    with open_log(path) as file:
-        return tell(read_events(file, live=False))
+def read_story(run_dir: Path, *, live: bool = False):
+    """The story of a run, read from the start of its timeline."""
+    telling = Telling()
+    with open_timeline(run_dir) as database:
+        telling.advance(database)
+    return telling.story(live=live)
 
 
 @dataclass(frozen=True, slots=True)
-class Source:
+class Stamp:
+    """One file at one moment."""
+
     inode: int
     size: int
     modified: int
     changed: int
 
 
-def identity(path: Path) -> Source:
+@dataclass(frozen=True, slots=True)
+class Source:
+    """What a timeline is read from."""
+
+    file: Stamp
+    added: Stamp | None
+    """SQLite's write-ahead log, which holds the newest rows of a timeline that Bench did not finish."""
+
+    @property
+    def size(self):
+        return self.file.size + (self.added.size if self.added else 0)
+
+
+def stamp(path: Path):
     stat = path.lstat()
     if not S_ISREG(stat.st_mode):
         raise FileNotFoundError(path)
-    return Source(stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return Stamp(stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def identity(run_dir: Path):
+    path = locate(run_dir)
+    added = None
+    if path.name == LIVE:
+        with suppress(FileNotFoundError):
+            added = stamp(path.with_name(f"{LIVE}-wal"))
+    return Source(stamp(path), added)
+
+
+@dataclass(frozen=True, slots=True)
+class Marks:
+    """When each part of a live run last changed, as the newest row that was read then."""
+
+    name: str
+    """Differs from that of every other reading of the run, also after a restart."""
+    last: int
+    turns: tuple[int, ...] = ()
+    traffic: tuple[int, ...] = ()
+
+    @property
+    def version(self):
+        return f"{self.name}-{self.last}"
+
+
+@dataclass(frozen=True, slots=True)
+class News:
+    """What a page gets that has an earlier version of a run, or none."""
+
+    whole: bool
+    """False when it holds only what changed. Everything else is as the page has it."""
+    turns: tuple[Turn, ...]
+    traffic: tuple[TrafficSlice, ...]
 
 
 @dataclass(frozen=True)
@@ -80,51 +108,74 @@ class Reading:
     """A story with what the page derives from it, worked out when first needed."""
 
     story: Story
+    marks: Marks | None = None
+    """None for a run that has ended, whose page asks only once."""
 
     @cached_property
     def facts(self):
         return run_facts(self.story)
 
-    @cached_property
-    def traffic(self):
-        return tuple(slice_traffic(self.story.turns))
+    def since(self, version: str | None):
+        """What changed since a version that `Marks` named. All of it when that is not known here."""
+        story, marks = self.story, self.marks
+        name, _, last = (version or "").rpartition("-")
+        if marks is None or name != marks.name or not last.isdecimal():
+            return News(whole=True, turns=story.turns, traffic=story.traffic)
+        seen = int(last)
+        return News(
+            whole=False,
+            turns=tuple(turn for turn, mark in zip(story.turns, marks.turns, strict=True) if mark > seen),
+            traffic=tuple(
+                part for part, mark in zip(story.traffic, marks.traffic, strict=True) if mark > seen
+            ),
+        )
 
 
-@dataclass(frozen=True, slots=True)
-class LiveTimeline:
-    source: Source
-    prefix: bytes
-    rows: tuple[TimelineEvent | Gap | Problem, ...]
-    reading: Reading
+def compare[T: Turn | TrafficSlice](
+    parts: tuple[T, ...], before: tuple[T, ...], marks: tuple[int, ...], last: int
+):
+    """The mark of each part: the one it had, or `last` for a part that is new or changed."""
+    known = {key_of(part): (part, mark) for part, mark in zip(before, marks, strict=True)}
+    return tuple(
+        found[1] if (found := known.get(key_of(part))) and found[0] == part else last for part in parts
+    )
 
 
-def read_live(path: Path, previous: LiveTimeline | None, revision: str | None):
-    """Read up to the size seen at open. The writer may already be appending the next line."""
-    for _ in range(2):
-        stamp = identity(path)
-        if previous and previous.source.inode != stamp.inode:
-            previous = None
-        if previous and previous.source == stamp:
-            return previous
-        with path.open("rb") as file:
-            data = file.read(stamp.size)
-        after = identity(path)
-        if len(data) != stamp.size or (
-            after != stamp and (after.inode != stamp.inode or after.size <= stamp.size)
-        ):
-            continue
-        rows: tuple[TimelineEvent | Gap | Problem, ...] = ()
-        offset = 0
-        if previous and data.startswith(previous.prefix):
-            # A lazy detail request belongs to the snapshot the page just received.
-            if revision and any(turn.revision == revision for turn in previous.reading.story.turns):
-                return previous
-            rows = previous.rows
-            offset = len(previous.prefix)
-        prefix = data[: data.rfind(b"\n") + 1]
-        rows += tuple(read_events(prefix[offset:].splitlines(keepends=True), live=True, offset=len(rows)))
-        return LiveTimeline(stamp, prefix, rows, Reading(tell(rows)))
-    raise OSError
+def key_of(part: Turn | TrafficSlice):
+    return part.facts.number if isinstance(part, Turn) else part.time
+
+
+@final
+class Following:
+    """A live run's timeline, read further with every look at it."""
+
+    def __init__(self, inode: int):
+        self.inode = inode
+        self.telling = Telling()
+        self.reading: Reading | None = None
+        self.step = 0
+
+    def advance(self, database: Database):
+        self.telling.advance(database)
+        former, last = self.reading, self.telling.last
+        if former and former.marks and former.marks.last == last:
+            return former
+        story = self.telling.story(live=True)
+        if former and former.marks and self.telling.slices.step == self.step:
+            marks = Marks(
+                former.marks.name,
+                last,
+                compare(story.turns, former.story.turns, former.marks.turns, last),
+                compare(story.traffic, former.story.traffic, former.marks.traffic, last),
+            )
+        else:
+            # Longer slices replace the ones that the page has.
+            self.step = self.telling.slices.step
+            marks = Marks(
+                secrets.token_hex(8), last, (last,) * len(story.turns), (last,) * len(story.traffic)
+            )
+        self.reading = Reading(story, marks)
+        return self.reading
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,11 +187,11 @@ class SavedTimeline:
 
 
 def current(run_dir: Path):
-    return SavedTimeline(run_dir, identity(locate(run_dir / "events.jsonl")))
+    return SavedTimeline(run_dir, identity(run_dir))
 
 
 DIGEST = "digest.json"
-FACTS_VERSION = 2
+FACTS_VERSION = 3
 """Raise it when the same timeline gives other facts than before. Bench then works out the facts of saved runs
 again. Other changes to this code leave them alone, because reading every timeline again takes minutes."""
 
@@ -193,22 +244,32 @@ def read_saved(timeline: SavedTimeline):
 
 
 def steady[T](run_dir: Path, read: Callable[[SavedTimeline], T]) -> T:
-    """Read again once if the file changed meanwhile, as when an attempt that just ended is packed."""
+    """Read again once if the file changed meanwhile, as when an attempt just ended."""
     try:
         return read(current(run_dir))
     except ChangedError:
         return read(current(run_dir))
 
 
+def save_facts(run_dir: Path):
+    """Work out a finished run's facts now, so that no page has to."""
+    try:
+        _ = steady(run_dir, read_saved)
+    except Exception:
+        # Without them a page reads the timeline itself, so nothing here may stop a batch.
+        logger.exception("%s: the dashboard's facts could not be saved", run_dir.name)
+
+
 STORIES = 8
 KNOWN = 4000
 LIVE_STORIES = 4
-UNREADABLE = (ValueError, OSError, EOFError, ZstdError)
+UNREADABLE = (ValueError, OSError, sqlite3.Error)
 
 
 def unread(error: Exception, *, live: bool):
     if isinstance(error, FileNotFoundError):
         return Reading(Story(problem=None if live else Problem.MISSING))
+    logger.warning("Cannot read a timeline: %s", error)
     return Reading(Story(problem=Problem.UNREADABLE))
 
 
@@ -217,8 +278,8 @@ def is_live(batch: Snapshot, row: Result):
 
 
 def growing(run_dir: Path):
-    """An attempt is packed when it ends, just before the page learns that it did."""
-    return not is_file(packed(run_dir / "events.jsonl"))
+    """An attempt's timeline is finished when it ends, just before the page learns that it did."""
+    return not is_file(run_dir / FINISHED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,7 +304,7 @@ class Timelines:
         """The facts of finished runs, the ones used last at the end."""
         self.known_lock = Lock()
         self.live_lock = Lock()
-        self.live: dict[Path, LiveTimeline] = {}
+        self.live: dict[Path, Following] = {}
         """The live timelines read last, the newest at the end. Batches can run side by side."""
         self.backlog = Backlog()
 
@@ -274,8 +335,7 @@ class Timelines:
         try:
             run_dir = attempt_folder(batch.folder, row.planned)
             if is_live(batch, row) and growing(run_dir):
-                size = identity(run_dir / "events.jsonl").size
-                return Behind(run_dir, size, partial(self._catch_up, run_dir))
+                return Behind(run_dir, identity(run_dir).size, partial(self._catch_up, run_dir))
             timeline = current(run_dir)
         except UNREADABLE:
             return None
@@ -289,10 +349,9 @@ class Timelines:
         try:
             run_dir = attempt_folder(batch.folder, row.planned)
             if live and growing(run_dir):
-                path = run_dir / "events.jsonl"
-                _ = identity(path)
-                followed = self.live.get(path)
-                return followed.reading.facts if followed else None
+                _ = identity(run_dir)
+                followed = self.live.get(run_dir)
+                return followed.reading.facts if followed and followed.reading else None
             return self._recall(current(run_dir))
         except UNREADABLE as error:
             return unread(error, live=live).facts
@@ -327,25 +386,33 @@ class Timelines:
         self._keep(timeline, facts)
         return facts
 
-    def detail(self, batch: Snapshot, row: Result, revision: str | None = None) -> Reading:
+    def detail(self, batch: Snapshot, row: Result) -> Reading:
         live = is_live(batch, row)
         try:
             run_dir = attempt_folder(batch.folder, row.planned)
             if live and growing(run_dir):
-                return self._follow(run_dir, revision)
+                return self._follow(run_dir)
             reading = steady(run_dir, self.saved)
             self._keep(current(run_dir), reading.facts)
         except UNREADABLE as error:
             return unread(error, live=live)
         return reading
 
-    def _follow(self, run_dir: Path, revision: str | None = None):
-        path = run_dir / "events.jsonl"
-        with self.live_lock:
+    def _follow(self, run_dir: Path):
+        with self.live_lock, open_timeline(run_dir) as database:
+            inode = stamp(locate(run_dir)).inode
             # It stays in its place meanwhile, for the pages that take what is there.
-            live = read_live(path, self.live.get(path), revision)
-            _ = self.live.pop(path, None)
-            self.live[path] = live
+            followed = self.live.get(run_dir)
+            if followed is None or followed.inode != inode:
+                followed = Following(inode)
+            try:
+                reading = followed.advance(database)
+            except BaseException:
+                # It may have taken in some of the rows, so the next look starts again.
+                _ = self.live.pop(run_dir, None)
+                raise
+            _ = self.live.pop(run_dir, None)
+            self.live[run_dir] = followed
             if len(self.live) > LIVE_STORIES:
                 del self.live[next(iter(self.live))]
-            return live.reading
+            return reading

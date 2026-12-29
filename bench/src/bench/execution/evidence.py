@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+from bench.capture.events import GapKind
 from bench.capture.model_events import ModelStream
 from bench.contract import OUT_FOLDER, REPORT
 from bench.docker import DockerError, run_docker
@@ -179,10 +180,11 @@ def copy_output(name: str, run_dir: Path, model: ModelStream):
     """Copy the harness's /out to `run_dir/out`."""
     extracted = copy_folder(name, OUT_FOLDER, run_dir)
     if extracted.unwritable:
-        model.timeline.loss(f"{extracted.unwritable} files of harness output could not be written here")
+        detail = f"{extracted.unwritable} files of harness output could not be written here"
+        model.timeline.gap(GapKind.OUTPUT, detail)
     if extracted.complete:
         return
-    model.timeline.loss(f"harness output over {OUTPUT_BYTES} bytes; the rest was not copied")
+    model.timeline.gap(GapKind.OUTPUT, f"harness output over {OUTPUT_BYTES} bytes; the rest was not copied")
     report = run_dir / OUT_FOLDER.strip("/") / REPORT
     if not report.exists():
         # Large files can come first. The report decides the grade, so it is fetched on its own.
@@ -212,5 +214,5 @@ def collect_evidence(names: Names, run_dir: Path, model: ModelStream, failures: 
         if drained:
             charges = verified
     if charges is None:
-        model.timeline.loss("model.jsonl final record unavailable")
+        model.timeline.gap(GapKind.MODEL, "model.jsonl final record unavailable")
     return charges, diagnostics

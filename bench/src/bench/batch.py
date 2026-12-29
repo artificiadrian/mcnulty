@@ -10,6 +10,7 @@ from pathlib import Path
 
 from bench.analysis.conditions import price_changes, settings_changes
 from bench.analysis.text import describe_scores
+from bench.analysis.timelines import save_facts
 from bench.checkouts import checkout_revision, ready_checkouts
 from bench.contract import CANCELLED_EXIT
 from bench.docker import check_engine
@@ -117,6 +118,7 @@ def run_unfinished(run_dir: Path, rows: Iterable[Result], tasks: Iterable[Task],
                 pack_attempt(folder)
             except (ArchiveError, OSError) as error:
                 logger.warning("%s: logs stay uncompressed: %s", planned.id, error)
+            save_facts(folder)
             evidence = result.evidence
             print(f"{result.status:9} {evidence.seconds:7.0f}s  {planned.task}  {evidence.summary[:120]}")
             if isinstance(result, Cancelled):

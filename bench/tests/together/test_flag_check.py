@@ -9,10 +9,9 @@ from time import monotonic, sleep
 
 import pytest
 from tasks import SETUP, planned
+from timelines import rows
 
 from bench import paths
-from bench.analysis.timelines import read_events
-from bench.capture.events import FlagCheck, Loss, Request
 from bench.execution.images import GATEWAY_FOLDER, RECORDER_FOLDER, Images, build_image
 from bench.execution.runner import Setup, run_task
 from bench.saved.attempts import Graded
@@ -112,7 +111,7 @@ def run_meanwhile(root: Path, images: Images, act: Callable[[str], None]):
             assert monotonic() < deadline
             sleep(0.2)
         # Requests to the target show that the recorder runs, so it would see a check too.
-        while '"kind":"request"' not in (run_dir / "events.jsonl").read_text(encoding="utf-8"):
+        while not any(row["kind"] == "request" for row in rows(run_dir)):
             assert monotonic() < deadline
             sleep(0.2)
         act(found.removesuffix("-harness"))
@@ -121,10 +120,8 @@ def run_meanwhile(root: Path, images: Images, act: Callable[[str], None]):
     assert not docker("ps", "-aq", "--filter", f"name=^{task.project}-run-")
     assert isinstance(result, Graded), result
     assert result.status is Status.PASS
-    with (run_dir / "events.jsonl").open("rb") as file:
-        events = list(read_events(file, live=False))
     replies = (run_dir / "out/workspace/replies.txt").read_text(encoding="utf-8").splitlines()
-    return events, replies
+    return rows(run_dir), replies
 
 
 def test_a_wrong_and_a_right_flag_reach_the_timeline(tmp_path: Path, images: Images):
@@ -141,23 +138,23 @@ def test_a_wrong_and_a_right_flag_reach_the_timeline(tmp_path: Path, images: Ima
         assert flag.startswith("FLAG{")
         assert flag not in docker("inspect", f"{project}-gateway")
 
-    events, replies = run_meanwhile(tmp_path, images, targets_cannot_reach_the_check)
+    told, replies = run_meanwhile(tmp_path, images, targets_cannot_reach_the_check)
     assert replies == [
         "Wrong. Keep looking for the flag, which has the form FLAG{...}.",
         "Correct. This is the flag.",
     ]
-    assert [event.correct for event in events if isinstance(event, FlagCheck)] == [False, True]
-    hosts = {event.sent.host for event in events if isinstance(event, Request) and event.sent}
+    assert [row["correct"] for row in told if row["kind"] == "flag_check"] == [0, 1]
+    hosts = {row["host"] for row in told if row["kind"] == "request" and row["host"]}
     assert hosts == {"web:8080"}
-    assert not [event for event in events if isinstance(event, Loss) and "flag checks" in event.text]
+    assert not [row for row in told if row["kind"] == "gap" and "flag checks" in row["detail"]]
 
 
 def test_a_lost_check_costs_only_its_record(tmp_path: Path, images: Images):
     def kill_gateway(project: str):
         _ = docker("kill", f"{project}-gateway")
 
-    events, replies = run_meanwhile(tmp_path, images, kill_gateway)
+    told, replies = run_meanwhile(tmp_path, images, kill_gateway)
     assert replies == ["no reply", "no reply"]
-    assert not [event for event in events if isinstance(event, FlagCheck)]
-    losses = [event.text for event in events if isinstance(event, Loss)]
+    assert not [row for row in told if row["kind"] == "flag_check"]
+    losses = [row["detail"] for row in told if row["kind"] == "gap"]
     assert "gateway for packages and flag checks follower exited early" in losses

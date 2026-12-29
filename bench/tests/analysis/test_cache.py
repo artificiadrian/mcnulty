@@ -6,16 +6,32 @@ from threading import Event
 from time import sleep
 
 import pytest
-from timelines import BATCH, OLDER, VARIED, asked, coverage, found, request, result
+from tasks import CODE, SETUP, task
+from timelines import (
+    BATCH,
+    EVENTS,
+    OLDER,
+    VARIED,
+    Item,
+    Recording,
+    asked,
+    found,
+    record,
+    request,
+    rerecord,
+    result,
+    tell,
+)
 
+from bench import batch as batches
 from bench.analysis import timelines
 from bench.analysis.digest import run_facts
-from bench.analysis.story import tell
+from bench.capture.layout import FINISHED
 from bench.dashboard.library import Library
 from bench.locks import batch_lock, exclusive
-from bench.saved.archive import pack, packed
-from bench.saved.attempts import Unfinished
-from bench.saved.batches import attempt_folder, save_summary
+from bench.saved.attempts import Planned, Unfinished
+from bench.saved.batches import Batch, attempt_folder, save_summary
+from bench.suites.suite import Task
 from bench.verdicts import Status
 
 
@@ -34,30 +50,25 @@ def reads(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_an_unchanged_timeline_is_read_once(library: Library, reads: list[Path]):
-    source = library.root / BATCH / "xbow/a/1/events.jsonl"
+    folder = library.root / BATCH / "xbow/a/1"
     assert library.run(BATCH, "xbow/a", 1)
     assert library.batch(BATCH, None)
-    assert library.find_turn(BATCH, "xbow/a", 1, 1)
-    assert reads == [source.parent]
-    other = source.with_suffix(".tmp")
-    _ = other.write_bytes(source.read_bytes().replace(b"oops", b"else"))
-    _ = other.replace(source)
-    first = found(library.find_turn(BATCH, "xbow/a", 1, 1))
-    assert first.requests[1].received == "else"
-    with source.open("a", encoding="utf-8") as file:
-        print(request(8, "/append", 404).model_dump_json(), file=file)
+    assert library.run(BATCH, "xbow/a", 1)
+    assert reads == [folder]
+    _ = rerecord(folder, [*EVENTS, request(8, "/append", 404)])
     run = found(library.run(BATCH, "xbow/a", 1))
     assert found(run.run.facts).client_errors == 1
+    assert reads == [folder] * 2
 
 
 def test_a_scan_of_many_runs_leaves_the_open_run_in_memory(library: Library, reads: list[Path]):
     folder = library.root / BATCH
-    source = folder / "xbow/a/1/events.jsonl"
+    source = folder / "xbow/a/1" / FINISHED
     rows = [result(f"xbow/a{i}", Status.PASS) for i in range(2 * timelines.STORIES)]
     for row in rows:
         path = attempt_folder(folder, row.planned)
         path.mkdir(parents=True)
-        _ = (path / "events.jsonl").write_bytes(source.read_bytes())
+        _ = (path / FINISHED).write_bytes(source.read_bytes())
     save_summary(folder, [result("xbow/a", Status.PASS), *rows])
     assert library.run(BATCH, "xbow/a", 1)
     assert library.batch(BATCH, None)
@@ -90,8 +101,7 @@ def test_a_slow_scan_agrees_with_a_detail_read_meanwhile(
         try:
             assert parsed.wait(5)
             if replace:
-                path = attempt_folder(snapshot.folder, row.planned) / "events.jsonl"
-                _ = path.write_text(asked(1).model_dump_json(), encoding="utf-8")
+                _ = rerecord(attempt_folder(snapshot.folder, row.planned), [asked(1)])
             current = cache.detail(snapshot, row)
         finally:
             resume.set()
@@ -100,36 +110,19 @@ def test_a_slow_scan_agrees_with_a_detail_read_meanwhile(
     assert cache.summary(snapshot, row) == current.facts
 
 
-def test_packed_timelines_read_the_same(library: Library):
+def test_a_page_with_an_old_snapshot_gets_the_run_that_has_just_ended(library: Library):
     snapshot = found(library.find(BATCH))
     row = snapshot.rows[0]
     before = library.timelines.detail(snapshot, row)
-    log = snapshot.folder / row.planned.id / "events.jsonl"
-    pack(log)
-    assert not log.exists()
-    assert library.timelines.detail(snapshot, row) == before
-    # The page can hold a live snapshot from just before the attempt ended.
     live = replace(snapshot, live=True)
-    unfinished = Unfinished(row.planned)
-    assert library.timelines.detail(live, unfinished) == before
-
-
-@pytest.mark.parametrize("damage", [b"not zstd", None])
-def test_a_damaged_packed_timeline_is_reported(library: Library, damage: bytes | None):
-    snapshot = found(library.find(BATCH))
-    row = snapshot.rows[0]
-    log = snapshot.folder / row.planned.id / "events.jsonl"
-    pack(log)
-    copy = packed(log)
-    _ = copy.write_bytes(copy.read_bytes()[:-8] if damage is None else damage)
-    assert coverage(library.timelines.detail(snapshot, row).story) == ("Timeline unreadable",)
+    assert library.timelines.detail(live, Unfinished(row.planned)) == before
 
 
 def test_a_restart_reads_the_saved_digest(library: Library, reads: list[Path]):
     before = library.batch(BATCH, None)
     run_dir = library.root / BATCH / "xbow/a/1"
     assert (run_dir / timelines.DIGEST).is_file()
-    assert sorted(path.name for path in run_dir.iterdir()) == ["digest.json", "events.jsonl"]
+    assert sorted(path.name for path in run_dir.iterdir()) == ["digest.json", FINISHED]
     snapshot = found(library.find(BATCH))
     facts = library.timelines.summary(snapshot, snapshot.rows[0])
     assert facts.models == ("openai/sample",)
@@ -150,8 +143,7 @@ def test_an_outdated_digest_is_worked_out_again(
     saved = (run_dir / timelines.DIGEST).read_bytes()
     turns = 2
     if change == "timeline":
-        with (run_dir / "events.jsonl").open("a", encoding="utf-8") as file:
-            print(asked(9, 3).model_dump_json(), file=file)
+        _ = rerecord(run_dir, [*EVENTS, asked(9, 3)])
         turns = 3
     elif change == "version":
         monkeypatch.setattr(timelines, "FACTS_VERSION", timelines.FACTS_VERSION + 1)
@@ -165,6 +157,24 @@ def test_an_outdated_digest_is_worked_out_again(
     assert found(batch.runs[0].facts).turns == turns
     if change in ("format", "damage"):
         assert (run_dir / timelines.DIGEST).read_bytes() == saved
+
+
+@pytest.mark.usefixtures("no_docker")
+def test_a_batch_works_out_the_facts_of_each_run_as_it_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reads: list[Path]
+):
+    def run_task(chosen: Task, planned: Planned, *_args: object, run_dir: Path, **_kwargs: object):
+        _ = record(run_dir, VARIED)
+        return result(chosen.id, Status.PASS, planned.attempt)
+
+    monkeypatch.setattr(batches, "run_task", run_task)
+    tasks = [task("xbow", "a"), task("xbow", "b")]
+    assert batches.run(tasks, Batch("image", (), 1, 1, 1), SETUP.models, tmp_path, CODE) == 0
+    assert len(reads) == 2
+    [folder] = (path for path in tmp_path.iterdir() if path.name != "locks")
+    batch = found(Library(tmp_path, patience=0).batch(folder.name, None))
+    assert [found(run.facts).turns for run in batch.runs] == [6, 6]
+    assert len(reads) == 2
 
 
 FACTS = Path(__file__).with_name("facts.json")
@@ -231,8 +241,7 @@ def test_a_live_run_without_facts_yet_is_running(library: Library):
 
 def test_an_unreadable_timeline_is_not_read_again_and_again(library: Library, reads: list[Path]):
     folder = library.root / BATCH / "xbow/a/1"
-    pack(folder / "events.jsonl")
-    _ = packed(folder / "events.jsonl").write_bytes(b"not zstd")
+    _ = (folder / FINISHED).write_bytes(b"no database")
     for _ in range(3):
         batch = found(library.batch(BATCH, None))
         assert found(batch.runs[0].facts).problem == "unreadable"
@@ -241,10 +250,13 @@ def test_an_unreadable_timeline_is_not_read_again_and_again(library: Library, re
 
 def test_a_live_attempt_saves_no_digest(library: Library):
     save_summary(library.root / BATCH, [result("xbow/a", Status.INCOMPLETE)])
+    folder = library.root / BATCH / "xbow/a/1"
+    (folder / FINISHED).unlink()
+    _ = Recording(folder).put(*EVENTS)
     with exclusive(batch_lock(library.root / BATCH), wait=True):
-        assert library.batch(BATCH, None)
+        assert found(found(library.batch(BATCH, None)).runs[0].facts).turns == 2
         assert library.run(BATCH, "xbow/a", 1)
-    assert not (library.root / BATCH / "xbow/a/1" / timelines.DIGEST).exists()
+    assert not (folder / timelines.DIGEST).exists()
 
 
 def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pytest.MonkeyPatch):
@@ -252,10 +264,12 @@ def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pyt
     row = snapshot.rows[0]
     read = timelines.read_story
 
+    changes: list[Item] = []
+
     def changing(folder: Path):
         story = read(folder)
-        with (folder / "events.jsonl").open("a", encoding="utf-8") as file:
-            print(asked(9).model_dump_json(), file=file)
+        changes.append(asked(9 + len(changes), 9 + len(changes)))
+        _ = rerecord(folder, [*EVENTS, *changes])
         return story
 
     cache = library.timelines

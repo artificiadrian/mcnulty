@@ -20,6 +20,7 @@ from mcnulty.providers.deepinfra.provider import PROVIDER as DEEPINFRA
 from mcnulty.providers.openai.provider import PROVIDER as OPENAI
 from mcnulty.providers.registry import PROVIDERS
 from pydantic import ValidationError
+from timelines import rows
 
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
@@ -501,11 +502,11 @@ def test_the_timeline_reads_the_real_log(capsys: pytest.CaptureFixture[str], tmp
         _ = post(port, "/deepinfra/v1/openai/chat/completions", model="openai/gpt-oss-120b", messages=[])
         _ = post(port, metadata={"fault": "no_usage"})
         _ = post(port, auth="guess")
-    timeline = Timeline(tmp_path / "events.jsonl")
+    timeline = Timeline(tmp_path)
     handle = ModelStream(timeline, "")
     for line in capsys.readouterr().out.splitlines():
         handle(line)
-    events = [json.loads(line) for line in timeline.path.read_text(encoding="utf-8").splitlines()]
+    events = rows(tmp_path)
     assert [(event["kind"], event.get("status")) for event in events] == [
         ("asked", None), ("replied", None), ("asked", None), ("replied", None),
         ("asked", None), ("failed", 502), ("refused", 401),

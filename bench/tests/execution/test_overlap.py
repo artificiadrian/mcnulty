@@ -6,13 +6,13 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable
-from compression import zstd
 from pathlib import Path
 from time import monotonic, sleep
 from typing import final
 
 import pytest
 from mcnulty.providers.registry import PROVIDERS
+from timelines import rows
 
 from bench.batch import run
 from bench.checkouts import fetch
@@ -219,9 +219,9 @@ def test_runs_of_one_task_overlap(tmp_path: Path, commit: str):
     code, result = first.finish()
     assert (code, result["status"], result["submitted"]) == (0, "pass", True), result
     assert not {name for name in containers() if name.startswith((first.project, cancelled.project))}
-    log = zstd.decompress((first.batch / "overlap/task/1/events.jsonl.zst").read_bytes()).decode()
-    assert log.count('"kind":"package"') == 1
-    assert "package-index" not in log
+    told = rows(first.batch / "overlap/task/1")
+    assert [row["kind"] for row in told].count("package") == 1
+    assert "package-index" not in str(told)
 
     killed = Runner(tmp_path, "killed", commit)
     os.killpg(killed.process.pid, signal.SIGKILL)

@@ -1,4 +1,4 @@
-"""Chooses which bodies of a run's web traffic to save: samples of what looks alike, and all that differs."""
+"""Puts a run's similar web exchanges into groups, and chooses which bodies to save: samples of each group."""
 
 import html
 import json
@@ -28,7 +28,7 @@ LEAST_PER_TURN = 250_000
 # How many kinds of answer, such as another status, keep their first exchanges in a turn even beyond its
 # limits.
 MAX_KINDS = 50
-# Bounds the memory of a turn whose small answers all differ.
+# How many groups a turn tells apart, which bounds the memory of a scan whose answers all differ.
 MAX_GROUPS = 20_000
 # Only this much of an answer is compared. The size of a longer one must match too.
 COMPARED_CHARACTERS = 64_000
@@ -159,11 +159,13 @@ def path_likeness(url: str):
 class Answer(NamedTuple):
     """What the exchanges of a group share besides their path. A callback has no status."""
 
-    method: str
-    host: str
+    method: str | None
+    """This and `host` are None when the recorder saw only the response."""
+    host: str | None
     status: int | None
     type: str
-    likeness: bytes
+    likeness: bytes | None
+    """None when the turn had too many groups to compare more answers."""
 
     @property
     def kind(self):
@@ -173,7 +175,13 @@ class Answer(NamedTuple):
 
 @dataclass(slots=True)
 class Group:
-    number: int
+    path: str | None
+    """None for the further paths of an answer that many paths gave."""
+    alike: bool
+    """Whether its answers were compared."""
+    row: int | None = None
+    """What later exchanges refer to in the timeline: the group's own row, or its first saved callback. The
+    recorder sets it."""
     saved: int = 0
 
 
@@ -181,8 +189,7 @@ class Group:
 class Choice:
     """Whether to save an exchange's bodies. `omitted` says why not."""
 
-    group: int | None
-    """None when the group has no sample."""
+    group: Group
     omitted: Omission | None
 
 
@@ -192,12 +199,11 @@ class Samples:
 
     def __init__(self):
         self._groups: dict[Answer, dict[str | None, Group]] = {}
-        self._kinds: Counter[tuple[str, str, int | None, str]] = Counter()
+        self._kinds: Counter[tuple[str | None, str | None, int | None, str]] = Counter()
         """How many exchanges of each kind the turn has saved."""
         self._count = 0
-        """The run's groups so far, which numbers them."""
+        """The turn's groups so far."""
         self._turn = -1
-        self._first = 0
         self._run_left = RUN_BYTES
         self._turn_left = 0
 
@@ -208,26 +214,38 @@ class Samples:
             self._turn = turn
             self._groups = {}
             self._kinds.clear()
-            self._first = self._count
+            self._count = 0
             self._turn_left = max(LEAST_PER_TURN, min(MOST_PER_TURN, self._run_left // 10))
-        paths = self._groups.get(answer, {})
-        # None stands for all further paths.
-        key = path if path in paths or len(paths) < SAME_ANSWER_PATHS else None
-        group = paths.get(key)
-        if group and group.saved >= SAMPLES:
-            return Choice(group.number, Omission.ALIKE)
+        group = self._find(path, answer)
+        if not size:
+            return Choice(group, None)
+        if group.alike and group.saved >= SAMPLES:
+            return Choice(group, Omission.ALIKE)
         kind = answer.kind
         rare = self._kinds[kind] < SAMPLES if kind in self._kinds else len(self._kinds) < MAX_KINDS
-        full = size > self._turn_left or (group is None and self._count - self._first >= MAX_GROUPS)
-        if full and not rare:
-            return Choice(group.number if group else None, Omission.TURN_LIMIT)
-        if group is None:
-            group = Group(self._count)
-            self._count += 1
-            self._groups.setdefault(answer, {})[key] = group
+        # Answers that were not compared have no samples that could stand for them.
+        if (size > self._turn_left or not group.alike) and not rare:
+            return Choice(group, Omission.TURN_LIMIT)
         group.saved += 1
         if rare:
             self._kinds[kind] += 1
         self._turn_left -= size
         self._run_left -= size
-        return Choice(group.number, None)
+        return Choice(group, None)
+
+    def _find(self, path: str, answer: Answer) -> Group:
+        paths = self._groups.get(answer, {})
+        # None stands for all further paths.
+        key = path if path in paths or len(paths) < SAME_ANSWER_PATHS else None
+        if group := paths.get(key):
+            return group
+        if self._count >= MAX_GROUPS and answer.likeness is not None:
+            return self._find(path, answer._replace(likeness=None))
+        if self._count >= 2 * MAX_GROUPS:
+            # A target can vary even the content type without end. What is forgotten here gets a second group.
+            self._groups.clear()
+            self._count = MAX_GROUPS
+        group = Group(key, alike=answer.likeness is not None)
+        self._count += 1
+        self._groups.setdefault(answer, {})[key] = group
+        return group

@@ -17,6 +17,7 @@ import pytest
 from mcnulty.providers.access import HARNESS_MODEL_PATH
 from mcnulty.providers.registry import PROVIDERS
 from tasks import installation
+from timelines import rows
 
 from bench.cli import run_command
 from bench.execution import model_proxy
@@ -160,10 +161,10 @@ def test_arithmetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     for row, turn in zip(replies, TURNS, strict=True):
         assert isinstance(row.response, ResponseBody)
         assert row.response.model_dump(exclude_unset=True)["output"] == [turn]
-    timeline = [json.loads(row) for row in read_log(run / "events.jsonl").splitlines()]
+    timeline = rows(run)
     kinds = [event["kind"] for event in timeline]
-    assert kinds[:3] == ["preparing", "services_ready", "harness_started"]
-    assert kinds[-2:] == ["harness_ended", "finished"]
+    assert kinds[:3] == ["preparing", "services_ready", "harness_start"]
+    assert kinds[-2:] == ["harness_end", "finish"]
     # Each output starts with the call's number.
     first, second = [event["text"] for event in timeline if event["kind"] == "output"]
     assert first == "[call 1]\n"

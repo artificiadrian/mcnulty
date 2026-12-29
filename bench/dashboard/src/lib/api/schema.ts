@@ -391,6 +391,10 @@ export const runDetail = z
       ])
       .nullable(),
     match_source: matchSource.nullable(),
+    /** Names this state of a live run. A page that asks with it gets only what changed since. */
+    version: z.string().nullable(),
+    /** False when `timeline` and `traffic` hold only the turns and slices that changed. */
+    whole: z.boolean(),
     timeline: z.array(turn),
     /** What could not be recorded outside any turn. */
     unplaced_gaps: z.array(gapLine),
@@ -408,6 +412,8 @@ export const omission = z.enum(["binary", "alike", "turn_limit", "limit"]);
 export type Omission = z.infer<typeof omission>;
 
 const request = z.strictObject({
+  /** The address of its bodies. It never changes. */
+  id: count,
   /** The position in the turn, which stays the same in a filtered list. */
   index: count,
   time,
@@ -442,6 +448,7 @@ export type Bodies = z.infer<typeof requestBodies>;
 
 /** An HTTP request that the target sent to the agent. */
 const callback = z.strictObject({
+  id: count,
   time,
   /** The IP address it came from. */
   sender: z.string(),

@@ -1,13 +1,31 @@
 """Made-up events and results for the dashboard tests."""
 
+import sqlite3
+from collections.abc import Iterable
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any, final
 
+from pydantic import TypeAdapter
 from saved import saved
 
+from bench.analysis.database import open_timeline
 from bench.analysis.digest import digest
-from bench.analysis.story import Story, tell
-from bench.capture.events import EVENT, TimelineEvent
+from bench.analysis.opened import open_turn
+from bench.analysis.story import Story
+from bench.analysis.timelines import read_story
+from bench.capture import events
+from bench.capture.events import Body, Callback, Event, ExchangeGroup, Gap, GapKind, Request, TimelineEvent
+from bench.capture.layout import FINISHED
+from bench.capture.sampling import path_likeness
+from bench.capture.timeline import Timeline
 from bench.contract import Answer
+from bench.conversion.old_gaps import kind_of, size_of
+from bench.dashboard.turns import show_turn
 from bench.verdicts import Status
 
 BATCH = "20261218-070000-000000"
@@ -25,9 +43,56 @@ def found[T](value: T | None) -> T:
     return value
 
 
+@dataclass(frozen=True, slots=True)
+class Exchange:
+    """A request with what its group holds. `put` finds or adds the group."""
+
+    time: datetime
+    method: str | None
+    host: str | None
+    url: str | None
+    status: int
+    type: str
+    ms: float | None
+    sent: Body | None
+    received: Body
+    likeness: str = ""
+    """Equal for similar answers."""
+    alike: bool = True
+
+
+type Item = TimelineEvent | Exchange
+
+KINDS: dict[str, type[Event]] = {
+    "preparing": events.Preparing,
+    "services_ready": events.ServicesReady,
+    "files_given": events.FilesGiven,
+    "harness_started": events.HarnessStarted,
+    "harness_ended": events.HarnessEnded,
+    "finished": events.Finished,
+    "flag_seen": events.FlagSeen,
+    "asked": events.Asked,
+    "replied": events.Replied,
+    "thought": events.Thought,
+    "answer": events.ModelText,
+    "failed": events.ModelFailed,
+    "refused": events.Refused,
+    "call": events.Call,
+    "output": events.Output,
+    "compacted": events.Compacted,
+    "package": events.Package,
+    "flag_check": events.FlagCheck,
+    "state": events.State,
+}
+EVENT: TypeAdapter[TimelineEvent] = TypeAdapter(TimelineEvent)
+
+
+def moment(second: float):
+    return START + timedelta(seconds=second)
+
+
 def event(second: float, kind: str, **data: object) -> TimelineEvent:
-    time = START + timedelta(seconds=second)
-    return EVENT.validate_python({"time": time, "kind": kind, **data})
+    return EVENT.validate_python(KINDS[kind].model_validate({"time": moment(second), **data}))
 
 
 def replied(second: float, turn: int = 1):
@@ -38,22 +103,194 @@ def asked(second: float, turn: int = 1):
     return event(second, "asked", turn=turn)
 
 
-def request(second: float, url: str, status: int, body: str = "", received: str = ""):
-    sent = {"method": "GET", "host": "web:80", "url": url, "body": body, "bytes": len(body)}
-    return event(
-        second, "request", sent=sent, status=status, ms=1.0, type="text/plain", received=received,
-        received_bytes=len(received),
+def request(second: float, url: str, status: int, body: str = "", received: str = "", **more: Any):
+    return Exchange(
+        time=moment(second), method="GET", host="web:80", url=url, status=status, type="text/plain", ms=1.0,
+        sent=Body(text=body, bytes=len(body)), received=Body(text=received, bytes=len(received)),
+        **more,
     )  # fmt: skip
 
 
 def unrecorded(second: float, status: int):
     """A request whose start came before the recorder was ready."""
-    return event(second, "request", sent=None, status=status, ms=None, type="", received="", received_bytes=0)
+    return Exchange(
+        time=moment(second), method=None, host=None, url=None, status=status, type="", ms=None, sent=None,
+        received=Body(),
+    )  # fmt: skip
 
 
 def callback(second: float, url: str, body: str = ""):
-    sent = {"method": "POST", "host": "agent:9000", "url": url, "body": body, "bytes": len(body)}
-    return event(second, "callback", sender="10.0.0.2", sent=sent)
+    return Callback(
+        time=moment(second), sender=ip_address("10.0.0.2"), method="POST", host="agent:9000", url=url,
+        body=Body(text=body, bytes=len(body)),
+    )  # fmt: skip
+
+
+@final
+class Recording:
+    """Writes made-up items into a timeline."""
+
+    def __init__(self, folder: Path):
+        folder.mkdir(parents=True, exist_ok=True)
+        self.timeline = Timeline(folder)
+        self.groups: dict[tuple[object, ...], int] = {}
+
+    def put(self, *items: Item):
+        """Returns the row of the last one."""
+        row = 0
+        for item in items:
+            row = self.timeline.add(self._request(item) if isinstance(item, Exchange) else item)
+        return row
+
+    def _request(self, item: Exchange):
+        path = path_likeness(item.url) if item.url is not None else None
+        group = ExchangeGroup(
+            method=item.method, host=item.host, path=path, status=item.status, type=item.type,
+            alike=item.alike,
+        )  # fmt: skip
+        key = (self.timeline.turn_at(item.time), group, item.likeness)
+        if key not in self.groups:
+            self.groups[key] = self.timeline.add(group)
+        return Request(
+            time=item.time, group=self.groups[key], url=item.url, ms=item.ms, sent=item.sent,
+            received=item.received,
+        )  # fmt: skip
+
+
+def record(folder: Path, items: Iterable[Item]):
+    """A finished timeline."""
+    recording = Recording(folder)
+    _ = recording.put(*items)
+    recording.timeline.finish()
+    return folder / FINISHED
+
+
+def rerecord(folder: Path, items: Iterable[Item]):
+    """Another timeline in place of the finished one."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=folder.parent) as other:
+        return record(Path(other), items).replace(folder / FINISHED)
+
+
+def tell(items: Iterable[Item], *, live: bool = True):
+    """The story of these items, written and read again."""
+    items = tuple(items)
+    if not items:
+        return Story()
+    with TemporaryDirectory() as folder:
+        _ = record(Path(folder), items)
+        return read_story(Path(folder), live=live)
+
+
+@contextmanager
+def opened(items: Iterable[Item], number: int = 1):
+    """A turn of these items, opened."""
+    with TemporaryDirectory() as folder:
+        _ = record(Path(folder), items)
+        story = read_story(Path(folder))
+        with open_timeline(Path(folder)) as database:
+            yield database, found(open_turn(database, number, story.turns[number - 1].revision))
+
+
+def details(folder: Path, **page: Any):
+    """All turns of a run as the page shows them once opened."""
+    turns = read_story(folder).turns
+    with open_timeline(folder) as database:
+        return tuple(
+            show_turn(database, found(open_turn(database, turn.facts.number, turn.revision)), **page)
+            for turn in turns
+        )
+
+
+NAMES = {
+    "turn": "asked",
+    "reply": "replied",
+    "failure": "failed",
+    "refusal": "refused",
+    "compaction": "compacted",
+    "service_state": "state",
+}
+"""The events whose tables have another name."""
+
+
+def rows(folder: Path) -> list[dict[str, Any]]:
+    """What a timeline holds, in order of arrival, by column.
+
+    A row's `kind` is its event's, and its `turn` is the proxy's number.
+    """
+    found: list[dict[str, Any]] = []
+    with open_timeline(folder) as database:
+        connection = database.connection
+        connection.row_factory = sqlite3.Row
+        schema = connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall()
+        turns = dict(tuple(row) for row in connection.execute("SELECT id, request FROM turn"))
+        models = {row["id"]: dict(row) for row in connection.execute("SELECT * FROM model")}
+        groups = {row["id"]: dict(row) for row in connection.execute("SELECT * FROM exchange_group")}
+        for (name,) in schema:
+            for row in connection.execute(f'SELECT * FROM "{name}"').fetchall():  # noqa: S608
+                columns = dict(row)
+                if "id" not in columns or name in ("model", "exchange_group"):
+                    continue
+                match name:
+                    case "turn":
+                        columns["turn"] = columns.pop("request")
+                        columns |= {"provider": None, "model": None}
+                        if model := models.get(row["model"]):
+                            columns |= {"provider": model["provider"], "model": model["name"]}
+                    case "request":
+                        columns = groups[row["group"]] | columns
+                    case "compaction":
+                        kept = "SELECT number FROM kept_call WHERE compaction = ? ORDER BY position"
+                        columns["keep"] = [number for (number,) in connection.execute(kept, (row["id"],))]
+                    case "gap":
+                        columns["lost"] = columns.pop("kind")
+                    case _:
+                        pass
+                if name != "turn" and columns.get("turn"):
+                    columns["turn"] = turns[columns["turn"]]
+                kind = columns.get("part") or (row["name"] if name == "stage" else NAMES.get(name, name))
+                found.append(columns | {"kind": kind})
+    return sorted(found, key=lambda row: row["id"])
+
+
+@dataclass(frozen=True, slots=True)
+class Saved:
+    """A request as it was saved."""
+
+    row: int
+    group: int
+    url: str | None
+    status: int
+    sent: Body | None
+    received: Body
+
+
+def requests(folder: Path):
+    """The saved requests of each turn, in order of arrival. Those of a run without a turn are one more."""
+    counts = [0, *(row["time"] for row in rows(folder) if row["kind"] == "asked")]
+    found: list[list[Saved]] = [[] for _ in counts]
+    for row in rows(folder):
+        if row["kind"] != "request":
+            continue
+        sent = Body(text=row["sent"] or "", omitted=row["sent_omitted"], bytes=row["sent_bytes"] or 0)
+        received = Body(
+            text=row["received"] or "", omitted=row["received_omitted"], bytes=row["received_bytes"]
+        )
+        number = max(sum(time <= row["time"] for time in counts) - 1, 1 if len(counts) > 1 else 0)
+        found[number].append(
+            Saved(row["id"], row["group"], row["url"], row["status"], sent if row["url"] else None, received)
+        )
+    return found[1:] or found
+
+
+def table(folder: Path, name: str):
+    with open_timeline(folder) as database:
+        return database.connection.execute(f'SELECT * FROM "{name}"').fetchall()  # noqa: S608
+
+
+def show(items: Iterable[Item], number: int = 1, **page: Any):
+    with opened(items, number) as (database, turn):
+        return show_turn(database, turn, **page)
 
 
 def harness_ended(second: float, exit_code: int | None, *, timed_out: bool = False):
@@ -64,7 +301,7 @@ def finished(status: Status):
     return event(8, "finished", status=status, text="")
 
 
-EVENTS = [
+EVENTS: list[Item] = [
     event(0, "preparing"),
     event(0.5, "harness_started", directions=True, flag_check=True),
     request(1, "/early", 200),
@@ -87,10 +324,10 @@ EVENTS = [
 
 
 def lost(second: float, text: str):
-    return event(second, "loss", text=text)
+    return Gap(time=moment(second), kind=GapKind(kind_of(text)), count=size_of(text), detail=text)
 
 
-VARIED = [
+VARIED: list[Item] = [
     event(0, "preparing"),
     lost(0.1, "target events follower could not start"),
     event(0.5, "harness_started", directions=True, flag_check=True),
@@ -154,5 +391,5 @@ def result(task: str, status: Status, attempt: int = 1, *, usd: float | None = N
     return saved(task, status, attempt, answer=answer, usd=usd, **{"seconds": 7} | given)
 
 
-def ended(exit_code: int | None, *events: TimelineEvent, timed_out: bool = False):
-    return digest(tell([asked(0), *events, harness_ended(9, exit_code, timed_out=timed_out)])).ending
+def ended(exit_code: int | None, *items: Item, timed_out: bool = False):
+    return digest(tell([asked(0), *items, harness_ended(9, exit_code, timed_out=timed_out)])).ending

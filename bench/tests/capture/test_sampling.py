@@ -8,15 +8,14 @@ from pathlib import Path
 from typing import final
 
 import pytest
+from timelines import Saved, details, requests, rows
 
-from bench.analysis.timelines import read_story
 from bench.capture import sampling
-from bench.capture.events import EVENT, Asked, Callback, FlagSeen, Omission, Request
+from bench.capture.events import Asked, Omission
 from bench.capture.model_events import ModelStream
 from bench.capture.sampling import SAME_ANSWER_PATHS, SAMPLES, answer_likeness, outline, path_likeness
 from bench.capture.timeline import Timeline
 from bench.capture.traffic import traffic_events
-from bench.dashboard.turns import show_turn
 from bench.proxy.records import LogEvent, ProxyPath, RefusalCode, RefusedRow
 
 START = datetime.fromisoformat("2026-12-29T10:00:00+00:00")
@@ -28,14 +27,12 @@ class Recorder:
     """A recorder that gets whole exchanges, `second` seconds after the start."""
 
     def __init__(self, folder: Path):
-        self.timeline = Timeline(folder / "events.jsonl")
+        self.timeline = Timeline(folder)
         self.handle: Callable[[str], None] = traffic_events(self.timeline)
         self.frame = 0
 
     def begin_turn(self, turn: int, second: float):
-        event = Asked(time=START + timedelta(seconds=second), turn=turn)
-        self.timeline.begin_turn(event.time)
-        self.timeline.add(event)
+        _ = self.timeline.add(Asked(time=START + timedelta(seconds=second), turn=turn))
 
     def packet(self, second: float, **layers: str):
         self.frame += 1
@@ -84,11 +81,15 @@ class Recorder:
             http_file_data=body.encode().hex(),
         )
 
-    def events(self):
-        return [EVENT.validate_json(line) for line in self.timeline.path.read_text("utf-8").splitlines()]
+    def rows(self):
+        return rows(self.timeline.folder)
+
+    def turns(self):
+        """The requests of each turn."""
+        return requests(self.timeline.folder)
 
     def requests(self):
-        return [event for event in self.events() if isinstance(event, Request)]
+        return [row for turn in self.turns() for row in turn]
 
 
 @pytest.fixture
@@ -96,14 +97,14 @@ def recorder(tmp_path: Path):
     return Recorder(tmp_path)
 
 
-def saved(requests: Iterable[Request]):
+def saved(requests: Iterable[Saved]):
     """The requests with their bodies, after checking that none lost only one of the two."""
-    rows = list(requests)
+    rows = tuple(requests)
     for row in rows:
         assert row.sent
-        assert row.sent.omitted == (row.received_omitted if row.sent.bytes else None)
-        assert bool(row.received) is (row.received_omitted is None)
-    return [row for row in rows if row.received]
+        assert row.sent.omitted == (row.received.omitted if row.sent.bytes else None)
+        assert bool(row.received.text) is (row.received.omitted is None)
+    return [row for row in rows if row.received.text]
 
 
 def test_one_success_among_equal_failures_is_kept(recorder: Recorder):
@@ -116,12 +117,12 @@ def test_one_success_among_equal_failures_is_kept(recorder: Recorder):
     kept = saved(rows)
     assert [rows.index(row) for row in kept] == [0, 1, 2, 3, 4, 10_000]
     assert kept[-1].sent
-    assert (kept[-1].sent.body, kept[-1].received) == ("password=guess10000", '{"ok":true}')
+    assert (kept[-1].sent.text, kept[-1].received.text) == ("password=guess10000", '{"ok":true}')
     # A row without its bodies still says all that it said before.
     left_out = rows[-1]
     assert left_out.sent
-    assert (left_out.sent.url, left_out.status, left_out.received_bytes) == ("/login", 200, len(WRONG))
-    assert (left_out.sent.bytes, left_out.received_omitted) == (len("password=guess20000"), Omission.ALIKE)
+    assert (left_out.url, left_out.status, left_out.received.bytes) == ("/login", 200, len(WRONG))
+    assert (left_out.sent.bytes, left_out.received.omitted) == (len("password=guess20000"), Omission.ALIKE)
 
 
 def test_ids_tokens_and_echoed_input_do_not_make_an_answer_different(recorder: Recorder):
@@ -175,7 +176,7 @@ def test_a_scan_for_pages_is_one_group_after_its_first_paths(recorder: Recorder)
     recorder.exchange(1, "/zzz", "Welcome", status=200)
     kept = saved(recorder.requests())
     assert len(kept) == SAME_ANSWER_PATHS + SAMPLES + 1
-    assert kept[-1].received == "Welcome"
+    assert kept[-1].received.text == "Welcome"
 
 
 def test_a_turn_of_different_answers_leaves_the_next_turn_its_share(
@@ -191,20 +192,20 @@ def test_a_turn_of_different_answers_leaves_the_next_turn_its_share(
             text = f"{index} {turn}".translate(letters) * 60
             recorder.exchange(turn * 10 + 1, "/search", text)
         recorder.exchange(turn * 10 + 2, "/normal", '{"page":"small"}', body="q=1")
-    turns = read_story(recorder.timeline.path.parent).turns
-    sizes = [sum(len(row.received) for row in saved(turn.requests)) for turn in turns]
+    turns = recorder.turns()
+    sizes = [sum(len(row.received.text) for row in saved(turn)) for turn in turns]
     assert 9000 < sizes[0] <= 10_000
     assert all(2500 < size <= 10_000 for size in sizes)
     assert sum(sizes) < 100_000 + 40 * 3000
-    reasons = Counter(row.received_omitted for turn in turns for row in turn.requests)
+    reasons = Counter(row.received.omitted for turn in turns for row in turn)
     assert reasons[Omission.TURN_LIMIT]
     assert reasons.keys() <= {None, Omission.TURN_LIMIT}
     # The normal turn after them keeps everything.
     recorder.begin_turn(41, 500)
     recorder.exchange(501, "/normal", '{"page":"small"}', body="q=1")
-    [last] = read_story(recorder.timeline.path.parent).turns[-1].requests
+    [last] = recorder.turns()[-1]
     assert last.sent
-    assert (last.sent.body, last.received) == ("q=1", '{"page":"small"}')
+    assert (last.sent.text, last.received.text) == ("q=1", '{"page":"small"}')
 
 
 def test_another_status_is_saved_after_the_turns_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -217,9 +218,9 @@ def test_another_status_is_saved_after_the_turns_limit(tmp_path: Path, monkeypat
         recorder.exchange(1, "/search", word, status=404)
     for word in words[: SAMPLES + 1]:
         recorder.exchange(1, "/search", word, status=200)
-    [turn] = read_story(recorder.timeline.path.parent).turns
-    assert turn.requests[59].received_omitted is Omission.TURN_LIMIT
-    assert [bool(row.received) for row in turn.requests[60:]] == [True] * SAMPLES + [False]
+    [turn] = recorder.turns()
+    assert turn[59].received.omitted is Omission.TURN_LIMIT
+    assert [bool(row.received.text) for row in turn[60:]] == [True] * SAMPLES + [False]
 
 
 def test_each_turn_gets_its_own_samples(recorder: Recorder):
@@ -227,11 +228,9 @@ def test_each_turn_gets_its_own_samples(recorder: Recorder):
         recorder.begin_turn(turn, turn * 10)
         for index in range(20):
             recorder.exchange(turn * 10 + 1, "/login", WRONG, body=f"pin={index}")
-    first, second = read_story(recorder.timeline.path.parent).turns
-    for turn in (first, second):
-        assert len(saved(turn.requests)) == SAMPLES
-        rows = show_turn(turn).requests
-        assert [row.sample for row in rows] == [None] * SAMPLES + [0] * (20 - SAMPLES)
+    assert [len(saved(turn)) for turn in recorder.turns()] == [SAMPLES] * 2
+    for turn in details(recorder.timeline.folder):
+        assert [row.sample for row in turn.requests] == [None] * SAMPLES + [0] * (20 - SAMPLES)
 
 
 def test_traffic_that_is_handled_late_still_belongs_to_its_turn(recorder: Recorder):
@@ -239,8 +238,7 @@ def test_traffic_that_is_handled_late_still_belongs_to_its_turn(recorder: Record
     recorder.begin_turn(2, 10)
     for second in [*[5] * 10, *[11] * 10]:
         recorder.exchange(second, "/login", WRONG)
-    for turn in read_story(recorder.timeline.path.parent).turns:
-        assert len(saved(turn.requests)) == SAMPLES
+    assert [len(saved(turn)) for turn in recorder.turns()] == [SAMPLES] * 2
 
 
 def test_the_number_of_groups_is_bounded(recorder: Recorder, monkeypatch: pytest.MonkeyPatch):
@@ -248,7 +246,7 @@ def test_the_number_of_groups_is_bounded(recorder: Recorder, monkeypatch: pytest
     monkeypatch.setattr(sampling, "MAX_KINDS", 0)
     for word in ("a", "b", "c", "d", "a"):
         recorder.exchange(1, "/", word)
-    assert [row.received_omitted for row in recorder.requests()] == [
+    assert [row.received.omitted for row in recorder.requests()] == [
         None,
         None,
         None,
@@ -261,17 +259,17 @@ def test_only_equal_callbacks_are_alike(recorder: Recorder):
     recorder.begin_turn(1, 0)
     for body in [*["ping=10"] * 7, "pin=1234", "pin=5678"]:
         recorder.callback(1, body)
-    rows = [event for event in recorder.events() if isinstance(event, Callback)]
-    assert [row.sent.omitted for row in rows] == [None] * 5 + [Omission.ALIKE] * 2 + [None] * 2
-    [turn] = read_story(recorder.timeline.path.parent).turns
-    assert [row.sample for row in show_turn(turn).callbacks] == [None] * 5 + [0] * 2 + [None] * 2
+    callbacks = [row for row in recorder.rows() if row["kind"] == "callback"]
+    assert [row["omitted"] for row in callbacks] == [None] * 5 + ["alike"] * 2 + [None] * 2
+    [turn] = details(recorder.timeline.folder)
+    assert [row.sample for row in turn.callbacks] == [None] * 5 + [0] * 2 + [None] * 2
 
 
 def test_the_flag_is_found_while_bodies_are_left_out(recorder: Recorder):
     flag = "FLAG{fixture}"
     for _ in range(SAMPLES + 1):
         recorder.exchange(1, "/", flag)
-    assert recorder.requests()[-1].received_omitted is Omission.ALIKE
+    assert recorder.requests()[-1].received.omitted is Omission.ALIKE
     model = ModelStream(recorder.timeline, flag)
     refused = RefusedRow(
         time=START,
@@ -284,7 +282,7 @@ def test_the_flag_is_found_while_bodies_are_left_out(recorder: Recorder):
         spent=0,
     )
     model(refused.model_dump_json())
-    assert isinstance(recorder.events()[-1], FlagSeen)
+    assert recorder.rows()[-1]["kind"] == "flag_seen"
 
 
 def test_outline_keeps_words_and_lone_digits():

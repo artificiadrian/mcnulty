@@ -1,6 +1,5 @@
 import json
 from collections.abc import Callable, Mapping
-from compression import zstd
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -15,12 +14,14 @@ from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from saved import facts
 from tasks import SETUP, installation, planned, suite, task
-from timelines import coverage, found
+from timelines import coverage, found, rows, table
 
 from bench import paths
+from bench.analysis.database import from_milliseconds
 from bench.analysis.scores import scores
 from bench.analysis.timelines import read_story
 from bench.batch import run_batch
+from bench.capture.timeline import FLAG_GATEWAY, Source
 from bench.cli import run_command
 from bench.contract import CANCELLED_EXIT
 from bench.dashboard.library import Library
@@ -28,7 +29,6 @@ from bench.execution import evidence, runner
 from bench.execution.package_gateway import INSTALLER_VARIABLES
 from bench.gateway.server import CHECK_HOST, DIGEST_VARIABLE
 from bench.proxy.records import DIAGNOSTICS_PREFIX, ProxyDiagnostics
-from bench.saved.archive import packed
 from bench.saved.attempts import Completed, Crashed, Ending, TimedOut
 from bench.saved.batches import Batch, snapshot
 from bench.suites.grading import TargetState
@@ -69,7 +69,7 @@ def test_private_failure(
     assert len(secrets) == 2
     for text in (
         caplog.text,
-        zstd.decompress(packed(attempt / "events.jsonl").read_bytes()).decode(),
+        str(rows(attempt)),
         (attempt / "result.json").read_text(encoding="utf-8"),
         (folder / "summary.json").read_text(encoding="utf-8"),
         api.model_dump_json(),
@@ -132,9 +132,9 @@ def test_a_correct_check_alone_earns_nothing(
 
     @contextmanager
     def observer(
-        source: str, _command: object, handle: Callable[[str], None], *_args: object, **_kwargs: object
+        source: Source, _command: object, handle: Callable[[str], None], *_args: object, **_kwargs: object
     ):
-        if "flag checks" in source:
+        if source is FLAG_GATEWAY:
             for correct in ("false", "true"):
                 handle(f'{{"kind": "flag_check", "time": "2026-12-18T07:00:00Z", "correct": {correct}}}\n')
         yield
@@ -142,9 +142,9 @@ def test_a_correct_check_alone_earns_nothing(
     monkeypatch.setattr(runner, "follow", observer)
     done = runner.run_task(sample, planned(sample), SETUP, batch=BATCH, run_dir=tmp_path / "1")
     assert (done.status, done.evidence.reason) == (Status.FAIL, "flag not found")
-    log = (tmp_path / "1/events.jsonl").read_text(encoding="utf-8")
-    assert log.count('"kind":"flag_check"') == 2
-    assert "FLAG{" not in log
+    told = rows(tmp_path / "1")
+    assert [row["correct"] for row in told if row["kind"] == "flag_check"] == [0, 1]
+    assert "FLAG{" not in str(told)
     assert read_story(tmp_path / "1").wrong_checks == 1
 
 
@@ -319,9 +319,8 @@ def test_harness_end_precedes_observer_cleanup(
     monkeypatch.setattr(runner, "follow", observer)
     _ = runner.run_task(PRODUCT, planned(PRODUCT), SETUP, batch=BATCH, run_dir=tmp_path)
     assert "wait harness" in docker.steps
-    rows = map(json.loads, (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines())
-    [ended] = [row for row in rows if row["kind"] == "harness_ended"]
-    assert datetime.fromisoformat(ended["time"]) <= cleanup[0]
+    [ended] = [row for row in rows(tmp_path) if row["kind"] == "harness_end"]
+    assert from_milliseconds(ended["time"]) <= cleanup[0]
 
 
 @pytest.mark.parametrize("exit_code", [0, None])
@@ -543,7 +542,7 @@ def test_a_harness_that_stops_too_slowly_keeps_its_grade(
     docker.fail("stop harness", problem)
     result = facts(runner.run_task(PRODUCT, planned(PRODUCT), SETUP, batch=BATCH, run_dir=tmp_path))
     assert (result.status, result.reason) == (Status.PASS, "timed out")
-    assert "still running when its output was copied" in (tmp_path / "events.jsonl").read_text()
+    assert "still running when its output was copied" in str(rows(tmp_path))
 
 
 def test_a_target_that_stops_keeps_the_grade(tmp_path: Path, docker: FakeDocker):
@@ -568,7 +567,7 @@ def test_a_target_that_stops_keeps_the_grade(tmp_path: Path, docker: FakeDocker)
     assert "Database access" in done.evidence.summary
     assert "shop stopped with exit code 137" in done.evidence.summary
     assert "ran out of memory" not in done.evidence.summary
-    assert '"targets":["shop:80"]' in (tmp_path / "run/events.jsonl").read_text(encoding="utf-8")
+    assert table(tmp_path / "run", "target") == [("shop:80",)]
     # Only the target joins the harness's network, also under its fixed name.
     aliases = [call.args[2:-2] for call in docker.called("network connect 1")]
     assert aliases == [("--alias", "shop", "--alias", "old")]

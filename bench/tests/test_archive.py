@@ -1,11 +1,13 @@
 import logging
 from compression import zstd
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fake_docker import FakeDocker
 from tasks import SETUP, task
 
+from bench import batch
 from bench.batch import run_batch
 from bench.saved import archive
 from bench.saved.archive import ArchiveError, locate, open_log, pack, pack_attempt, packed
@@ -32,18 +34,18 @@ def read(log: Path):
 
 @pytest.mark.parametrize("data", [DATA, b"no newline \xff"])
 def test_a_packed_log_reads_back_the_same(tmp_path: Path, data: bytes):
-    log = tmp_path / "events.jsonl"
+    log = tmp_path / "model.jsonl"
     _ = log.write_bytes(data)
     assert read(log) == data
     pack(log)
-    assert names(tmp_path) == ["events.jsonl.zst"]
+    assert names(tmp_path) == ["model.jsonl.zst"]
     assert read(log) == data
 
 
 def test_an_empty_log_stays(tmp_path: Path):
-    folder = attempt(tmp_path / "run", events=b"", model=b"")
+    folder = attempt(tmp_path / "run", model=b"")
     pack_attempt(folder)
-    assert names(folder) == ["events.jsonl", "model.jsonl"]
+    assert names(folder) == ["model.jsonl"]
 
 
 def test_a_damaged_copy_keeps_the_original(tmp_path: Path):
@@ -59,7 +61,7 @@ def test_a_damaged_copy_keeps_the_original(tmp_path: Path):
 
 
 def test_a_bad_copy_keeps_the_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    log = tmp_path / "events.jsonl"
+    log = tmp_path / "model.jsonl"
     _ = log.write_bytes(DATA)
 
     def cut(_source: object, stream: zstd.ZstdFile, _size: int):
@@ -68,12 +70,12 @@ def test_a_bad_copy_keeps_the_original(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(archive.shutil, "copyfileobj", cut)
     with pytest.raises(ArchiveError):
         pack(log)
-    assert names(tmp_path) == ["events.jsonl"]
+    assert names(tmp_path) == ["model.jsonl"]
     assert log.read_bytes() == DATA
 
 
 def test_an_interrupted_pack_leaves_no_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    log = tmp_path / "events.jsonl"
+    log = tmp_path / "model.jsonl"
     _ = log.write_bytes(DATA)
 
     def interrupt(*_args: object):
@@ -82,7 +84,7 @@ def test_an_interrupted_pack_leaves_no_copy(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(archive, "check_copy", interrupt)
     with pytest.raises(KeyboardInterrupt):
         pack(log)
-    assert names(tmp_path) == ["events.jsonl"]
+    assert names(tmp_path) == ["model.jsonl"]
 
 
 def test_a_second_original_never_replaces_the_packed_copy(tmp_path: Path):
@@ -105,9 +107,9 @@ def test_a_link_is_not_packed(tmp_path: Path):
     target = tmp_path / "elsewhere"
     _ = target.write_bytes(DATA)
     folder = attempt(tmp_path / "run")
-    (folder / "events.jsonl").symlink_to(target)
+    (folder / "model.jsonl").symlink_to(target)
     pack_attempt(folder)
-    assert names(folder) == ["events.jsonl"]
+    assert names(folder) == ["model.jsonl"]
     assert target.read_bytes() == DATA
 
 
@@ -136,12 +138,20 @@ def test_a_failed_pack_keeps_the_batch_going(
         message = "No space left on device"
         raise OSError(message)
 
+    run_task = batch.run_task
+
+    def logged(*args: Any, run_dir: Path, **options: Any):
+        result = run_task(*args, run_dir=run_dir, **options)
+        _ = (run_dir / "model.jsonl").write_bytes(DATA)
+        return result
+
+    monkeypatch.setattr(batch, "run_task", logged)
     docker.output = {"workspace/report.md": "42"}
     plan = [task("arithmetic", "product")], Batch("fixture", (), 1, 5, 1), SETUP
     assert run_batch(attempt(tmp_path / "good"), *plan) == 0
-    assert "events.jsonl.zst" in names(tmp_path / "good/arithmetic/product/1")
+    assert "model.jsonl.zst" in names(tmp_path / "good/arithmetic/product/1")
     monkeypatch.setattr(archive, "pack", full)
     with caplog.at_level(logging.WARNING):
         assert run_batch(attempt(tmp_path / "full"), *plan) == 0
     assert "logs stay uncompressed" in caplog.text
-    assert "events.jsonl" in names(tmp_path / "full/arithmetic/product/1")
+    assert "model.jsonl" in names(tmp_path / "full/arithmetic/product/1")

@@ -1,4 +1,4 @@
-"""One timeline per run, `events.jsonl`, of everything Bench sees from outside the harness.
+"""One timeline per run, an SQLite file of everything Bench sees from outside the harness.
 
 Each source turns one program's output into events: `model_events` the model proxy's log, `traffic` the
 traffic recorder's packets, and this module Docker's own events and the package gateway's log. None of them
@@ -6,37 +6,274 @@ asks the harness, so code in it cannot hide or change them.
 """
 
 import logging
+import os
+import sqlite3
 import subprocess
 from bisect import bisect_right, insort
-from collections.abc import Callable
-from contextlib import contextmanager
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterable
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import RLock, Thread, current_thread
-from typing import IO, Annotated, final
+from typing import IO, Annotated, assert_never, final
 
 from pydantic import Field, TypeAdapter, ValidationError
 
-from bench.capture.events import FlagCheck, Loss, Package, State, TimelineEvent, now
+from bench.capture import events
+from bench.capture.events import (
+    ExchangeGroup,
+    FlagCheck,
+    Gap,
+    GapKind,
+    Package,
+    State,
+    TimelineEvent,
+    TurnEvent,
+    now,
+)
+from bench.capture.layout import FINISHED, LIVE, Part, Stage, create
 from bench.records import Record
 
 logger = logging.getLogger(__name__)
 
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+MILLISECOND = timedelta(milliseconds=1)
+
+
+def lost_with(event: TimelineEvent):
+    """What is missing when an event cannot be stored."""
+    match event:
+        case events.Request() | events.Callback():
+            return GapKind.TRAFFIC
+        case TurnEvent() | events.Refused() | events.FlagSeen():
+            return GapKind.MODEL
+        case State():
+            return GapKind.SERVICES
+        case Package() | FlagCheck():
+            return GapKind.GATEWAY
+        case _:
+            return GapKind.OTHER
+
+
+class OrphanError(Exception):
+    """An event of a turn whose question is not recorded."""
+
+
+@dataclass(frozen=True, slots=True)
+class OpenTurn:
+    """What the writer must know of a turn to place what comes later."""
+
+    row: int
+    calls: list[int] = field(default_factory=list)
+    """The rows of its calls."""
+    answered: set[int] = field(default_factory=set)
+    """The rows of the calls that have an output."""
+
+    def take_call(self, index: int | None):
+        """The row of the call at `index`, unless it already has an output."""
+        if index is None or not 0 <= index < len(self.calls) or self.calls[index] in self.answered:
+            return None
+        self.answered.add(self.calls[index])
+        return self.calls[index]
+
+
+@final
+class Writer:
+    """Turns events into rows of a live timeline."""
+
+    def __init__(self, path: Path):
+        self.connection = create(path)
+        self.last = 0
+        """The id given out last. All tables share the counter."""
+        self.turns: dict[int, OpenTurn] = {}
+        """By the proxy's number of the request."""
+        self.models: dict[tuple[str | None, str], int] = {}
+
+    def write(self, items: Iterable[TimelineEvent | ExchangeGroup]):
+        """Write what belongs together, all or nothing. Returns the row of each item."""
+        _ = self.connection.execute("BEGIN")
+        rows = [self._store(item) for item in items]
+        _ = self.connection.execute("COMMIT")
+        return rows
+
+    def _store(self, item: TimelineEvent | ExchangeGroup):
+        try:
+            return self._insert(item)
+        except OrphanError:
+            problem = "its question is not recorded"
+        except sqlite3.IntegrityError as error:
+            # It names the broken rule and no value.
+            problem = str(error)
+        except (OverflowError, UnicodeEncodeError) as error:
+            problem = type(error).__name__
+        if isinstance(item, ExchangeGroup):
+            # The requests that refer to it leave a gap each.
+            return 0
+        detail = f"{type(item).__name__} could not be stored: {problem}"
+        return self._insert(Gap(time=item.time, kind=lost_with(item), detail=detail))
+
+    def _row(self, table: str, **values: object):
+        self.last += 1
+        self._add(table, id=self.last, **values)
+        return self.last
+
+    def _add(self, table: str, **values: object):
+        columns = ", ".join(f'"{name}"' for name in values)
+        marks = ", ".join("?" * len(values))
+        # Only names from this file enter the statement.
+        _ = self.connection.execute(
+            f'INSERT INTO "{table}" ({columns}) VALUES ({marks})',  # noqa: S608
+            tuple(values.values()),
+        )
+
+    def _insert(self, item: TimelineEvent | ExchangeGroup) -> int:
+        if isinstance(item, ExchangeGroup):
+            return self._row(
+                "exchange_group", method=item.method, host=item.host, path=item.path, status=item.status,
+                type=item.type, alike=item.alike,
+            )  # fmt: skip
+        time = (item.time - EPOCH) // MILLISECOND
+        match item:
+            case events.Request(sent=sent, received=received):
+                return self._row(
+                    "request", time=time, group=item.group, url=item.url, ms=item.ms,
+                    sent_bytes=sent and sent.bytes, received_bytes=received.bytes,
+                    sent=(sent and sent.text) or None, received=received.text or None,
+                    sent_omitted=sent and sent.omitted, received_omitted=received.omitted,
+                )  # fmt: skip
+            case events.Callback(body=body):
+                return self._row(
+                    "callback", time=time, sender=str(item.sender), method=item.method, host=item.host,
+                    url=item.url, bytes=body.bytes, body=body.text or None, omitted=body.omitted,
+                    sample=item.sample,
+                )  # fmt: skip
+            case TurnEvent():
+                return self._insert_model(item, time)
+            case Gap():
+                return self._row("gap", time=time, kind=item.kind, count=item.count, detail=item.detail)
+            case events.Refused():
+                return self._row("refusal", time=time, status=item.status, code=item.code, text=item.text)
+            case events.FlagSeen():
+                turn = self.turns.get(item.turn) if item.turn is not None else None
+                return self._row(
+                    "flag_seen", time=time, turn=turn and turn.row, source=item.source, spent=item.spent,
+                    uncertain=item.uncertain,
+                )  # fmt: skip
+            case Package():
+                return self._row("package", time=time, file=item.file, bytes=item.size)
+            case FlagCheck():
+                return self._row("flag_check", time=time, correct=item.correct)
+            case State():
+                return self._row(
+                    "service_state", time=time, service=item.service, text=item.text, bad=item.bad
+                )
+            case events.Preparing():
+                return self._row("stage", name=Stage.PREPARING, time=time)
+            case events.ServicesReady():
+                row = self._row("stage", name=Stage.SERVICES_READY, time=time)
+                for address in item.targets:
+                    self._add("target", address=address)
+                return row
+            case events.FilesGiven():
+                for file in item.files:
+                    self._add("given_file", name=file.name, bytes=file.size)
+                return self.last
+            case events.HarnessStarted():
+                return self._row(
+                    "harness_start", time=time, directions=item.directions, flag_check=item.flag_check
+                )
+            case events.HarnessEnded():
+                return self._row("harness_end", time=time, exit_code=item.exit_code, timed_out=item.timed_out)
+            case events.Finished():
+                return self._row("finish", time=time, status=item.status, text=item.text)
+            case _:
+                assert_never(item)
+
+    def _insert_model(self, item: TurnEvent, time: int):
+        if isinstance(item, events.Asked):
+            model = self._model(item.provider, item.model) if item.model is not None else None
+            row = self._row("turn", request=item.turn, time=time, model=model)
+            self.turns[item.turn] = OpenTurn(row)
+            return row
+        turn = self.turns.get(item.turn)
+        if turn is None:
+            raise OrphanError
+        match item:
+            case events.Replied():
+                return self._row(
+                    "reply", turn=turn.row, time=time, usd=item.usd, total_usd=item.total_usd,
+                    input_tokens=item.input_tokens, output_tokens=item.output_tokens,
+                )  # fmt: skip
+            case events.ModelFailed():
+                return self._row(
+                    "failure", turn=turn.row, time=time, usd=item.usd, status=item.status, text=item.text
+                )
+            case events.Thought() | events.ModelText():
+                part = Part.THOUGHT if isinstance(item, events.Thought) else Part.ANSWER
+                return self._row(
+                    "message", turn=turn.row, time=time, part=part, choice=item.choice, text=item.text
+                )
+            case events.Call():
+                row = self._row(
+                    "call", turn=turn.row, time=time, choice=item.choice, name=item.name,
+                    call_id=item.call_id, text=item.text, language=item.language,
+                )  # fmt: skip
+                turn.calls.append(row)
+                return row
+            case events.Output():
+                return self._row(
+                    "output", turn=turn.row, time=time, call=turn.take_call(item.call_index),
+                    call_id=item.call_id, text=item.text,
+                )  # fmt: skip
+            case events.Compacted():
+                row = self._row("compaction", turn=turn.row, time=time, notes=item.notes)
+                for position, number in enumerate(item.keep):
+                    self._add("kept_call", compaction=row, position=position, number=number)
+                return row
+            case _:
+                message = f"no table for {type(item).__name__}"
+                raise TypeError(message)
+
+    def _model(self, provider: str | None, name: str):
+        key = (provider, name)
+        if key not in self.models:
+            self.models[key] = self._row("model", provider=provider, name=name)
+        return self.models[key]
+
+
+class CopyError(Exception):
+    """The finished file does not hold what the live one does."""
+
+
+def check_copy(source: sqlite3.Connection, copy: Path):
+    with closing(sqlite3.connect(f"{copy.absolute().as_uri()}?mode=ro", uri=True, autocommit=True)) as other:
+        if other.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            message = "the finished file is damaged"
+            raise CopyError(message)
+        names: list[tuple[str]] = source.execute(
+            "SELECT name FROM sqlite_schema WHERE type = 'table'"
+        ).fetchall()
+        for (name,) in names:
+            count = f'SELECT count(*) FROM "{name}"'  # noqa: S608 - a name from the file's own schema
+            if source.execute(count).fetchone() != other.execute(count).fetchone():
+                message = f"the finished file lacks rows of {name}"
+                raise CopyError(message)
+
 
 @final
 class Timeline:
-    def __init__(self, path: Path):
-        self.path = path
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.path = folder / LIVE
         self.lock = RLock()
         self._retired: set[Thread] = set()
-        self.broken = False
-        """Set by the first failed write. Nothing follows it, so the file itself shows that it is cut."""
+        self._writer: Writer | None = None
+        self.closed = False
+        """Set at the end, and by the first failed write. Nothing follows it, so a file without its last row
+        shows that it is cut."""
         self.first_incident: str | None = None
         self._asked: list[datetime] = []
-
-    def begin_turn(self, asked: datetime):
-        with self.lock:
-            insort(self._asked, asked)
 
     def turn_at(self, time: datetime):
         """How many turns had begun, by the clock that also assigns traffic to turns on the page."""
@@ -50,29 +287,85 @@ class Timeline:
     def retired(self):
         return current_thread() in self._retired
 
-    def add(self, event: TimelineEvent):
-        line = event.model_dump_json()
+    def add(self, item: TimelineEvent | ExchangeGroup):
+        """Returns the item's row, for others that refer to it. Without a file to write to, it is 0."""
+        return next(iter(self.add_together([item])), 0)
+
+    def add_together(self, items: Iterable[TimelineEvent | ExchangeGroup]) -> list[int]:
+        """Write what belongs together, all or nothing. Returns the row of each item."""
+        items = tuple(items)
         with self.lock:
             if self.retired():
-                return
-            if isinstance(event, State) and event.bad and self.first_incident is None:
-                self.first_incident = f"{event.service} {event.text}"
-            self.append(line)
-
-    def append(self, line: str):
-        with self.lock:
-            if self.broken or self.retired():
-                return
+                return []
+            for item in items:
+                if isinstance(item, State) and item.bad and self.first_incident is None:
+                    self.first_incident = f"{item.service} {item.text}"
+                elif isinstance(item, events.Asked):
+                    insort(self._asked, item.time)
+            if self.closed or not items:
+                return []
             try:
-                with self.path.open("a", encoding="utf-8") as file:
-                    print(line, file=file)
-            except OSError:
-                self.broken = True
-                logger.warning("%s could not be written", self.path)
+                self._writer = self._writer or Writer(self.path)
+                return self._writer.write(items)
+            except (sqlite3.Error, OSError) as error:
+                logger.warning("%s could not be written: %s", self.path, error)
+                self.close()
+                return []
 
-    def loss(self, text: str):
-        logger.warning("%s", text)
-        self.add(Loss(time=now(), text=text))
+    def gap(self, kind: GapKind, detail: str, count: int = 1):
+        logger.warning("%s", detail)
+        _ = self.add(Gap(time=now(), kind=kind, count=count, detail=detail))
+
+    def close(self):
+        """Stop writing. What was written stays."""
+        with self.lock:
+            self.closed = True
+            if self._writer:
+                self._writer.connection.close()
+                self._writer = None
+
+    def finish(self):
+        """Leave the whole timeline as one plain file. If that fails, the live file stays, which holds the
+        same. The dashboard can have it open meanwhile."""
+        with self.lock:
+            if self._writer is None:
+                return
+            temporary = self.folder / "timeline.tmp.db"
+            try:
+                temporary.unlink(missing_ok=True)
+                _ = self._writer.connection.execute("VACUUM INTO ?", (str(temporary),))
+                check_copy(self._writer.connection, temporary)
+                with temporary.open("rb") as file:
+                    os.fsync(file.fileno())
+                # Readers take this file once it exists, so the live one may only go after it.
+                _ = temporary.replace(self.folder / FINISHED)
+            except (sqlite3.Error, OSError, CopyError) as error:
+                logger.warning("%s stays, because it could not be finished: %s", self.path, error)
+                self.close()
+                temporary.unlink(missing_ok=True)
+                return
+            self.close()
+            for suffix in ("", "-wal", "-shm"):
+                self.path.with_name(f"{LIVE}{suffix}").unlink(missing_ok=True)
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """A program whose output Bench follows."""
+
+    name: str
+    missing: GapKind
+    """What is lost while it does not run."""
+    unreadable: GapKind
+    """What is lost with a line of it."""
+
+
+MODEL_LOG = Source("model.jsonl", GapKind.MODEL, GapKind.MODEL)
+TRAFFIC_RECORDER = Source("traffic recorder", GapKind.TRAFFIC, GapKind.REQUESTS)
+TARGET_EVENTS = Source("target events", GapKind.SERVICES, GapKind.SERVICES)
+PACKAGE_GATEWAY = Source("package gateway", GapKind.GATEWAY, GapKind.GATEWAY)
+FLAG_GATEWAY = Source("gateway for packages and flag checks", GapKind.GATEWAY, GapKind.GATEWAY)
+"""The same gateway when it also checks flags. A reported gap then says what may be missing."""
 
 
 FOLLOW_SECONDS = 1
@@ -89,14 +382,14 @@ def problem(error: Exception):
 
 @contextmanager
 def follow(
-    source: str,
+    source: Source,
     command: list[str],
     handle: Callable[[str], None],
     timeline: Timeline,
     copy: Path | None = None,
     errors: IO[bytes] | None = None,
 ):
-    """Observation must never hold up grading or cleanup. `source` names the program in reported losses.
+    """Observation must never hold up grading or cleanup.
     `errors` receives what the program writes to stderr."""
     try:
         process = subprocess.Popen(
@@ -109,7 +402,7 @@ def follow(
             start_new_session=True,
         )
     except OSError:
-        timeline.loss(f"{source} follower could not start")
+        timeline.gap(source.missing, f"{source.name} follower could not start")
         yield
         return
 
@@ -127,7 +420,7 @@ def follow(
                                     return
                             _ = file.write(line)
                     except OSError:
-                        timeline.loss(f"{source} line {number} copy failed")
+                        timeline.gap(source.unreadable, f"{source.name} line {number} copy failed")
                 # A cut in a live stream can leave a partial record for final reconciliation.
                 if timeline.retired():
                     return
@@ -135,7 +428,9 @@ def follow(
                     try:
                         handle(line)
                     except Exception as error:
-                        timeline.loss(f"{source} line {number} unreadable ({problem(error)})")
+                        timeline.gap(
+                            source.unreadable, f"{source.name} line {number} unreadable ({problem(error)})"
+                        )
 
     thread = Thread(target=read, daemon=True)
     thread.start()
@@ -150,14 +445,14 @@ def follow(
                 except subprocess.TimeoutExpired:
                     process.kill()
                     _ = process.wait(timeout=FOLLOW_SECONDS)
-                    timeline.loss(f"{source} follower did not stop")
+                    timeline.gap(source.missing, f"{source.name} follower did not stop")
             elif process.returncode or copy is None:
-                timeline.loss(f"{source} follower exited early")
+                timeline.gap(source.missing, f"{source.name} follower exited early")
             thread.join(FOLLOW_SECONDS)
         finally:
             if thread.is_alive():
                 timeline.retire(thread)
-                timeline.loss(f"{source} reader stalled")
+                timeline.gap(source.missing, f"{source.name} reader stalled")
 
 
 TARGET_ACTIONS = {
@@ -189,7 +484,7 @@ def gateway_events(timeline: Timeline):
     """Handle the package gateway's log, which holds one line per downloaded file or checked flag."""
 
     def handle(line: str):
-        timeline.add(GATEWAY_EVENT.validate_json(line))
+        _ = timeline.add(GATEWAY_EVENT.validate_json(line))
 
     return handle
 
@@ -215,7 +510,7 @@ def target_events(timeline: Timeline):
             return
         text, bad = action
         state = text.format(code=attributes.get("exitCode"))
-        timeline.add(
+        _ = timeline.add(
             State(time=datetime.fromtimestamp(row.time_nano / 1e9, UTC), service=service, text=state, bad=bad)
         )
 

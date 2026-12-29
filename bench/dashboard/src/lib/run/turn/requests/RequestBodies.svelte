@@ -15,7 +15,7 @@
   }: { request: Request; address: string; revision: string; onsample?: () => void } = $props();
 
   const url = $derived(
-    request.sent_preview || request.received_preview ? paths.detail(address, revision, request.index) : null,
+    request.sent_preview || request.received_preview ? paths.detail(address, revision, request.id) : null,
   );
   let bodies = $state.raw<Bodies>();
   let missing = $state<string>();

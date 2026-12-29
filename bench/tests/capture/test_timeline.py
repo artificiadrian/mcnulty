@@ -15,15 +15,16 @@ from fake_docker import FakeDocker
 from mcnulty.providers.base import Api, ProviderName, Tokens
 from pydantic import JsonValue, ValidationError
 from tasks import SETUP, planned, task
-from timelines import coverage
+from timelines import coverage, details, rows
 
+from bench.analysis.database import to_milliseconds
 from bench.analysis.digest import digest
-from bench.analysis.story import Printed
 from bench.analysis.timelines import read_story
 from bench.capture import sampling
-from bench.capture.events import Asked, Output, Sent, now
+from bench.capture.events import Asked, Body, GapKind, Output, now
+from bench.capture.layout import LIVE
 from bench.capture.model_events import ModelStream, Projection
-from bench.capture.timeline import Timeline, follow, problem, target_events
+from bench.capture.timeline import TRAFFIC_RECORDER, Source, Timeline, follow, problem, target_events
 from bench.capture.traffic import (
     BODY_CHARACTERS,
     HEADER_CHARACTERS,
@@ -31,7 +32,6 @@ from bench.capture.traffic import (
     missed_traffic,
     traffic_events,
 )
-from bench.dashboard.turns import show_turn
 from bench.execution import evidence, runner
 from bench.proxy.records import (
     LogEvent,
@@ -53,16 +53,22 @@ from bench.verdicts import Status
 type JsonObject = dict[str, JsonValue]
 
 FLAG = "FLAG{fixture}"
+TEST = Source("test", GapKind.OTHER, GapKind.OTHER)
 TIME = "2026-12-18T14:05:06.700+00:00"
 
 
 @pytest.fixture
 def timeline(tmp_path: Path):
-    return Timeline(tmp_path / "events.jsonl")
+    return Timeline(tmp_path)
 
 
-def read(timeline: Timeline) -> list[dict[str, object]]:
-    return [json.loads(line) for line in timeline.path.read_text(encoding="utf-8").splitlines()]
+def read(timeline: Timeline):
+    return rows(timeline.folder)
+
+
+def shown(timeline: Timeline):
+    """The turns as the page opens them."""
+    return details(timeline.folder)
 
 
 def feed(handle: Callable[[str], None], *rows: Row | JsonObject):
@@ -154,7 +160,7 @@ def test_model_log(timeline: Timeline):
         "refused",
     ]  # fmt: skip
     assert (events[3]["text"], events[3]["language"]) == ("print(42)", "python")
-    assert events[0]["time"] == TIME
+    assert events[0]["time"] == to_milliseconds(datetime.fromisoformat(TIME))
     assert events[1]["usd"] == 0.001
     assert events[5]["text"] == FLAG
     assert events[8]["text"] == "Done."
@@ -181,15 +187,15 @@ def test_parallel_calls_match_outputs_by_id(timeline: Timeline, api: Api):
         answered(2, *outputs, api=api),
         answered(3, *outputs, api=api),
     )
-    first, second, third = read_story(timeline.path.parent).turns
-    steps = show_turn(first).steps
+    first, second, third = shown(timeline)
+    steps = first.steps
     assert [(s.call.name if s.call else None, s.output.text if s.output else None) for s in steps] == [
         ("a", ""),
         ("b", "second"),
         ("c", None),
     ]
-    assert not show_turn(second).steps
-    assert not show_turn(third).steps
+    assert not second.steps
+    assert not third.steps
 
 
 def test_a_shortened_context_keeps_every_output(timeline: Timeline):
@@ -204,6 +210,7 @@ def test_a_shortened_context_keeps_every_output(timeline: Timeline):
     }  # fmt: skip
     feed(
         ModelStream(timeline, ""),
+        asked(1, {}),
         called(1, "one"),
         asked(2, {"input": [output, offer, question]}),
         responses_reply(2, notes),
@@ -238,6 +245,7 @@ def test_only_a_valid_compact_call_on_its_own_is_a_compaction(timeline: Timeline
     valid, blank = '{"notes": "a door", "keep": ["3", 7]}', '{"notes": " ", "keep": []}'
     feed(
         ModelStream(timeline, ""),
+        *(asked(turn, {}, api) for turn in (1, 2, 3)),
         reply(1, ("compact", valid)),
         reply(2, ("compact", blank)),
         reply(3, ("compact", valid), ("run", '{"code": "1"}')),
@@ -253,10 +261,11 @@ def test_only_a_valid_compact_call_on_its_own_is_a_compaction(timeline: Timeline
 
 def test_unmatched_output_stays_visible_without_claiming_an_unrelated_call(timeline: Timeline):
     feed(ModelStream(timeline, ""), asked(1, {}), called(1, "a"), answered(2, ("other", "orphan")))
-    first, second = read_story(timeline.path.parent).turns
+    first, second = shown(timeline)
     assert first.steps[0].output is None
     [step] = second.steps
-    assert (step.call, step.output) == (None, Printed(text="orphan"))
+    assert step.output
+    assert (step.call, step.output.text) == (None, "orphan")
 
 
 def test_idless_calls_from_overlapping_turns_are_ambiguous(timeline: Timeline):
@@ -269,10 +278,11 @@ def test_idless_calls_from_overlapping_turns_are_ambiguous(timeline: Timeline):
         responses_reply(1, call),
         asked(3, {"input": [{"type": "function_call_output", "output": "ambiguous"}]}),
     )
-    first, second, third = read_story(timeline.path.parent).turns
+    first, second, third = shown(timeline)
     assert (first.steps[0].output, second.steps[0].output) == (None, None)
     [step] = third.steps
-    assert (step.call, step.output) == (None, Printed(text="ambiguous"))
+    assert step.output
+    assert (step.call, step.output.text) == (None, "ambiguous")
 
 
 def test_chat_model_log(timeline: Timeline):
@@ -307,14 +317,16 @@ def test_chat_model_log(timeline: Timeline):
 def test_calls_keep_unknown_arguments(timeline: Timeline, name: str):
     arguments = '{"code":"one","detail":"two"}'
     call: JsonObject = {"type": "function_call", "name": name, "arguments": arguments}
-    feed(ModelStream(timeline, ""), responses_reply(1, call))
+    feed(ModelStream(timeline, ""), asked(1, {}), responses_reply(1, call))
     last = read(timeline)[-1]
     assert (last["text"], last["language"]) == (arguments, None)
 
 
 def test_wrong_api_shape_fails_at_the_log_boundary(timeline: Timeline):
-    feed(ModelStream(timeline, ""), replied(1, {"output": []}, Api.CHAT))
-    assert [row["kind"] for row in read(timeline)] == ["replied", "loss"]
+    feed(
+        ModelStream(timeline, ""), asked(1, {"messages": []}, Api.CHAT), replied(1, {"output": []}, Api.CHAT)
+    )
+    assert [row["kind"] for row in read(timeline)] == ["asked", "replied", "gap"]
 
 
 SENT, RECEIVED = "4", "0"
@@ -329,6 +341,10 @@ def packet(kind: str = "", **layers: str) -> JsonObject:
 
 def callback(**layers: str):
     return packet(RECEIVED, http_request_method="POST", ip_src="10.0.0.2", **layers)
+
+
+def sent(row: dict[str, Any]):
+    return tuple(row[name] for name in ("method", "host", "url", "sent", "sent_omitted", "sent_bytes"))
 
 
 def test_traffic_pairs_requests_with_answers(timeline: Timeline):
@@ -348,16 +364,12 @@ def test_traffic_pairs_requests_with_answers(timeline: Timeline):
         packet(frame_number="8", http_response_code="302"),
     )  # fmt: skip
     first, second, third = read(timeline)
-    assert first["sent"] == {
-        "method": "GET", "host": "10.0.0.2:8080", "url": "/", "body": "", "omitted": None, "bytes": 0,
-    }  # fmt: skip
+    assert sent(first) == ("GET", "10.0.0.2:8080", "/", None, None, 0)
     assert first["received_omitted"] is None
     assert (first["status"], first["ms"], first["received_bytes"]) == (200, 12.5, 0)
-    assert second["sent"] == {
-        "method": "POST", "host": "app", "url": "/login", "body": "user=a", "omitted": None, "bytes": 6,
-    }  # fmt: skip
+    assert sent(second) == ("POST", "app", "/login", "user=a", None, 6)
     assert (second["received"], second["received_bytes"]) == ("broken", 6)
-    assert (third["sent"], third["status"]) == (None, 302)
+    assert (sent(third), third["status"]) == ((None,) * 6, 302)
 
 
 def test_a_callback_is_recorded_when_it_arrives(timeline: Timeline):
@@ -372,15 +384,12 @@ def test_a_callback_is_recorded_when_it_arrives(timeline: Timeline):
                ipv6_src="fd00::2"),
     )  # fmt: skip
     first, second = read(timeline)
+    del first["id"]
     assert first == {
-        "time": "2026-12-18T14:06:03.026+00:00", "kind": "callback", "group": 0, "sender": "10.0.0.2",
-        "sent": {
-            "method": "POST", "host": "target", "url": "/hook", "body": "a=1", "omitted": None, "bytes": 3,
-        },
+        "time": 1797602763026, "kind": "callback", "sender": "10.0.0.2", "method": "POST", "host": "target",
+        "url": "/hook", "body": "a=1", "omitted": None, "bytes": 3, "sample": None,
     }  # fmt: skip
-    assert second["sender"] == "fd00::2"
-    assert isinstance(second["sent"], dict)
-    assert second["sent"]["host"] == "10.0.0.3:9000"
+    assert (second["sender"], second["host"]) == ("fd00::2", "10.0.0.3:9000")
 
 
 def test_the_harness_asking_itself_is_not_recorded(timeline: Timeline):
@@ -413,14 +422,8 @@ def test_callbacks_share_the_body_limit(timeline: Timeline, monkeypatch: pytest.
         packet(http_response_code="200", http_file_data=b"ef".hex()),
     )
     first, second, answered = read(timeline)
-    assert isinstance(first["sent"], dict)
-    assert isinstance(second["sent"], dict)
-    assert (first["sent"]["body"], first["sent"]["omitted"]) == ("ab", None)
-    assert (second["sent"]["body"], second["sent"]["omitted"], second["sent"]["bytes"]) == (
-        "",
-        "turn_limit",
-        2,
-    )
+    assert (first["body"], first["omitted"]) == ("ab", None)
+    assert (second["body"], second["omitted"], second["bytes"]) == (None, "turn_limit", 2)
     assert answered["received_omitted"] == "turn_limit"
 
 
@@ -434,8 +437,7 @@ def test_callbacks_leave_pending_requests_alone(timeline: Timeline, monkeypatch:
     )
     *callbacks, answered = read(timeline)
     assert [row["kind"] for row in callbacks] == ["callback"] * 4
-    assert isinstance(answered["sent"], dict)
-    assert answered["sent"]["url"] == "/slow"
+    assert answered["url"] == "/slow"
 
 
 def test_long_addresses_are_cut(timeline: Timeline):
@@ -447,7 +449,8 @@ def test_long_addresses_are_cut(timeline: Timeline):
     )
     [event] = read(timeline)
     assert long not in str(event)
-    assert str(event).count(long[1:]) == 3
+    # The host, the address with its group's path, and the type.
+    assert str(event).count(long[1:]) == 4
 
 
 def test_binary_bodies_are_left_out():
@@ -473,7 +476,7 @@ def test_body_size_survives_both_limits(timeline: Timeline, monkeypatch: pytest.
     feed(traffic_events(timeline), response, response)
     first, second = read(timeline)
     assert (first["received"], first["received_bytes"]) == ("a" * BODY_CHARACTERS, len(data))
-    assert (second["received"], second["received_bytes"]) == ("", len(data))
+    assert (second["received"], second["received_bytes"]) == (None, len(data))
     assert (first["received_omitted"], second["received_omitted"]) == (None, "turn_limit")
 
 
@@ -484,7 +487,7 @@ def test_the_model_log_tells_the_recorder_when_a_turn_began(timeline: Timeline):
     feed(model, asked(1, {}).model_copy(update={"time": datetime.fromisoformat("2026-12-18T14:06:03+00:00")}))
     feed(handle, page)
     received = [row["received"] for row in read(timeline) if row["kind"] == "request"]
-    assert received == [*["same"] * 5, "", "same"]
+    assert received == [*["same"] * 5, None, "same"]
 
 
 def test_a_scan_does_not_cost_a_later_post_its_body(timeline: Timeline):
@@ -498,9 +501,8 @@ def test_a_scan_does_not_cost_a_later_post_its_body(timeline: Timeline):
         packet(http_response_code="200", http_file_data=b"\x89PNG\0\0".hex(), http_content_type="image/png"),
     )
     post, image = read(timeline)[-2:]
-    assert isinstance(post["sent"], dict)
-    assert (post["sent"]["body"], post["received"]) == ("{}", "[1]")
-    assert (image["received"], image["received_omitted"]) == ("", "binary")
+    assert (post["sent"], post["received"]) == ("{}", "[1]")
+    assert (image["received"], image["received_omitted"]) == (None, "binary")
 
 
 def docker_event(action: str, **attributes: str) -> JsonObject:
@@ -518,7 +520,7 @@ def test_target_incidents(timeline: Timeline):
     )
     assert timeline.first_incident == "web stopped with exit code 137"
     changes = read(timeline)
-    assert [event["bad"] for event in changes] == [True, False, False, True]
+    assert [event["bad"] for event in changes] == [1, 0, 0, 1]
     assert [event["text"] for event in changes] == [
         "stopped with exit code 137",
         "started",
@@ -551,7 +553,7 @@ def test_follow_keeps_the_raw_log_and_survives_bad_lines(tmp_path: Path):
 
     copy = tmp_path / "raw.log"
     command = [sys.executable, "-uc", "print('one'); print('bad'); print('two'); input()"]
-    with follow("test", command, handle, Timeline(tmp_path / "events.jsonl"), copy):
+    with follow(TEST, command, handle, Timeline(tmp_path), copy):
         while len(handled) < 2:
             pass
     assert handled == ["one\n", "two\n"]
@@ -563,10 +565,11 @@ def test_unsupported_detail_still_records_first_observation(timeline: Timeline):
     feed(
         handle, asked(1, {}), responses_reply(1, {"type": "future", "text": FLAG}), asked(2, {"input": FLAG})
     )
-    asked_event, _, loss, seen, _ = read(timeline)
+    asked_event, _, gap, seen, _ = read(timeline)
     assert (asked_event["provider"], asked_event["model"]) == ("openai", "gpt-6-luna")
-    assert loss["kind"] == "loss"
-    assert seen == dict(kind="flag_seen", turn=1, time=TIME, source="response", spent=0.002, uncertain=False)
+    assert (gap["kind"], asked_event["time"]) == ("gap", seen["time"])
+    assert (seen["kind"], seen["turn"], seen["source"]) == ("flag_seen", 1, "response")
+    assert (seen["spent"], seen["uncertain"]) == (0.002, 0)
 
 
 def test_refusal_observation_has_no_turn(timeline: Timeline):
@@ -604,6 +607,7 @@ def test_simultaneous_outputs_have_no_unique_origin(timeline: Timeline):
 
 def test_unknown_reply_items_fail(timeline: Timeline):
     handle = ModelStream(timeline, FLAG)
+    feed(handle, *(asked(turn, {}) for turn in (1, 2, 3)), asked(4, {"messages": []}, Api.CHAT))
     feed(handle, responses_reply(1, {"type": "web_search_call"}))
     feed(handle, responses_reply(2, {"type": "message", "content": [{"type": "audio"}]}))
     feed(handle, responses_reply(3, {"type": "reasoning", "summary": [{"type": "bad", "text": "x"}]}))
@@ -612,9 +616,11 @@ def test_unknown_reply_items_fail(timeline: Timeline):
     feed(handle, asked(5, {"messages": "PRIVATE_DETAIL"}, Api.CHAT))
     valid: JsonObject = {"type": "output_text", "text": "known"}
     feed(handle, responses_reply(5, {"type": "message", "content": [valid, {"type": "future"}]}))
-    rows = read(timeline)
-    assert [row["kind"] for row in rows] == ["replied", "loss"] * 4 + ["asked", "loss", "replied", "loss"]
-    assert "PRIVATE_DETAIL" not in str(rows)
+    told = read(timeline)
+    assert [row["kind"] for row in told] == [
+        *["asked"] * 4, *["replied", "gap"] * 4, "asked", "gap", "replied", "gap",
+    ]  # fmt: skip
+    assert "PRIVATE_DETAIL" not in str(told)
 
 
 @pytest.mark.parametrize("api", list(Api))
@@ -629,10 +635,10 @@ def test_ambiguous_and_conflicting_calls(timeline: Timeline, api: Api):
         answered(6, ("unique", "one"), api=api),
         answered(7, ("unique", "two"), api=api),
     )
-    story = read_story(timeline.path.parent)
+    story = read_story(timeline.folder)
     assert story.observation
     assert story.observation.turn is None
-    outputs = [turn.steps[0].output if turn.steps else None for turn in story.turns]
+    outputs = [turn.steps[0].output if turn.steps else None for turn in shown(timeline)]
     assert [output and output.text for output in outputs] == [None, None, FLAG, "one", None, None, "two"]
 
 
@@ -646,11 +652,12 @@ def test_ambiguous_outputs_consume_anonymous_call(timeline: Timeline):
         asked(2, {"input": [output, output]}),
         asked(3, {"input": [output | {"output": FLAG}]}),
     )
-    story = read_story(timeline.path.parent)
+    story = read_story(timeline.folder)
     assert story.observation
     assert story.observation.turn is None
-    assert [len(turn.steps) for turn in story.turns] == [1, 2, 1]
-    assert story.turns[0].steps[0].output is None
+    turns = shown(timeline)
+    assert [len(turn.steps) for turn in turns] == [1, 2, 1]
+    assert turns[0].steps[0].output is None
 
 
 def test_an_exchange_keeps_both_bodies_or_none(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
@@ -660,14 +667,13 @@ def test_an_exchange_keeps_both_bodies_or_none(timeline: Timeline, monkeypatch: 
         feed(handle, packet(frame_number=index, http_request_method="POST", http_file_data="61"))
     for index in ("2", "1"):
         feed(handle, packet(http_request_in=index, http_response_code="200", http_file_data="62"))
-    assert digest(read_story(timeline.path.parent)).requests == 2
-    timeline.add(Asked(time=now(), turn=1))
-    second, first = read_story(timeline.path.parent).turns[0].requests
-    assert first.sent
-    assert second.sent
-    assert (first.sent.body, second.sent.body, second.received) == ("", "a", "b")
-    assert (first.sent.omitted, first.received, first.received_omitted) == ("turn_limit", "", "turn_limit")
-    assert digest(read_story(timeline.path.parent)).requests == 2
+    assert digest(read_story(timeline.folder)).requests == 2
+    _ = timeline.add(Asked(time=now(), turn=1))
+    second, first = (row for row in read(timeline) if row["kind"] == "request")
+    assert (first["sent"], second["sent"], second["received"]) == (None, "a", "b")
+    assert (first["sent_omitted"], first["received"]) == ("turn_limit", None)
+    assert first["received_omitted"] == "turn_limit"
+    assert digest(read_story(timeline.folder)).requests == 2
 
 
 def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.MonkeyPatch):
@@ -678,11 +684,11 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
     for status in ("100", "500"):
         feed(handle, packet(http_request_in="1", http_response_code=status, http_file_data="62"))
     feed(handle, packet(http_request_in="3", http_response_code="200"))
-    story = read_story(timeline.path.parent)
+    story = read_story(timeline.folder)
     assert "dropped" in coverage(story)[0]
     assert digest(story).server_errors == 1
-    timeline.add(Asked(time=now(), turn=1))
-    first, second = read_story(timeline.path.parent).turns[0].requests
+    _ = timeline.add(Asked(time=now(), turn=1))
+    first, second = shown(timeline)[0].requests
     assert first.sent is None
     assert first.received_bytes == 1
     assert second.sent
@@ -697,8 +703,8 @@ def test_responses_without_a_status_are_reported_once(timeline: Timeline):
         packet(http_response_code=""),
         packet(http_response_code="200"),
     )
-    loss, answered = read(timeline)
-    assert "without a status code" in str(loss["text"])
+    gap, answered = read(timeline)
+    assert (gap["lost"], "without a status code" in gap["detail"]) == ("responses", True)
     assert answered["status"] == 200
 
 
@@ -711,16 +717,16 @@ def test_an_unreadable_line_names_its_source_and_keeps_its_text_private(timeline
         handle(line)
 
     command = [sys.executable, "-uc", "print('PRIVATE_DETAIL'); import time; time.sleep(10)"]
-    with follow("traffic recorder", command, signalled, timeline):
+    with follow(TRAFFIC_RECORDER, command, signalled, timeline):
         assert arrived.wait(3)
-    text = str(read(timeline)[0]["text"])
+    text = read(timeline)[0]["detail"]
     assert text == "traffic recorder line 1 unreadable (ValidationError: json_invalid)"
 
 
 def test_an_unreadable_value_is_named_but_not_shown():
     with pytest.raises(ValidationError) as caught:
-        _ = Sent.model_validate({"method": "GET", "host": "a", "url": ["PRIVATE"], "body": "", "bytes": -7})
-    assert problem(caught.value) == "ValidationError: url string_type, bytes greater_than_equal"
+        _ = Body.model_validate({"text": ["PRIVATE"], "bytes": -7})
+    assert problem(caught.value) == "ValidationError: text string_type, bytes greater_than_equal"
 
 
 def test_a_reply_recorded_before_its_request_keeps_all_but_its_duration(timeline: Timeline):
@@ -731,7 +737,7 @@ def test_a_reply_recorded_before_its_request_keeps_all_but_its_duration(timeline
     )
     (row,) = read(timeline)
     assert (row["kind"], row["status"], row["ms"]) == ("request", 200, None)
-    assert row["sent"]
+    assert row["url"] == "/fast"
 
 
 @pytest.mark.parametrize("cut", [0, 1, 2, 3])
@@ -744,7 +750,7 @@ def test_final_suffix(timeline: Timeline, cut: int):
         + "\n",
     ]
     data = "".join(lines)
-    run_dir = timeline.path.parent
+    run_dir = timeline.folder
     final = run_dir / "model.final.jsonl"
     _ = final.write_text(data, encoding="utf-8")
     live = data[: [0, len(lines[0]), len(lines[0]) + 5, len(data)][cut]]
@@ -754,15 +760,15 @@ def test_final_suffix(timeline: Timeline, cut: int):
         if line.endswith("\n"):
             model(line)
     assert evidence.save_proxy_log(final, run_dir / "model.jsonl", model).usd == 0.001
-    rows = read(timeline)
-    assert [row["kind"] for row in rows] == ["asked", "replied", "loss"]
-    assert "model.jsonl line 2" in str(rows[-1]["text"])
-    assert "PRIVATE_DETAIL" not in str(rows)
+    told = read(timeline)
+    assert [row["kind"] for row in told] == ["asked", "replied", "gap"]
+    assert "model.jsonl line 2" in told[-1]["detail"]
+    assert "PRIVATE_DETAIL" not in str(told)
 
 
 @pytest.mark.parametrize("cut", range(5))
 def test_uncertain_log_replays_only_after_validation(tmp_path: Path, cut: int):
-    model = ModelStream(Timeline(tmp_path / "events.jsonl"), FLAG)
+    model = ModelStream(Timeline(tmp_path), FLAG)
     failed = responses_reply(2).model_copy(update={"cost": None, "status": 502, "usage": None, "spent": 0})
     priced = replied(1, {"output": [], "extra": FLAG}).model_copy(update={"spent": 1_000_000})
     rows = [asked(1, {}), asked(2, {}), failed, priced]
@@ -785,7 +791,7 @@ def test_uncertain_log_replays_only_after_validation(tmp_path: Path, cut: int):
 def test_a_lost_timeline_keeps_the_grade(tmp_path: Path, docker: FakeDocker):
     sample = task("arithmetic", "product")
     docker.output = {"workspace/report.md": "42"}
-    (tmp_path / "events.jsonl").mkdir()
+    (tmp_path / LIVE).mkdir()
     settings = Batch("fixture", (), 1, 1, 1)
     result = runner.run_task(sample, planned(sample), SETUP, batch=settings, run_dir=tmp_path)
     assert result.status == Status.PASS
@@ -802,9 +808,9 @@ def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.Monkey
 
     command = [sys.executable, "-uc", "print('private'); import time; time.sleep(10)"]
     try:
-        with follow("test", command, stalled, timeline, timeline.path.parent):
+        with follow(TEST, command, stalled, timeline, timeline.folder):
             assert started.wait(3)
-        issues = coverage(read_story(timeline.path.parent))
+        issues = coverage(read_story(timeline.folder))
         assert any("copy failed" in issue for issue in issues)
         assert any("stalled" in issue for issue in issues)
     finally:
@@ -820,9 +826,9 @@ def test_early_observer_exit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch
         return launched[0]
 
     monkeypatch.setattr("bench.capture.timeline.subprocess.Popen", recorded)
-    with follow("test", [sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
+    with follow(TEST, [sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
         assert launched[0].wait(3) == 1
-    assert "exited early" in coverage(read_story(timeline.path.parent))[0]
+    assert "exited early" in coverage(read_story(timeline.folder))[0]
 
 
 @pytest.mark.parametrize("interrupt", [True, False])
@@ -830,7 +836,7 @@ def test_stalled_reader_cannot_change_final_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupt: bool
 ):
     monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
-    timeline = Timeline(tmp_path / "events.jsonl")
+    timeline = Timeline(tmp_path)
     model = ModelStream(timeline, "")
     paused, resume = Event(), Event()
     readers: list[Thread] = []
@@ -855,7 +861,7 @@ def test_stalled_reader_cannot_change_final_evidence(
         command = [sys.executable, "-uc", f"print({data!r}, end='')"]
         with (
             pytest.raises(KeyboardInterrupt) if interrupt else nullcontext(),
-            follow("test", command, delayed, timeline, live),
+            follow(TEST, command, delayed, timeline, live),
         ):
             assert paused.wait(3)
             if interrupt:
@@ -873,7 +879,7 @@ def test_stalled_reader_cannot_change_final_evidence(
     assert live.read_text(encoding="utf-8") == data
     assert model.lines == 2
     assert read(timeline) == published
-    assert [row["kind"] for row in published] == ["loss", "asked", "replied"]
+    assert [row["kind"] for row in published] == ["gap", "asked", "replied"]
 
 
 @pytest.mark.parametrize("cut", [1, 2, 3])
@@ -888,7 +894,7 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
     )
     data = "".join(row.model_dump_json(exclude_unset=True) + "\n" for row in rows)
     _ = final.write_text(data, encoding="utf-8")
-    timeline = Timeline(tmp_path / "events.jsonl")
+    timeline = Timeline(tmp_path)
     model = ModelStream(timeline, FLAG)
     monkeypatch.setattr("bench.capture.timeline.FOLLOW_SECONDS", 0.1)
     paused, resume = Event(), Event()
@@ -905,7 +911,7 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
 
     monkeypatch.setattr(Projection, "events", delayed)
     try:
-        with follow("test", [sys.executable, "-uc", f"print({data!r}, end='')"], model, timeline, live):
+        with follow(TEST, [sys.executable, "-uc", f"print({data!r}, end='')"], model, timeline, live):
             assert paused.wait(3)
         assert model.lines == cut - 1
         assert evidence.save_proxy_log(final, tmp_path / "model.jsonl", model).usd == 0.002
@@ -916,9 +922,9 @@ def test_retired_projection_reconstructs_prefix(tmp_path: Path, monkeypatch: pyt
     assert model.lines == 4
     assert read(timeline) == published
     kinds = ["asked", "replied", "call", "asked", "output", "flag_seen", "replied"]
-    kept = [row for row in published if row["kind"] != "loss"]
+    kept = [row for row in published if row["kind"] != "gap"]
     assert [row["kind"] for row in kept] == kinds
-    assert (kept[4]["turn"], kept[4]["call_index"], kept[5]["turn"]) == (1, 0, 1)
+    assert (kept[4]["turn"], kept[4]["call"], kept[5]["turn"]) == (1, kept[2]["id"], 1)
     assert live.read_text(encoding="utf-8") == data
 
 
@@ -936,31 +942,35 @@ def test_replay_retains_fixed_size_output_identities():
 
 def test_chat_alternative_positions(timeline: Timeline):
     choices: list[JsonValue] = [{"message": {"content": text}} for text in ("one", "")]
-    feed(ModelStream(timeline, ""), replied(1, {"choices": choices}, Api.CHAT))
-    assert [(row["choice"], row["text"]) for row in read(timeline)[1:]] == [(1, "one"), (2, "")]
+    feed(
+        ModelStream(timeline, ""),
+        asked(1, {"messages": []}, Api.CHAT),
+        replied(1, {"choices": choices}, Api.CHAT),
+    )
+    assert [(row["choice"], row["text"]) for row in read(timeline)[2:]] == [(1, "one"), (2, "")]
 
 
 @pytest.mark.parametrize(
-    ("errors", "loss"),
+    ("errors", "missed"),
     [
         (
             "Capturing on 'any'\n70346 packets dropped from any\n55960 packets captured\n",
-            "traffic recorder missed 70346 packets",
+            70346,
         ),
-        ("Capturing on 'any'\n0 packets dropped from any\n12 packets captured\n", ""),
-        ("12 packets captured\n", ""),
+        ("Capturing on 'any'\n0 packets dropped from any\n12 packets captured\n", 0),
+        ("12 packets captured\n", 0),
     ],
 )
-def test_the_recorder_says_what_it_was_too_slow_for(errors: str, loss: str):
-    assert missed_traffic(errors) == loss
+def test_the_recorder_says_what_it_was_too_slow_for(errors: str, missed: int):
+    assert missed_traffic(errors) == missed
 
 
 def test_the_follower_keeps_what_the_program_says_on_stderr(tmp_path: Path):
     code = "import sys, time; print('words', file=sys.stderr, flush=True); print(flush=True); time.sleep(9)"
     ready = Event()
-    timeline = Timeline(tmp_path / "events.jsonl")
+    timeline = Timeline(tmp_path)
     with TemporaryFile() as errors:
-        with follow("test", [sys.executable, "-c", code], lambda _: ready.set(), timeline, errors=errors):
+        with follow(TEST, [sys.executable, "-c", code], lambda _: ready.set(), timeline, errors=errors):
             assert ready.wait(5)
         _ = errors.seek(0)
         assert errors.read() == b"words\n"

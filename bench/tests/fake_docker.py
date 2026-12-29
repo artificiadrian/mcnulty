@@ -14,6 +14,7 @@ from subprocess import PIPE, CompletedProcess, TimeoutExpired
 from types import SimpleNamespace
 from typing import IO, BinaryIO, final
 
+from bench.capture.timeline import TARGET_EVENTS, Source
 from bench.docker import NO_VARIABLES
 from bench.execution.compose_config import ComposeConfig
 from bench.execution.names import RUN_PROJECT
@@ -175,7 +176,7 @@ class FakeDocker:
     @contextmanager
     def follow(
         self,
-        source: str,
+        source: Source,
         command: list[str],
         handle: Callable[[str], None],
         _timeline: object,
@@ -185,7 +186,7 @@ class FakeDocker:
         self.followed.append(command)
         if errors:
             _ = errors.write(self.recorder_errors)
-        if source == "target events":
+        if source is TARGET_EVENTS:
             for line in self.events:
                 handle(line)
         yield

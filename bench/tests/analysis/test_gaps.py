@@ -1,43 +1,28 @@
 import pytest
 from timelines import BATCH as NAME
-from timelines import OLDER, asked, event, found, harness_ended, lost, replied, request, result
+from timelines import (
+    EVENTS,
+    OLDER,
+    asked,
+    event,
+    finished,
+    found,
+    harness_ended,
+    lost,
+    replied,
+    request,
+    rerecord,
+    result,
+    tell,
+)
 
 from bench.analysis.digest import digest
-from bench.analysis.gaps import GapKind, Problem, iter_gap_lines
-from bench.analysis.story import tell
+from bench.analysis.gaps import Problem
 from bench.dashboard.library import Library
 from bench.saved.batches import save_summary
 from bench.verdicts import Status
 
 LINE = "traffic recorder line {} unreadable (ValidationError: timestamp int_parsing)"
-
-
-@pytest.mark.parametrize(
-    ("text", "kind", "count"),
-    [
-        (LINE.format(1630908), GapKind.REQUESTS, 1),
-        ("traffic recorder line 4 unreadable", GapKind.REQUESTS, 1),
-        ("traffic recorder missed 120 packets", GapKind.PACKETS, 120),
-        ("traffic pending limit reached, request details dropped", GapKind.DETAILS, 1),
-        ("traffic recorder left out responses without a status code", GapKind.RESPONSES, 1),
-        ("traffic recorder could not inspect Bench's own servers", GapKind.TRAFFIC, 1),
-        ("traffic recorder could not inspect the proxy", GapKind.TRAFFIC, 1),
-        ("traffic recorder follower exited early", GapKind.TRAFFIC, 1),
-        ("model.jsonl line 7 has unsupported detail", GapKind.MODEL, 1),
-        ("model.jsonl final record unavailable", GapKind.MODEL, 1),
-        ("target events follower could not start", GapKind.SERVICES, 1),
-        ("package gateway reader stalled", GapKind.GATEWAY, 1),
-        ("gateway for packages and flag checks line 3 copy failed", GapKind.GATEWAY, 1),
-        ("harness output over 1000 bytes; the rest was not copied", GapKind.OUTPUT, 1),
-        ("3 files of harness output could not be written here", GapKind.OUTPUT, 1),
-        ("harness still running when its output was copied: no", GapKind.OUTPUT, 1),
-        ("Invalid events.jsonl line 3", GapKind.TIMELINE, 1),
-        ("something else", GapKind.OTHER, 1),
-    ],
-)
-def test_a_gap_says_what_was_lost(text: str, kind: GapKind, count: int):
-    [line] = iter_gap_lines([text])
-    assert (line.kind, line.count, line.samples) == (kind, count, (text,))
 
 
 def test_equal_gaps_of_a_turn_share_a_line():
@@ -86,8 +71,7 @@ def test_gaps_without_a_turn_stay_with_the_run():
 def test_only_lost_web_traffic_keeps_the_turns_known(library: Library, text: str, *, counted: bool):
     folder = library.root / NAME
     save_summary(folder, [result("xbow/a", Status.PASS, usd=1)])
-    with (folder / "xbow/a/1/events.jsonl").open("a", encoding="utf-8") as file:
-        print(lost(8, text).model_dump_json(), file=file)
+    _ = rerecord(folder / "xbow/a/1", [*EVENTS, finished(Status.PASS), lost(8, text)])
     batch = found(library.batch(NAME, OLDER))
     assert ("xbow" in batch.turns) is counted
     assert (found(batch.comparison).turns is not None) is counted
@@ -96,5 +80,5 @@ def test_only_lost_web_traffic_keeps_the_turns_known(library: Library, text: str
 
 
 def test_a_whole_timeline_in_doubt_is_no_gap_of_a_turn():
-    story = tell([asked(1), request(2, "/", 200), Problem.INCOMPLETE])
+    story = tell([asked(1), request(2, "/", 200)], live=False)
     assert (story.problem, story.complete, story.all_gaps) == (Problem.INCOMPLETE, False, [])

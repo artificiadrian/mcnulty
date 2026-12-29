@@ -72,6 +72,7 @@ test("a turn is empty only without any part", () => {
   const checks = { total: 1, last: [{ time: 0, correct: false }] };
   expect(isEmpty(makeTurn(1), { ...nothing, flag_checks: checks })).toBe(false);
   const callback = {
+    id: 1,
     time: 0,
     sender: "",
     method: "GET",

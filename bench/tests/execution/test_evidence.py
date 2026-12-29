@@ -6,6 +6,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 import pytest
+from timelines import rows
 
 from bench.capture.model_events import ModelStream
 from bench.capture.timeline import Timeline
@@ -93,9 +94,9 @@ def test_large_files_do_not_crowd_out_the_report(tmp_path: Path, monkeypatch: py
         return CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(evidence, "run_docker", cp)
-    evidence.copy_output("harness", tmp_path, ModelStream(Timeline(tmp_path / "events.jsonl"), ""))
+    evidence.copy_output("harness", tmp_path, ModelStream(Timeline(tmp_path), ""))
     assert (tmp_path / "out/workspace/report.md").read_bytes() == b"42"
-    assert "the rest was not copied" in (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    assert "the rest was not copied" in rows(tmp_path)[0]["detail"]
 
 
 def test_output_that_is_no_archive_is_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -103,6 +104,6 @@ def test_output_that_is_no_archive_is_a_failure(tmp_path: Path, monkeypatch: pyt
         return CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(evidence, "run_docker", silent)
-    model = ModelStream(Timeline(tmp_path / "events.jsonl"), "")
+    model = ModelStream(Timeline(tmp_path), "")
     with pytest.raises(DockerError, match="could not be extracted"):
         evidence.copy_output("harness", tmp_path, model)

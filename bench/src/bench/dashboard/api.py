@@ -7,6 +7,7 @@ import gc
 import socket
 import sys
 import webbrowser
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -22,8 +23,17 @@ from litestar.params import FromPath, FromQuery, QueryParameter
 from litestar.response import File
 from litestar.static_files import create_static_files_router  # pyright: ignore[reportUnknownVariableType]
 
-from bench.dashboard.library import PATIENCE, BatchDetail, BatchSummary, Library, RunDetail
-from bench.dashboard.turns import Bodies, TurnDetail, bodies, show_turn
+from bench.analysis.exchanges import Bodies, read_bodies
+from bench.dashboard.library import (
+    PATIENCE,
+    AbsentError,
+    BatchDetail,
+    BatchSummary,
+    Library,
+    RevisionError,
+    RunDetail,
+)
+from bench.dashboard.turns import TurnDetail, show_turn
 from bench.suites.base import task_id
 
 GC_THRESHOLD = 100_000
@@ -92,14 +102,18 @@ def make_app(runs: Path, patience: float = PATIENCE):
         return found(library.batch(name, against))
 
     @get(run_paths(), sync_to_thread=True)
-    def run(address: NamedDependency[RunAddress]) -> RunDetail:
-        return found(library.run(address.batch, address.task, address.attempt))
+    def run(address: NamedDependency[RunAddress], since: FromQuery[str | None] = None) -> RunDetail:
+        return found(library.run(address.batch, address.task, address.attempt, since))
 
-    def current(address: RunAddress, number: int, revision: str):
-        turn = found(library.find_turn(address.batch, address.task, address.attempt, number, revision))
-        if turn.revision != revision:
-            raise HTTPException(status_code=409, detail="Turn changed")
-        return turn
+    @contextmanager
+    def opened(address: RunAddress, number: int, revision: str):
+        try:
+            with library.open_turn(address.batch, address.task, address.attempt, number, revision) as turn:
+                yield turn
+        except AbsentError as error:
+            raise NotFoundException from error
+        except RevisionError as error:
+            raise HTTPException(status_code=409, detail="Turn changed") from error
 
     @get(run_paths("/turns/{number:int}"), sync_to_thread=True)
     def turn(
@@ -110,16 +124,18 @@ def make_app(runs: Path, patience: float = PATIENCE):
         limit: Annotated[int | None, QueryParameter(ge=1)] = None,
         errors: FromQuery[bool] = False,
     ) -> TurnDetail:
-        return show_turn(current(address, number, revision), first=first, limit=limit, only_errors=errors)
+        with opened(address, number, revision) as shown:
+            return show_turn(shown.database, shown.turn, first=first, limit=limit, only_errors=errors)
 
-    @get(run_paths("/turns/{number:int}/requests/{index:int}"), sync_to_thread=True)
+    @get(run_paths("/turns/{number:int}/requests/{row:int}"), sync_to_thread=True)
     def request(
         address: NamedDependency[RunAddress],
         number: FromPath[int],
-        index: FromPath[int],
+        row: FromPath[int],
         revision: FromQuery[str],
     ) -> Bodies:
-        return found(bodies(current(address, number, revision), index))
+        with opened(address, number, revision) as shown:
+            return found(read_bodies(shown.database, shown.turn, row))
 
     # Every other address is the page's own. It never reaches a file of a run.
     @get(["/", "/{path:path}"])

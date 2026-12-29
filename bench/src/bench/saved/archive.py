@@ -10,7 +10,7 @@ LEVEL = 10
 CHUNK = 1024 * 1024
 MODEL_LOG = "model.jsonl"
 REJECTED_LOG = "model.final.jsonl"
-LOGS = ("events.jsonl", MODEL_LOG, REJECTED_LOG)
+LOGS = (MODEL_LOG, REJECTED_LOG)
 
 
 class ArchiveError(Exception):

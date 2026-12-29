@@ -1,29 +1,16 @@
 import { invalidate } from "$app/navigation";
 import { untrack } from "svelte";
+import { repeat } from "./repeat";
 
-/** Load the data from `address` again and again, `pause` milliseconds after each answer. */
+/** Load the data from `address` again and again while the tab is in view, `pause` milliseconds after each answer. */
 export function poll(address: () => string, pause: () => number) {
   const path = $derived(address());
 
   $effect(() => {
     const asked = path;
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
-
-    function plan() {
-      timer = setTimeout(
-        () =>
-          void invalidate(asked).finally(() => {
-            if (!stopped) plan();
-          }),
-        untrack(pause),
-      );
-    }
-
-    plan();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+    return repeat(
+      () => invalidate(asked),
+      () => untrack(pause),
+    );
   });
 }
