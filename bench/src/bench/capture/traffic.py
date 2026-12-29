@@ -29,6 +29,8 @@ BODY_CHARACTERS = 2000
 HEADER_CHARACTERS = 2000
 # Control characters other than whitespace, and bytes that are not UTF-8, which decode to U+FFFD.
 BINARY = re.compile("[^\t\n\r\x20-\x7e\x80-\ufffc\U00010000-\U0010ffff]+")
+# The control characters among them.
+CONTROLS = bytes({*range(0x20), 0x7F} - set(b"\t\n\r"))
 # A body below this share of text characters is binary and left out, unless it is a multipart upload,
 # whose text parts are worth showing beside its files.
 TEXT_SHARE = 0.9
@@ -72,19 +74,21 @@ def missed_traffic(errors: str):
     return f"traffic recorder missed {found[1]} packets" if found else ""
 
 
-def decode(raw: str, characters: int):
+def start_of(raw: str, characters: int):
     """At least the first `characters` of a body in hex digits. A character takes up to four bytes."""
     try:
-        return bytes.fromhex(raw[: 8 * characters]).decode(errors="replace")
+        return bytes.fromhex(raw[: 8 * characters])
     except ValueError:
-        return ""
+        return b""
 
 
 def body_text(raw: str, content_type: str):
     """The start of a body, with each run of binary bytes shown as [binary]. Empty for a binary body."""
-    text = decode(raw, BODY_CHARACTERS)
-    if not BINARY.search(text):
-        return text[:BODY_CHARACTERS]
+    start = start_of(raw, BODY_CHARACTERS)
+    # Most bodies are plain ASCII, where this is many times faster than the pattern.
+    if start.isascii() and len(start.translate(None, CONTROLS)) == len(start):
+        return start[:BODY_CHARACTERS].decode("ascii")
+    text = start.decode(errors="replace")
     multipart = content_type.startswith("multipart/")
     if not multipart and len(BINARY.sub("", text)) < TEXT_SHARE * len(text):
         return ""
@@ -145,7 +149,9 @@ def traffic_events(timeline: Timeline):
             type=answered.type.partition(";")[0],
             likeness=digest(raw)
             if answered.received_omitted
-            else answer_likeness(decode(raw, COMPARED_CHARACTERS), len(raw), url, asked),
+            else answer_likeness(
+                start_of(raw, COMPARED_CHARACTERS).decode(errors="replace"), len(raw), url, asked
+            ),
         )
         choice = choose(answered.time, url, answer, asked, answered.received)
         changes: dict[str, object] = {"group": choice.group}
