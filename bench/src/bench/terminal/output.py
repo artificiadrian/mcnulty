@@ -17,7 +17,11 @@ COLUMNS = 80
 """For a terminal that does not say how wide it is."""
 
 
-class Color(StrEnum):
+class Style(StrEnum):
+    """A color says how something went, or in cyan what to type or open. The words say it too."""
+
+    BOLD = "1"
+    DIM = "2"
     RED = "31"
     GREEN = "32"
     YELLOW = "33"
@@ -30,14 +34,14 @@ class Mark:
 
     sign: str
     word: str
-    color: Color
+    color: Style
 
 
 WORD_CELLS = 9
 """The longest status word, `cancelled`."""
 
-WARNING = Mark("!", "warning", Color.YELLOW)
-PROBLEM = Mark("✗", "error", Color.RED)
+WARNING = Mark("!", "warning", Style.YELLOW)
+PROBLEM = Mark("✗", "error", Style.RED)
 
 
 def clean(text: str):
@@ -91,6 +95,12 @@ def silence(stream: TextIO):
             os.close(nowhere)
 
 
+type Parts = Mapping[str, Style]
+"""Texts within a line, and how to show them."""
+
+NO_PARTS: Parts = frozendict()
+
+
 @dataclass(frozen=True, slots=True)
 class Output:
     """Standard output or standard error, and what may be written there."""
@@ -118,8 +128,22 @@ class Output:
         expands a quoted `~`."""
         return re.sub(rf"(?<![^\s(]){re.escape(self.home)}(?=/)", "~", clean(text))
 
-    def paint(self, text: str, color: Color):
-        return f"\x1b[{color}m{text}\x1b[0m" if self.color else text
+    def paint(self, text: str, style: Style | None):
+        return f"\x1b[{style}m{text}\x1b[0m" if self.color and style and text else text
+
+    def decorate(self, line: str, style: Style | None = None, parts: Parts = NO_PARTS):
+        """Color a fitted line: `parts` in their own style, a Bench command in cyan, the rest in `style`."""
+        if not self.color:
+            return line
+        styles = {self.text(part): own for part, own in parts.items() if part}
+        known = "|".join(re.escape(part) for part in sorted(styles, key=len, reverse=True))
+        command = rf"{re.escape(RUNNER)} bench\b.*"
+        pieces = re.split(f"({known}|{command})" if known else f"({command})", line)
+        # Every second piece is a match.
+        return "".join(
+            self.paint(piece, styles.get(piece, Style.CYAN) if n % 2 else style)
+            for n, piece in enumerate(pieces)
+        )
 
     def write(self, text: str):
         """A reader that has seen enough, such as `head`, or a terminal that was closed is no error."""
@@ -137,20 +161,34 @@ class Output:
         shown = self.text(text)
         return [shown] if columns is None or cells(shown) <= columns else wrap(shown, columns, indent)
 
-    def line(self, text: str = "", indent: str = ""):
-        self.write("".join(f"{line}\n" for line in self.fit(text, indent)))
+    def line(self, text: str = "", indent: str = "", *, style: Style | None = None, parts: Parts = NO_PARTS):
+        self.write("".join(f"{self.decorate(line, style, parts)}\n" for line in self.fit(text, indent)))
 
-    def lines(self, texts: Iterable[str]):
-        """Each keeps its own indentation when it needs more lines."""
+    def lines(self, texts: Iterable[str], *, heading: Style | None = None, parts: Parts = NO_PARTS):
+        """Each keeps its own indentation when it needs more lines. `heading` is for those without one."""
         for text in texts:
-            self.line(text, " " * (len(text) - len(text.lstrip()) + 2))
+            size = len(text) - len(text.lstrip())
+            self.line(text, " " * (size + 2), style=None if size else heading, parts=parts)
+
+    def problem(self, text: str):
+        """Why a command stops, each line with its fix."""
+        for line in text.splitlines():
+            self.line(line, "  ", style=Style.RED)
+
+    def remark(self, text: str, mark: Mark | None):
+        """A message of Bench's own, with its traceback if it has one."""
+        lines = text.splitlines()
+        if mark and lines:
+            self.notice(mark, lines.pop(0))
+        for line in lines:
+            self.line(line, "  ")
 
     def command(self, text: str):
         """A command on its own line, in one piece."""
-        self.write(f"  {self.text(text)}\n")
+        self.write(f"  {self.paint(self.text(text), Style.CYAN)}\n")
 
     def row(self, mark: Mark, *facts: str, note: str = ""):
-        """One status line. The note goes below when it does not fit."""
+        """One status line. The note goes below when it does not fit. The first fact is what it is about."""
         self.write("".join(f"{line}\n" for line in self.fit_row(mark, facts, note)))
 
     def notice(self, mark: Mark, text: str):
@@ -161,7 +199,7 @@ class Output:
             self.write(f"{mark.word:{WORD_CELLS}} {shown}\n")
             return
         label = f"  {mark.sign} {mark.word:{WORD_CELLS}} "
-        first, *rest = wrap(shown, columns - len(label))
+        first, *rest = [self.decorate(line) for line in wrap(shown, columns - len(label))]
         lines = [self.paint(label.rstrip(), mark.color) + label[len(label.rstrip()) :] + first]
         lines += [" " * len(label) + line for line in rest]
         self.write("".join(f"{line}\n" for line in lines))
@@ -171,7 +209,8 @@ class Output:
         label = f"{mark.sign} {mark.word}" if self.terminal else mark.word
         size = WORD_CELLS + len(label) - len(mark.word)
         indent = "  " if self.terminal else ""
-        head = self.text("  ".join((f"{indent}{label:{size}} {next(iter(facts), '')}", *list(facts)[1:])))
+        name, *more = map(self.text, facts)
+        head = "  ".join((f"{indent}{label:{size}} {name}", *more))
         note = self.text(note)
         whole = f"{head}  {note}".rstrip() if note else head.rstrip()
         if columns is None or cells(whole) <= columns:
@@ -180,6 +219,10 @@ class Output:
             lines = [head.rstrip(), *wrap(f"    {note}", columns, "    ")]
         else:
             lines = wrap(whole, columns, "    ")
+        if more and lines[0].startswith(head.rstrip()):
+            start = len(head) - len("  ".join(more))
+            end = len(head.rstrip())
+            lines[0] = lines[0][:start] + self.paint(lines[0][start:end], Style.DIM) + lines[0][end:]
         return [lines[0].replace(label, self.paint(label, mark.color), 1), *lines[1:]]
 
 
@@ -211,19 +254,9 @@ def read_console(out: TextIO, err: TextIO, environ: Mapping[str, str]):
     return Console(read_output(out, environ), read_output(err, environ))
 
 
-class LogFormat(logging.Formatter):
-    """A warning or an error of Bench's own, with its traceback if it has one."""
-
-    @override
-    def format(self, record: logging.LogRecord):
-        text = super().format(record)
-        level = "" if record.levelno <= logging.INFO else f"{record.levelname.capitalize()}: "
-        return "\n".join(clean(line) for line in f"{level}{text}".splitlines())
-
-
 @final
 class Relay(logging.Handler):
-    """Hands each message on with its status, for a display that owns the terminal."""
+    """Hands each log message on with its status."""
 
     def __init__(self, show: Callable[[str, Mark | None], None]):
         super().__init__()
@@ -240,7 +273,11 @@ class Relay(logging.Handler):
 def relayed_logs(stream: TextIO, show: Callable[[str, Mark | None], None]):
     """Hand Bench's log messages to `show` instead of writing them to `stream`."""
     root = logging.getLogger()
-    direct = [handler for handler in root.handlers if getattr(handler, "stream", None) is stream]
+    direct = [
+        handler
+        for handler in root.handlers
+        if isinstance(handler, Relay) or getattr(handler, "stream", None) is stream
+    ]
     relay = Relay(show)
     for handler in direct:
         root.removeHandler(handler)

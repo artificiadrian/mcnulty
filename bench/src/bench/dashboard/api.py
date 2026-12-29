@@ -56,7 +56,7 @@ from bench.dashboard.library import (
 )
 from bench.dashboard.turns import TurnDetail, show_turn
 from bench.suites.base import task_id
-from bench.terminal.output import Console
+from bench.terminal.output import Console, Style
 from bench.terminal.progress import displayed
 
 logger = logging.getLogger(__name__)
@@ -321,8 +321,9 @@ def watch(runs: Path, port: int, console: Console, *, browser: bool):
     )
     url = f"http://localhost:{listener.getsockname()[1]}"
     out, err = console.out, console.err
-    out.line(f"Dashboard  {url}" if out.terminal else url)
-    err.line("Ctrl-C stops it.")
+    parts = {"Dashboard": Style.BOLD, url: Style.CYAN}
+    out.line(f"Dashboard  {url}" if out.terminal else url, parts=parts)
+    err.line("Ctrl-C stops it.", style=Style.DIM)
     err.line()
     if browser:
         _ = webbrowser.open(url)
@@ -332,6 +333,6 @@ def watch(runs: Path, port: int, console: Console, *, browser: bool):
     except KeyboardInterrupt:
         # The terminal has written `^C`.
         err.line()
-        err.line("Dashboard stopped.")
+        err.line("Dashboard stopped.", style=Style.DIM)
         raise
     return None

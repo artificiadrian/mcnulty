@@ -1,11 +1,13 @@
 """Help that starts with an example, and short messages about a mistyped command."""
 
 import argparse
+import os
+import sys
 from collections.abc import Iterable
 from difflib import get_close_matches
 from typing import NoReturn, final, override
 
-from bench.terminal.output import RUNNER
+from bench.terminal.output import RUNNER, Style, read_output
 
 
 @final
@@ -31,7 +33,7 @@ class Parser(argparse.ArgumentParser):
         prog: str | None = None,
         description: str | None = None,
         epilog: str | None = None,
-        color: bool = False,
+        color: bool = True,
     ):
         """`shortest` is the shortest valid usage, and `others` what else can follow it."""
         super().__init__(
@@ -46,7 +48,12 @@ class Parser(argparse.ArgumentParser):
 
     @override
     def format_help(self, formatter: argparse.HelpFormatter | None = None):
-        return f"Example:\n  {RUNNER} {self.example}\n\n{super().format_help(formatter)}"
+        out = read_output(sys.stdout, os.environ)
+        heading, command = (
+            out.paint("Example:", Style.BOLD),
+            out.paint(f"{RUNNER} {self.example}", Style.CYAN),
+        )
+        return f"{heading}\n  {command}\n\n{super().format_help(formatter)}"
 
     @override
     def error(self, message: str) -> NoReturn:

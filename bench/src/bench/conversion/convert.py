@@ -26,7 +26,7 @@ from bench.conversion.rewrite import Rewriting
 from bench.locks import BusyError, batch_lock, exclusive
 from bench.saved.archive import is_file, locate, open_log, packed
 from bench.saved.batches import BATCH_NAME
-from bench.terminal.output import Color, Console, Mark
+from bench.terminal.output import Console, Mark, Style
 
 OLD = "events.jsonl"
 BACKUP = "old-timelines"
@@ -47,11 +47,11 @@ class Outcome(StrEnum):
 
 
 MARKS = {
-    Outcome.CONVERTED: Mark("✓", Outcome.CONVERTED, Color.GREEN),
-    Outcome.DIFFERENT: Mark("✗", Outcome.DIFFERENT, Color.RED),
-    Outcome.UNREADABLE: Mark("✗", Outcome.UNREADABLE, Color.RED),
-    Outcome.FAILED: Mark("✗", Outcome.FAILED, Color.RED),
-    Outcome.BUSY: Mark("-", Outcome.BUSY, Color.YELLOW),
+    Outcome.CONVERTED: Mark("✓", Outcome.CONVERTED, Style.GREEN),
+    Outcome.DIFFERENT: Mark("✗", Outcome.DIFFERENT, Style.RED),
+    Outcome.UNREADABLE: Mark("✗", Outcome.UNREADABLE, Style.RED),
+    Outcome.FAILED: Mark("✗", Outcome.FAILED, Style.RED),
+    Outcome.BUSY: Mark("-", Outcome.BUSY, Style.YELLOW),
 }
 
 

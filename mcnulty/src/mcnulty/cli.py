@@ -21,7 +21,7 @@ from mcnulty.providers.clients import connect
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import Selection, default_selections, select
 from mcnulty.report import prepare
-from mcnulty.terminal import fit, say, width
+from mcnulty.terminal import Style, paint, say
 from mcnulty.worker import SessionError, session
 
 DEFAULT_ID = "openai/gpt-6-luna"
@@ -55,20 +55,19 @@ class Arguments:
 
 
 EXAMPLE = """\
-Example:
-  docker run --rm --shm-size 256m -e OPENAI_API_KEY \\
+  docker run --rm -it --shm-size 256m -e OPENAI_API_KEY \\
     --add-host host.docker.internal:host-gateway \\
     -v "$PWD/runs/first:/out" mcnulty:local \\
     "Test http://host.docker.internal:3000 for broken access control." \\
-    --minutes 30 --usd 5
-
-"""
+    --minutes 30 --usd 5""".splitlines()
 
 
 def refuse_usage(problem: str) -> NoReturn:
     """End with the problem, the shortest usage and where the rest is explained."""
-    for line in (problem, "Usage: mcnulty TASK", "Help: docker run --rm mcnulty:local --help"):
-        say(line)
+    usage, more = "mcnulty TASK", "docker run --rm mcnulty:local --help"
+    say(problem, Style.RED)
+    say(f"Usage: {usage}", parts={usage: Style.CYAN})
+    say(f"Help: {more}", parts={more: Style.CYAN})
     raise SystemExit(2)
 
 
@@ -76,7 +75,8 @@ def refuse_usage(problem: str) -> NoReturn:
 class Parser(argparse.ArgumentParser):
     @override
     def format_help(self, formatter: argparse.HelpFormatter | None = None):
-        return EXAMPLE + super().format_help(formatter)
+        example = "\n".join(paint(line, Style.CYAN, sys.stdout) for line in EXAMPLE)
+        return f"{paint('Example:', Style.BOLD, sys.stdout)}\n{example}\n\n" + super().format_help(formatter)
 
     @override
     def error(self, message: str) -> NoReturn:
@@ -108,7 +108,6 @@ def parse_args(argv: list[str], providers: Iterable[Provider]):
     parser = Parser(
         prog="mcnulty",
         usage="mcnulty TASK [options]",
-        color=False,
         description="Work on one task with a persistent Python interpreter on this machine.",
         argument_default=argparse.SUPPRESS,
     )
@@ -255,16 +254,16 @@ def point_to_files(out: Path):
     """Say where the run's files are. The model can have put a link in their place."""
     for name, file in (("Report", out / "workspace/report.md"), ("Trace", out / "trace.jsonl")):
         if file.is_file(follow_symlinks=False):
-            say(f"{name:6}  {file}")
+            say(f"{name:6}  {file}", parts={str(file): Style.CYAN})
 
 
 def main():
     try:
         work()
     except SystemExit as stop:
-        # Python writes a text exit code to stderr and exits with 1.
         if isinstance(stop.code, str):
-            stop.code = fit(stop.code, width())
+            say(stop.code, Style.RED)
+            stop.code = 1
         raise
     except KeyboardInterrupt:
         # Before or after the run, which records its own cancellation.
@@ -281,7 +280,7 @@ def work():
     prepare_output(args.out)
     provider = args.selection.provider
     access = read_access(provider, Path(HARNESS_MODEL_PATH), os.environ)
-    say(describe_run(args.selection, args.limits))
+    say(describe_run(args.selection, args.limits), parts={args.selection.id: Style.BOLD})
     try:
         with connect(provider, access) as respond, session(args.out / "workspace") as execute:
             try:
@@ -304,7 +303,7 @@ def work():
             give_to_owner(args.out)
     say()
     if reason is not StopReason.COMPLETED:
-        say(f"Stopped: {reason.words}")
+        say(f"Stopped: {reason.words}", Style.RED)
     point_to_files(args.out)
     if reason is StopReason.CANCELLED:
         raise SystemExit(130)

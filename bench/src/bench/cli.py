@@ -18,9 +18,9 @@ from mcnulty.providers.registry import PROVIDERS
 from pydantic import BaseModel
 
 from bench import paths
-from bench.analysis.comparison import compare, describe_side, paired_rows
+from bench.analysis.comparison import Comparison, compare, describe_side, paired_rows
 from bench.analysis.scores import scores
-from bench.analysis.text import counted, describe_comparison, describe_tasks
+from bench.analysis.text import counted, describe_change, describe_comparison, describe_tasks
 from bench.analysis.timelines import Timelines
 from bench.arguments import (
     BatchOptions,
@@ -38,7 +38,7 @@ from bench.arguments import (
     Watch,
     read_command,
 )
-from bench.batch import ContinueError, continue_batch, describe_plan, preview, run
+from bench.batch import ContinueError, continue_batch, describe_plan, order_heading, preview, run
 from bench.checkouts import (
     CheckoutError,
     checkout_lock,
@@ -62,7 +62,7 @@ from bench.suites.files import FilesError
 from bench.suites.private import private_suites
 from bench.suites.registry import SUITES
 from bench.suites.suite import Checkout, Suite, Task
-from bench.terminal.output import RUNNER, Color, Console, LogFormat, Mark, Output, read_console
+from bench.terminal.output import RUNNER, Console, Mark, Output, Relay, Style, read_console
 from bench.terminal.parser import MistypedError, suggestion
 from bench.terminal.progress import Working, displayed
 
@@ -159,9 +159,9 @@ def no_match(
 def explain(found: Found, inventory: list[Task], here: Installation, err: Output):
     """Say once what is missing."""
     if found.not_downloaded:
-        err.line(fetch_hint(found.not_downloaded))
+        err.line(fetch_hint(found.not_downloaded), style=Style.YELLOW)
     if found.unmatched:
-        err.line(no_match(found.unmatched, inventory, here.suites))
+        err.line(no_match(found.unmatched, inventory, here.suites), style=Style.YELLOW)
 
 
 def explain_exclusions(tasks: Iterable[Task], exclude: Iterable[str], err: Output):
@@ -169,7 +169,7 @@ def explain_exclusions(tasks: Iterable[Task], exclude: Iterable[str], err: Outpu
     for pattern in exclude:
         left = select(remaining, ["*"], [pattern])
         if len(left) == len(remaining):
-            err.line(f"--exclude {pattern!r} removed nothing")
+            err.line(f"--exclude {pattern!r} removed nothing", style=Style.YELLOW)
         remaining = left
 
 
@@ -236,7 +236,7 @@ def list_tasks(command: List, here: Installation, console: Console):
         document = Inventory(tasks=ids, not_downloaded=found.not_downloaded, unmatched=found.unmatched)
         print_json(document, out)
     elif out.terminal:
-        out.lines(describe_tasks(ids))
+        out.lines(describe_tasks(ids), heading=Style.BOLD)
     else:
         out.lines(ids)
     explain(found, inventory, here, console.err)
@@ -278,8 +278,8 @@ def cancellation_handler():
             _ = signal.signal(sig, handler)
 
 
-READY = Mark("✓", "ready", Color.GREEN)
-STOPPED = Mark("✗", "failed", Color.RED)
+READY = Mark("✓", "ready", Style.GREEN)
+STOPPED = Mark("✗", "failed", Style.RED)
 
 
 def fetch_suites(names: Iterable[str], here: Installation, console: Console):
@@ -317,9 +317,10 @@ def start_task(name: str, here: Installation, console: Console):
         show(Working("starting", task.id))
         started = start_by_hand(task, here.runs)
     out = console.out
-    out.line(f"Started {task.id}")
+    out.line(f"Started {task.id}", parts={"Started": Style.GREEN})
     out.line()
-    out.line(f"Targets  {' '.join(started.targets)}")
+    targets = " ".join(started.targets)
+    out.line(f"Targets  {targets}", parts={targets: Style.CYAN})
     out.line(f"Prompt   {started.instructions}")
     if started.files:
         out.line(f"Files    {started.files}")
@@ -327,9 +328,9 @@ def start_task(name: str, here: Installation, console: Console):
     if started.flag:
         out.line(f"Flag     {started.flag}")
     out.line()
-    out.line("Connect your own container")
+    out.line("Connect your own container", style=Style.BOLD)
     out.command(f"docker network connect {started.network} CONTAINER")
-    out.line("Stop the task")
+    out.line("Stop the task", style=Style.BOLD)
     out.command(f"{RUNNER} bench down {task.id}")
     return 0
 
@@ -398,7 +399,11 @@ def preview_batch(command: Preview, here: Installation, console: Console):
     if command.as_json:
         print_json(planned, console.out)
     else:
-        console.out.lines(describe_plan(planned, batch))
+        name, *rest = describe_plan(planned, batch)
+        console.out.line(name, "  ", style=Style.BOLD)
+        console.out.lines(
+            rest, parts={"Added": Style.GREEN, "Removed": Style.RED, order_heading(planned): Style.BOLD}
+        )
     return 0
 
 
@@ -406,7 +411,7 @@ def start_batch(command: Run, here: Installation, console: Console):
     check_models(here.models)
     inventory = here.tasks()
     if hint := check_patterns(inventory, here.suites, command.patterns, command.exclude):
-        console.err.line(hint)
+        console.err.line(hint, style=Style.YELLOW)
     tasks, batch = plan(command, inventory, here)
     with displayed(console) as show, cancellation_handler(), ready_checkouts(tasks):
         return run(tasks, batch, here.models, here.runs, here.code, show)
@@ -429,6 +434,17 @@ def open_batch(folder: Path):
     raise UsageError(message)
 
 
+def comparison_parts(comparison: Comparison):
+    """The suites, and whether each got better."""
+    for item in comparison.delivery:
+        yield f"{item.suite} delivery", Style.BOLD
+    for suite in comparison.suites:
+        change = suite.score.change
+        yield f"{suite.score.suite}:", Style.BOLD
+        if change:
+            yield describe_change(suite.score), Style.GREEN if change > 0 else Style.RED
+
+
 def compare_batches(command: Compare, out: Output):
     before, after = open_batch(command.before), open_batch(command.after)
     timelines = Timelines()
@@ -442,9 +458,9 @@ def compare_batches(command: Compare, out: Output):
         return
     for label, side in (("Baseline", old), ("Batch", new)):
         name = f" ({side.settings.name})" if side.settings and side.settings.name else ""
-        out.line(f"{label:8}  {side.batch.folder}{name}", " " * 10)
+        out.line(f"{label:8}  {side.batch.folder}{name}", " " * 10, parts={label: Style.BOLD})
     out.line()
-    out.lines(describe_comparison(comparison))
+    out.lines(describe_comparison(comparison), parts=dict(comparison_parts(comparison)))
 
 
 def run_proxy(command: Proxy, here: Installation):
@@ -519,13 +535,12 @@ def run_command(argv: list[str], here: Installation):
     try:
         return execute(read_command(argv, here.suites, here.models.providers), here, console)
     except MistypedError as error:
-        err.line(str(error), "  ")
+        err.problem(str(error))
         err.line(f"Usage: {error.usage}", "  ")
         err.line(f"Help: {error.more}", "  ")
         sys.exit(2)
     except UsageError as error:
-        for line in str(error).splitlines():
-            err.line(line, "  ")
+        err.problem(str(error))
         sys.exit(2)
     except (BusyError, CheckoutError, ContinueError, DockerError, FilesError, IsolationError) as error:
         sys.exit(str(error))
@@ -537,13 +552,11 @@ def run_command(argv: list[str], here: Installation):
 
 def main():
     err = read_console(sys.stdout, sys.stderr, os.environ).err
-    log = logging.StreamHandler(sys.stderr)
-    log.setFormatter(LogFormat())
-    logging.basicConfig(level=logging.INFO, handlers=[log])
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[Relay(err.remark)])
     try:
         return run_command(sys.argv[1:], read_installation(os.environ))
     except SystemExit as stop:
-        # Python writes a text exit code to stderr and exits with 1.
         if isinstance(stop.code, str):
-            stop.code = "\n".join(err.fit(stop.code, "  "))
+            err.problem(stop.code)
+            stop.code = 1
         raise

@@ -1,8 +1,24 @@
 """Lines for the person who watches a run. They go to stderr, because stdout holds only the report."""
 
 import os
+import re
 import sys
 import textwrap
+from collections.abc import Mapping
+from enum import StrEnum
+from typing import TextIO
+
+
+class Style(StrEnum):
+    BOLD = "1"
+    DIM = "2"
+    RED = "31"
+    GREEN = "32"
+    YELLOW = "33"
+    CYAN = "36"
+
+
+NO_PARTS: Mapping[str, Style] = frozendict()
 
 
 def clean(text: str):
@@ -30,10 +46,25 @@ def fit(text: str, columns: int | None):
     return "\n".join(lines)
 
 
-def say(text: str = ""):
-    """Write a line. A closed terminal or a full disk must not end the run."""
+def colored(stream: TextIO):
+    """Whether the stream is a terminal whose user has not turned colors off."""
+    return stream.isatty() and os.environ.get("TERM") != "dumb" and not os.environ.get("NO_COLOR")
+
+
+def paint(text: str, style: Style | None, stream: TextIO):
+    return f"\x1b[{style}m{text}\x1b[0m" if style and text and colored(stream) else text
+
+
+def say(text: str = "", style: Style | None = None, parts: Mapping[str, Style] = NO_PARTS):
+    """Write a line, with `parts` of it in their own style. A closed terminal or a full disk must not end the
+    run."""
+    styles = {clean(part): own for part, own in parts.items() if part}
+    known = "|".join(re.escape(part) for part in sorted(styles, key=len, reverse=True))
     try:
-        print(fit(text, width()), file=sys.stderr, flush=True)
+        for line in fit(text, width()).split("\n"):
+            pieces = re.split(f"({known})", line) if known else [line]
+            shown = "".join(paint(piece, styles.get(piece, style), sys.stderr) for piece in pieces)
+            print(shown, file=sys.stderr, flush=True)
     except OSError:
         # Python writes what is left again when it exits, and would fail once more.
         _ = os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stderr.fileno())

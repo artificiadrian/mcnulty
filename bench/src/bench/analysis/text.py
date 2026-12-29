@@ -80,11 +80,15 @@ def describe_scores(results: Iterable[Result]):
     return lines
 
 
+def describe_change(row: Difference):
+    return f"{points(row.change, row.error, '+')} points"
+
+
 def describe_difference(row: Difference):
     spread = " (SE across tasks)" if row.error is not None else ""
     return (
         f"{row.suite}: {row.before:.1%} → {row.after:.1%}, "
-        f"{points(row.change, row.error, '+')} points over {row.shared} shared scored tasks{spread}"
+        f"{describe_change(row)} over {row.shared} shared scored tasks{spread}"
     )
 
 

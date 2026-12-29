@@ -7,9 +7,9 @@ import pytest
 from screens import terminal
 
 from bench.analysis.text import counted, dollars, span
-from bench.terminal.output import Color, Mark, cells, clean, clip, read_console, read_output, wrap
+from bench.terminal.output import Mark, Style, cells, clean, clip, read_console, read_output, wrap
 
-GOOD = Mark("✓", "solved", Color.GREEN)
+GOOD = Mark("✓", "solved", Style.GREEN)
 HOME = str(Path.home())
 
 
@@ -62,6 +62,24 @@ def test_color_and_updates_need_a_terminal(environ: dict[str, str], live: bool, 
     assert "solved" in seen.text
     plain = read_output(io.StringIO(), environ)
     assert (plain.live, plain.color, plain.columns) == (False, False, None)
+
+
+def test_what_is_colored():
+    with terminal(80, {}) as (seen, console):
+        out = console.out
+        out.row(GOOD, "a/b", "1/2", "9s", note="1/2")
+        out.line("1/2 is odd. Run: uv run bench fetch a", style=Style.RED, parts={"odd": Style.BOLD})
+        out.lines(["a  1 task", "  a/b"], heading=Style.BOLD)
+        out.command("docker ps")
+        out.line("[31m \x1b[2J", parts={"\x1b[2J": Style.CYAN, "": Style.RED, "31": Style.DIM})
+    assert seen.text.splitlines() == [
+        "  \x1b[32m✓ solved\x1b[0m    a/b  \x1b[2m1/2  9s\x1b[0m  1/2",
+        "\x1b[31m1/2 is \x1b[0m\x1b[1modd\x1b[0m\x1b[31m. Run: \x1b[0m\x1b[36muv run bench fetch a\x1b[0m",
+        "\x1b[1ma  1 task\x1b[0m",
+        "  a/b",
+        "  \x1b[36mdocker ps\x1b[0m",
+        "[\x1b[2m31\x1b[0mm \x1b[36m\\x1b[2J\x1b[0m",
+    ]
 
 
 @pytest.mark.parametrize("columns", [24, 40, 80])

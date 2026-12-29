@@ -33,7 +33,7 @@ from mcnulty.prompts import SHORTEN, after_shortening, budget_used, correction, 
 from mcnulty.providers.base import Pricing, cost, in_usd
 from mcnulty.providers.selection import Selection
 from mcnulty.report import finish_report, keep_plain_report, report_stop
-from mcnulty.terminal import clock, dollars, say
+from mcnulty.terminal import Style, clock, dollars, say
 from mcnulty.tool import COMPACT, Compact, Script
 from mcnulty.worker import Execution, Loss, SessionError
 
@@ -112,10 +112,12 @@ class State:
         )
 
 
-def progress(context: Context, state: State, what: str):
+def progress(context: Context, state: State, what: str, style: Style | None = None):
     """Show the turn, the time and cost so far, and what the turn did."""
     passed = clock(monotonic() - context.start)
-    say(f"  turn {state.turn:<3} {passed:>5}   {dollars(state.usd)}   {what}")
+    spent = f"{passed:>5}   {dollars(state.usd)}"
+    parts = {spent: Style.DIM} | ({f"   {what}": style} if style else {})
+    say(f"  turn {state.turn:<3} {spent}   {what}", parts=parts)
 
 
 def limit_reached(context: Context, state: State):
@@ -169,7 +171,7 @@ def reject(context: Context, state: State, malformed: Malformed):
     result or with broken JSON."""
     message = correction(malformed)
     trace.rejected(context.trace, state.turn, message)
-    progress(context, state, "reply rejected")
+    progress(context, state, "reply rejected", Style.YELLOW)
     added = Message(content=f"{message} {context.spent(state)}")
     return replace(state, conversation=(*state.conversation, added))
 
@@ -180,10 +182,10 @@ def deliver(context: Context, state: State, answer: Answer):
         report = finish_report(context.out, text)
     except OSError as error:
         # The reply still reaches stdout and the trace.
-        say(f"could not save the report: {error}")
+        say(f"could not save the report: {error}", Style.RED)
         report = BytesIO(text)
     # First, because the report can go to the same terminal.
-    progress(context, state, "done")
+    progress(context, state, "done", Style.GREEN)
     try:
         with report:
             shutil.copyfileobj(report, sys.stdout.buffer)
@@ -218,7 +220,7 @@ def ask_again(context: Context, state: State, asked: Shortening, malformed: Malf
     """Ask once more, or go on with the whole conversation. Neither counts as the model's mistake."""
     message = notes_correction(malformed)
     trace.rejected(context.trace, state.turn, message)
-    progress(context, state, "notes rejected")
+    progress(context, state, "notes rejected", Style.YELLOW)
     state = replace(state, mistakes=0)
     if asked.tries >= TRIES or turns_left(context, state) < TRIES:
         return replace(state, shortening=None)
@@ -234,7 +236,7 @@ def start_over(context: Context, state: State, compact: Compact):
     text = after_shortening(
         compact.notes, state.names, state.jobs, calls, context.spent(state), searchable=searchable
     )
-    progress(context, state, "context shortened")
+    progress(context, state, "context shortened", Style.CYAN)
     message = Message(content=text)
     return replace(state, conversation=(context.task, message), shortening=None)
 
@@ -258,11 +260,15 @@ def execute(context: Context, state: State, reply: Reply, call: Call) -> State |
     except SessionError as error:
         # A call lost the interpreter and none could take its place, so this is the model's outcome.
         record(str(error), 1, loss=error.loss)
-        progress(context, state, StopReason.INTERPRETER_LOST.words)
+        progress(context, state, StopReason.INTERPRETER_LOST.words, Style.RED)
         return StopReason.INTERPRETER_LOST
     record(result.output, result.exit_code, result.truncated, result.loss)
-    ended = f", exit {result.exit_code}" if result.exit_code else ""
-    progress(context, state, f"run, interpreter lost ({result.loss.cause})" if result.loss else f"run{ended}")
+    if result.loss:
+        progress(context, state, f"run, interpreter lost ({result.loss.cause})", Style.RED)
+    elif result.exit_code:
+        progress(context, state, f"run, exit {result.exit_code}", Style.YELLOW)
+    else:
+        progress(context, state, "run")
     losses = state.losses + 1 if result.loss else 0
     if losses >= LOSSES:
         return StopReason.INTERPRETER_LOST
@@ -307,7 +313,7 @@ def act(context: Context, state: State, reply: Reply) -> State | StopReason:
             return reject(context, state, malformed)
         case Call() as call:
             return execute(context, state, reply, call)
-    progress(context, state, reason.words)
+    progress(context, state, reason.words, Style.RED)
     return reason
 
 

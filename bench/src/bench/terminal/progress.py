@@ -27,7 +27,7 @@ from bench.analysis.text import (
 )
 from bench.saved.attempts import Charges, Errored, Evidence, Planned, Result, evidence_of
 from bench.saved.batches import Batch
-from bench.terminal.output import RUNNER, Color, Console, Mark, clip, relayed_logs
+from bench.terminal.output import RUNNER, Console, Mark, Style, clip, relayed_logs
 from bench.verdicts import Status
 
 logger = logging.getLogger(__name__)
@@ -39,10 +39,10 @@ REASON_CHARACTERS = 120
 """Shown of the reason of a graded attempt. An error shows all of it, because the user must act on it."""
 
 MARKS = {
-    Status.PASS: Mark("✓", "solved", Color.GREEN),
-    Status.FAIL: Mark("✗", "failed", Color.RED),
-    Status.ERROR: Mark("!", "error", Color.YELLOW),
-    Status.CANCELLED: Mark("-", "cancelled", Color.YELLOW),
+    Status.PASS: Mark("✓", "solved", Style.GREEN),
+    Status.FAIL: Mark("✗", "failed", Style.RED),
+    Status.ERROR: Mark("!", "error", Style.YELLOW),
+    Status.CANCELLED: Mark("-", "cancelled", Style.YELLOW),
 }
 
 
@@ -219,7 +219,8 @@ class Display:
         for label, rest in live_rows(self.view, time) if self.live else ():
             # A full line would wrap in some terminals.
             whole = clip(self.err.text(label + rest), columns - 1)
-            rows.append(whole.replace(label, self.err.paint(label, Color.CYAN), 1) if label else whole)
+            painted = whole.replace(label, self.err.paint(label, Style.CYAN), 1)
+            rows.append(painted if label else self.err.paint(whole, Style.DIM))
         if tuple(rows) == self.drawn:
             return
         self.drawn = tuple(rows)
@@ -235,15 +236,11 @@ class Display:
         """Write the lines that stay."""
         match event:
             case Remark(text, mark):
-                lines = text.splitlines()
-                if mark and lines:
-                    self.err.notice(mark, lines.pop(0))
-                for line in lines:
-                    self.err.line(line, "  ")
+                self.err.remark(text, mark)
             case BatchStarted():
                 self.begin(event)
             case AttemptStarted(planned) if self.view.started and not self.live:
-                self.err.row(Mark("", "started", Color.CYAN), *facts(planned, self.view.started[0]))
+                self.err.row(Mark("", "started", Style.CYAN), *facts(planned, self.view.started[0]))
             case AttemptEnded(result) if self.view.started:
                 self.report(result, self.view.started[0])
             case BatchEnded() if self.view.started:
@@ -253,14 +250,14 @@ class Display:
 
     def begin(self, event: BatchStarted):
         batch, attempts = event.batch, len(event.planned)
-        self.err.line(batch.name or batch.image, "  ")
+        self.err.line(batch.name or batch.image, "  ", style=Style.BOLD)
         if event.kept is None:
             limits = describe_limits(attempts // batch.repeat, batch.repeat, batch.cents, batch.timeout)
         else:
             ceiling = describe_ceiling(attempts, batch.cents, batch.timeout)
             limits = f"{counted(attempts, 'attempt')} to run, {event.kept} kept, {ceiling}"
         self.err.line(limits, "  ")
-        self.err.line(str(event.folder))
+        self.err.line(str(event.folder), style=Style.DIM)
         self.err.line()
 
     def report(self, result: Result, started: BatchStarted):
@@ -284,16 +281,18 @@ class Display:
         done, planned = len(self.view.done), len(started.planned)
         ran = str(done) if done == planned else f"{done} of {planned}"
         self.out.line()
-        self.out.lines(describe_scores(event.results))
+        for line in describe_scores(event.results):
+            # The suite and its score.
+            self.out.line(line, "  ", parts={line.partition(",")[0]: Style.BOLD})
         took = f"in {span(int(time - since))} for {describe_total(self.view.done)}"
         self.out.line(f"Ran {ran} {'attempt' if planned == 1 else 'attempts'} {took}", "  ")
-        self.out.line(f"Results in {started.folder}", "  ")
+        self.out.line(f"Results in {started.folder}", "  ", parts={str(started.folder): Style.CYAN})
         self.err.line()
         if event.left:
-            self.err.line(f"Run the {counted(event.left, 'attempt')} without an outcome")
+            self.err.line(f"Run the {counted(event.left, 'attempt')} without an outcome", style=Style.BOLD)
             self.err.command(f"{RUNNER} bench continue {shlex.quote(str(started.folder))}")
         else:
-            self.err.line("Look at the runs")
+            self.err.line("Look at the runs", style=Style.BOLD)
             self.err.command(f"{RUNNER} bench watch")
 
     def handle(self, event: Event, time: float):

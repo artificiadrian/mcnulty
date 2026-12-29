@@ -38,7 +38,7 @@ You need Docker and an OpenAI API key. Live runs cost money.
 ```sh
 docker build -t mcnulty:local mcnulty
 mkdir -p runs/first
-docker run --rm --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.internal:host-gateway \
+docker run --rm -it --shm-size 256m -e OPENAI_API_KEY --add-host host.docker.internal:host-gateway \
   -v "$PWD/runs/first:/out" mcnulty:local \
   "Test http://host.docker.internal:3000 for broken access control. Login: demo / demo." \
   --minutes 30 --usd 5

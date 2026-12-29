@@ -126,6 +126,10 @@ def preview(
     )
 
 
+def order_heading(plan: Plan):
+    return "Order of each round" if plan.rounds > 1 else "Order"
+
+
 def describe_plan(plan: Plan, batch: Batch) -> Iterator[str]:
     yield plan.name or plan.image
     yield describe_limits(len(plan.tasks), plan.rounds, batch.cents, batch.timeout)
@@ -137,7 +141,7 @@ def describe_plan(plan: Plan, batch: Batch) -> Iterator[str]:
         yield from (f"Removed {task}" for task in found.removed)
         yield from found.settings
     yield ""
-    yield "Order of each round" if plan.rounds > 1 else "Order"
+    yield order_heading(plan)
     yield from (f"  {task}" for task in plan.tasks)
 
 

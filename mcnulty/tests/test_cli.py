@@ -3,7 +3,7 @@ import re
 import shlex
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, override
 
 import httpx2
 import pytest
@@ -22,7 +22,7 @@ from mcnulty.providers.clients import connect
 from mcnulty.providers.openai import client as openai
 from mcnulty.providers.registry import PROVIDERS
 from mcnulty.providers.selection import select
-from mcnulty.terminal import clock, dollars, fit
+from mcnulty.terminal import Style, clock, dollars, fit, say
 from mcnulty.tool import CALL_SECONDS, MAX_CALL_SECONDS, RUN, Script
 from tests.responses import CHOICES, GPT_OSS, MESSAGE, MODEL, openai_client
 
@@ -140,11 +140,9 @@ def test_a_run_that_cannot_start_says_why_in_one_line(
         cli.main()
     out, err = capsys.readouterr()
     assert out == ""
-    # Python writes a text exit code to stderr itself and exits with 1.
-    shown = (err, stop.value.code) if code == 2 else (str(stop.value.code), 1)
-    assert problem.format(tmp=tmp_path) in shown[0].splitlines()[0]
-    assert shown[1] == code
-    assert len(shown[0].splitlines()) == (3 if code == 2 else 1)
+    assert problem.format(tmp=tmp_path) in err.splitlines()[0]
+    assert stop.value.code == code
+    assert len(err.splitlines()) == (3 if code == 2 else 1)
 
 
 def test_a_broken_access_file_is_one_line(tmp_path: Path):
@@ -162,6 +160,29 @@ def test_lines_fit_the_terminal():
     lines = fit(f"{hostile} {path}", 20).splitlines()
     assert lines[-1].strip() == path
     assert max(map(len, lines[:-1])) <= 20
+
+
+class Screen(io.StringIO):
+    @override
+    def isatty(self):
+        return True
+
+
+@pytest.mark.parametrize(
+    ("environ", "color"), [({}, True), ({"NO_COLOR": "1"}, False), ({"TERM": "dumb"}, False)]
+)
+def test_only_a_terminal_gets_color(monkeypatch: pytest.MonkeyPatch, environ: dict[str, str], color: bool):
+    for name in ("NO_COLOR", "TERM"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    for stream, painted in ((Screen(), color), (io.StringIO(), False)):
+        monkeypatch.setattr("sys.stderr", stream)
+        say("Trace  /out/\x1b[2J", Style.DIM, {"/out/\x1b[2J": Style.CYAN})
+        expected = (
+            "\x1b[2mTrace  \x1b[0m\x1b[36m/out/\\x1b[2J\x1b[0m\n" if painted else "Trace  /out/\\x1b[2J\n"
+        )
+        assert stream.getvalue() == expected
 
 
 def test_amounts():

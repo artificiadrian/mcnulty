@@ -82,7 +82,7 @@ Shorter prompt
 
 In a terminal, the running attempt and the totals change in place and disappear when they end. The turns and the cost come from the model proxy's record. `at most` before a cost means that a reply was lost and counts at its highest possible price. `cost unknown` means that the proxy could not price a reply. After Ctrl-C, Bench ends with the `bench continue` command that runs the rest.
 
-Results go to stdout, and progress, warnings and errors to stderr. In a pipe or a file there are no colors and nothing changes in place. Instead, each attempt also gets a line on stderr when it starts. `NO_COLOR=1` turns colors off in a terminal, and `TERM=dumb` also turns off the lines that change.
+Results go to stdout, and progress, warnings and errors to stderr. Colors appear only in a terminal, and never in `--json` output. In a pipe or a file nothing changes in place. Instead, each attempt also gets a line on stderr when it starts. `NO_COLOR=1` turns colors off in a terminal, and `TERM=dumb` also turns off the lines that change.
 
 ### JSON output
 

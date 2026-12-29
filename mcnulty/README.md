@@ -20,6 +20,8 @@ Report  /out/workspace/report.md
 Trace   /out/trace.jsonl
 ```
 
+In a terminal the lines have colors, which needs `-it` in the `docker run` command. `-e NO_COLOR=1` turns them off. Leave `-it` out in scripts and when you redirect the report to a file, because Docker then puts both streams into one.
+
 A run that ends without an answer says why, such as `Stopped: turn limit`. Use an empty output folder for each run, because McNulty never overwrites an earlier report or trace.
 
 Options: `--model` (`openai/gpt-6-luna` by default, `deepinfra/openai/gpt-oss-120b` or `deepinfra/Qwen/Qwen4-35B-A3B`), `--effort`, `--turns` (default 200), `--minutes`, `--usd`, `--compact-at` and `--out` (default `/out`). The task is the first argument, `-` for stdin, or the file `--prompt` names.
@@ -45,7 +47,7 @@ Without the two options, the container can still reach services on your machine.
 `bench proxy` prints a token and the base URL, and writes a record of each model call to `model.jsonl`. In another terminal:
 
 ```sh
-docker run --rm --shm-size 256m --network scope \
+docker run --rm -it --shm-size 256m --network scope \
   -e OPENAI_BASE_URL=http://model-proxy:8000/openai/v1 -e OPENAI_API_KEY=<printed token> \
   -v "$PWD/runs/scoped:/out" mcnulty:local "Test http://my-app:3000 for injection flaws."
 ```
