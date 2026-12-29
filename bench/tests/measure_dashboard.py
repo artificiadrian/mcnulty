@@ -336,11 +336,10 @@ def measure_busy(root: Path):
                 f"import urllib.request as u; u.urlopen('http://127.0.0.1:{own.port}{run_path(FINISHED)}').read()",
             ]
         )
-        time.sleep(0.5)
         times: list[float] = []
-        while reader.poll() is None:
+        while not times or reader.poll() is None:
             times.append(own.get("/api/batches")[0])
-            time.sleep(0.1)
+            time.sleep(0.02)
         show(f"List while a run is read, median of {len(times)}", sorted(times)[len(times) // 2], 0)
         show("List while a run is read, slowest", max(times), 0)
 
