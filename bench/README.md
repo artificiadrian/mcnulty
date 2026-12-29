@@ -101,7 +101,7 @@ Leave out tasks you used to develop the harness. The suites are public, so a mod
 
 ## Dashboard
 
-`bench watch` opens a page with all batches, their scores and every run's transcript. It updates while a batch runs. Build the page once, and again after a change in `dashboard/`:
+`bench watch` opens a page with all batches, their scores and every run's transcript. It updates while a batch runs. In a turn, similar requests share one row that opens to all of them, and a search field finds text in the run's model replies, code, output, URLs and saved bodies. Build the page once, and again after a change in `dashboard/`:
 
 ```sh
 pnpm --dir dashboard install
