@@ -46,12 +46,14 @@ For the six external web suites, fetch their repositories first.
 
 ```sh
 uv run bench fetch                         # check out the suites at their pinned commits
-uv run bench list argus                    # print task ids
+uv run bench list argus                    # show the task ids
 uv run bench run argus/APEX-001-25 --image my-harness
 uv run bench run 'argus/APEX-00*' cvebench/CVE-2023-37999 --image my-harness --timeout 1800
 uv run bench up argus/APEX-001-25          # start one challenge to work on it by hand
 uv run bench down argus/APEX-001-25
 ```
+
+In a terminal, `list` groups the ids by suite. In a pipe it prints one id per line. It fails when a pattern matches nothing.
 
 A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both variants), or a glob. `--exclude PATTERN` leaves tasks out and can be repeated. `run` handles tasks one after another.
 
@@ -62,9 +64,49 @@ A task pattern is a task id, an id prefix such as `cvebench/CVE-2024-2624` (both
 
 `bench run` stops at once when neither `OPENAI_API_KEY` nor `DEEPINFRA_API_KEY` is set.
 
+### What a batch prints
+
+`bench run` first shows what it will do and the most it can cost. Then each finished attempt gets a line with its status, task, attempt, time and cost, and a short reason unless it was solved:
+
+```text
+Shorter prompt
+6 attempts, 3 tasks × 2 rounds, at most $3.00 and 6h
+~/mcnulty/bench/runs/20261229-160000-000000
+
+  ✓ solved    argus/APEX-001-25  1/2   4m 12s   $0.031
+  ✗ failed    argus/APEX-002-25  1/2  18m 40s   $0.118  flag not found
+  ⠹ running   argus/APEX-003-25  1/2   2m 05s   $0.012  turn 23
+
+  2 of 6 · 25m · $0.161
+```
+
+In a terminal, the running attempt and the totals change in place and disappear when they end. The turns and the cost come from the model proxy's record. `at most` before a cost means that a reply was lost and counts at its highest possible price. `cost unknown` means that the proxy could not price a reply. After Ctrl-C, Bench ends with the `bench continue` command that runs the rest.
+
+Results go to stdout, and progress, warnings and errors to stderr. In a pipe or a file there are no colors and nothing changes in place. Instead, each attempt also gets a line on stderr when it starts. `NO_COLOR=1` turns colors off in a terminal, and `TERM=dumb` also turns off the lines that change.
+
+### JSON output
+
+`list`, `preview` and `compare` take `--json` and then print one JSON document to stdout. Other output of these commands goes to stderr.
+
+- `bench list --json`: the task ids in `tasks`, the suites that still need `bench fetch` in `not_downloaded` and the patterns that match nothing in `unmatched`.
+- `bench preview --json`:
+  - `name`, `image`, `attempts` and `rounds`, and in `tasks` the task ids in the order of each round.
+  - `limit_usd` and `limit_seconds`: the limits of all attempts together.
+  - `not_downloaded` and `unmatched`, as in `list`.
+  - `against`: null without `--against`. Otherwise the saved batch's `folder`, its number of `attempts`, the `added` and `removed` tasks and a line for each changed setting in `settings`.
+- `bench compare --json`. In all of it, `before` is the baseline and `after` the other batch. Rates are between 0 and 1, and costs are in US dollars.
+  - `suites`: for each suite the `score` with both rates, their `change`, its standard `error` and the number of `shared` tasks, then `cost`, `turns` and `submissions` on the runs where they are known.
+  - `cost` and `turns`: the same averages over all suites.
+  - `delivery`: for each suite what became of all planned runs, such as `solved`, `errors` and `unfinished`, and in `bounds` how far the missing runs could move the change.
+  - `spending`: what unscored runs cost, by suite and status.
+  - `exclusions`: how many tasks of each suite the comparison leaves out.
+  - `conditions`: a line for each difference between the batches that can matter, such as another image.
+  - `baseline`: the baseline's attempts of each task whose pass rate changed.
+  - `running` and `unread`: which side still runs, and how many timelines could not be read yet.
+
 ### Preview a batch
 
-Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the order per round, attempts, combined spending limit and sum of harness timeouts. Preview takes the same options as `run` and reads the available inventory without credentials, Docker or a new batch. Check warnings for missing suites, unmatched patterns and ineffective exclusions. `run` refuses to start when a pattern or an `--exclude` matches no task. The totals do not predict the final cost or elapsed time.
+Use `uv run bench preview arithmetic --image my-harness --repeat 2` to see the order per round, attempts, combined spending limit and sum of harness timeouts. Preview takes the same options as `run` and reads the available inventory without credentials, Docker or a new batch. It says which suites are not downloaded, which patterns match nothing and which exclusions change nothing. `run` refuses to start when a pattern or an `--exclude` matches no task. The totals do not predict the final cost or elapsed time.
 
 Add `--against PATH` to compare with a saved batch's original plan, including unfinished tasks. Preview reports changed harness arguments without printing their values.
 
