@@ -120,9 +120,36 @@ export type Stretch = z.infer<typeof stretch>;
 const stripPart = z.strictObject({ first: count, last: count, requests: count, failed: count });
 export type StripPart = z.infer<typeof stripPart>;
 
+/** What puts a whole timeline in doubt. */
+export const problem = z.enum(["missing", "unreadable", "empty", "incomplete"]);
+
+/** Equal gaps in what Bench recorded. `samples` holds the exact reports, without those that differ only in numbers. */
+const gapLine = z.strictObject({
+  kind: z.enum([
+    "requests",
+    "packets",
+    "details",
+    "responses",
+    "traffic",
+    "model",
+    "services",
+    "gateway",
+    "output",
+    "timeline",
+    "other",
+  ]),
+  count,
+  samples: z.array(z.string()),
+});
+export type GapLine = z.infer<typeof gapLine>;
+
 const runFacts = z.strictObject({
   started: time.nullable(),
-  coverage: z.array(z.string()),
+  problem: problem.nullable(),
+  /** How much could not be recorded. */
+  gaps: count,
+  /** Whether `turns` counts all turns. */
+  complete: z.boolean(),
   observation: z
     .strictObject({
       time,
@@ -320,6 +347,7 @@ const turnFacts = z.strictObject({
   exit: count.nullable(),
   /** Set when the turn shortened the context, with how many calls the model asked to keep. */
   compaction: z.strictObject({ kept: count }).nullable(),
+  gaps: z.array(gapLine),
 });
 
 /** Requests by the first digit of their status, such as `4xx`. */
@@ -364,6 +392,8 @@ export const runDetail = z
       .nullable(),
     match_source: matchSource.nullable(),
     timeline: z.array(turn),
+    /** What could not be recorded outside any turn. */
+    unplaced_gaps: z.array(gapLine),
     traffic: z.array(trafficSlice),
     attempts: z.array(z.strictObject({ attempt: count, status })),
   })

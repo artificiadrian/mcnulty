@@ -55,7 +55,7 @@ def describe_run(result: Result, seen: RunFacts | None, *, live: bool, settings:
     saved = save_result(result)
     status = shown_status(result, seen, live=live)
     running = seen if status is Progress.RUNNING else None
-    counted = running if running and not running.digest.coverage and not running.uncertain else None
+    counted = running if running and running.digest.complete and not running.uncertain else None
     unfinished = isinstance(status, Progress)
     return RunRow(
         facts=seen.digest if seen else None,

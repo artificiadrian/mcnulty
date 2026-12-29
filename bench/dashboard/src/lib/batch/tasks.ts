@@ -66,7 +66,7 @@ function describe(id: string, runs: BatchRun[], score: TaskScore): Task {
     ),
     turns: mean(
       read
-        .filter((run) => done.includes(run) && run.started !== null && !run.coverage.length)
+        .filter((run) => done.includes(run) && run.started !== null && run.complete)
         .map((run) => run.turns),
     ),
     seconds: mean(done.map((run) => run.seconds)),
@@ -116,10 +116,7 @@ export function runMatch(filter: Filter, query: string) {
   return (run: BatchRun) => {
     if ("picks" in test && !test.picks(run)) return false;
     // Counting every filter asks this of each run many times, so a text is only put together for a search.
-    return (
-      !query ||
-      matches([run.task, endingOf(run), run.reason, run.detail, ...(run.read ? run.coverage : [])].join(" "))
-    );
+    return !query || matches([run.task, endingOf(run), run.reason, run.detail].join(" "));
   };
 }
 
@@ -181,7 +178,7 @@ export const filters = {
   coverage: {
     label: "Capture gaps",
     hint: "Missing or incomplete evidence",
-    picks: (run) => run.read && run.coverage.length > 0,
+    picks: (run) => run.read && (run.gaps > 0 || run.problem !== null),
   },
   server: {
     label: "5xx",

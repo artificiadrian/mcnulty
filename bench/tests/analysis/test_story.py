@@ -8,6 +8,7 @@ from timelines import (
     START,
     asked,
     callback,
+    coverage,
     ended,
     event,
     finished,
@@ -19,7 +20,7 @@ from timelines import (
 
 from bench.analysis import timelines
 from bench.analysis.digest import TRAFFIC_SLICES, StopCause, Stretch, digest
-from bench.analysis.story import Failure, KeptCall, Printed, tell
+from bench.analysis.story import Failure, Gap, KeptCall, Printed, tell
 from bench.analysis.timelines import Reading
 from bench.capture import events
 from bench.capture.events import Kind, TimelineEvent
@@ -48,12 +49,16 @@ def test_missing_time_and_invalid_tokens_are_coverage_losses():
         seen.model_dump_json().encode(),
         finished(Status.PASS).model_dump_json().encode(),
     ]
-    story = tell(timelines.read_events(rows, live=False))
+    timeline = list(timelines.read_events(rows, live=False))
+    story = tell(timeline)
     assert story.harness_started is None
     assert story.observation
     assert story.observation.time == seen.time
     assert digest(story).input_tokens == 10
-    assert story.coverage == tuple(f"Invalid events.jsonl line {number}" for number in (1, 2, 4, 5))
+    gaps = [event.text for event in timeline if isinstance(event, Gap)]
+    assert gaps == [f"Invalid events.jsonl line {number}" for number in (1, 2, 4, 5)]
+    assert [(line.kind, line.count) for line in story.all_gaps] == [("timeline", 4)]
+    assert not story.complete
 
 
 @pytest.mark.parametrize("field", ["status", "received_bytes", "bytes", "ms"])
@@ -69,7 +74,7 @@ def test_invalid_traffic_keeps_other_turn_detail(field: str):
         finished(Status.FAIL).model_dump_json(),
     ]
     story = tell(timelines.read_events((line.encode() for line in lines), live=False))
-    assert story.coverage == ("Invalid events.jsonl line 2",)
+    assert coverage(story) == ("Invalid events.jsonl line 2",)
     assert len(story.turns[0].requests) == 1
     assert story.turns[0].facts.usd == 0.5
 

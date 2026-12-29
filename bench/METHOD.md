@@ -4,7 +4,7 @@ Bench records a run from outside the harness, grades the saved evidence and comp
 
 ## Timeline
 
-`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/capture/events.py`. Bench collects the timeline outside the harness. The proxy cannot observe tool output that the harness never sends. Missing detail is reported separately from the grade. Missing timeline detail excludes a run from the turn comparison. A verified charge still counts toward the cost comparison.
+`events.jsonl` is one ordered record of a run. Each line has a `time`, a `kind` and the details, declared in `src/bench/capture/events.py`. Bench collects the timeline outside the harness. The proxy cannot observe tool output that the harness never sends. Missing detail is reported separately from the grade. A gap appears in the turn during which it was noticed. It excludes the run from the turn comparison, unless only web traffic is missing, because the turns are then still all known. A verified charge still counts toward the cost comparison.
 
 | From | Events | Seen through |
 |---|---|---|
@@ -51,7 +51,7 @@ For stopped batches, delivery counts every run on tasks shared by the two plans,
 
 Solved within limits requires a pass, exit 0, no Bench timeout and a known final charge at or below that batch's allowance. Also submitted counts the subset with a correct submission. When verdicts are missing, the CLI reports how many were assessed. The dashboard shows correct answers over assessed solves and marks a wholly unassessed sample unknown. Timeouts and spending over budget can overlap. A pass whose limits cannot be checked stays unresolved. These counts leave eligibility and the official score unchanged.
 
-Cost uses scored attempts with a known final charge, including zero. Turns use the subset with a complete timeline. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
+Cost uses scored attempts with a known final charge, including zero. Turns use the subset whose turns are all known. Each measure includes only tasks represented on both sides, weights tasks equally and shows the pass rate on its own sample. An expensive error can raise total spending without changing either mean. The comparison lists known spending on errors and cancellations separately for each suite and counts missing charges.
 
 For flag suites, correct answers and the pass rate beside them use the same scored attempts with a known submission verdict. A missing file or wrong answer counts against submission. Unknown verdicts are counted on shared scored tasks before pairing the assessed attempts. The dashboard also shows how many solved runs submitted correctly. Neither measure judges the explanation.
 

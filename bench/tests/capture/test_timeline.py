@@ -15,6 +15,7 @@ from fake_docker import FakeDocker
 from mcnulty.providers.base import Api, ProviderName, Tokens
 from pydantic import JsonValue, ValidationError
 from tasks import SETUP, planned, task
+from timelines import coverage
 
 from bench.analysis.digest import digest
 from bench.analysis.story import Printed
@@ -656,7 +657,7 @@ def test_pending_limit_reports_drops(timeline: Timeline, monkeypatch: pytest.Mon
         feed(handle, packet(http_request_in="1", http_response_code=status, http_file_data="62"))
     feed(handle, packet(http_request_in="3", http_response_code="200"))
     story = read_story(timeline.path.parent)
-    assert "dropped" in story.coverage[0]
+    assert "dropped" in coverage(story)[0]
     assert digest(story).server_errors == 1
     timeline.add(Asked(time=now(), turn=1))
     first, second = read_story(timeline.path.parent).turns[0].requests
@@ -781,7 +782,7 @@ def test_observer_loss_is_bounded(timeline: Timeline, monkeypatch: pytest.Monkey
     try:
         with follow("test", command, stalled, timeline, timeline.path.parent):
             assert started.wait(3)
-        issues = read_story(timeline.path.parent).coverage
+        issues = coverage(read_story(timeline.path.parent))
         assert any("copy failed" in issue for issue in issues)
         assert any("stalled" in issue for issue in issues)
     finally:
@@ -799,7 +800,7 @@ def test_early_observer_exit(timeline: Timeline, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr("bench.capture.timeline.subprocess.Popen", recorded)
     with follow("test", [sys.executable, "-c", "raise SystemExit(1)"], lambda _line: None, timeline):
         assert launched[0].wait(3) == 1
-    assert "exited early" in read_story(timeline.path.parent).coverage[0]
+    assert "exited early" in coverage(read_story(timeline.path.parent))[0]
 
 
 @pytest.mark.parametrize("interrupt", [True, False])

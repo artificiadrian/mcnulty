@@ -6,11 +6,12 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cached_property
 
 from pydantic import Field, ValidationError
 
+from bench.analysis.gaps import WEB, GapLine, Problem, iter_gap_lines
 from bench.capture import events
 from bench.capture.events import EventTime, FlagSource, State, TimelineEvent
 from bench.proxy.records import RefusalCode
@@ -84,6 +85,8 @@ class TurnFacts(Record):
     exit: int | None = None
     """The exit status of the last failed call. None when none failed or it is unknown."""
     compaction: CompactionFacts | None = None
+    gaps: tuple[GapLine, ...] = ()
+    """What could not be recorded during the turn, assigned by time."""
 
 
 class Printed(Record):
@@ -199,6 +202,7 @@ class _Turn:
     packages: list[events.Package] = field(default_factory=list)
     flag_checks: list[events.FlagCheck] = field(default_factory=list)
     compacted: events.Compacted | None = None
+    gaps: list[str] = field(default_factory=list)
 
     def add_output(self, event: events.Output):
         calls = [(slot, step.call, step.output) for slot, step in enumerate(self.steps) if step.call]
@@ -238,6 +242,7 @@ class _Turn:
                 repeats=repeats,
                 exit=exits[-1] if exits else None,
                 compaction=CompactionFacts(kept=len(compaction.kept)) if compaction else None,
+                gaps=tuple(iter_gap_lines(self.gaps)),
             ),
             answers=tuple(self.answers),
             steps=steps,
@@ -290,10 +295,21 @@ class Story:
     observation: Observation | None = None
     models: tuple[str, ...] = ()
     turns: tuple[Turn, ...] = ()
-    coverage: tuple[str, ...] = ()
+    problem: Problem | None = None
+    gaps: tuple[GapLine, ...] = ()
+    """What could not be recorded outside any turn, as after the harness ended."""
     unassigned_statuses: tuple[int, ...] = ()
     unassigned_callbacks: int = 0
     incidents: tuple[Incident, ...] = ()
+
+    @property
+    def all_gaps(self):
+        return [line for turn in self.turns for line in turn.facts.gaps] + list(self.gaps)
+
+    @property
+    def complete(self):
+        """Whether every turn is known. Lost web traffic says nothing about the turns."""
+        return self.problem is None and all(line.kind in WEB for line in self.all_gaps)
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,7 +323,7 @@ def labelled(text: str, choice: int | None):
     return text if choice is None else f"Choice {choice}\n{text}"
 
 
-def tell(timeline: Iterable[TimelineEvent | Gap]):
+def tell(timeline: Iterable[TimelineEvent | Gap | Problem]):
     """Match model events by request ID. Unlabelled traffic follows the latest question."""
     started = harness_started = None
     directions = flag_check = False
@@ -318,15 +334,21 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
     end: events.HarnessEnded | None = None
     spent = lost = 0.0
     budget_spent = False
-    coverage: list[str] = []
+    problem: Problem | None = None
+    # The reader of a file finds a gap between two events, so it has the time of the one before.
+    moment = datetime.min.replace(tzinfo=UTC)
+    gaps: list[events.Loss] = []
     traffic: list[events.Request | events.Callback | events.Package | events.FlagCheck | State] = []
     turns: list[_Turn] = []
     by_id: dict[int, _Turn] = {}
     for event in timeline:
         if isinstance(event, Gap):
-            coverage.append(event.text)
+            gaps.append(events.Loss(time=moment, text=event.text))
             continue
-        time = event.time
+        if isinstance(event, Problem):
+            problem = event
+            continue
+        time = moment = event.time
         if isinstance(event, events.TurnEvent) and not isinstance(event, events.Asked):
             turn = by_id.get(event.turn)
             if turn and turn.ended and time > turn.ended:
@@ -336,7 +358,7 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             turn = turns[-1] if turns else None
         match event:
             case events.Loss():
-                coverage.append(event.text)
+                gaps.append(event)
             case events.Preparing():
                 started = time
             case events.ServicesReady() | events.FilesGiven() | events.Finished():
@@ -434,6 +456,13 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
             ordered[max(index, 0)].requests.append(item)
         else:
             unassigned_statuses.append(item.status)
+    apart: list[str] = []
+    for gap in gaps:
+        if not ordered or (end and gap.time > end.time):
+            apart.append(gap.text)
+        else:
+            index = bisect_right(ordered, gap.time, key=lambda turn: turn.asked) - 1
+            ordered[max(index, 0)].gaps.append(gap.text)
     return Story(
         started=started,
         harness_started=harness_started,
@@ -447,7 +476,8 @@ def tell(timeline: Iterable[TimelineEvent | Gap]):
         uncertain=uncertain,
         models=tuple(sorted(models)),
         turns=tuple(iter_turns(turns)),
-        coverage=tuple(coverage),
+        problem=problem,
+        gaps=tuple(iter_gap_lines(apart)),
         unassigned_statuses=tuple(unassigned_statuses),
         unassigned_callbacks=unassigned_callbacks,
         incidents=tuple(incidents),

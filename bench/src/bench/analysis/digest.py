@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from itertools import batched, groupby
 
+from bench.analysis.gaps import Problem
 from bench.analysis.story import Incident, Observation, Story, Turn, count_statuses, errors
 from bench.contract import CANCELLED_EXIT
 from bench.records import Record
@@ -128,7 +129,11 @@ class Digest(Record):
     """What the page shows of a run's timeline, without any of its text."""
 
     started: datetime | None
-    coverage: tuple[str, ...]
+    problem: Problem | None
+    gaps: int
+    """How much could not be recorded."""
+    complete: bool
+    """Whether the timeline holds every turn, so `turns` counts all of them."""
     ending: StopCause | None
     observation: Observation | None
     longest_repeat: Stretch | None
@@ -168,7 +173,9 @@ def digest(story: Story):
         statuses.update(turn.statuses)
     return Digest(
         started=story.started,
-        coverage=story.coverage,
+        problem=story.problem,
+        gaps=sum(line.count for line in story.all_gaps),
+        complete=story.complete,
         ending=ending(story),
         observation=story.observation,
         longest_repeat=longest_repeat(story.turns),

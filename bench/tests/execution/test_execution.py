@@ -15,7 +15,7 @@ from mcnulty.providers import access
 from mcnulty.providers.base import ProviderName
 from saved import facts
 from tasks import SETUP, installation, planned, suite, task
-from timelines import found
+from timelines import coverage, found
 
 from bench import paths
 from bench.analysis.scores import scores
@@ -329,7 +329,7 @@ def test_missed_traffic_is_a_gap_in_the_timeline(tmp_path: Path, docker: FakeDoc
     docker.exit_code = exit_code
     docker.recorder_errors = b"12 packets dropped from any\n"
     _ = runner.run_task(PRODUCT, planned(PRODUCT), SETUP, batch=BATCH, run_dir=tmp_path)
-    assert "traffic recorder missed 12 packets" in read_story(tmp_path).coverage
+    assert "traffic recorder missed 12 packets" in coverage(read_story(tmp_path))
 
 
 @pytest.mark.parametrize(

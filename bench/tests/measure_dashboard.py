@@ -41,6 +41,7 @@ LIVE = "20261218-100000-000000"
 FINISHED = "20261218-090000-000000"
 MANY = "20261218-080000-000000"
 LONG = "20261218-070000-000000"
+GAPS = "20261218-060000-000000"
 SETTINGS = Batch(image="mcnulty:local", args=(), cents=50, timeout=3600, repeat=1)
 
 
@@ -101,6 +102,27 @@ def timeline(events: int, turns: int, *, end: bool) -> Iterator[str]:
         yield json.dumps({"time": stamp(turns * 10 + 11), "kind": "finished", "status": "fail", "text": ""})
 
 
+def with_gaps(lines: Iterable[str]) -> Iterator[str]:
+    """Hundreds of unreadable recorder lines in a few turns, and one gap of each other kind."""
+    odd = [
+        "traffic recorder left out responses without a status code",
+        "target events follower exited early",
+        "model.jsonl line 12 unreadable (ValidationError: usd missing)",
+    ]
+    for number, line in enumerate(lines, 1):
+        yield line
+        row = json.loads(line)
+        if row["kind"] != "request":
+            continue
+        if number % 1000 < 40:
+            text = f"traffic recorder line {number * 97} unreadable (ValidationError: timestamp int_parsing)"
+            yield json.dumps({"time": row["time"], "kind": "loss", "text": text})
+        elif number % 1000 == 500 and odd:
+            yield json.dumps({"time": row["time"], "kind": "loss", "text": odd.pop()})
+    missed = "traffic recorder missed 1204 packets"
+    yield json.dumps({"time": stamp(5000), "kind": "loss", "text": missed})
+
+
 def write(log: Path, lines: Iterable[str]):
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("w", encoding="utf-8") as file:
@@ -130,6 +152,12 @@ def make(root: Path):
     pack(log)
     save_settings(root / LONG, SETTINGS)
     save_summary(root / LONG, [saved("xbow/long", Status.FAIL, usd=0.75)])
+    log = root / GAPS / "xbow/gaps/1/events.jsonl"
+    write(log, with_gaps(timeline(12_000, 40, end=True)))
+    pack(log)
+    save_settings(root / GAPS, SETTINGS)
+    rows = [saved("xbow/gaps", Status.FAIL, usd=0.04), saved("xbow/gone", Status.PASS, usd=0.01)]
+    save_summary(root / GAPS, rows)
     # The list holds many unreadable batches too, and stopped ones with many unfinished runs.
     for index in range(92):
         folder = root / f"20261201-{index:06}-000000"

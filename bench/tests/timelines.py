@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from saved import saved
 
 from bench.analysis.digest import digest
-from bench.analysis.story import tell
+from bench.analysis.story import Story, tell
 from bench.capture.events import EVENT, TimelineEvent
 from bench.contract import Answer
 from bench.verdicts import Status
@@ -141,6 +141,12 @@ VARIED = [
     event(17, "finished", status=Status.FAIL, text=""),
 ]
 """A run in which most things happen, many of them late."""
+
+
+def coverage(story: Story):
+    """All that a story says is missing."""
+    whole = [f"Timeline {story.problem}"] if story.problem else []
+    return (*(text for line in story.all_gaps for text in line.samples), *whole)
 
 
 def result(task: str, status: Status, attempt: int = 1, *, usd: float | None = None, **given: object):

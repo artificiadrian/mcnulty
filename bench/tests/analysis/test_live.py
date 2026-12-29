@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from timelines import START, found, result
+from timelines import START, coverage, found, result
 
 from bench.analysis import timelines
 from bench.capture.events import Asked, Call, Language, Request
@@ -64,7 +64,8 @@ def test_append_during_every_read_preserves_the_published_turn(
     library = Library(tmp_path)
     with exclusive(batch_lock(batch), wait=True):
         first = found(library.run(name, "drost/example", 1))
-        assert found(first.run.facts).coverage == ()
+        facts = found(first.run.facts)
+        assert (facts.problem, facts.gaps) == (None, 0)
         [row] = first.timeline
         turn = found(library.find_turn(name, "drost/example", 1, 1, row.revision))
         assert turn.revision == row.revision
@@ -104,7 +105,7 @@ def test_only_complete_lines_are_reused(tmp_path: Path):
     after = timelines.read_live(path, before, None)
     assert after.rows[0] is before.rows[0]
     assert len(after.reading.story.turns) == 2
-    assert after.reading.story.coverage == ("Invalid events.jsonl line 3",)
+    assert coverage(after.reading.story) == ("Invalid events.jsonl line 3",)
     _ = path.write_bytes(first)
     short = timelines.read_live(path, after, None)
     assert len(short.reading.story.turns) == 1

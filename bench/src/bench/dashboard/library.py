@@ -19,6 +19,7 @@ from bench.analysis.comparison import (
 )
 from bench.analysis.delivery import Spending, spending
 from bench.analysis.digest import TrafficSlice
+from bench.analysis.gaps import GapLine
 from bench.analysis.scores import Score, TaskScore, scores
 from bench.analysis.timelines import Reading, Timelines
 from bench.capture.events import HarnessEnded
@@ -107,6 +108,8 @@ class RunDetail(Record):
     exit: int | Literal["timeout"] | None
     """The harness's exit code, or that Bench's timeout stopped it. None when unknown."""
     timeline: tuple[TurnRow, ...]
+    unplaced_gaps: tuple[GapLine, ...]
+    """What could not be recorded outside any turn."""
     traffic: tuple[TrafficSlice, ...]
     attempts: tuple[AttemptRow, ...]
 
@@ -206,6 +209,7 @@ class Library:
             harness_ended=story.end.time if story.end else None,
             exit=describe_exit(story.end if isinstance(result, Unfinished) else saved),
             timeline=tuple(describe_turn(turn) for turn in story.turns),
+            unplaced_gaps=story.gaps,
             traffic=found.reading.traffic,
             attempts=tuple(
                 self.describe_attempt(found, other)

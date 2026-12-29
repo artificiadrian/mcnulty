@@ -6,6 +6,7 @@
   import { unfinished as isUnfinished } from "#lib/outcome/status.ts";
   import { splitTask } from "#lib/outcome/task.ts";
   import Details from "#lib/run/details/Details.svelte";
+  import Gaps from "#lib/run/gaps/Gaps.svelte";
   import Header from "#lib/run/header/Header.svelte";
   import Landmarks from "#lib/run/Landmarks.svelte";
   import Output from "#lib/run/output/Output.svelte";
@@ -75,9 +76,9 @@
       </div>
       <Landmarks {run} onjump={place.jump} />
     </div>
-    {#if run.coverage.length}
+    {#if run.problem}
       <p role="status" class="border-b border-line px-6 py-2 text-xs text-trouble">
-        {run.coverage.join(" · ")}
+        Timeline {run.problem}
       </p>
     {/if}
     {#if section === "output"}
@@ -128,6 +129,9 @@
       <Notice title="No timeline" />
     {:else}
       <Notice title="Ended before the first turn" />
+    {/if}
+    {#if section === "transcript" && !turns.length && run.unplaced_gaps.length}
+      <div class="border-t border-line px-6 py-2"><Gaps gaps={run.unplaced_gaps} /></div>
     {/if}
   </main>
 {/key}

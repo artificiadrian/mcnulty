@@ -2,6 +2,7 @@
   import type { RequestPage } from "#lib/api/client.ts";
   import type { Turn } from "#lib/api/schema.ts";
   import type { Compacted } from "#lib/run/compactions.ts";
+  import Gaps from "#lib/run/gaps/Gaps.svelte";
   import { missingReply, seconds, turnSpans } from "#lib/run/turns.ts";
   import { duration } from "#lib/ui/format.ts";
   import Frame from "#lib/ui/Frame.svelte";
@@ -102,6 +103,7 @@
     {#if current && current.value.callbacks.length}
       <Callbacks callbacks={current.value.callbacks} total={current.callbacks} start={turn.asked} />
     {/if}
+    {#if turn.gaps.length}<Gaps gaps={turn.gaps} />{/if}
     {#if loader.message}
       <p class="text-dim">
         {loader.message}

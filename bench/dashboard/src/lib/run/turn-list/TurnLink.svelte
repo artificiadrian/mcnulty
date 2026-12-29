@@ -2,8 +2,9 @@
   import type { Snippet } from "svelte";
   import FlagMark from "#lib/outcome/FlagMark.svelte";
   import TargetDown from "#lib/outcome/TargetDown.svelte";
+  import { gapCount } from "#lib/run/gaps/gaps.ts";
   import { turnSeconds } from "#lib/run/turns.ts";
-  import { duration } from "#lib/ui/format.ts";
+  import { duration, plural } from "#lib/ui/format.ts";
   import Value from "#lib/ui/Value.svelte";
   import type { ListedTurn } from "./summary";
 
@@ -45,6 +46,9 @@
       {#if flag === "observed"}<FlagMark />{/if}
     </span>
     {@render children()}
+    {#if turn.gaps.length}
+      <span class="shrink-0 text-dim" title="Capture gaps">{plural(gapCount(turn.gaps), "gap")}</span>
+    {/if}
     {#if problem?.down}<TargetDown />{/if}
     {#if problem?.errors}<span class="shrink-0 text-trouble">5xx {problem.errors}</span>{/if}
     <span class="w-11 shrink-0 text-right text-dim"><Value text={duration(turnSeconds(turn, now))} /></span>

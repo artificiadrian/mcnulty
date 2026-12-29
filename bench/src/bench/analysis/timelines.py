@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from bench.analysis.backlog import Backlog, Work
 from bench.analysis.digest import RunFacts, run_facts, slice_traffic
+from bench.analysis.gaps import Problem
 from bench.analysis.story import Gap, Story, tell
 from bench.capture import events
 from bench.capture.events import EVENT, TimelineEvent
@@ -30,7 +31,9 @@ from bench.saved.batches import Snapshot, attempt_folder
 logger = logging.getLogger(__name__)
 
 
-def read_events(lines: Iterable[bytes], *, live: bool, offset: int = 0) -> Iterator[TimelineEvent | Gap]:
+def read_events(
+    lines: Iterable[bytes], *, live: bool, offset: int = 0
+) -> Iterator[TimelineEvent | Gap | Problem]:
     number = 0
     last: TimelineEvent | None = None
     for number, line in enumerate(lines, start=offset + 1):
@@ -44,15 +47,15 @@ def read_events(lines: Iterable[bytes], *, live: bool, offset: int = 0) -> Itera
             yield last
     if not live:
         if not number:
-            yield Gap("Timeline empty")
+            yield Problem.EMPTY
         elif last is not None and not isinstance(last, events.Finished | events.Loss):
-            yield Gap("Timeline incomplete")
+            yield Problem.INCOMPLETE
 
 
 def read_story(run_dir: Path):
     path = run_dir / "events.jsonl"
     if not is_file(locate(path)):
-        return Story(coverage=("Timeline missing",))
+        return Story(problem=Problem.MISSING)
     with open_log(path) as file:
         return tell(read_events(file, live=False))
 
@@ -91,7 +94,7 @@ class Reading:
 class LiveTimeline:
     source: Source
     prefix: bytes
-    rows: tuple[TimelineEvent | Gap, ...]
+    rows: tuple[TimelineEvent | Gap | Problem, ...]
     reading: Reading
 
 
@@ -110,7 +113,7 @@ def read_live(path: Path, previous: LiveTimeline | None, revision: str | None):
             after != stamp and (after.inode != stamp.inode or after.size <= stamp.size)
         ):
             continue
-        rows: tuple[TimelineEvent | Gap, ...] = ()
+        rows: tuple[TimelineEvent | Gap | Problem, ...] = ()
         offset = 0
         if previous and data.startswith(previous.prefix):
             # A lazy detail request belongs to the snapshot the page just received.
@@ -137,7 +140,7 @@ def current(run_dir: Path):
 
 
 DIGEST = "digest.json"
-FACTS_VERSION = 1
+FACTS_VERSION = 2
 """Raise it when the same timeline gives other facts than before. Bench then works out the facts of saved runs
 again. Other changes to this code leave them alone, because reading every timeline again takes minutes."""
 
@@ -214,8 +217,8 @@ UNREADABLE = (ValueError, OSError, EOFError, ZstdError)
 
 def unread(error: Exception, *, live: bool):
     if isinstance(error, FileNotFoundError):
-        return Reading(Story(coverage=() if live else ("Timeline missing",)))
-    return Reading(Story(coverage=("Timeline unreadable",)))
+        return Reading(Story(problem=None if live else Problem.MISSING))
+    return Reading(Story(problem=Problem.UNREADABLE))
 
 
 def is_live(batch: Snapshot, row: Result):

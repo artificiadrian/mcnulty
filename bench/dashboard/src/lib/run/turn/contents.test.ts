@@ -61,6 +61,8 @@ test("a turn is empty only without any part", () => {
     callbacks: [],
   };
   expect(isEmpty(makeTurn(1), nothing)).toBe(true);
+  const gaps = [{ kind: "requests" as const, count: 1, samples: ["line 1 unreadable"] }];
+  expect(isEmpty(makeTurn(1, { gaps }), nothing)).toBe(false);
   expect(isEmpty(makeTurn(1, { thought: "Hm" }), nothing)).toBe(false);
   expect(isEmpty(makeTurn(1, { failure: { status: 500, message: "" } }), nothing)).toBe(false);
   expect(isEmpty(makeTurn(1), { ...nothing, chart: { size: 1, bars: [{ ms: 1, status: 200 }] } })).toBe(

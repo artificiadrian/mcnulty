@@ -57,7 +57,7 @@ describe("groupTasks", () => {
     const [task] = groupTasks({
       runs: [
         makeRun("s/a", 1, "pass", { usd: 1 }),
-        makeRun("s/a", 2, "pass", { usd: 3, turns: 1, coverage: ["Timeline incomplete"] }),
+        makeRun("s/a", 2, "pass", { usd: 3, turns: 1, problem: "incomplete", complete: false }),
       ],
       tasks: { "s/a": { rate: 1, before: null, change: null } },
     });
@@ -168,7 +168,7 @@ test("saved timeouts and charges include passes without timelines, independent o
     ...find("solved"),
     runs: [
       makeRun("s/solved", 1, "fail", { ending: "budget" }),
-      makeRun("s/solved", 2, "pass", { timed_out: true, coverage: ["Timeline missing"] }),
+      makeRun("s/solved", 2, "pass", { timed_out: true, problem: "missing", complete: false }),
       makeRun("s/solved", 3, "pass", { timed_out: true, over_budget: true }),
       makeRun("s/solved", 4, "error", { over_budget: true, server_errors: 1 }),
     ],

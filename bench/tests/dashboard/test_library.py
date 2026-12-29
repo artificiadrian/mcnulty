@@ -9,6 +9,7 @@ from timelines import (
     EVENTS,
     OLDER,
     asked,
+    coverage,
     ended,
     event,
     finished,
@@ -229,7 +230,7 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
     _ = path.write_bytes(EVENTS[0].model_dump_json().encode() + b"\n" + line)
     save_summary(folder, [result("xbow/b", Status.FAIL, usd=4), result("xbow/a", Status.PASS, usd=1)])
     batch = found(library.batch(BATCH, OLDER))
-    assert found(batch.runs[0].facts).coverage
+    assert not found(batch.runs[0].facts).complete
     assert found(batch.runs[1].facts).turns == 2
     assert batch.batch.scores[0].solved == 0.5
     assert batch.turns["xbow"] == Average(value=2, solved=1, runs=1)
@@ -238,11 +239,11 @@ def test_damage_preserves_siblings(library: Library, line: bytes):
 def test_empty_and_partial_first_line(tmp_path: Path):
     path = tmp_path / "events.jsonl"
     path.touch()
-    assert timelines.read_story(tmp_path).coverage == ("Timeline empty",)
-    assert timelines.read_live(path, None, None).reading.story.coverage == ()
+    assert coverage(timelines.read_story(tmp_path)) == ("Timeline empty",)
+    assert coverage(timelines.read_live(path, None, None).reading.story) == ()
     _ = path.write_bytes(b'{"time":')
-    assert timelines.read_story(tmp_path).coverage == ("Invalid events.jsonl line 1",)
-    assert timelines.read_live(path, None, None).reading.story.coverage == ()
+    assert coverage(timelines.read_story(tmp_path)) == ("Invalid events.jsonl line 1",)
+    assert coverage(timelines.read_live(path, None, None).reading.story) == ()
 
 
 @pytest.mark.parametrize("detail", [False, True])
@@ -263,14 +264,14 @@ def test_read_failure_discards_the_partial_story(
             scanned = found(library.batch(BATCH, None))
             assert not scanned.turns
             facts = found(scanned.runs[0].facts)
-        assert facts.coverage == ("Timeline unreadable",)
+        assert facts.problem == "unreadable"
         assert facts.turns == 0
 
     # A successful read and a cache hit must agree without the file changing.
     for _ in range(2):
         run = found(library.run(BATCH, "xbow/a", 1))
         assert found(run.run.facts).turns == len(run.timeline) == 2
-        assert not found(run.run.facts).coverage
+        assert found(run.run.facts).complete
     batch = found(library.batch(BATCH, None))
     assert batch.turns["xbow"] == Average(value=2, solved=1, runs=1)
 
@@ -300,14 +301,17 @@ def test_live_fragment_only_while_writing(library: Library):
         _ = file.write(b'{"time":"2026')
     with exclusive(batch_lock(folder), wait=True):
         live = found(library.run(BATCH, "xbow/a", 1))
-        assert not found(live.run.facts).coverage
+        assert found(live.run.facts).complete
     stopped = found(library.run(BATCH, "xbow/a", 1))
-    assert found(stopped.run.facts).coverage == (f"Invalid events.jsonl line {len(EVENTS) + 2}",)
+    facts = found(stopped.run.facts)
+    assert (facts.problem, facts.gaps) == (None, 1)
+    [line] = [*(line for turn in stopped.timeline for line in turn.facts.gaps), *stopped.unplaced_gaps]
+    assert line.samples == (f"Invalid events.jsonl line {len(EVENTS) + 2}",)
     with path.open("ab") as file:
         _ = file.write(b"\n")
     with exclusive(batch_lock(folder), wait=True):
         damaged = found(library.run(BATCH, "xbow/a", 1))
-        assert found(damaged.run.facts).coverage
+        assert not found(damaged.run.facts).complete
         assert damaged.run.usd is None
 
 
@@ -315,7 +319,7 @@ def test_live_fragment_only_while_writing(library: Library):
 def test_truncated_timeline_preserves_cost_and_partial_detail(library: Library, cut: int):
     path = library.root / BATCH / "xbow/a/1/events.jsonl"
     _ = path.write_text("".join(item.model_dump_json() + "\n" for item in EVENTS[:cut]), encoding="utf-8")
-    assert not timelines.read_live(path, None, None).reading.story.coverage
+    assert not coverage(timelines.read_live(path, None, None).reading.story)
     batch = found(library.batch(BATCH, OLDER))
     comparison = found(batch.comparison)
     assert comparison.cost
@@ -323,7 +327,7 @@ def test_truncated_timeline_preserves_cost_and_partial_detail(library: Library, 
     assert comparison.turns is None
     assert not batch.turns
     detail = found(library.run(BATCH, "xbow/a", 1))
-    assert found(detail.run.facts).coverage == ("Timeline incomplete",)
+    assert found(detail.run.facts).problem == "incomplete"
     assert len(detail.timeline) == sum(isinstance(item, events.Asked) for item in EVENTS[:cut])
 
 
@@ -342,7 +346,8 @@ def test_recorded_loss_excludes_usage(library: Library):
     with (folder / "xbow/a/1/events.jsonl").open("a", encoding="utf-8") as file:
         print(event(8, "loss", text="model line 2").model_dump_json(), file=file)
     batch = found(library.batch(BATCH, OLDER))
-    assert found(batch.runs[0].facts).coverage == ("model line 2",)
+    facts = found(batch.runs[0].facts)
+    assert (facts.gaps, facts.complete) == (1, False)
     assert not batch.turns
     assert batch.cost["xbow"].value == 1
     comparison = found(batch.comparison)
@@ -363,7 +368,7 @@ def test_linked_timeline_does_not_hide_sibling(library: Library, linked: str):
         (path / "events.jsonl").symlink_to(source / "events.jsonl")
     batch = found(library.batch(BATCH, None))
     assert found(batch.runs[0].facts).turns == 2
-    assert found(batch.runs[1].facts).coverage
+    assert not found(batch.runs[1].facts).complete
     assert library.find_turn(BATCH, "xbow/b", 1, 1) is None
 
 

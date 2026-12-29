@@ -7,7 +7,7 @@ from time import sleep
 
 import pytest
 from tasks import CODE, SETUP, task
-from timelines import BATCH, OLDER, VARIED, asked, found, request, result
+from timelines import BATCH, OLDER, VARIED, asked, coverage, found, request, result
 
 from bench import batch as batches
 from bench.analysis import timelines
@@ -125,7 +125,7 @@ def test_a_damaged_packed_timeline_is_reported(library: Library, damage: bytes |
     pack(log)
     copy = packed(log)
     _ = copy.write_bytes(copy.read_bytes()[:-8] if damage is None else damage)
-    assert library.timelines.detail(snapshot, row).story.coverage == ("Timeline unreadable",)
+    assert coverage(library.timelines.detail(snapshot, row).story) == ("Timeline unreadable",)
 
 
 def test_a_restart_reads_the_saved_digest(library: Library, reads: list[Path]):
@@ -223,7 +223,7 @@ def test_a_batch_opens_before_its_timelines_are_read(library: Library, held: Eve
     batch = found(impatient.batch(BATCH, OLDER))
     first, waiting = batch.runs
     assert (first.status, first.usd, first.seconds, first.facts) == ("pass", 1, 7, None)
-    assert found(waiting.facts).coverage == ("Timeline missing",)
+    assert found(waiting.facts).problem == "missing"
     assert batch.batch.scores[0].solved == 1
     assert batch.cost["xbow"].value == 1
     assert not batch.turns
@@ -258,7 +258,7 @@ def test_an_unreadable_timeline_is_not_read_again_and_again(library: Library, re
     _ = packed(folder / "events.jsonl").write_bytes(b"not zstd")
     for _ in range(3):
         batch = found(library.batch(BATCH, None))
-        assert found(batch.runs[0].facts).coverage == ("Timeline unreadable",)
+        assert found(batch.runs[0].facts).problem == "unreadable"
     assert reads == [folder]
 
 
@@ -284,7 +284,7 @@ def test_unstable_reads_never_enter_the_cache(library: Library, monkeypatch: pyt
     cache = library.timelines
     with monkeypatch.context() as patch:
         patch.setattr(timelines, "read_story", changing)
-        assert cache.summary(snapshot, row).digest.coverage == ("Timeline unreadable",)
+        assert cache.summary(snapshot, row).digest.problem == "unreadable"
     assert not (snapshot.folder / row.planned.id / timelines.DIGEST).exists()
     reading = cache.detail(snapshot, row)
     assert len(reading.story.turns) == reading.facts.digest.turns == 4

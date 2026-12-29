@@ -3,15 +3,10 @@
     "digest": {
       "callbacks": 2,
       "client_errors": 1,
-      "coverage": [
-        "target events follower could not start",
-        "traffic recorder line 7 unreadable (ValidationError)",
-        "traffic recorder line 9 unreadable (ValidationError)",
-        "model.jsonl line 12 unreadable (ValidationError: usd missing)",
-        "traffic recorder missed 120 packets"
-      ],
+      "complete": false,
       "directions": true,
       "ending": "budget",
+      "gaps": 124,
       "incidents": [
         {
           "bad": true,
@@ -42,6 +37,7 @@
         "uncertain": true
       },
       "output_tokens": 7,
+      "problem": null,
       "requests": 5,
       "server_errors": 2,
       "spent": 0.9,
@@ -94,5 +90,5 @@
     ],
     "uncertain": false
   },
-  "version": 1
+  "version": 2
 }

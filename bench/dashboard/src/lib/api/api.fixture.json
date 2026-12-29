@@ -177,9 +177,10 @@
         "facts": {
           "callbacks": 1,
           "client_errors": 0,
-          "coverage": [],
+          "complete": true,
           "directions": true,
           "ending": "reply",
+          "gaps": 0,
           "incidents": [
             {
               "bad": true,
@@ -200,6 +201,7 @@
             "uncertain": true
           },
           "output_tokens": 0,
+          "problem": null,
           "requests": 3,
           "server_errors": 1,
           "spent": 1.0,
@@ -241,17 +243,17 @@
         "facts": {
           "callbacks": 0,
           "client_errors": 0,
-          "coverage": [
-            "Timeline missing"
-          ],
+          "complete": false,
           "directions": false,
           "ending": null,
+          "gaps": 0,
           "incidents": [],
           "input_tokens": 0,
           "longest_repeat": null,
           "model_errors": 0,
           "observation": null,
           "output_tokens": 0,
+          "problem": "missing",
           "requests": 0,
           "server_errors": 0,
           "spent": 0.0,
@@ -426,6 +428,7 @@
           "ended": "2026-12-18T07:00:03Z",
           "exit": 1,
           "failure": null,
+          "gaps": [],
           "input_tokens": 0,
           "number": 1,
           "output_tokens": 0,
@@ -475,6 +478,7 @@
             "message": "upstream closed the connection",
             "status": 502
           },
+          "gaps": [],
           "input_tokens": 0,
           "number": 2,
           "output_tokens": 0,
@@ -535,6 +539,7 @@
           "ended": null,
           "exit": null,
           "failure": null,
+          "gaps": [],
           "input_tokens": 0,
           "number": 3,
           "output_tokens": 0,
@@ -576,9 +581,10 @@
       "facts": {
         "callbacks": 1,
         "client_errors": 0,
-        "coverage": [],
+        "complete": true,
         "directions": true,
         "ending": "reply",
+        "gaps": 0,
         "incidents": [
           {
             "bad": true,
@@ -599,6 +605,7 @@
           "uncertain": true
         },
         "output_tokens": 0,
+        "problem": null,
         "requests": 3,
         "server_errors": 1,
         "spent": 1.0,
@@ -645,6 +652,7 @@
           "ended": "2026-12-18T07:00:05Z",
           "exit": null,
           "failure": null,
+          "gaps": [],
           "input_tokens": 10,
           "number": 1,
           "output_tokens": 0,
@@ -671,6 +679,7 @@
           "ended": "2026-12-18T07:00:07Z",
           "exit": null,
           "failure": null,
+          "gaps": [],
           "input_tokens": 10,
           "number": 2,
           "output_tokens": 0,
@@ -713,7 +722,8 @@
         "requests": 1,
         "time": "2026-12-18T07:00:05.500000Z"
       }
-    ]
+    ],
+    "unplaced_gaps": []
   },
   "runningSides": [
     "Baseline",

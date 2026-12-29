@@ -15,6 +15,7 @@ export function makeTurn(number: number, facts: Partial<Turn> = {}): Turn {
     failure: null,
     exit: null,
     compaction: null,
+    gaps: [],
     first_line: "",
     rejected: false,
     revision: String(number),
@@ -38,6 +39,7 @@ const plain: RunDetail = {
   strip: [],
   traffic: [],
   timeline: [],
+  unplaced_gaps: [],
 };
 
 export function makeRun(facts: Partial<RunDetail>): RunDetail {

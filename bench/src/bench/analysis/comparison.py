@@ -241,8 +241,8 @@ def turn_counts(runs: Runs):
 
 
 def complete(facts: RunFacts):
-    """Whether a run's timeline is there without a gap."""
-    return bool(facts.digest.started and not facts.digest.coverage)
+    """Whether all turns of a run are known."""
+    return bool(facts.digest.started and facts.digest.complete)
 
 
 @dataclass(frozen=True, slots=True)

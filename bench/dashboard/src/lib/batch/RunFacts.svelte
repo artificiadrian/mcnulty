@@ -42,7 +42,8 @@
 {#if run.reason && run.status !== "pass" && (!run.has_flag || run.status === "error")}
   <p class="line-clamp-3 wrap-anywhere">{sentence(run.reason)}</p>
 {/if}
-{#if run.read && run.coverage.length}<p class="text-trouble">{run.coverage.join(" · ")}</p>{/if}
+{#if run.read && run.problem}<p class="text-trouble">Timeline {run.problem}</p>{/if}
+{#if run.read && run.gaps}<p>{plural(run.gaps, "capture gap")}</p>{/if}
 {#if !run.read}
   <p class="mt-1 flex items-center gap-3 text-ink">
     {#if run.seconds}<span><Value text={duration(run.seconds)} /></span>{/if}

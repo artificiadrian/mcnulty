@@ -7,6 +7,7 @@
   import { toggleFold, type TurnGroup } from "#lib/run/turns.ts";
   import { topItem } from "./top";
   import RepeatedTurns from "#lib/run/RepeatedTurns.svelte";
+  import Gaps from "#lib/run/gaps/Gaps.svelte";
   import Turn from "#lib/run/turn/Turn.svelte";
   import Scroller from "#lib/ui/Scroller.svelte";
 
@@ -189,4 +190,5 @@
       {/each}
     {/if}
   {/each}
+  {#if run.unplaced_gaps.length}<div class="px-4 pb-3"><Gaps gaps={run.unplaced_gaps} /></div>{/if}
 </Scroller>
