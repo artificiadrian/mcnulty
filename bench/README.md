@@ -109,7 +109,7 @@ pnpm --dir dashboard build
 uv run bench watch
 ```
 
-The server listens on this machine only. A batch opens at once with its saved results. What comes from the timelines, such as turns, is worked out the first time the batch is opened after a run ended, and saved as `digest.json` beside it. Meanwhile the page marks the facts as being read and fills them in. The file is safe to delete, and the saved evidence stays unchanged.
+The server listens on this machine only. A batch opens at once with its saved results. What comes from the timelines, such as turns, is worked out when a run ends and saved as `digest.json` beside it. If that file is missing or older than Bench's rules for these facts, the dashboard works them out again when the batch is opened. Meanwhile the page marks the facts as being read and fills them in. The file is safe to delete, and the saved evidence stays unchanged.
 
 A comparison stays provisional while either side runs. The page shows the current `out/workspace/report.md`, but the saved verdict records what the grader saw at grading time. A later change to the file cannot change that verdict.
 
@@ -123,11 +123,29 @@ Each attempt gets a folder `runs/<run id>/<task id>/<attempt>/`:
 - `task/`: the files the harness got.
 - `out/`: what the harness wrote.
 - `harness.log`: the harness's standard output and standard error.
-- `events.jsonl.zst`: the run's timeline, described in [`METHOD.md`](METHOD.md#timeline).
+- `timeline.db`: the run's timeline, an SQLite database described in [`METHOD.md`](METHOD.md#timeline).
 - `isolated.yml`: for tasks with services, the changes Bench makes to the task's Compose file.
 - `model.jsonl.zst` records each forwarded request and its response on separate lines with the same `id`. A recorded refusal takes one line. The proxy can return HTTP 503 without a record when all workers are busy or the log is unavailable. For a successful reply, `usage` holds the counts the proxy priced (`inputs`, `cached`, `written` and `outputs`), and `response.usage` keeps the provider's original fields. Code inside the harness cannot change this record.
 
-Both `.zst` logs are plain `events.jsonl` and `model.jsonl` while an attempt runs. When it ends, Bench compresses them with Zstandard and removes each original after checking that the compressed copy reads back the same. If that fails, the original stays and Bench prints a warning. The dashboard reads both forms. Use `zstd -dc FILE` to read one yourself.
+While an attempt runs, its timeline is `timeline.live.db`, with SQLite's own `-wal` and `-shm` files beside it. When the attempt ends, Bench writes it to `timeline.db` as one plain file, checks that file and removes the live one. If that fails, the live file stays, which holds the same rows, and Bench prints a warning. If Bench is killed, the live file keeps everything that was recorded up to then. The dashboard reads both. To read one yourself, open it read-only:
+
+```sh
+sqlite3 -readonly runs/<run id>/<task id>/<attempt>/timeline.db "SELECT status, count(*) FROM exchange_group JOIN request ON \"group\" = exchange_group.id GROUP BY status"
+```
+
+The model log is a plain `model.jsonl` while an attempt runs. When it ends, Bench compresses it with Zstandard and removes the original after checking that the compressed copy reads back the same. If that fails, the original stays and Bench prints a warning. Use `zstd -dc FILE` to read it yourself.
+
+### Convert earlier runs
+
+Earlier versions of Bench saved the timeline as `events.jsonl` or `events.jsonl.zst`, which Bench no longer reads. This converts every one of them under `runs/`:
+
+```sh
+uv run bench convert
+```
+
+Bench replaces a file only when the new timeline tells the same story, turn by turn and request by request. It moves the earlier file to `runs/old-timelines/`, in the same folders as before. Whatever the database cannot hold, such as an unreadable line or a reply without its question, becomes a gap in the timeline and is counted. The command prints one line per run with its name, counts and sizes, and nothing that the run recorded. A run that cannot be converted stays as it is, and the command then exits with code 1. It skips batches that are running, and you can start it again at any time.
+
+A small run takes about 0.2 MB as a database, and a large one can take many times the size of its compressed file.
 
 Bench writes the batch's settings to `batch.json`, and `result.json` and the batch's `summary.json` before and after each task. Each file is replaced atomically. `summary.json` lists every planned run from the start. `incomplete` means the run is waiting or still running, or Bench stopped before it could finalize that record. After the batch stops, both `compare` and the dashboard recover completed attempts from matching `result.json` files in plan order. They leave the summary unchanged. Each row records the suite's answer kind when planned, so the dashboard can read it even if the suite is later removed.
 

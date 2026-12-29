@@ -10,7 +10,7 @@ Check every change with `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build`,
 
 - Support desktop browsers 1024px wide (`lg`) and up. Phones and narrow windows are out of scope, so write no layouts, navigation or breakpoints below `lg`; they only add code.
 - Bench is in development. Change URLs, settings, components and the data the page receives outright, and write no compatibility paths for old links or saved views.
-- Saved batches must keep opening, because their runs cost money and cannot be repeated. That covers `batch.json`, `summary.json`, `result.json` and both logs. A `digest.json` is rebuilt.
+- Saved batches must keep opening, because their runs cost money and cannot be repeated. That covers `batch.json`, `summary.json`, `result.json`, `timeline.db` and the model log. A `digest.json` is rebuilt.
 
 ## Look
 
