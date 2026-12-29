@@ -61,6 +61,16 @@ def budget_used(limits: Limits, turn: int, seconds: float, usd: float):
     return f"Used {listed(used)}."
 
 
+def after_loss(workspace: Path, call: int):
+    """What the loss of the interpreter in `call` means for the next calls."""
+    return f"""\
+The next call runs in a fresh interpreter in {workspace}. Variables, imports, functions, open sessions and \
+jobs are gone, and the processes that the old one started were stopped.
+Files are still there. The code of each call is in {workspace}/calls, this one in {call:04d}.py, so you can \
+run again what you still need.
+"""
+
+
 SHORTEN = """\
 Your context is about to be shortened. After this reply you will see only the task, the notes you write now \
 and the calls you choose to keep, plus your last five. Every other call shrinks to one line. Your earlier \

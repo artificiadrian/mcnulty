@@ -11,6 +11,7 @@ from typing import TextIO
 from mcnulty.model import Reply, Request, StopReason, latest
 from mcnulty.providers.selection import Selection
 from mcnulty.tool import RUN
+from mcnulty.worker import Loss
 
 
 class Event(StrEnum):
@@ -115,7 +116,9 @@ def result(
     output: str,
     exit_code: int,
     truncated: bool = False,
+    loss: Loss | None = None,
 ):
+    """`loss` says why the call lost the interpreter, and is left out when it did not."""
     record(
         stream,
         turn,
@@ -126,6 +129,7 @@ def result(
         output=output,
         exit_code=exit_code,
         truncated=truncated,
+        **({"loss": asdict(loss)} if loss else {}),
     )
 
 

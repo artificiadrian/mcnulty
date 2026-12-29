@@ -73,12 +73,18 @@ class JobList:
 
 @final
 class Jobs:
-    def __init__(self, runtime: Runtime, directory: Path):
+    def __init__(self, runtime: Runtime, directory: Path, last: int):
+        """`last` is the highest job number of an earlier interpreter, so no job takes its name or files."""
         self.runtime = runtime
         """Asked for its loops whenever a job starts, because a forked worker process replaces them."""
         self.directory = directory
-        self.numbers = count(1)
+        self.earlier = last
+        self.numbers = count(last + 1)
         self.all = JobList()
+
+    @property
+    def last(self):
+        return max((job.number for job in self.all), default=self.earlier)
 
     def start(
         self,

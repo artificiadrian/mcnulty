@@ -33,6 +33,8 @@ class Cell:
     """What the model thought and wrote before the call, as far as the provider returned it."""
     whole: bool = True
     """Whether the call's file holds all of its output."""
+    lost: bool = False
+    """Whether the interpreter was lost in this call, with all it held."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +183,11 @@ def render(cells: Sequence[Cell], shown: frozenset[int], keep: frozenset[int], m
     if dropped := (keep & known) - shown:
         numbers = either(sorted(dropped)[-LINES:], "and")
         parts.append(f"These calls you kept did not fit here, so open their files: {numbers}.")
+    if losses := [cell.number for cell in cells if cell.lost]:
+        last = losses[-1]
+        parts.append(
+            f"The interpreter was lost in call {last}, so names and jobs from calls up to {last} are gone."
+        )
     if hidden := others[:-LINES]:
         first, last = hidden[0].number, hidden[-1].number
         parts.append(f"Calls {first} to {last} are only in their files, unless they appear below.")

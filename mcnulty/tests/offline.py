@@ -29,7 +29,6 @@ Path('partial').write_text(str(value))
 
 SECOND = {
     "hang": "import time; time.sleep(120)",
-    "crash": "os._exit(5)",
     # Targets are often called `app` or `web`, and browsers force HTTPS on those names by default.
     "calculate": """from http.server import HTTPServer, SimpleHTTPRequestHandler
 from threading import Thread
@@ -62,7 +61,6 @@ NOTES: dict[str, object] = {
     "output": [CALL | {"name": "compact", "arguments": json.dumps({"notes": "The job runs.", "keep": [1]})}]
 }
 COMPACTION = (
-    call(CHECK),
     call("job = bg('sleep 300')"),
     *[call("pass")] * 3,
     NOTES,
@@ -72,10 +70,15 @@ COMPACTION = (
 """Names, jobs and files outlive the conversation."""
 
 
+CRASH = call("import os; os._exit(5)")
+RUNS = {"compact": COMPACTION, "crash": (CRASH, call("print(6 * 7)")), "crashes": (CRASH,) * 3}
+"""Tasks with several calls after the check."""
+
+
 if __name__ == "__main__":
     os.environ["OPENAI_API_KEY"] = "fixture"
     task = Path("/task/instructions.md").read_text(encoding="utf-8")
-    calls = COMPACTION if task == "compact" else (call(CHECK), call(SECOND[task]))
-    replies = openai_client(*calls, {"output": [MESSAGE]})
+    after = RUNS[task] if task in RUNS else (call(SECOND[task]),)
+    replies = openai_client(call(CHECK), *after, {"output": [MESSAGE]})
     with patch.object(openai, "OpenAI", return_value=replies):
         cli.main()

@@ -188,7 +188,7 @@ def test_the_tool_schema_is_strict():
 
 def test_the_tool_description_names_every_helper(tmp_path: Path):
     runtime = Runtime()
-    for name in helpers(runtime, Jobs(runtime, tmp_path)):
+    for name in helpers(runtime, Jobs(runtime, tmp_path, 0)):
         assert re.search(rf"\b{name}\b", RUN.description), name
 
 
