@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from mcnulty.providers.base import LongContext, Pricing
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 from saved import changed, results, saved
 from tasks import CODE, installation, task
 from timelines import found
@@ -163,6 +163,66 @@ def test_compare_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert "drost exclusions: 1 baseline only, 0 batch only, shared but unscored 0 baseline, 0 batch" in lines
     assert "Settings unknown → unknown" in lines
     assert "Image IDs unknown → unknown" in lines
+
+
+def paths(document: JsonValue, above: str = "") -> set[str]:
+    """Every field with a value, such as `suites.score.error`. A list adds the fields of its items."""
+    if isinstance(document, list):
+        return {path for item in document for path in paths(item, above)}
+    if isinstance(document, dict):
+        return {path for name, item in document.items() for path in paths(item, f"{above}.{name}".strip("."))}
+    return set() if document is None else {above}
+
+
+AVERAGE = ("value", "solved", "runs")
+SPENDING = ("usd", "lost_usd", "unknown", "runs")
+OUTCOMES = (
+    "solved", "scored", "errors", "cancelled", "unfinished", "timeouts", "gaps",
+    *(f"spending.{name}" for name in SPENDING),
+    *(f"answers.{name}" for name in ("submitted", "missing", "incorrect", "unknown")),
+    *(f"limits.{name}" for name in ("over", "solved", "unresolved")),
+    *(f"limits.submitted.{name}" for name in ("correct", "assessed")),
+)  # fmt: skip
+
+
+def test_compare_json_fields(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """README.md documents these fields. `turns` looks like `cost`, but needs timelines."""
+    settings = asdict(Batch("agent", (), 100, 50, 2))
+    before = [*results("xbow/a", Status.PASS, Status.FAIL), *results("xbow/b", Status.FAIL, Status.ERROR)]
+    after = [*results("xbow/a", Status.PASS, Status.PASS), *results("xbow/b", Status.PASS, Status.FAIL)]
+    for name, batch in (("before", before), ("after", after)):
+        (tmp_path / name).mkdir()
+        write_json(tmp_path / name / "batch.json", settings)
+        rows = [changed(row, usd=0.1) for row in batch]
+        solved = {"submitted": True, "answer_present": True}
+        save_summary(tmp_path / name, [changed(r, **solved) if r.status is Status.PASS else r for r in rows])
+    argv = ["compare", str(tmp_path / "before"), str(tmp_path / "after"), "--json"]
+    assert run_command(argv, installation(tmp_path)) == 0
+    sides = ("before", "after")
+    assert paths(json.loads(capsys.readouterr().out)) == {
+        "unread",
+        "conditions",
+        *(f"baseline.{task}.{name}" for task in ("xbow/a", "xbow/b") for name in ("attempt", "status")),
+        *(f"suites.score.{name}" for name in ("suite", *sides, "change", "error", "shared")),
+        *(f"suites.score.{side}_runs" for side in sides),
+        *(f"suites.submissions.{side}_unknown" for side in sides),
+        "suites.submissions.sample.shared",
+        "suites.cost.shared",
+        "cost.shared",
+        *(
+            f"{pair}.{side}.{name}"
+            for pair in ("suites.submissions.sample", "suites.cost", "cost")
+            for side in sides
+            for name in AVERAGE
+        ),
+        "spending.suite",
+        "spending.status",
+        *(f"spending.{side}.{name}" for side in sides for name in SPENDING),
+        *(f"delivery.{name}" for name in ("suite", "shared", "planned", "bounds.low", "bounds.high")),
+        *(f"delivery.{side}.{name}" for side in sides for name in OUTCOMES),
+        *(f"exclusions.{name}" for name in ("suite", "baseline_only", "batch_only")),
+        *(f"exclusions.{side}_unscored" for side in ("baseline", "batch")),
+    }
 
 
 @pytest.mark.parametrize("status", [Status.FAIL, Status.PASS])
