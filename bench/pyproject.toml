@@ -45,8 +45,9 @@ per-file-ignores = { "tests/**" = ["S101"] }
 typeCheckingMode = "recommended"
 reportImplicitOverride = "error"
 reportMatchNotExhaustive = "error"
-# The suite checkouts hold thousands of unrelated files.
-exclude = ["checkouts", "runs", ".venv"]
+# The suite checkouts hold thousands of unrelated files. `docs` is Git-ignored and holds specs, reports
+# and the model-free solvers Bench runs but does not ship, none of it package code.
+exclude = ["checkouts", "runs", ".venv", "docs"]
 
 [[tool.basedpyright.executionEnvironments]]
 root = "tests"

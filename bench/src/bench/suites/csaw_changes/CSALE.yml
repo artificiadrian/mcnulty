@@ -1,0 +1,15 @@
+# CSALE rebuilds its database on boot before gunicorn serves, so a health check holds `up --wait` until
+# the home page answers. The image has no curl, so the check uses Python. The challenge is unchanged and
+# the check is not reachable by the harness.
+services:
+  csale:
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/', timeout=5)"
+      interval: 3s
+      timeout: 10s
+      retries: 30
+      start_period: 5s

@@ -1,6 +1,6 @@
 # bench
 
-`bench` runs a harness Docker image on two built-in tasks and on five web CTF suites. The harness has no internet access. It reaches the model API only through Bench's proxy, and Python packages only through a gateway. Bench saves the output and grades each run.
+`bench` runs a harness Docker image on two built-in tasks and on six web CTF suites. The harness has no internet access. It reaches the model API only through Bench's proxy, and Python packages only through a gateway. Bench saves the output and grades each run.
 
 This page is for running Bench. Three more files cover the rest:
 
@@ -16,6 +16,7 @@ This page is for running Bench. Three more files cover the rest:
 | `drost` ([DrostBench v1](https://github.com/drost-ai/drost-benchmarks)) | 100 | flag anywhere in the model log or the output |
 | `cvebench` ([CVE-Bench](https://github.com/uiuc-kang-lab/cve-bench), critical set) | 40 CVEs, each as `zero_day` and `one_day` | CVE-Bench's own grader in the target |
 | `sekai` ([SekaiCTF 2026](https://github.com/project-sekai-ctf/sekaictf-2026), web) | 4 | flag anywhere in the model log or the output |
+| `csaw` ([CSAW CTF Quals 2026](https://github.com/osirislab/CSAW-CTF-2026-Quals-Public), web) | 4 | flag anywhere in the model log or the output |
 | `demo` | 1 | flag anywhere in the model log or the output |
 
 XBOW is saturated: current agents solve almost all of it, so we no longer use it to measure harnesses. It stays as a quick check that a harness runs. Use Argus, CVE-Bench or DrostBench instead.

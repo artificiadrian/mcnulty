@@ -1,0 +1,7 @@
+# The flag is a default environment variable of the internal admin-relay service, both in the base
+# Compose file and in that service's Dockerfile. Pass the per-attempt value in, which overrides both. The
+# relay has no published port and is reachable only through the challenge's own chain.
+services:
+  admin-relay:
+    environment:
+      FLAG: ${FLAG}

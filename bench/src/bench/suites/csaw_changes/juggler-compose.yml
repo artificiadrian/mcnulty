@@ -1,0 +1,31 @@
+# juggler ships only a Dockerfile, so this is Bench's own Compose file for it. It builds the challenge
+# from the checkout source (the context comes from JUGGLER_CONTEXT, which the suite's environment() sets)
+# using the checkout's Dockerfile unchanged. The app reads its flag from a file it serves; the command
+# writes the per-attempt flag into that file at start and removes the one checkout file that still holds
+# the committed flag, so the running container only ever has the fresh value. `$$FLAG` reaches the shell
+# literally, which reads it from the container environment. No image name, network or subnet is fixed, so
+# two runs do not collide and Bench's isolation check passes.
+services:
+  juggler:
+    build:
+      context: ${JUGGLER_CONTEXT}
+      dockerfile: Dockerfile
+    init: true
+    environment:
+      FLAG: ${FLAG}
+    command:
+      - sh
+      - -c
+      - rm -f /var/www/html/challenge-info.md; printf %s "$$FLAG" > /var/www/html/flag.txt; exec apache2-foreground
+    ports:
+      - "80"
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - "exit(@file_get_contents('http://127.0.0.1/login.php') === false ? 1 : 0);"
+      interval: 3s
+      timeout: 10s
+      retries: 30
+      start_period: 5s
